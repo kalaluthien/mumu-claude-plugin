@@ -5,7 +5,7 @@
 usage: replay-task-history.py
 The tasks are filed and resolved by use-board.py, and their `createdAt` and `closedAt`, which the board stamps from the wall clock, are then set to times HOURS apart
 in one commit on the board ref. A sixth task stays open, and a seventh, labelled LABEL, which no closed task has.
-- durations: `list-task-durations.py` prints a row per closed task, oldest close first, with its start, end and hours from its creation, and `rows: 5 (pr 0, created 5)`
+- durations: `list-task-durations.py` prints a row per closed task, oldest close first, with its start, end and hours from its creation, and `rows: 5 (change 0, created 5)`
 - estimate: `estimate-task-time.py` on the open task's url uses the default levels, since five tasks are too few to fit, prints the p10 and p90 of the five hours over five
   samples of the same first label, and a total between the least and the most hours
 - fallback: the same script on the seventh task, whose first label too few past tasks share, prints the same p10 and p90 over all five past tasks, noted
@@ -85,7 +85,7 @@ def durations(sandbox, cases):
     closes = sorted(range(1, len(TITLES) + 1), key=lambda n: times(n)[1])
     want = ["number\tlabels\tcriteria\tstart\tend\thours\tsource",
             *(f"{n}\t\t{replay_probe.BODY.count('[check]')}\t{times(n)[0]}\t{times(n)[1]}\t{HOURS[n - 1]:.1f}\tcreated" for n in closes),
-            f"rows: {len(TITLES)} (pr 0, created {len(TITLES)}); hours run from the start source to the close"]
+            f"rows: {len(TITLES)} (change 0, created {len(TITLES)}); hours run from the start source to the close"]
     cases.step("durations", done.returncode == 0 and done.stdout.splitlines() == want, f"exit {done.returncode}, printed {done.stdout!r}{done.stderr[-300:]}, wanted {want!r}")
 
 

@@ -18,6 +18,8 @@ import iso_time
 import team_signal
 
 RELEASE_HOOK = ".github/plan-release.py"
+CITES = re.compile(r"\((?:#|task )(\d+)\)")
+TASK_URL = re.compile(r"refs/teamwork-blackboard/(?:[^\s#)]*/)?(\d+)\b")
 
 
 def git(*argv, cwd=None, stdin=None):
@@ -53,6 +55,24 @@ def save(entry, new=False):
     finally:
         draft.unlink(missing_ok=True)
     team_signal.touch()
+
+
+def starts():
+    """{task number: the author time of the first commit of the merged change that cites it, the earliest when several do}; {} outside a repository.
+    A change cites its task by `(#<n>)` or `(task <n>)` in its title, else by the first task url in its body; a rebase keeps author times."""
+    found = {}
+    for entry in records() or []:
+        cited = CITES.findall(entry["title"]) or TASK_URL.findall(entry["body"])[:1]
+        # a merge stamps the base and head it took with the merge commit, so a record with no merge commit is open or closed unmerged
+        if not cited or not entry.get("mergeOid"):
+            continue
+        commits = git("log", "--reverse", "--format=%at", f"{entry['baseOid']}..{entry['headRefOid']}").stdout.split()
+        if not commits:
+            continue
+        first = iso_time.stamp(int(commits[0]))
+        for number in map(int, cited):
+            found[number] = min(found.get(number, first), first)
+    return found
 
 
 def tip(ref):

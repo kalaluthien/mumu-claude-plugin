@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Print one row per closed task that holds no parts: number, labels, criteria count, start, end, hours and where the start came
-from (`pr`: first commit of the pull request that closed it; `created`: no such pull request, so its creation), then
+from (`change`: the first commit of the merged change that cites it; `created`: no such change, so its creation), then
 the count of rows per start source.
 
 usage: list-task-durations.py [--repository <folder>]
@@ -34,7 +34,7 @@ def main(args):
     for row in table:
         print(f"{row['number']}\t{','.join(row['labels'])}\t{row['criteria']}\t{row['start']}\t{row['end']}\t{row['hours']:.1f}\t{row['source']}")
     counts = collections.Counter(row["source"] for row in table)
-    print(f"rows: {len(table)} (pr {counts['pr']}, created {counts['created']}); hours run from the start source to the close")
+    print(f"rows: {len(table)} (change {counts['change']}, created {counts['created']}); hours run from the start source to the close")
     return 0
 
 

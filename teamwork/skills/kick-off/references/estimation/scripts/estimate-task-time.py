@@ -20,7 +20,7 @@ import board  # noqa: E402
 import board_refs  # noqa: E402
 import claude_config  # noqa: E402
 import data_folder  # noqa: E402
-import session_gaps  # noqa: E402
+import session_restarts  # noqa: E402
 import task_backtest  # noqa: E402
 import task_estimate  # noqa: E402
 import task_history  # noqa: E402
@@ -88,7 +88,7 @@ def main(args):
     low, high = task_estimate.total_range(groups, options.seed, total_levels) if groups else (None, None)
     extra = 0.0
     if options.expect_restarts:
-        gaps = json.load(open(options.gaps_json)) if options.gaps_json else session_gaps.summaries(claude_config.folder() / "projects")
+        gaps = json.load(open(options.gaps_json)) if options.gaps_json else session_restarts.summaries(claude_config.folder() / "projects")
         each = task_estimate.restart_hours(gaps)
         if each is None:
             sys.exit("estimate-task-time.py: no restart is recorded, so its hours are unknown; pass --wait instead.")

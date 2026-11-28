@@ -14,7 +14,7 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[5] / "lib"))
 import claude_config  # noqa: E402
-import session_gaps  # noqa: E402
+import session_restarts  # noqa: E402
 import usage_parser  # noqa: E402
 
 
@@ -27,7 +27,7 @@ def main(args):
     parser.add_argument("--json", action="store_true")
     parser.add_argument("names", nargs="+")
     options = parser.parse_args(args)
-    rows = session_gaps.summaries(options.from_folder, options.names)
+    rows = session_restarts.summaries(options.from_folder, options.names)
     if options.json:
         print(json.dumps(rows))
         return
