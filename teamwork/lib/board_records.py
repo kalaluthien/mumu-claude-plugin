@@ -192,6 +192,7 @@ def owners(store):
 
 def parent_of(store, number):
     """The task whose body names NUMBER as a part, else None."""
+    store.view()
     return owners(store).get(int(number))
 
 

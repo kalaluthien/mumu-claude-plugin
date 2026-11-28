@@ -6,6 +6,7 @@
 - `unchanged`: a reader in a new process with no write since reads no blob and leaves the projection file as it was;
 - `damaged`: a projection file cut short is read again from the tree, the same tasks found, and kept whole again;
 - `gone`: after a commit by plain git that deletes a file of the board, the projection holds the tree without it;
+- `parts`: in one process, the parent a read found is found again after a write names a new part, and a change sees the part its own staged body names;
 - `many`: a board of 201 open tasks gives the heartbeat's task read all 201;
 - `elsewhere`: a write to another repository's board leaves this repository's change signal as it was;
 - `live`: on a copy of this repository's board, every task the code before the change read equals what this code reads, at the first fold and from the
@@ -32,6 +33,19 @@ sys.path.insert(0, sys.argv[1])
 import board, board_git
 found = board.tasks("all", comments=True)
 print(json.dumps([found, getattr(board_git.STORE, "blobs_read", None)]))"""
+
+# the parent of #2 before and after a write names it, then the parent of #3 inside a change that stages a body naming it, read in one process
+PARTS = """import board_git, board_records
+store = board_git.STORE
+for title in ("Parent", "Part", "Leaf"):
+    board.file(title, "A task.", [])
+print(board.parent_of(2))
+board.edit(1, "A task.\\n\\n## Definition of done\\n\\n1. [task] #2 Part\\n")
+print(board.parent_of(2))
+def change():
+    store.stage(f"{board_records.home(store, 2)}/body.md", "A task.\\n\\n## Definition of done\\n\\n1. [task] #3 Leaf\\n")
+    return board_records.parent_of(store, 3)
+print(store.keep(change))"""
 
 
 def tree(box, cwd=None):
@@ -131,6 +145,10 @@ def main(args):
         read(box, PLUGIN)
         files = saved(box.repository)[1]
         cases.step("gone", files == tree(box) and gone not in files, f"{gone} kept: {gone in files}")
+
+        parts = box.init(work / "parts")
+        found = write(box, PARTS, cwd=parts)
+        cases.step("parts", found.stdout.split() == ["None", "1", "2"], f"printed {found.stdout.strip()!r} {found.stderr[-300:]}, wanted the parent of #2 None, then 1 after #1's body names it, and 2 inside the change that stages #2's body naming #3")
 
         many = box.init(work / "many")
         done = write(box, "for k in range(201): board.file(f'Task {k}', 'A task.', [])", cwd=many, timeout=300)
