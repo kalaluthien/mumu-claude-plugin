@@ -5,7 +5,7 @@ Build and judge a change to a page or artifact a person looks at.
 ## Domain
 
 - **Capture**: a screenshot of a page at 390 px and at 1200 px, saved under the scratchpad with the sha-256 of the page's file in its name.
-- **Render check**: the page skill's script that loads a page and prints `ok` or each fault.
+- **Render check**: a script the page's own skill or repository ships that loads the page and prints `ok` or each fault; with none, step 2 is skipped.
 
 ## Steps
 

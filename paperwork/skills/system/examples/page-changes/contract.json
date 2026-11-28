@@ -223,15 +223,15 @@
    "label": "Skill's folder",
    "tag": "module",
    "level": "whole",
-   "purpose": "Hold what the skill ships at teamwork/skills/page-changes: {playbook}, the scripts, {runtime}'s source, {starter} and {replays}.",
+   "purpose": "Hold what the skill ships at paperwork/skills/system: {playbook}, the scripts, {runtime}'s source, {starter} and {replays}.",
    "info": {
     "interface": [
-     "python3 ${CLAUDE_PLUGIN_ROOT}/skills/page-changes/scripts/serve-page-changes.py `<page.html>` [--port `<n>`] [--quiet `<seconds>`]",
-     "python3 ${CLAUDE_PLUGIN_ROOT}/skills/page-changes/scripts/connect-page.py `<page.html>`",
-     "python3 ${CLAUDE_PLUGIN_ROOT}/skills/page-changes/scripts/check-page.py `<page.html>`",
-     "python3 ${CLAUDE_PLUGIN_ROOT}/skills/page-changes/fixtures/replay-check-page.py",
-     "python3 ${CLAUDE_PLUGIN_ROOT}/skills/page-changes/fixtures/replay-option-calls.py [`<repository root>`]",
-     "node ${CLAUDE_PLUGIN_ROOT}/skills/page-changes/scripts/run-relay.cjs [--queue `<folder>` | --verify `<folder>`]"
+     "python3 ${CLAUDE_PLUGIN_ROOT}/skills/system/scripts/serve-relay.py `<page.html>` [--port `<n>`] [--quiet `<seconds>`]",
+     "python3 ${CLAUDE_PLUGIN_ROOT}/skills/system/scripts/connect-page.py `<page.html>`",
+     "python3 ${CLAUDE_PLUGIN_ROOT}/skills/system/scripts/check-page.py `<page.html>`",
+     "python3 ${CLAUDE_PLUGIN_ROOT}/skills/system/fixtures/replay-check-page.py",
+     "python3 ${CLAUDE_PLUGIN_ROOT}/skills/system/fixtures/replay-option-calls.py [`<repository root>`]",
+     "node ${CLAUDE_PLUGIN_ROOT}/skills/system/scripts/run-relay.cjs [--queue `<folder>` | --verify `<folder>`]"
     ],
     "rules": [
      "scripts import only the standard library and no other script",
@@ -322,7 +322,7 @@
    "label": "Screen parts",
    "tag": "module",
    "level": "runtime-parts",
-   "purpose": "Draw the badges, {panel} and {status-bar} inside one element with id page-changes-ui, apart from the page's own elements."
+   "purpose": "Draw the badges, {panel} and {status-bar} inside one element with id relay-ui, apart from the page's own elements."
   },
   {
    "id": "runtime-sync",
@@ -614,7 +614,7 @@
     "signals": [
      "`connected <page>`",
      "`updated <page>`",
-     "the docstring on stderr: Paste the page-changes runtime inline into an HTML page, between its marker comments before `</body>`, and add empty page-data and page-threads blocks when the page lacks them. / usage: connect-page.py `<page.html>` / It prints `connected <page>` when the page had no runtime and `updated <page>` when an older copy between the markers was replaced; a page already current is left unwritten, so an open page does not reload for nothing."
+     "the docstring on stderr: Paste the relay runtime inline into an HTML page, between its marker comments before `</body>`, and add empty page-data and page-threads blocks when the page lacks them. / usage: connect-page.py `<page.html>` / It prints `connected <page>` when the page had no runtime and `updated <page>` when an older copy between the markers was replaced; a page already current is left unwritten, so an open page does not reload for nothing."
     ],
     "why": "the last `</body>` is taken since an earlier one can sit inside a script's string; an unchanged page is not written so an open page does not reload for nothing"
    },
@@ -986,9 +986,9 @@
    "purpose": "Show, after a change to the folder, that the checker, the option handling and the whole loop still behave.",
    "info": {
     "steps": [
-     "run python3 ${CLAUDE_PLUGIN_ROOT}/skills/page-changes/fixtures/replay-check-page.py",
-     "run python3 ${CLAUDE_PLUGIN_ROOT}/skills/page-changes/fixtures/replay-option-calls.py",
-     "run node ${CLAUDE_PLUGIN_ROOT}/skills/page-changes/scripts/run-relay.cjs"
+     "run python3 ${CLAUDE_PLUGIN_ROOT}/skills/system/fixtures/replay-check-page.py",
+     "run python3 ${CLAUDE_PLUGIN_ROOT}/skills/system/fixtures/replay-option-calls.py",
+     "run node ${CLAUDE_PLUGIN_ROOT}/skills/system/scripts/run-relay.cjs"
     ],
     "outputs": {
      "columns": [
@@ -1190,7 +1190,7 @@
    "info": {
     "steps": [
      "a new page starts as a copy of the starter",
-     "a page that lacks {runtime}: run python3 ${CLAUDE_PLUGIN_ROOT}/skills/page-changes/scripts/connect-page.py `<page>`"
+     "a page that lacks {runtime}: run python3 ${CLAUDE_PLUGIN_ROOT}/skills/system/scripts/connect-page.py `<page>`"
     ]
    },
    "evidence": [
@@ -1207,7 +1207,7 @@
    "purpose": "Keep {server} running and give {person} the url.",
    "info": {
     "steps": [
-     "run python3 ${CLAUDE_PLUGIN_ROOT}/skills/page-changes/scripts/serve-page-changes.py `<page.html>` [--port `<n>`] [--quiet `<seconds>`] as {session}'s Monitor with the longest timeout",
+     "run python3 ${CLAUDE_PLUGIN_ROOT}/skills/system/scripts/serve-relay.py `<page.html>` [--port `<n>`] [--quiet `<seconds>`] as {session}'s Monitor with the longest timeout",
      "hand the url its first line prints to whoever named the page, since {person} opens it",
      "when the Monitor ends, arm it again with the same command: the url stays",
      "then pull once, since changes queued while no server ran are kept and are not announced"
@@ -1305,7 +1305,7 @@
    "purpose": "Show the edit left a page that still works.",
    "info": {
     "steps": [
-     "run python3 ${CLAUDE_PLUGIN_ROOT}/skills/page-changes/scripts/check-page.py `<page>`; it prints `follows`, or one `break <rule>: <detail>` line per break to fix",
+     "run python3 ${CLAUDE_PLUGIN_ROOT}/skills/system/scripts/check-page.py `<page>`; it prints `follows`, or one `break <rule>: <detail>` line per break to fix",
      "then look at the open page as its person does, and fix each console error the edit caused"
     ]
    },
@@ -1328,7 +1328,7 @@
       "name": "SKILL.md",
       "children": [
        {
-        "name": "# page-changes",
+        "name": "# system",
         "note": "one summary paragraph"
        },
        {
@@ -1702,9 +1702,9 @@
      "window.pageChanges = []; pending = []; unsent = the JSON list stored under `unsent`, or [] when absent, unparsable or no list",
      "the connection text starts as `connecting to the server` when served, else `opened as file`",
      "define {record-change}",
-     "when document.readyState is `loading` wait for DOMContentLoaded, else go on at once; a throw from the steps below is caught and logged with console.error(\"page-changes: runtime failed\", error)",
-     "append the style element to the head and the element #page-changes-ui to the body; append {exporter} changes button to the bar",
-     "when window.pageRender is a function, call it with window.pageData; a throw is caught and logged with console.error(\"page-changes: pageRender failed\", error)",
+     "when document.readyState is `loading` wait for DOMContentLoaded, else go on at once; a throw from the steps below is caught and logged with console.error(\"relay: runtime failed\", error)",
+     "append the style element to the head and the element #relay-ui to the body; append {exporter} changes button to the bar",
+     "when window.pageRender is a function, call it with window.pageData; a throw is caught and logged with console.error(\"relay: pageRender failed\", error)",
      "watch the body with a MutationObserver and the window for resize",
      "draw: place the badges, draw the panel, draw {status-bar}",
      "stop here when not served; when served without window.EventSource, flush once; else open new EventSource on `api/events` and listen for open, error, reload and changes"
@@ -1856,7 +1856,7 @@
     "format": "DOM built by script; the names below are what tests and styles select",
     "layout": [
      {
-      "name": "div#page-changes-ui",
+      "name": "div#relay-ui",
       "note": "appended to the body",
       "children": [
        {
@@ -1954,55 +1954,55 @@
     "format": "one style element appended to the head; each selector with its declarations below",
     "layout": [
      {
-      "name": "#page-changes-ui",
+      "name": "#relay-ui",
       "note": "`position: absolute; left: 0; top: 0; width: 0; height: 0; z-index: 2147483000; font: 13px sans-serif;`"
      },
      {
-      "name": "#page-changes-ui .layer button",
+      "name": "#relay-ui .layer button",
       "note": "`position: absolute; font: 12px sans-serif; border: 1px solid #345; border-radius: 10px; background: #fff; cursor: pointer; padding: 1px 6px;`"
      },
      {
-      "name": "#page-changes-ui aside",
+      "name": "#relay-ui aside",
       "note": "`position: fixed; right: 0; top: 0; bottom: 0; width: 340px; background: #fff; border-left: 1px solid #bbb; padding: 12px; overflow: auto; box-shadow: -2px 0 8px #0002;`"
      },
      {
-      "name": "#page-changes-ui aside[hidden]",
+      "name": "#relay-ui aside[hidden]",
       "note": "display: none;"
      },
      {
-      "name": "#page-changes-ui header",
+      "name": "#relay-ui header",
       "note": "display: flex; justify-content: space-between; align-items: center;"
      },
      {
-      "name": "#page-changes-ui ol",
+      "name": "#relay-ui ol",
       "note": "`list-style: none; padding-left: 0;`"
      },
      {
-      "name": "#page-changes-ui ol ol",
+      "name": "#relay-ui ol ol",
       "note": "`padding-left: 14px; border-left: 2px solid #ddd;`"
      },
      {
-      "name": "#page-changes-ui li",
+      "name": "#relay-ui li",
       "note": "`margin: 6px 0;`"
      },
      {
-      "name": "#page-changes-ui li[data-by=session] > b",
+      "name": "#relay-ui li[data-by=session] > b",
       "note": "`color: #276;`"
      },
      {
-      "name": "#page-changes-ui li.waiting",
+      "name": "#relay-ui li.waiting",
       "note": "`background: #fff3c4;`"
      },
      {
-      "name": "#page-changes-ui .meta",
+      "name": "#relay-ui .meta",
       "note": "`color: #777; font-size: 12px;`"
      },
      {
-      "name": "#page-changes-ui textarea",
+      "name": "#relay-ui textarea",
       "note": "`width: 100%; box-sizing: border-box;`"
      },
      {
-      "name": "#page-changes-ui .bar",
+      "name": "#relay-ui .bar",
       "note": "`position: fixed; left: 8px; bottom: 8px; background: #fff; border: 1px solid #345; border-radius: 8px; padding: 4px 8px; display: flex; gap: 8px; align-items: center;`"
      }
     ],
@@ -2022,7 +2022,7 @@
    "purpose": "Show at each anchor how many comments it has and let a click open its panel.",
    "info": {
     "steps": [
-     "anchors are all elements with a data-id attribute that are not inside #page-changes-ui",
+     "anchors are all elements with a data-id attribute that are not inside #relay-ui",
      "skip an anchor whose bounding box has zero width and zero height",
      "count = the number of entries of threads[`<anchor>`] when it is a list, plus the pending and unsent changes of kind comment whose target is the anchor",
      "reuse the anchor's badge when it exists, since a rebuild between a press and its release would drop the click; else create it; its click stops propagation, stores the anchor under `open` and draws the panel",
@@ -2046,7 +2046,7 @@
    "area": "runtime-screen",
    "purpose": "Show one anchor's thread and take a new comment on it.",
    "info": {
-    "address": "#page-changes-ui aside",
+    "address": "#relay-ui aside",
     "request": {
      "columns": [
       "field",
@@ -2126,7 +2126,7 @@
    "area": "runtime-screen",
    "purpose": "Tell {person} whether {server} hears the page and how much is waiting.",
    "info": {
-    "address": "#page-changes-ui .bar .state",
+    "address": "#relay-ui .bar .state",
     "response": {
      "columns": [
       "field",
@@ -2202,7 +2202,7 @@
    "purpose": "Keep each badge beside its anchor as the page changes shape.",
    "info": {
     "kind": "a MutationObserver on document.body with childList, subtree, attributes and characterData, and the window's resize event",
-    "filter": "only mutation records whose target lies outside #page-changes-ui count",
+    "filter": "only mutation records whose target lies outside #relay-ui count",
     "timing": "at most one placing of the badges per animation frame, by requestAnimationFrame"
    },
    "evidence": [
@@ -2226,17 +2226,17 @@
      ],
      "rows": [
       [
-       "page-changes:`<location.pathname>`:open",
+       "relay:`<location.pathname>`:open",
        "text",
        "the anchor whose panel is open; removed on close"
       ],
       [
-       "page-changes:`<location.pathname>`:draft:`<anchor>`",
+       "relay:`<location.pathname>`:draft:`<anchor>`",
        "text",
        "what is typed and {change-unsent} in that anchor's panel; removed on Send or when emptied"
       ],
       [
-       "page-changes:`<location.pathname>`:unsent",
+       "relay:`<location.pathname>`:unsent",
        "JSON list of changes",
        "changes not yet answered by {server}; removed when the list is empty"
       ]
@@ -2400,7 +2400,7 @@
    "area": "server-loops",
    "purpose": "Take the page's path and the options of one run of {server}.",
    "info": {
-    "address": "python3 ${CLAUDE_PLUGIN_ROOT}/skills/page-changes/scripts/serve-page-changes.py <page.html> [--port <n>] [--quiet <seconds>]",
+    "address": "python3 ${CLAUDE_PLUGIN_ROOT}/skills/system/scripts/serve-relay.py <page.html> [--port <n>] [--quiet <seconds>]",
     "request": {
      "columns": [
       "field",
@@ -2433,12 +2433,12 @@
      ],
      "rows": [
       [
-       "page-changes url: `<url>`",
+       "relay url: `<url>`",
        "first stdout line, flushed",
        "`<url>` is http://127.0.0.1:`<port>`/`<token>`/"
       ],
       [
-       "page-changes pending ...",
+       "relay pending ...",
        "later stdout lines",
        "one per burst"
       ],
@@ -2466,7 +2466,7 @@
      ]
     },
     "signals": [
-     "the docstring: Queue the change events an open HTML page sends for a Claude Code session to apply, and tell the page to reload when its file changes. / usage: serve-page-changes.py `<page.html>` [--port `<n>`] [--quiet `<seconds>`] / It binds 127.0.0.1 behind a random token, `http://127.0.0.1:<port>/<token>/`, written to `url.txt` beside the page and reused on a restart. Its first stdout line is `relay url: <url>`, its second `relay page: <file url>`, the page's `file://` url that opens it standalone; once a change is queued and `--quiet` seconds (default 3) pass with no newer one, it prints one `relay pending ...` line carrying the commands that pull and ack the queue. It never writes the page: each version of it is copied, read only, into `history/`; events wait in `changes/pending.jsonl` and acked ones move to `changes/applied.jsonl`."
+     "the docstring: Queue the change events an open HTML page sends for a Claude Code session to apply, and tell the page to reload when its file changes. / usage: serve-relay.py `<page.html>` [--port `<n>`] [--quiet `<seconds>`] / It binds 127.0.0.1 behind a random token, `http://127.0.0.1:<port>/<token>/`, written to `url.txt` beside the page and reused on a restart. Its first stdout line is `relay url: <url>`, its second `relay page: <file url>`, the page's `file://` url that opens it standalone; once a change is queued and `--quiet` seconds (default 3) pass with no newer one, it prints one `relay pending ...` line carrying the commands that pull and ack the queue. It never writes the page: each version of it is copied, read only, into `history/`; events wait in `changes/pending.jsonl` and acked ones move to `changes/applied.jsonl`."
     ]
    },
    "evidence": [
@@ -2671,7 +2671,7 @@
      "rows": [
       [
        "the pending line",
-       "page-changes pending `<n>`: `<c>` comment, `<d>` data for `<absolute page path>` | pull: curl -s `<url>`api/changes | ack after editing the page: curl -s -X POST -H 'Origin: `<origin>`' -H 'Content-Type: application/json' -d '{\"ids\":[`<id>`,...]}' `<url>`api/changes/ack",
+       "relay pending `<n>`: `<c>` comment, `<d>` data for `<absolute page path>` | pull: curl -s `<url>`api/changes | ack after editing the page: curl -s -X POST -H 'Origin: `<origin>`' -H 'Content-Type: application/json' -d '{\"ids\":[`<id>`,...]}' `<url>`api/changes/ack",
        "stdout"
       ]
      ]
@@ -3820,7 +3820,7 @@
      ],
      "rows": [
       [
-       "serve-page-changes.py",
+       "serve-relay.py",
        "valid words: body --port 1 --quiet 1",
        "the table CALLS"
       ],
@@ -3933,7 +3933,7 @@
    "area": "browser-run",
    "purpose": "Run the page as a person's browser would, without touching an installed Google Chrome.",
    "info": {
-    "location": "Playwright from /private/tmp/page-changes-playwright/node_modules/playwright-core; {browser} is `<home>`/Library/Caches/ms-playwright/`<the last chromium_headless_shell-* folder in sorted order>`/chrome-headless-shell-mac-arm64/chrome-headless-shell",
+    "location": "Playwright from /private/tmp/relay-playwright/node_modules/playwright-core; {browser} is `<home>`/Library/Caches/ms-playwright/`<the last chromium_headless_shell-* folder in sorted order>`/chrome-headless-shell-mac-arm64/chrome-headless-shell",
     "system": "macOS on arm64, by that path; installed by `npm install --prefix /private/tmp/relay-playwright playwright-core`, then `npx --prefix /private/tmp/relay-playwright playwright-core install chromium-headless-shell`",
     "runs": [
      "the starter copy and its runtime"
@@ -3955,7 +3955,7 @@
    "info": {
     "steps": [
      "when Playwright's package.json or {browser} binary is missing: print `FAIL setup: install playwright-core into /private/tmp/relay-playwright and its chromium-headless-shell`, exit 1",
-     "make a temporary folder named page-changes-`<random>` under the system's temporary folder and copy assets/diagram-page.html to page.html in it",
+     "make a temporary folder named relay-`<random>` under the system's temporary folder and copy assets/diagram-page.html to page.html in it",
      "launch {browser} and start {server} on page.html with --quiet 1.5, its stderr passed through",
      "run the steps `a file`, `b served`, `c session`, `d refusals`, `e outage` in order, each going on after a failure; print `PASS <step>` or `FAIL <step>: <reason>`",
      "close {browser}, stop {server}, remove the folder, print `FAIL` and exit 1 when any failed, else `PASS` and exit 0"
@@ -4641,7 +4641,7 @@
    "label": "connects a page that lacks {runtime} with",
    "tag": "call",
    "info": {
-    "protocol": "python3 ${CLAUDE_PLUGIN_ROOT}/skills/page-changes/scripts/connect-page.py <page>"
+    "protocol": "python3 ${CLAUDE_PLUGIN_ROOT}/skills/system/scripts/connect-page.py <page>"
    },
    "evidence": [
     "src-skill:18"
@@ -4681,7 +4681,7 @@
    "label": "checks the edited page with",
    "tag": "call",
    "info": {
-    "protocol": "python3 ${CLAUDE_PLUGIN_ROOT}/skills/page-changes/scripts/check-page.py <page>",
+    "protocol": "python3 ${CLAUDE_PLUGIN_ROOT}/skills/system/scripts/check-page.py <page>",
     "response": {
      "columns": [
       "field",
@@ -4762,7 +4762,7 @@
    "label": "drive end to end, on a scratch copy of the starter,",
    "tag": "call",
    "info": {
-    "protocol": "python3 serve-page-changes.py <page> --quiet 1.5"
+    "protocol": "python3 serve-relay.py <page> --quiet 1.5"
    },
    "evidence": [
     "src-e2e:49"
@@ -5013,7 +5013,7 @@
    "label": "builds",
    "tag": "produces",
    "info": {
-    "output": "div#page-changes-ui",
+    "output": "div#relay-ui",
     "frequency": "once per load"
    },
    "evidence": [
@@ -5027,7 +5027,7 @@
    "label": "is laid out by",
    "tag": "dependsOn",
    "info": {
-    "kind": "selectors under #page-changes-ui"
+    "kind": "selectors under #relay-ui"
    },
    "evidence": [
     "src-runtime:169"
@@ -6673,7 +6673,7 @@
    "id": "storage-key-form",
    "title": "storage-key-form",
    "kind": "guarantee",
-   "statement": "Every sessionStorage key is page-changes:`<location.pathname>`:`<name>`, so two pages of one origin do not share state.",
+   "statement": "Every sessionStorage key is relay:`<location.pathname>`:`<name>`, so two pages of one origin do not share state.",
    "strength": "must",
    "status": "holds",
    "source": "src-runtime",

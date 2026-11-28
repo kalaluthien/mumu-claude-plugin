@@ -7,19 +7,23 @@ A plugin is each folder of root (default: this repository) that holds `.claude-p
 that manifest, `hooks/hooks.json`, `monitors/monitors.json`, each `skills/*/SKILL.md` and each file at the plugin's root.
 A file outside `fixtures/` is reached when a reached file outside `fixtures/` names its path or file name, links its folder as `[x/](x/)`, or imports it,
 or a reached file imports it. A fixture folder is a `fixtures/` folder and all below it; its runners, each `replay-*.py` or `replay-*.ts` directly in it and
-each script of the `scripts/` folder beside it whose usage lists a `fixtures` call, are run by the repository check, so each `replay-*` runner is reached,
-a fixture folder with a runner keeps its data whole, and a program in it is reached only as a runner or when a reached program of that folder names it;
-no other file reaches a fixture file, so every file of a fixture folder with no runner is listed. A function nothing live calls
+each script of the `scripts/` folder beside it whose usage lists a `fixtures` call, are run by the repository check, so each is reached, and a fixture
+program a reached file outside fixtures names is reached as a runner run by hand. A reached file of a fixture folder, or its checker, reaches a file of
+that folder it names, one in a subfolder only by a name holding that subfolder, and every file below a subfolder a program names in quotes or slashes,
+or the files of its own folder a `HERE.glob("<pattern>")` matches; no other file reaches a fixture file, so data no runner reads is listed. A function nothing live calls
 and an import nothing uses in its own file are unused; a name, an attribute or a string that spells a function's name calls it, a decorated or dunder function, a `# noqa` import and a `__future__` import are used, and a file that calls `getattr` with a computed name keeps every function it defines.
 A reached program outside fixtures also lists each verb and flag its usage lines offer and each `<PLUGIN>_` environment variable it reads
 that no other file outside fixtures passes, a playbook's code span such as `--repository <folder>` passing a flag of every script and a
 script setting a variable for its own re-run, and each parameter no statement of its function reads, a method of a subclass, a decorated,
 dunder or stub function and `main` aside; a `# kept <name> until #<task>` or `# kept <name> as a seam: <reason>` comment in its file keeps such an option, printed as a
 `kept` line that fails nothing, and a mark that keeps nothing the scan lists is listed as `unreached <path> kept <name>`.
+A file outside fixtures also lists each `${CLAUDE_PLUGIN_ROOT}/<path>`, and each `<plugin>/<path>` whose first folder some plugin has, that names
+no file or folder, as `unreached <path>:<line> path <target>`.
 Prints `unreached <path>`, `unreached <path>:<line> <name>`, `unreached <path>:<line> import <name>` and `unreached <path>:<line> <kind> <name>`
 lines, then the `kept` lines and a summary, and exits 1 when it printed an `unreached` line, else 0. Standard library only, Python 3.9."""
 
 import ast
+import fnmatch
 import os
 import pathlib
 import re
@@ -30,7 +34,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 TOKEN = re.compile(r"[\w.\-/]+")
 PIECES = re.compile(r"[\"']\s*/\s*[\"']")  # "a" / "b" names one path
-PROGRAMS = (".py", ".ts", ".tsx", ".js", ".sh")
+PROGRAMS = (".py", ".ts", ".tsx", ".js", ".cjs", ".sh")
 IMPORTABLE = (".ts", ".tsx", ".js")  # a relative import in these leaves the extension off
 FOLDER_LINK = re.compile(r"\]\(([^)\s#]+)/\)")  # [examples/](examples/) links a folder
 RUNNER = re.compile(r"(?:^|/)fixtures/replay-[^/]+\.(?:py|ts)$")
@@ -38,6 +42,7 @@ FIXTURES_CALL = re.compile(r"^(?:usage:)? *\S+\.py fixtures\b", re.M)  # a skill
 USAGE_LINE = re.compile(r"^(?:usage:)? *([\w.-]+\.py)((?: .*)?)$", re.M)
 VERB = re.compile(r" ([a-z][a-z-]*)(?![\w|/.-])")  # a bare word one space after the script's name, never a <placeholder>, [option], a|b or an aligned note
 REPOSITORY_VERBS = {"fixtures", "steps"}  # verbs `.github/check-repository.py` calls on every script whose usage offers them
+OWN_GLOB = re.compile(r"\bHERE\.glob\(\s*[\"']([^\"'/]+)[\"']")  # a runner directly in a fixture folder reads the files of it its pattern matches
 FLAG = re.compile(r"(?<![\w-])--[a-z][a-z0-9-]*")
 ENVIRONMENT_READ = re.compile(r"""(?:environ\.get\(\s*|environ\[\s*|getenv\(\s*|process\.env\[\s*)["']([A-Za-z_][A-Za-z0-9_]*)["']|process\.env\.([A-Za-z_][A-Za-z0-9_]*)""")
 KEPT = re.compile(r"#\s*kept (\S+) (until #\d+|as a seam: .+)$", re.M)  # a comment in the file that keeps an option the scan lists, with its reason
@@ -131,18 +136,37 @@ def find_references(texts, across_plugins=False):
     return references
 
 
+def named_folder(text, folder, target):
+    """True when a program names a folder of its fixture folder that holds target in quotes or slashes."""
+    parts = target[len(folder) + 1:].split("/")[:-1]
+    return any(re.search(r"[\"'/]{}[\"'/]".format(re.escape("/".join(parts[:end]))), text) for end in range(1, len(parts) + 1))
+
+
+def named_within(text, folder, target):
+    """True when text names target by its file name and, below a subfolder, the folder holding it."""
+    return "/".join(target[len(folder) + 1:].split("/")[-2:]) in text
+
+
 def find_reached(files, references, imports, texts):
     """The files a plugin's entry points and its fixture runners reach."""
-    run = {fixture_folder(path) for path in files if RUNNER.search(path)}
-    run |= {path.rsplit("/scripts/", 1)[0] + "/fixtures" for path in files if re.search(r"(?:^|/)scripts/[^/]+\.py$", path) and FIXTURES_CALL.search(texts[path])}
-    # a fixture program reaches only files of its own fixture folder by name, and fixture data none; a file outside reaches no fixture file by name
+    checkers = {path: path.rsplit("/scripts/", 1)[0] + "/fixtures" for path in files
+                if re.search(r"(?:^|/)scripts/[^/]+\.py$", path) and FIXTURES_CALL.search(texts[path])}
+    reader_of = {path: fixture_folder(path) if is_fixture(path) else checkers.get(path) for path in files}
+    # a fixture file reaches only files of its own fixture folder, and only a checker beside a fixture folder reaches into it from outside
+    # a fixture file reaches files of its own fixture folder, one in a subfolder only by a name holding its folder, so a common file name
+    # such as MEMORY.md reaches no data by chance; a file outside reaches a fixture program it names, a runner run by hand, and no data
     reaches = {path: imports[path] | {target for target in references[path]
-                                      if (is_fixture(target) and fixture_folder(target) == fixture_folder(path) and path.endswith(PROGRAMS)
-                                          if is_fixture(path) else not is_fixture(target))}
+                                      if (is_fixture(target) and fixture_folder(target) == reader_of[path] and named_within(texts[path], reader_of[path], target)
+                                          if reader_of[path] else not is_fixture(target) or target.endswith(PROGRAMS))}
                for path in files}
+    for path, folder in reader_of.items():
+        if folder and path.endswith(PROGRAMS):
+            reaches[path] |= {target for target in files if target.startswith(folder + "/") and named_folder(texts[path], folder, target)}
+        if path.rsplit("/", 1)[0] == folder:
+            reaches[path] |= {target for target in files if target.rsplit("/", 1)[0] == folder
+                              and any(fnmatch.fnmatchcase(target.rsplit("/", 1)[1], pattern) for pattern in OWN_GLOB.findall(texts[path]))}
     reached = {path for path in files if "/" not in path or path in (".claude-plugin/plugin.json", "hooks/hooks.json", "monitors/monitors.json")
-               or re.fullmatch(r"skills/[^/]+/SKILL\.md", path) or RUNNER.search(path)
-               or is_fixture(path) and fixture_folder(path) in run and not path.endswith(PROGRAMS)}
+               or re.fullmatch(r"skills/[^/]+/SKILL\.md", path) or RUNNER.search(path) or path in checkers}
     queue = list(reached)
     while queue:
         path = queue.pop()
@@ -221,6 +245,27 @@ def find_unused(facts, reached):
     return functions, imports
 
 
+def find_missing(plugin_name, texts, every):
+    """The `${CLAUDE_PLUGIN_ROOT}/<path>` and `<plugin>/<part>/<path>` names a file outside fixtures holds that no file or folder of
+    that plugin has, as (path, line, target) rows; a `<placeholder>`, glob or variable after the name ends it unchecked."""
+    exists = {(plugin, prefix) for plugin, files in every.items() for path in files
+              for prefix in [path] + ["/".join(path.split("/")[:end]) for end in range(1, path.count("/") + 1)]}
+    parts = {path.split("/")[0] for files in every.values() for path in files if "/" in path}
+    named = re.compile(r"(\$\{CLAUDE_PLUGIN_ROOT\}/|(?<![\w./-])(?:" + "|".join(map(re.escape, every)) + r")/)([\w.-]+(?:/[\w.-]+)*)/?(?![<*{$\w./-])")
+    found = []
+    for path, text in texts.items():
+        if is_fixture(path):
+            continue
+        for number, line in enumerate(text.split("\n"), 1):
+            for match in named.finditer(line):
+                prefix, rest = match.group(1), match.group(2).rstrip(".")
+                plugin = plugin_name if prefix.startswith("$") else prefix[:-1]
+                # a plugin's name followed by no part folder, such as `teamwork/1213`, names a ref or a record, not a file
+                if (plugin, rest) not in exists and (prefix.startswith("$") or rest.split("/")[0] in parts):
+                    found.append((path, number, plugin + "/" + rest))
+    return found
+
+
 def find_unpassed(plugin_name, texts, trees, reached):
     """The flags and verbs a script's usage lines offer and the plugin environment variables its code reads that no other file outside
     fixtures passes, the script itself setting a variable for its own re-run aside, and the parameters no statement of their function
@@ -296,9 +341,9 @@ def main(args):
         print(__doc__, file=sys.stderr)
         return 2
     printed = file_count = 0
-    for manifest in sorted(root.glob("*/.claude-plugin/plugin.json")):
-        plugin = manifest.parent.parent
-        files = list_files(plugin)
+    every = {manifest.parent.parent.name: list_files(manifest.parent.parent) for manifest in sorted(root.glob("*/.claude-plugin/plugin.json"))}
+    for name, files in every.items():
+        plugin = root / name
         texts = {path: read_text(plugin, path) for path in files}
         trees = {path: parse(text) for path, text in texts.items() if path.endswith(".py")}
         facts = {path: read_python(path, tree, texts[path].split("\n")) for path, tree in trees.items() if tree}
@@ -318,6 +363,7 @@ def main(args):
                 lines.append("unreached " + where)
         # a mark that keeps nothing the scan lists would hide the option's return, so it goes with the option
         lines += ["unreached {}/{} kept {}: the scan lists no such option".format(plugin.name, *key) for key in sorted(marks.keys() - held)]
+        lines += ["unreached {}/{}:{} path {}".format(plugin.name, path, line, target) for path, line, target in find_missing(plugin.name, texts, every)]
         for line in lines + kept:
             print(line)
         printed += len(lines)

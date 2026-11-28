@@ -73,8 +73,8 @@ CASES = {
         {"teamwork/lib/planted_pkg/__init__.py": "", "teamwork/lib/planted_pkg/inner.py": "X = 1\n", "teamwork/lib/planted_pkg/outer.py": "from . import inner\nY = inner.X\n",
          SKILL + "scripts/planted-pkg.py": "from planted_pkg.outer import Y\nprint(Y)\n"},
         {SKILL_MD: "\nrun scripts/planted-pkg.py\n"}, [], ["teamwork/lib/planted_pkg"]),
-    "a fixture folder with a runner keeps its data and the programs a runner names; a script only a runner names is listed": (
-        {"teamwork/planted-run/fixtures/replay-planted.py": "# runs planted-helper.py on planted-case.json and planted-dead.py\n",
+    "a fixture folder's runner keeps the data and programs it names; a script only a runner names is listed": (
+        {"teamwork/planted-run/fixtures/replay-planted.py": "# runs planted-helper.py on planted-case.json, deep/b.json and planted-dead.py\n",
          "teamwork/planted-run/fixtures/planted-case.json": "{}\n", "teamwork/planted-run/fixtures/deep/b.json": "{}\n",
          "teamwork/planted-run/fixtures/planted-helper.py": MAIN, "teamwork/planted-run/fixtures/planted-orphan.py": "# replays route-event.py\n",
          "teamwork/hooks/planted-dead.py": MAIN}, {},
@@ -89,7 +89,7 @@ CASES = {
         ["unreached teamwork/planted-idle/fixtures/planted-data/a.json", "unreached teamwork/planted-idle/fixtures/planted-named.json",
          "unreached teamwork/planted-idle/fixtures/check-planted.py"], []),
     "a skill script with a fixtures call keeps the fixture folder beside it": (
-        {SKILL + "scripts/planted-checker.py": '"""Check.\n\nusage: planted-checker.py check FILE\n       planted-checker.py fixtures   check every file in fixtures/"""\n' + MAIN,
+        {SKILL + "scripts/planted-checker.py": '"""Check.\n\nusage: planted-checker.py check FILE\n       planted-checker.py fixtures   check every file in fixtures/planted-check/"""\n' + MAIN,
          SKILL + "fixtures/planted-check/a.json": "{}\n"},
         {SKILL_MD: "\nrun scripts/planted-checker.py check FILE\n"}, [], [SKILL + "fixtures/planted-check/"]),
     "a lib module only a live fixture imports is not listed": (
