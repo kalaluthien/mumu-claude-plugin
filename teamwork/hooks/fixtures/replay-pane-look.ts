@@ -61,7 +61,7 @@ const listed = (nodes: string, ...args: string[]) => {
 }
 const laidOut = () => [listed(NODES, '--check'), ...['24', '40', '60', '80'].map(width => listed(NODES, '--width', width)), listed(NODES, '--json', '--pane', '--width', '58')].join('')
 const edgesLaidOut = () => [listed(EDGES, '--check'), ...['3', '8', '13', '16', '24', '40'].map(width => listed(EDGES, '--width', width)),
-  ...['3', '24'].map(width => listed(EDGES, '--json', '--pane', '--width', width)), listed(EMPTY, '--check')].join('')
+  ...['0', '3', '24'].map(width => listed(EDGES, '--json', '--pane', '--width', width)), listed(EMPTY, '--check')].join('')
 const lines = () => process.stdout.write(laidOut())
 const edges = () => process.stdout.write(edgesLaidOut())
 const layout = () => {
@@ -90,7 +90,7 @@ const states = () => {
   })
   for (const [mark, colours] of seen) if (colours.size > 1) failures.push(`the mark ${mark} draws in ${[...colours].join(' and ')}`)
   const of = (mark: string) => [...(seen.get(mark) ?? [])][0]
-  for (const [mark, want] of [['!', 'yellow'], ['⊘', 'red'], ['●', 'green']]) if (of(mark) !== want) failures.push(`the mark ${mark} draws in ${of(mark)}, not ${want}`)
+  for (const [mark, want] of [['!', 'yellow'], ['⊘', 'red'], ['●', 'green'], ['✓', 'green']]) if (of(mark) !== want) failures.push(`the mark ${mark} draws in ${of(mark)}, not ${want}`)
   const owner = pieces.filter(({ text }) => text === 'waits on the owner')
   if (!owner.length) failures.push('no status line says the task waits on the owner')
   for (const { style } of owner) if (colour(style) !== of('!')) failures.push(`the owner's wait is ${colour(style)} but its mark ! is ${of('!')}`)

@@ -79,8 +79,9 @@ def decision_notes(decided, room):
         if decision["mark"] == "◇":
             quiet += range(start, len(lines))
     if len(decided) > SHOWN_DECISIONS:
-        quiet.append(len(lines))
-        lines.append(f"+ {len(decided) - SHOWN_DECISIONS} older decisions")
+        start = len(lines)
+        lines += wrap(f"+ {len(decided) - SHOWN_DECISIONS} older decisions", room)
+        quiet += range(start, len(lines))
     return lines, quiet
 
 
