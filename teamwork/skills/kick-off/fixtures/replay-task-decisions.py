@@ -249,9 +249,9 @@ def event_cases():
 
 
 def block(lines, number, strip=True):
-    """NUMBER's row block in list-task-board.py's LINES: from its row to the next row at any depth, guides stripped when STRIP."""
-    start = next((i for i, line in enumerate(lines) if re.match(rf"^[\s│├└]*#{number} ", line)), len(lines))
-    end = next((i for i in range(start + 1, len(lines)) if re.match(r"^[\s│├└]*#\d+ ", lines[i])), len(lines))
+    """NUMBER's row block in list-task-board.py's LINES: from its row, `<mark> #<number>`, to the next row at any depth, guides stripped when STRIP."""
+    start = next((i for i, line in enumerate(lines) if re.match(rf"^[\s│├└]*(?:\S )?#{number} ", line)), len(lines))
+    end = next((i for i in range(start + 1, len(lines)) if re.match(r"^[\s│├└]*(?:\S )?#\d+ ", lines[i])), len(lines))
     return [line.lstrip(" │") if strip else line for line in lines[start:end]]
 
 
@@ -331,7 +331,7 @@ print(json.dumps([draw(path) for path in {list(map(str, many))!r}]))""")
     cases.step("pane-linear", large <= 2.5 * small, f"{small} parses for 40 tasks, {large} for 80")
     later = replay_probe.write_text(sandbox.work, "deferred.json", json.dumps([node(1, [comment(1, 1, "DECIDED: later\n\ndeferred: waits on the probe\n", holders=[])])]))
     drawn = sandbox.python(LIST, "--nodes", later).stdout.splitlines()
-    cases.step("row-no-deferral", any(line.startswith("#1 ") for line in drawn) and not any("deferred" in line or "no holder" in line for line in drawn), drawn)
+    cases.step("row-no-deferral", any(re.match(r"\S #1 ", line) for line in drawn) and not any("deferred" in line or "no holder" in line for line in drawn), drawn)
     finished = [node(n, [comment(n, 1, text)] if text else []) for n, text in ((1, "REPORTED: batch landed; next step: probe the pane"), (2, ""))]
     for parent in finished[:2]:
         part = node(parent["number"] + 10)
@@ -342,8 +342,8 @@ print(json.dumps([draw(path) for path in {list(map(str, many))!r}]))""")
     shown = {row["number"]: row["lines"]["notes"] for row in json.loads(sandbox.python(LIST, "--nodes", done, "--json").stdout or "[]")}
     cases.step("row-finished-parent", "next step: probe the pane" in shown.get(1, []) and shown.get(2) == [], shown)
     rows = json.loads(sandbox.python(LIST, "--nodes", path, "--json").stdout or "[]")
-    pane = (ROOT / "hooks" / "draw-task-pane.tsx").read_text()
-    cases.step("row-one-color", rows and not any("kind" in row for row in rows) and 'numeral(task.number, label, spans(\'title\', 0), numberColor)' in pane, [sorted(row) for row in rows[:1]])
+    pane = (ROOT / "hooks" / "draw-task-row.tsx").read_text()
+    cases.step("row-one-color", rows and not any("kind" in row for row in rows) and 'numeral(task.number, first, at, spans(\'title\', 0), color)' in pane, [sorted(row) for row in rows[:1]])
 
 
 def main(args):

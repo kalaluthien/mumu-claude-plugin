@@ -83,7 +83,7 @@ def replay(box):
                  f"filed: {filed.stderr}; exit {done.returncode}, board moved {ref() != before}, {done.stderr}")
 
     shown = box.python(LISTER, "").stdout
-    step("shown", f"☐ {NAME}" in shown and "○ " not in shown, shown)
+    step("shown", f"☐ {NAME}" in shown and f"○ {NAME}" not in shown, shown)
 
     linted = box.python(CHECKER, body("lint", PATHLESS)).stdout
     fix = re.search(r"^- no path in the Goal: (.*)$", linted, re.M)

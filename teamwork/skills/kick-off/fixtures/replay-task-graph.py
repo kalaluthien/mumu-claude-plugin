@@ -220,10 +220,11 @@ def drift_nodes():
 
 
 def pane_cases(lines, root, waiting, first, second):
-    rows = [line for line in lines if re.match(r"^[\s│├└]*#\d+ ", line)]
-    under = [line for line in rows if line.lstrip(" │├└").startswith(f"#{waiting} ")]
-    cases.step("pane-nesting", len(under) == 1 and under[0].startswith(("  └ ", "  ├ ")) and rows[0].startswith(f"#{root} "), rows)
-    cases.step("pane-wait-line", sum(line.endswith(f"(blocked by #{first} #{second})") for line in lines) == 1, lines)
+    # a row opens with its state's mark, then its number
+    rows = [line for line in lines if re.match(r"^[\s│├└]*\S #\d+ ", line)]
+    under = [line for line in rows if re.match(rf"^[\s│├└]*⊘ #{waiting} ", line)]
+    cases.step("pane-nesting", len(under) == 1 and under[0].startswith(("  └ ", "  ├ ")) and re.match(rf"\S #{root} ", rows[0] if rows else ""), rows)
+    cases.step("pane-wait-line", sum(line.strip(" │").endswith(f"blocked by #{first} #{second}") for line in lines) == 1, lines)
     cases.step("pane-done-count", any(line.strip(" │").startswith("1/2 parts done") for line in lines), lines)
 
 
@@ -262,8 +263,8 @@ def git():
     resolve(closed_part)
     lines = sandbox.python(LIST, "probe").stdout.splitlines()
     # the board holds every case's tasks, so only the root's block is read: from its row to the next root's
-    start = next((i for i, line in enumerate(lines) if line.startswith(f"#{root} ")), len(lines))
-    end = next((i for i in range(start + 1, len(lines)) if re.match(r"^#\d+ ", lines[i])), len(lines))
+    start = next((i for i, line in enumerate(lines) if re.match(rf"\S #{root} ", line)), len(lines))
+    end = next((i for i in range(start + 1, len(lines)) if re.match(r"\S #\d+ ", lines[i])), len(lines))
     pane_cases(lines[start:end], root, waiting, first, second)
 
 if __name__ == "__main__":

@@ -73,7 +73,7 @@ def derive(nodes, read):
         node["blockedBy"] = {"nodes": [{"number": record["number"], "state": record.get("state", "open")} for record in waits]}
         found = [record for record in map(lookup, parts(node["body"])) if record]
         node["parts"] = {"nodes": [{"number": record["number"], "title": record["title"], "url": record["url"], "state": record.get("state", "open"),
-                                        "blockedBy": {"nodes": [{"number": n} for n in depends(record)]}} for record in found]}
+                                        "closedAt": record.get("closedAt", ""), "blockedBy": {"nodes": [{"number": n} for n in depends(record)]}} for record in found]}
         node["partsSummary"] = {"total": len(found), "completed": sum(completed(record) for record in found)}
     for node in nodes:
         for part in node["parts"]["nodes"]:

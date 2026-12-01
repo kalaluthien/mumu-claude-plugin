@@ -69,7 +69,7 @@ You call none of these. The [`kick-off` skill](teamwork/skills/kick-off/SKILL.md
 | `route-event.py` hook | a team session runs a shell command | refuses a write to a GitHub issue and a worker's `cd` into your main checkout |
 | `route-event.py` hook | a worker tries to stop | sends it back once while a task it holds is open |
 | [`print-team-gaps.py`](teamwork/monitors/print-team-gaps.py), the `heartbeat` monitor | a manager has a worker, and in each worker | shows the manager where the board and the team disagree, and wakes a worker when its wait ends |
-| Tasks pane `teamwork-tasks`, [`draw-task-pane.tsx`](teamwork/hooks/draw-task-pane.tsx) | a session becomes a manager | lists open tasks as a tree with a search box |
+| Tasks pane `teamwork-tasks`, [`draw-task-pane.tsx`](teamwork/hooks/draw-task-pane.tsx) | a session becomes a manager | lists what waits on the owner, who holds what, what is blocked and what landed, then open tasks as a tree with a search box |
 
 ## Paperwork
 

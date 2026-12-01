@@ -12,9 +12,11 @@ then `PASS record migration` or `FAIL record migration`; exit 1 on any failure:
   take exits 2;
 - `unfit`: a board whose comment links a task alone, which no record's type takes, exits 1 naming the record and leaves the board as it was;
 - `round-trip`: the board holds as many tasks and comments as before, and each record loads and dumps back to what is stored;
-- `read`, `board`: `use-board.py read <n>`, plain and `--as worker`, of each task, and `list-task-board.py`, print what the code before the change printed
-  of the old board, apart from what TABLE names and the related work a worker's read ends with, which that code never printed; each side renders every task in one process, the code before the change taken from the commit before
-  the one that added lib/record_types.py; `skip read, board` outside a git checkout, which holds no such commit;
+- `read`, `board`: `use-board.py read <n>`, plain and `--as worker`, of each task, prints what the code before the change printed of the old board, apart
+  from what TABLE names and the related work a worker's read ends with, which that code never printed,
+  and `list-task-board.py` lists the same tasks and closed parts in the same order, since its look changes apart from the records;
+  each side renders every task in one process, the code before the change taken from the commit before the one that added lib/record_types.py;
+  `skip read, board` outside a git checkout, which holds no such commit;
 - `backup-held`: with the backup ref naming another commit than the board's, convert-records.py exits 1 naming the ref and leaves the board as it was;
 - `backup-same`: with the backup ref naming the board's own commit, it converts and leaves the backup ref where it was;
 - `live`: a copy of this repository's board in the old form, its backup once converted, converts, and each of its records round-trips; `skip live: no ref`
@@ -176,6 +178,11 @@ def render(box, plugin, numbers):
     return (json.loads(done.stdout) if done.returncode == 0 else {"exit": [done.returncode, done.stderr[-400:]]}), listed.stdout + listed.stderr[-400:]
 
 
+def listed(lines):
+    """The task numbers list-task-board.py's LINES open a row or a closed part with, in order, after the tree's guides, a mark and a closing time."""
+    return re.findall(r"^[\s│├└]*(?:\S )?(?:\[[^]]*\] )?#(\d+) ", lines, re.MULTILINE)
+
+
 RELATED = re.compile(r"^related work, from the board and git log:\n.*\Z", re.M | re.S)
 
 
@@ -278,7 +285,7 @@ def main(args):
         else:
             cases.step("read", base is not None and drawn and not differences(old[0], new[0], states),
                        "no commit adds lib/record_types.py" if base is None else differences(old[0], new[0], states) or old[0])
-            cases.step("board", base is not None and old[1] == new[1] and "#1 " in new[1], f"before:\n{old[1]}\nafter:\n{new[1]}")
+            cases.step("board", base is not None and listed(old[1]) == listed(new[1]) and "1" in listed(new[1]), f"before:\n{old[1]}\nafter:\n{new[1]}")
         converted_tip = git(box, "rev-parse", REF).strip()
         git(box, "update-ref", BACKUP, converted_tip)
         seed(box, board)

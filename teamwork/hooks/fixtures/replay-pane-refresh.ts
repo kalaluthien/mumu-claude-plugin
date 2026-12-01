@@ -10,12 +10,13 @@
 // - no-model-call: no load registers a tool or a command, a Bash call marks no team change, and manager.md names no teamwork tool;
 // - renamed: a session that took its manager name after it started, which list-sessions.py --me finds only by the session id, opens the pane at its
 //   first event after a reload and at a `/rename` whose typed name came garbled.
+import { cpSync, mkdtempSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 
 import { handlers, on } from './stand-in-modules.ts'
 
 const PANE = 'teamwork-tasks'
-const MODULE = `${import.meta.dir}/../draw-task-pane.tsx`
+const HOOKS = `${import.meta.dir}/..`
 let panes: { id: string; isShown: boolean }[] = []
 const opens: { focus?: boolean }[] = []
 const registered: string[] = []
@@ -46,7 +47,7 @@ const $ = {
       if (argv[0] === 'touch') { touches.push(argv); return { exitCode: 0, stdout: '', stderr: '' } }
       boardReads++
       readFolder = options?.cwd
-      return { exitCode: 0, stdout: '[]', stderr: '' }
+      return { exitCode: 0, stdout: '{"summary": [], "rows": []}', stderr: '' }
     },
     // the waiter says `changed` at its start, as wait-team-change.py does, then once per `change()`, until a reload ends it, as the engine ends an old copy's process
     spawn: () => {
@@ -72,13 +73,14 @@ const load = async () => {
   for (const key of Object.keys(handlers)) delete handlers[key]
   loads++
   await change()  // ends the waiters of the copy before
-  const copy = `${tmpdir()}/teamwork-pane-load-${process.pid}-${loads}.tsx`
-  await Bun.write(copy, Bun.file(MODULE))
+  // the module and the files it imports, copied whole, so the import is a fresh copy of each
+  const copy = mkdtempSync(`${tmpdir()}/teamwork-pane-load-`)
   try {
-    const { register } = await import(copy)
+    for (const name of new Bun.Glob('*.{ts,tsx}').scanSync(HOOKS)) cpSync(`${HOOKS}/${name}`, `${copy}/${name}`)
+    const { register } = await import(`${copy}/draw-task-pane.tsx`)
     register(on as any)
   } finally {
-    await Bun.file(copy).delete()
+    rmSync(copy, { recursive: true, force: true })
   }
   watches = 0
 }
@@ -126,7 +128,7 @@ const refresh = async () => {
 
 const reopen = async () => {
   opens.length = 0
-  await handlers[`ui.close ${PANE}`]($, { id: PANE, origin: 'unload' }, async () => { panes = panes.filter(pane => pane.id !== PANE) })
+  await handlers[`ui.close ${PANE}`]($, { id: PANE, origin: { kind: 'unload' } }, async () => { panes = panes.filter(pane => pane.id !== PANE) })
   await load()
   await fire('session.compact')
   if (opens.length !== 1) return `a reload that took the pane down opened it ${opens.length} times, not once`
@@ -136,7 +138,7 @@ const reopen = async () => {
   await fire('turn.start')
   if (opens.length) return 'a load that found the pane up opened it again, taking the shown tab'
   if (!handlers[`ui.close ${PANE}`]) return 'the module hooks no close of its pane'
-  await handlers[`ui.close ${PANE}`]($, { id: PANE, origin: 'person' }, async () => { panes = panes.filter(pane => pane.id !== PANE) })
+  await handlers[`ui.close ${PANE}`]($, { id: PANE, origin: { kind: 'person' } }, async () => { panes = panes.filter(pane => pane.id !== PANE) })
   await settle()
   await load()
   await fire('turn.start')
