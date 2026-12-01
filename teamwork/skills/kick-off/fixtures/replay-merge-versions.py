@@ -14,6 +14,7 @@ usage: replay-merge-versions.py [--verbose]
 - unreadable-base: a change that gives a dotted `version` to a plugin whose base `version` is none merges with it
 - new-plugin: a change adding a plugin merges with the version it holds
 - unnamed: a change whose manifest lost its `name` is refused, `main` and its tags as they were
+- odd-key: a change whose manifest writes `version` escaped, or twice, is refused, `main` and its tags as they were, since its byte edit and its parse disagree
 - two-arguments: the hook called without a folder refuses an unbumped change and a taken tag, and a call it cannot read exits 2
 - no-hook: with no release hook, the merge still lands, untagged and unchanged, its message the change's
 - main-listed: the lister names a plugin changed on `main` with no merge, and reads HEAD in a repository with no `main`
@@ -160,6 +161,14 @@ def scenario(sandbox, cases, hook):
     code, out = land(sandbox, "unnamed-worker", body)
     cases.step("unnamed", code == 1 and "beta: its manifest holds no dotted" in out and sandbox.git("rev-parse", "main") == before and sandbox.git("tag") == tags,
                f"exit {code}: {out}")
+
+    before, tags = sandbox.git("rev-parse", "main"), sandbox.git("tag")
+    refused = []
+    for name, text in (("escaped-worker", '{"name": "gamma", "\\u0076ersion": "0.1.0", "x": 1}\n'), ("twice-worker", '{"name": "gamma", "version": "0.0.9", "version": "0.1.0", "x": 1}\n')):
+        worker(sandbox, name, {"gamma/.claude-plugin/plugin.json": text})
+        refused.append(land(sandbox, name, body))
+    cases.step("odd-key", all(code == 1 and "could not be set to 0.1.1 in place" in out for code, out in refused) and sandbox.git("rev-parse", "main") == before
+               and sandbox.git("tag") == tags, refused)
 
     commit(sandbox, repository, {"alpha/z.txt": "unmerged\n"})
     on_main = run(sandbox, [sys.executable, repository / ".github" / "list-unreleased.py"])

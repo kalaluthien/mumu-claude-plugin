@@ -55,11 +55,17 @@ def with_version(text, version):
 
 
 def set_version(merge, folder, version, out):
-    """Writes FOLDER's manifest at MERGE with VERSION as its `version`, under OUT at the manifest's path."""
+    """Writes FOLDER's manifest at MERGE with VERSION as its `version`, under OUT at the manifest's path; False, writing nothing, when the byte edit does not
+    parse as that manifest with that version, such as with an escaped or repeated `version` key, since a tag must name the version its manifest holds."""
     path = f"{folder}/.claude-plugin/plugin.json"
+    text = subprocess.run(["git", "show", f"{merge}:{path}"], capture_output=True).stdout
+    edited = with_version(text, version)
+    if json.loads(edited) != {**json.loads(text), "version": version}:
+        return False
     target = pathlib.Path(out, path)
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_bytes(with_version(subprocess.run(["git", "show", f"{merge}:{path}"], capture_output=True).stdout, version))
+    target.write_bytes(edited)
+    return True
 
 
 def plan(base, merge, out=None):
@@ -83,8 +89,10 @@ def plan(base, merge, out=None):
         taken = git("rev-parse", "--verify", "--quiet", f"refs/tags/{name}-v{after['version']}").returncode == 0
         if out and (stale or taken):
             after["version"] = next_version(before_version, name)
-            set_version(merge, folder, after["version"], out)
-            tags.append(f"{name}-v{after['version']}")
+            if set_version(merge, folder, after["version"], out):
+                tags.append(f"{name}-v{after['version']}")
+            else:
+                refusals.append(f"{folder}: its manifest's top-level `version` could not be set to {after['version']} in place; write it once as one plain `\"version\"` key")
         elif stale:
             refusals.append(f"{folder}: {len(changed)} files changed (first: {changed[0]}) but `version` stays {after['version']}, not above {before['version']}; bump it in the change")
         elif taken:
