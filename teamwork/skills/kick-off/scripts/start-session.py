@@ -3,13 +3,14 @@
 a worker or sentinel in a new tab of its manager's workspace, a successor `<p>-next` of `succeed <p>` in a new tab of p's,
 any other manager in a new workspace of its own. `--allow` turns a tool on that its role has off.
 
-usage: start-session.py <name> <cwd> <kick-off arguments> --model <model> --effort <effort> [--allow <tool>]... [--steer <key>]... [--repository <folder>]
+usage: start-session.py <name> <cwd> <kick-off arguments> --model <model> --effort <effort> [--allow <tool>]... [--steer <key>]... [--channel <plugin>]... [--repository <folder>]
 
 A manager, a successor included, always runs at model opus, effort low, whatever `--model` and `--effort` say, since it only routes and decides; the script says so on stderr when it changes them.
 
 A worker or sentinel started while its manager's heartbeat `print-team-gaps.py` runs under no process of the manager's session gets a warning on stderr naming the command that starts it.
 
 `--steer` puts the steering lines of those keys (print-steering.py lists them) after the kick-off arguments; a key it refuses, exit 2, starts nothing.
+`--channel` starts a sentinel listening on that channel plugin (`plugin:telegram@claude-plugins-official`), so messages sent there reach it; a plugin off Claude Code's channel allowlist starts but registers no channel; a worker or manager refuses it, exit 2.
 `--repository` names the checkout, main or worktree, whose repository the session joins and whose worktrees its `<cwd>` may be."""
 import os
 import pathlib
@@ -90,6 +91,7 @@ def main(args):
     parser.add_argument("--effort", required=True)
     parser.add_argument("--allow", action="append", default=[], metavar="TOOL")  # its subagents lack a tool their session lacks: grant it per root task
     parser.add_argument("--steer", action="append", default=[], metavar="KEY")
+    parser.add_argument("--channel", action="append", default=[], metavar="PLUGIN")
     options = parser.parse_args(data_folder.enter(args, __doc__))
     try:
         steering = steering_lines.lines(options.steer) if options.steer else ""
@@ -111,6 +113,9 @@ def main(args):
     if role == "manager" and (options.model, options.effort) != ("opus", "low"):  # a manager that reads the agent adapter's Tier by work lines would pass high
         print(f"start-session.py: a manager runs at opus, low: using that, not {options.model}, {options.effort}.", file=sys.stderr)
         options.model, options.effort = "opus", "low"
+    if options.channel and role != "sentinel":  # a channel delivers messages at any time, which only a sentinel's standing duty waits for
+        print(f"start-session.py: --channel: only a sentinel listens on a channel, and {options.name} is a {role}.", file=sys.stderr)
+        return 2
     role_off = agent.TOOLS_OFF[role].split(",")
     if stray := sorted(set(options.allow) - set(role_off)):
         print(f"start-session.py: --allow {', '.join(stray)}: not a tool this role has off, which is {', '.join(role_off) or 'none'}", file=sys.stderr)
@@ -134,7 +139,7 @@ def main(args):
         place = session.open_tab(workspace, cwd, options.name) if workspace else session.open_workspace(cwd, team_names.project(options.name))
         session.rename(place, options.name)
         pane = place["pane_id"]
-        session.start(options.name, pane, agent.KIND, agent.command(options.name, str(ROOT), options.model, options.effort, off), TIMEOUT)
+        session.start(options.name, pane, agent.KIND, agent.command(options.name, str(ROOT), options.model, options.effort, off, options.channel), TIMEOUT)
         # from here the name is the target, which herdr resolves on each call, since it may move the pane
         wait(options.name, lambda state: state.get("interactive_ready") and state.get("agent_status") != "blocked",  # trust dialog
              lambda screen: trust in screen and accept_trust(options.name, cwd, text), "not ready")

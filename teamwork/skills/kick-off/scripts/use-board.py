@@ -7,7 +7,7 @@ usage: use-board.py decide <task> --decision <sentence> [--text <file>] [--by ow
 usage: use-board.py hold <task> --holders <names>
 usage: use-board.py depend <task> --depends <numbers>
 usage: use-board.py file --title <title> --body <file> [--label <name>]... [--scope <folder>] [--depends <numbers>] [--parent <task>]
-usage: use-board.py edit <task> --body <file> --reason <what changed> --base <sha>
+usage: use-board.py edit <task> --body <file> --reason <what changed> --base <body sha>
 usage: use-board.py title <task> --title <title>
 usage: use-board.py resolve <task> --summary <line> [--text <file>] [--not-planned]
 usage: use-board.py reopen <task>

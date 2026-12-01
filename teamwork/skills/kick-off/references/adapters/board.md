@@ -7,7 +7,7 @@ Each operation is one call of `${CLAUDE_PLUGIN_ROOT}/skills/kick-off/scripts/use
 | `read` | `use-board.py read <n> [--as worker\|judge]` |
 | `comment` | `use-board.py comment <n> --blocked <question> [--text <file>]` to ask, `use-board.py comment <n> --reported <line> [--text <file>]` to inform |
 | `file` | `use-board.py file --title <title> --body <file> [--label <name>] [--scope <folder>]` |
-| `edit` | `use-board.py edit <n> --body <file> --reason <what changed and why> --base <sha>`, the whole new body, made from what `use-board.py read <n> --body` prints, and the `body sha` `read` printed, refused when the body has changed since; the title by `use-board.py title <n> --title <title>` |
+| `edit` | `use-board.py edit <n> --body <file> --reason <what changed and why> --base <body sha>`, the whole new body, made from what `use-board.py read <n> --body` prints, and the `body sha` `read` printed, refused when the body has changed since; the title by `use-board.py title <n> --title <title>` |
 | `resolve` | `use-board.py resolve <n> --summary <line> [--text <file>] [--not-planned]` |
 | `reopen` | `use-board.py reopen <n>` |
 | `decide` | `use-board.py decide <n> --decision <sentence> [--text <file>] [--judge-note <file>]` |

@@ -40,9 +40,10 @@ def worker_settings():
     return {**SETTINGS, "autoCompactWindow": window if isinstance(window, int) and not isinstance(window, bool) else DEFAULT_COMPACT_WINDOW}
 
 
-def command(name, plugin_folder, model, effort, off):
+def command(name, plugin_folder, model, effort, off, channels=()):
     return ["--name", name, "--plugin-dir", plugin_folder, "--model", model, "--effort", effort,
-            "--settings", json.dumps(worker_settings() if name.endswith("-worker") else SETTINGS), *(["--disallowedTools", ",".join(off)] if off else [])]
+            "--settings", json.dumps(worker_settings() if name.endswith("-worker") else SETTINGS), *(["--disallowedTools", ",".join(off)] if off else []),
+            *(["--channels", *channels] if channels else [])]
 
 
 def named(name, transcript):

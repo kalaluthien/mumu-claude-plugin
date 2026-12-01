@@ -6,7 +6,7 @@ Every script path below resolves from this file's folder: `../../scripts/` is `t
 
 | operation | how |
 | --- | --- |
-| `start` | [start-session.py](../../scripts/start-session.py) `<name> <cwd> "<kick-off arguments>" --model <m> --effort <e> [--allow <tool>] [--steer <key>]`, the model of the tier as the agent adapter says; it takes no flag for the place; a start it cannot finish says whether the session is live and whether it got its kick-off, and names a `herdr pane read <pane>` that shows it, so start no second one while it is live |
+| `start` | [start-session.py](../../scripts/start-session.py) `<name> <cwd> "<kick-off arguments>" --model <m> --effort <e> [--allow <tool>] [--steer <key>] [--channel <plugin>]`, the model of the tier as the agent adapter says; `--channel` makes a sentinel listen on a channel plugin, a worker or manager refusing it; it takes no flag for the place; a start it cannot finish says whether the session is live and whether it got its kick-off, and names a `herdr pane read <pane>` that shows it, so start no second one while it is live |
 | `close` | [close-session.py](../../scripts/close-session.py) `<name>` |
 | `rename` | [rename-session.py](session-herdr/scripts/rename-session.py) `<name>`; a manager also `herdr workspace rename <workspace> <project>` |
 | `list` | [list-sessions.py](../../scripts/list-sessions.py), since a hand-written parse of `herdr agent list` raises `KeyError: 'name'` on an unnamed session |
