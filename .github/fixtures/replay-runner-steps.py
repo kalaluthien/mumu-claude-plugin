@@ -19,7 +19,7 @@ Cases:
 - `fresh-step`, `fresh-script`, `fresh-all`: on the same files, a fresh set naming one step runs it alone, one naming the script runs
   each of its steps, and `True` runs every call;
 - `no-git`: a copy outside git runs each step on every check;
-- `node`: a `.cjs` script's step runs by node, beside the plugin-wide runners its new file reruns;
+- `node`: a `.cjs` script's step runs by node, beside the TypeScript runner its new file reruns, which keeps the plugin rule;
 - `broken`, `slow`, `missing`: a `steps` call that exits non-zero, runs past STEPS_SECONDS or whose interpreter is missing is named
   and none of its steps run.
 Exits 0 on `PASS`, 1 on `FAIL`, 2 with this text for any argument. Standard library only, Python 3.9."""
@@ -138,13 +138,13 @@ def main(args):
         plant("plugin/skills/skill/lib/run-lib.py", STUB)
         plant("plugin/skills/skill/scripts/run-stub.sh", STUB)
         got = check()
-        step("not-stepped", got == (["fixtures"], [f"fixture {SCRIPT} steps: exit 0, no step listed"]), got)
+        step("not-stepped", got == ([], [f"fixture {SCRIPT} steps: exit 0, no step listed"]), got)
         for name in ("fail", "unlisted"):
             (root / "plugin/skills/skill/scripts" / name).unlink()
         plant("plugin/fixtures/replay-python.py", RUNNER)
         plant("plugin/fixtures/replay-script.ts", 'import { appendFileSync } from "fs";\nappendFileSync(`${import.meta.dir}/../../calls.log`, "typescript\\n");\n')
         got = check()
-        step("runners", got == (["fixtures", "one", "python", "two", "typescript"], []), got)
+        step("runners", got == (["one", "python", "two", "typescript"], []), got)
         got = check({SCRIPT + " two"})
         step("fresh-step", got == (["two"], []), got)
         got = check({SCRIPT})
@@ -158,7 +158,7 @@ def main(args):
             step("no-git", all(got == (["fixtures", "one", "python", "two", "typescript"], []) for got in runs), runs)
         plant("plugin/skills/node/scripts/run-node.cjs", NODE)
         got = check()
-        step("node", got == (["fixtures", "python", "three", "typescript"], []), got)
+        step("node", got == (["three", "typescript"], []), got)
         for name, flag, setting, failure in (
                 ("broken", "broken", None, "exit 1, no step listed"),
                 ("slow", "slow", ("STEPS_SECONDS", 1), "Command"),

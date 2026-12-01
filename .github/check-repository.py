@@ -4,9 +4,10 @@
 usage: check-repository.py [--skip-fixtures] [--fresh [runner]...] [root]   (--skip-fixtures: no fixture runner, for a runner that checks a copy; --fresh: run each runner named, or every runner when none is named, even when it passed on the same files; a runner is its path from root, or its path and step, as a `fixture` line prints it)
 
 Prints one failure per line as `<kind> <path>: <detail>`, `unreached` lines being list-unreached.py's, `shared` lines
-list-cross-plugin-names.py's, `unreleased` lines list-unreleased.py's and `misplaced` lines list-misplaced-references.py's, `misnamed` lines list-misnamed.py's, `option` lines a plugin's `fixtures/replay-option-calls.py`'s, and `fixture <path>: exit <n>, <last line>` a runner's that failed, each of its other `FAIL` lines indented beneath, then a summary line, and exits 0 only when nothing failed. A fixture runner that passed on the same files, its plugin's folder, `.github/`, `.claude-plugin/` and the root files (every file for one in `.github/` or whose source names `.github`), is not run again by any session of the repository, which the summary counts as replayed; a failed runner always runs. Standard library only, Python 3.9.
+list-cross-plugin-names.py's, `unreleased` lines list-unreleased.py's and `misplaced` lines list-misplaced-references.py's, `misnamed` lines list-misnamed.py's, `option` lines a plugin's `fixtures/replay-option-calls.py`'s, and `fixture <path>: exit <n>, <last line>` a runner's that failed, each of its other `FAIL` lines indented beneath, then a summary line, and exits 0 only when nothing failed. A Python fixture runner that passed is not run again by any session of the repository while each file under the root it, or a Python process it started, opened or imported has the same bytes and mode, each folder it listed or opened the same names of the same kind and each path it statted, entered or changed the same kind, size and mode, none of them now a link, as a `sitecustomize` the check puts first on `PYTHONPATH` traces, the import system's own listings aside, so a module an import failed to find, a file's times, a read by C code that raises no audit event, such as `sqlite3`'s or the `stat` of a listing's entry, or a read a process made before it replaced itself with a traced Python, as a version manager's wrapper named `python…` or a Python run with `-I` may, is not seen; a read whose note the trace cannot write fails with that error; a run whose read path changed after it began keeps no record, and a record another version of this check wrote is not read; a run the trace cannot see whole (a process that wrote no start line of its own, as a Python one does without the trace, with `-I` or behind another `sitecustomize`, any program other than Python, such as a shell, `git`, `nice` or `cat`, or a script whose first line passes Python an option, an `os` call the trace does not know, such as `os.system`, a read through a link of the root, a listing given no path, a path relative to a folder since removed or to a `dir_fd` that `os.open` did not give) and a TypeScript runner are not run again while their files stay the same: their plugin's folder, `.github/`, `.claude-plugin/` and the root files (every file for one in `.github/` or whose source names `.github`). The summary counts each as replayed; a failed runner always runs. Standard library only, Python 3.9.
 """
 
+import collections
 import concurrent.futures
 import functools
 import hashlib
@@ -44,6 +45,162 @@ INTERPRETERS = {".py": [sys.executable], ".ts": ["bun"], ".cjs": ["node"]}
 STEPS_SECONDS = 60  # a `steps` call only prints its words
 RUNNER_SECONDS = 1200
 STAND_IN = "#!/bin/sh\necho 'a fixture runner may not start a live session' >&2\nexit 1\n"
+TRACE = "CHECK_REPOSITORY_TRACE"
+OWN_SOURCE = hashlib.sha256(pathlib.Path(__file__).read_bytes()).hexdigest()
+# a `sitecustomize` every Python process a runner starts loads first, writing to TRACE's files its own start, each path it opens, lists, stats or changes and each program it starts
+TRACER = """# check-repository trace
+import os, sys
+
+
+def _tracer(folder):
+    try:
+        with open(os.path.join(folder or ".", "sitecustomize.py")) as handle:
+            return handle.readline() == "# check-repository trace\\n"
+    except OSError:
+        return False
+
+
+_logs = [] if hasattr(sys, "check_repository_trace") else [log for log in os.environ.get("CHECK_REPOSITORY_TRACE", "").split(os.pathsep) if log]
+sys.check_repository_trace = True
+if _logs:
+    import json
+    from _frozen_importlib_external import source_from_cache as _source_from_cache
+    _getcwd, _getpid, _open, _write, _close, _fstat, _join = os.getcwd, os.getpid, os.open, os.write, os.close, os.fstat, os.path.join
+
+    def _full(path):
+        # None for a path the record could not name, as a relative one cannot be once its folder is removed
+        try:
+            path = os.fsdecode(path)
+            return path if path.startswith(os.sep) else _join(_getcwd(), path)
+        except Exception:
+            return None
+
+    def _source(path):
+        # None unless PATH is a compiled module's bytecode, which an import opens alone, kept beside its source or under `sys.pycache_prefix`
+        try:
+            return _source_from_cache(_full(path)) if os.fsdecode(path).endswith(".pyc") else None
+        except Exception:
+            return None
+
+    def _note(kind, path=os.sep, extra=None):
+        if isinstance(path, int):
+            return
+        path = _full(path)
+        line = (json.dumps([_getpid(), "unseen" if path is None else kind, path, extra]) + "\\n").encode()
+        for log in _logs:
+            # opened for each note, since a runner may close or reuse a descriptor kept; a note that fails stops the call it is for
+            handle = _open(log, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+            try:
+                _write(handle, line)
+            finally:
+                _close(handle)
+
+    def _hook(event, args):
+        if event == "open":
+            if args[0] in _logs:
+                return
+            # a file opened only to write is what the run made, though whether that worked hangs on the file, or on its folder when made
+            if not (isinstance(args[2], int) and args[2] & 3 == os.O_WRONLY):
+                _note("file", args[0])
+                source = _source(args[0])
+                if source:
+                    _note("file", source)
+            elif args[2] & os.O_CREAT and not args[2] & os.O_EXCL and not isinstance(args[0], int):
+                _note("stat", os.path.dirname(os.fsdecode(args[0])))
+            else:
+                _note("stat", args[0])
+        elif event in ("os.listdir", "os.scandir"):
+            # the import system lists each folder it searches, and the file it then opens is what the import read; a module it runs lists its own
+            if not sys._getframe(1).f_code.co_filename.startswith("<frozen importlib"):
+                _note("list", args[0])
+        elif event in ("os.posix_spawn", "os.exec"):
+            _note("spawn" if event == "os.posix_spawn" else "exec", ".", os.fsdecode(args[0]))
+        elif event in ("os.mkdir", "os.rmdir", "os.remove", "os.rename", "os.link", "os.symlink", "os.chmod", "os.utime", "os.chown"):
+            # whether a change to a path works hangs on what was there; the last arguments are the `dir_fd`s, -1 or None for none
+            paths = args[1:2] if event == "os.symlink" else args[:2] if event in ("os.rename", "os.link") else args[:1]
+            folders = args[2:] if event in ("os.rename", "os.link") else args[-1:] * len(paths)
+            for path, folder in zip(paths, folders):
+                if folder in (None, -1) or isinstance(path, int):
+                    _note("stat", path)
+                elif _folder(folder) is not None:
+                    _note("stat", _join(_folder(folder), os.fsdecode(path)))
+                else:
+                    _note("unseen")
+        elif event in ("os.chdir", "os.truncate", "os.chflags"):
+            _note("stat", args[0])
+        elif event.startswith("os.") and event not in ("os.fork", "os.kill", "os.killpg", "os.putenv", "os.unsetenv", "os.walk"):
+            # `os.system` runs a shell, and a call unknown here may hang on a path in a way no note tells
+            _note("unseen")
+
+    sys.addaudithook(_hook)
+    import _posixsubprocess
+    _fork_exec = _posixsubprocess.fork_exec
+
+    def _forked(*args):
+        # `subprocess` and `multiprocessing` start a child here with no event; the arguments are argv, the programs tried, a flag, the
+        # descriptors kept and the folder
+        _note("spawn", "." if args[4] is None else args[4], os.fsdecode(args[1][0]))
+        return _fork_exec(*args)
+
+    # a module loaded before this one holds the function under its own name, as `subprocess` does
+    for _module in [module for module in sys.modules.values() if module is not sys.modules[__name__]]:
+        for _name, _value in list(getattr(_module, "__dict__", {}).items()):
+            if _value is _fork_exec:
+                setattr(_module, _name, _forked)
+
+    class _Watched:
+        # a class, since a function stored as a class attribute, as Python 3.9's pathlib stores `os.stat`, binds as a method
+        def __init__(self, original, kind):
+            self.original, self.kind = original, kind
+
+        def __call__(self, path, *args, **options):
+            folder = options.get("dir_fd")
+            # a path relative to `dir_fd` joins the folder `os.open` gave that descriptor for, and one of no known folder names nothing the record could keep
+            full = path if folder is None or isinstance(path, int) else _join(_folder(folder), os.fsdecode(path)) if _folder(folder) is not None else None
+            if full is None:
+                _note("unseen")
+            elif self.kind or folder is not None:
+                _note(self.kind or "file", full)
+            done = self.original(path, *args, **options)
+            if self.kind is None and isinstance(full, (str, os.PathLike)):
+                status = _fstat(done)
+                _folders[done] = (_full(full), status.st_dev, status.st_ino)
+            return done
+
+    _folders = {}
+
+    def _folder(handle):
+        # a descriptor number closed and given again names another file, which its device and inode tell
+        try:
+            path, device, inode = _folders[handle]
+            status = _fstat(handle)
+        except (KeyError, OSError):
+            return None
+        return path if (status.st_dev, status.st_ino) == (device, inode) else None
+
+    def _watch(original, kind="stat"):
+        watched = _Watched(original, kind)
+        for support in ("supports_fd", "supports_dir_fd", "supports_follow_symlinks", "supports_effective_ids"):
+            if original in getattr(os, support, ()):
+                getattr(os, support).add(watched)
+        return watched
+
+    # no audit event marks a stat, and a runner that asks whether a file exists reads it as surely as one that opens it
+    # a link `os.readlink` reads is one of the root the record would keep only by what it pointed at
+    os.stat, os.lstat, os.access, os.readlink = _watch(os.stat), _watch(os.lstat), _watch(os.access), _watch(os.readlink)
+    # the `open` audit event leaves out `dir_fd`, so `os.open` is watched for it
+    os.open = _watch(os.open, None)
+    # the check trusts a process only by this line, written once the process is watched, since no parent can tell what its child will load
+    _note("start", extra=os.getppid())
+import importlib.machinery, importlib.util
+
+# a nested check puts its own copy first, and each copy loads the first `sitecustomize` that is no copy
+_next = importlib.machinery.PathFinder.find_spec("sitecustomize", [path for path in sys.path if not _tracer(path)])
+if _next:
+    _module = importlib.util.module_from_spec(_next)
+    _next.loader.exec_module(_module)
+"""
+TRACE_KEPT = 8  # pass records kept per runner, one per set of files it read, so each branch a session checks keeps its own
 LISTERS = (  # each lister's script, the failure lines it prints and its summary line; without the summary a lister that printed nothing would pass
     ("list-unreached.py", "unreached ", re.compile(r"^\d+ files, \d+ unreached$", re.M)),
     ("list-cross-plugin-names.py", "shared ", re.compile(r"^\d+ files, \d+ naming another plugin$", re.M)),
@@ -259,13 +416,13 @@ def check_scripts(root, files, failures):
 
 
 def files_digest(root, files, folders, with_root_files):
-    """A sha-256 of the path and bytes of each file of FILES under one of FOLDERS, or at the root of ROOT when WITH_ROOT_FILES, in order."""
+    """A sha-256 of the path, bytes and mode of each file of FILES under one of FOLDERS, or at the root of ROOT when WITH_ROOT_FILES, in order."""
     digest = hashlib.sha256()
     for path in files:
         if any(path.startswith(folder) for folder in folders) or (with_root_files and "/" not in path):
             try:
                 with open(os.path.join(root, path), "rb") as handle:
-                    digest.update(path.encode() + b"\0" + handle.read() + b"\0")
+                    digest.update(path.encode() + b"\0" + handle.read() + b"\0" + str(os.access(os.path.join(root, path), os.X_OK)).encode() + b"\0")
             except OSError:
                 digest.update(path.encode() + b"\0missing\0")
     return digest.hexdigest()
@@ -301,6 +458,108 @@ def runner_steps(root, path, environment):
     if listed.returncode or not steps:
         return [], "fixture {} steps: exit {}, no step listed".format(path, listed.returncode)
     return [(path, [*interpreter, path, step], step) for step in steps], None
+
+
+def under(root, path):
+    """PATH's path from ROOT, `.` for ROOT itself, or None when PATH resolves outside it."""
+    top, full = os.path.realpath(root), os.path.realpath(path)
+    return "." if full == top else os.path.relpath(full, top) if full.startswith(top + os.sep) else None
+
+
+def python_program(path):
+    """Whether PATH is named as Python is, or is a file whose first line runs Python with no option."""
+    if re.fullmatch(r"python[\w.-]*", os.path.basename(path)):
+        return True
+    try:
+        with open(path, "rb") as handle:
+            return bool(re.fullmatch(rb"#! *(?:/usr/bin/env +)?\S*python[\w.-]*\s*", handle.readline()))
+    except OSError:
+        return False
+
+
+def traced_reads(root, log):
+    """{path from ROOT: `file`, `list` or `stat`} of what the processes LOG traced read under ROOT: a file's bytes, a folder's names, or
+    whether a path exists; or None when the runner or a process it started wrote no `start` line of its own, one of them ran a program
+    other than Python, which reads ROOT unseen, or noted a call as unseen, or LOG is torn."""
+    strength = {"stat": 0, "list": 1, "file": 2}
+    reads = {}
+    # a `start` answers the `exec` its own process noted, else one `spawn` of its parent, and the runner's answers this process
+    awaited, replaced = collections.Counter({os.getpid(): 1}), set()
+
+    try:
+        with open(log, "rb") as handle:
+            lines = handle.read().splitlines()
+    except OSError:
+        return None
+    for line in lines:
+        try:
+            process, kind, path, extra = json.loads(line)
+        except ValueError:
+            return None
+        if kind == "start":
+            if process in replaced:
+                replaced.remove(process)
+            else:
+                awaited[extra] -= 1
+        elif kind in ("spawn", "exec"):
+            # any other program, a shell, `git`, `cat` or a script of its own, may read or run a file it is not named
+            if not python_program(os.path.join(path, extra)):
+                return None
+            if kind == "exec":
+                # `os.execvp` notes each program it tries, and the one that runs starts once
+                replaced.add(process)
+            else:
+                awaited[process] += 1
+        elif kind in ("file", "list", "stat"):
+            found = under(root, path)
+            # a link of the root may point elsewhere later, and the record keeps only what it pointed at
+            if found is not None and os.path.realpath(path) != os.path.normpath(path):
+                return None
+            # a compiled module's bytecode changes with its source, which its process notes beside it
+            if found is not None and "__pycache__" not in found.split(os.sep) and strength[kind] > strength.get(reads.get(found), -1):
+                reads[found] = kind
+        else:
+            return None
+    return None if replaced or any(awaited.values()) else reads
+
+
+def stat_digest(full):
+    # a stat also tells a file's size and whether it runs, which a runner may check
+    return "folder" if os.path.isdir(full) else "file {} {}".format(os.path.getsize(full), os.access(full, os.X_OK)) if os.path.exists(full) else "missing"
+
+
+def list_digest(full):
+    entries = (name + os.sep * os.path.isdir(os.path.join(full, name)) + "@" * os.path.islink(os.path.join(full, name)) for name in os.listdir(full) if name != "__pycache__")
+    return hashlib.sha256("\0".join(sorted(entries)).encode()).hexdigest()
+
+
+def file_digest(full):
+    # a folder opened is read by its names, which its descriptor lists
+    if os.path.isdir(full):
+        return list_digest(full)
+    with open(full, "rb") as handle:
+        return hashlib.sha256(handle.read()).hexdigest() + " " + str(os.access(full, os.X_OK))
+
+
+DIGESTS = {"stat": stat_digest, "list": list_digest, "file": file_digest}
+
+
+def changed_since(path, moment):
+    """Whether PATH's bytes, names or being changed at or after MOMENT, a time.time()."""
+    try:
+        status = os.lstat(path)
+    except OSError:
+        return False
+    return max(status.st_mtime, status.st_ctime) >= moment
+
+
+def read_digest(root, path, kind):
+    """What a runner read of PATH from ROOT as KIND: the sha-256 of its bytes or of its folder's names, or whether it exists; `link` once
+    it is a link, which no record keeps."""
+    try:
+        return "link" if os.path.islink(os.path.join(root, path)) else DIGESTS[kind](os.path.join(root, path))
+    except OSError:
+        return "missing"
 
 
 # a job's end on any check of the machine touches this file, so a pool waiting on the load wakes at once to measure it again
@@ -404,15 +663,33 @@ def run_fixtures(root, files, failures, fresh):
         untracked = subprocess.run(["git", "-C", root, "ls-files", "-z", "--others", "--exclude-standard"], capture_output=True, text=True).stdout.split("\0")
         readable = sorted({*files, *(path for path in untracked if path)})
 
-        def run(call):
-            path, argv, step = call
+        with open(os.path.join(stand_ins, "sitecustomize.py"), "w") as handle:
+            handle.write(TRACER)
+        digest = functools.lru_cache(maxsize=None)(functools.partial(read_digest, root))
+
+        def matches(record):
+            return all(digest(path, kind) == kept for path, (kind, kept) in record.items())
+
+        def run(index_call):
+            index, (path, argv, step) = index_call
             label = path + " " + step if step else path
             marker = runner_marker(root, readable, folder, path, argv, bool(step)) if folder else None
-            if marker and not (fresh is True or path in fresh or label in fresh) and marker.exists():
+            traced = argv[0] == sys.executable and not step
+            # an interpreter of other version may fail where this one passed, so each argv keeps its own records, and a record another
+            # version of this check wrote may miss a read this one sees
+            records = folder / "read-records" / (hashlib.sha256(json.dumps([OWN_SOURCE, argv]).encode()).hexdigest()[:32] + ".json") if folder and traced else None
+            try:
+                kept = json.loads(records.read_text()) if records else []
+            except (OSError, ValueError):
+                kept = []
+            if marker and not (fresh is True or path in fresh or label in fresh) and (marker.exists() or any(matches(record) for record in kept)):
                 replayed.append(path)
                 return None
+            log = os.path.join(stand_ins, "trace-{}.log".format(index))
+            own = {**environment, TRACE: os.pathsep.join(filter(None, [environment.get(TRACE), log])), "PYTHONPATH": os.pathsep.join(filter(None, [stand_ins, environment.get("PYTHONPATH")]))} if traced else environment
+            started = time.time()
             try:
-                done = subprocess.run(argv, cwd=root, env=environment, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=RUNNER_SECONDS)
+                done = subprocess.run(argv, cwd=root, env=own, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=RUNNER_SECONDS)
             except (OSError, subprocess.TimeoutExpired) as error:
                 return "fixture {}: {}".format(label, error)
             lines = (done.stdout.strip() or done.stderr.strip()).splitlines() or [""]
@@ -420,17 +697,26 @@ def run_fixtures(root, files, failures, fresh):
             faults = ["    " + line[:200] for line in lines[:-1] if line.startswith("FAIL")]
             if done.returncode:
                 return "\n".join(["fixture {}: exit {}, {}".format(label, done.returncode, lines[-1][:200])] + faults)
-            if marker:
-                try:
+            reads = traced_reads(root, log) if records else None
+            try:
+                # a path changed since the run began may hold other bytes than the run read, so such a run keeps no record
+                if reads and not any(changed_since(os.path.join(root, read), started) for read in reads):
+                    record = {read: [kind, read_digest(root, read, kind)] for read, kind in reads.items()}
+                    records.parent.mkdir(parents=True, exist_ok=True)
+                    kept = ([record] + [other for other in kept if other != record])[:TRACE_KEPT]
+                    records.with_suffix(".tmp{}".format(os.getpid())).write_text(json.dumps(kept))
+                    records.with_suffix(".tmp{}".format(os.getpid())).replace(records)
+                # a traced run is replayed by its record alone, since the marker would replay it past a change to a file outside its plugin it read
+                if marker and reads is None:
                     folder.mkdir(parents=True, exist_ok=True)
                     marker.write_text(path + "\n")
-                except OSError:
-                    pass  # a git dir the run cannot write is no reason to lose the verdict
+            except OSError:
+                pass  # a git dir the run cannot write is no reason to lose the verdict
             return None
 
         with concurrent.futures.ThreadPoolExecutor(os.cpu_count() or 1) as pool:
             gate = LoadGate()
-            failures += [line for line in pool.map(functools.partial(gate.run, run), calls) if line]
+            failures += [line for line in pool.map(functools.partial(gate.run, run), enumerate(calls)) if line]
     return len(calls), len(replayed)
 
 

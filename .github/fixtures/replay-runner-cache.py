@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run `.github/check-repository.py` on a temporary git repository of three plugins and `.github` whose fixture runners log each run, one of the plugins naming `.github`. Print `ok <case>`
+"""Run `.github/check-repository.py` on a temporary git repository of three plugins and `.github` whose fixture runners log each run, one of the plugins naming `.github`, each runner starting a Python child the check does not trace, so each keeps the plugin rule. Print `ok <case>`
 or `fail <case>: <detail>` per case, then `PASS` or `FAIL`, and exit 1 on any failure:
 - `same-files-once`: a second run on the same files runs no runner and its summary counts all five replayed;
 - `one-plugin-runs`: a change to one plugin's file runs that plugin's runners, the runner that names `.github` and the runner of `.github`, no other;
@@ -23,7 +23,9 @@ import sys
 import tempfile
 
 CHECK = pathlib.Path(__file__).resolve().parents[1] / "check-repository.py"
-RUNNER = ("import os, pathlib, sys\nopen(os.environ['RUNNERS_LOG'], 'a').write('{name}\\n')\n"
+# each runner starts a Python child without the check's trace, so the check cannot tell what it read and keeps the plugin rule
+RUNNER = ("import os, pathlib, subprocess, sys\nopen(os.environ['RUNNERS_LOG'], 'a').write('{name}\\n')\n"
+          "subprocess.run([sys.executable, '-c', 'pass'], env={{}}, check=True)\n"
           "sys.exit(1 if pathlib.Path('{name}', '{fail}').exists() else 0)\n")
 results = {}
 
