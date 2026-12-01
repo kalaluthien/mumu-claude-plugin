@@ -16,7 +16,8 @@
 - `mutant-killed`: a check that also tries a value just below the bound and needs the exit makes it name none, six mutants made, the script raising at its first line among them, the index of the
   argument among them, and exit 0;
 - `first-break-stops`: of two checks, one that needs the first hunk, listed first, and one that counts its runs and prints an extra line when the second
-  hunk is reverted, the second runs at the head and on the second revert only, and that revert counts as needed;
+  hunk is reverted, swept one revert at a time in hunk order, since parallel reverts end in any order and reorder the checks the next one tries,
+  the second runs at the head and on the second revert only, and that revert counts as needed;
 - `score-held-by-runner`: a task of one score, over a change to a Python file and the Python runner that replays it, to a text file and a new
   TypeScript runner that reads it, to a second text file, and adding a runner that fails and three Python files that pass but are no runner, a
   script, a helper under `fixtures/` and a `replay-` file in a `replay-` folder below it, makes `--hunks` hold the two passing runners, so it names the second
@@ -110,7 +111,7 @@ def replay(folder):
     body = folder / "two.md"
     body.write_text(BODY.format(command="grep -q new a.txt && echo ok")
                     + f"2. [check] **The probe counts its runs**: `echo run >> {runs} && {{ grep -q new b.txt || echo old; }} && echo ok` prints `ok`; on base nothing.\n")
-    done = sandbox.python(SCRIPT, "--hunks", "--ref", "main", body, timeout=RUN_SECONDS)
+    done = sandbox.python(SCRIPT, "--hunks", "--jobs", "1", "--ref", "main", body, timeout=RUN_SECONDS)
     count = runs.read_text().count("run") if runs.exists() else 0
     cases.step("first-break-stops", done.returncode == 0 and "0 unneeded" in done.stdout and count == 2, (done.returncode, count, done.stdout, done.stderr))
     git("checkout", "-q", "main")
