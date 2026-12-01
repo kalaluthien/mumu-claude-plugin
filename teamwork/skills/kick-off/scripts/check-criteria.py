@@ -28,7 +28,10 @@ included, and exits 1; `edit` refuses only the defects the stored body did not a
 `file` and `edit` also refuse each line this lint prints on the new body, by the same `criteria_check.body_refusals`.
 
 A task numbered at or above `criteria_check.GOAL_CUT_OFF`, or one given with no `--task`, whose body holds a `## Goal` must also have in it a `Path:` line
-naming the flow of the changed part, as protocol.md's **Scope the path** defines it; the lint prints it as `goal: <defects>`. A body with no Goal, such as a root, is not checked."""
+naming the flow of the changed part, as protocol.md's **Scope the path** defines it; the lint prints it as `goal: <defects>`. A body with no Goal, such as a root, is not checked.
+
+A task numbered at or above `criteria_check.COVERS_CUT_OFF`, or one given with no `--task`, must also name in each `[check]` and `[score]` the parts it checks by a `covers:` clause
+of backticked parts, as `run-criteria.py --since` reads it; the lint prints `no covers` for one that names none."""
 import pathlib
 import sys
 

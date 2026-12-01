@@ -28,7 +28,7 @@ import replay_probe  # noqa: E402
 SCRIPTS = HERE.parent / "scripts"
 REFERENCES = HERE.parent / "references"
 BODY = ("## Goal\n\nThe probe has a flow.\n\nPath: caller: a probe; before: nothing prints; after: it prints ok; meets: the caller's need.\n\n"
-        "## Definition of done\n\n1. [check] **The probe runs in its worktree**: `sh -c 'git branch --show-current | sed s/probe-worker/PASS/'` prints `PASS`; on base `FAIL`.\n")
+        "## Definition of done\n\n1. [check] **The probe runs in its worktree**: `sh -c 'git branch --show-current | sed s/probe-worker/PASS/'` prints `PASS`; on base `FAIL`; covers: `probe.py`.\n")
 
 
 def setup(work):

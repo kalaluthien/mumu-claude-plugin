@@ -28,7 +28,7 @@ sys.path.insert(0, str(LIB))
 import replay_probe  # noqa: E402
 import task_state  # noqa: E402
 
-BASE = "A summary.\n\n## Goal\n\nDo it.\n\nPath: caller: the probe run; meets: the owner\n\n## Definition of done\n\n1. [check] **The probe works when it runs once**: `basename PASS` prints `PASS`; on base `FAIL`.\n"
+BASE = "A summary.\n\n## Goal\n\nDo it.\n\nPath: caller: the probe run; meets: the owner\n\n## Definition of done\n\n1. [check] **The probe works when it runs once**: `basename PASS` prints `PASS`; on base `FAIL`; covers: `probe.py`.\n"
 TEAMWORK = "\n```teamwork\nholders: a-worker\n```\n"
 DECISION = "\n```decision\ndecision: ship it\ndecided by: a-worker\ndoor: two-way\n```\n"
 BY = ("--by", "a-manager")

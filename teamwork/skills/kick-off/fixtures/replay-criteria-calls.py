@@ -17,7 +17,7 @@ import replay_probe  # noqa: E402
 
 SCRIPTS = pathlib.Path(__file__).resolve().parents[1] / "scripts"
 BODY = ("## Goal\n\nThe probe has a flow.\n\nPath: caller: a probe; before: nothing prints; after: it prints ok; meets: the caller's need.\n\n"
-        "## Definition of done\n\n1. [check] **The probe prints ok when it runs**: `{command}` prints `PASS`; on base `FAIL`.\n")
+        "## Definition of done\n\n1. [check] **The probe prints ok when it runs**: `{command}` prints `PASS`; on base `FAIL`; covers: `probe.py`.\n")
 LINE = 200
 
 

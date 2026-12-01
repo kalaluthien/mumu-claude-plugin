@@ -14,7 +14,7 @@ CHECK = pathlib.Path(__file__).resolve().parents[1] / "scripts" / "check-criteri
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "lib"))
 import replay_probe  # noqa: E402
 
-CRITERION = "1. [check] **The probe prints PASS when it runs**: `python3 probe.py` prints `PASS`; on base `FAIL`.\n"
+CRITERION = "1. [check] **The probe prints PASS when it runs**: `python3 probe.py` prints `PASS`; on base `FAIL`; covers: `probe.py`.\n"
 PART_ONLY = "## Goal\n\nChange the heartbeat hook so it lists each worker's open task.\n\n## Definition of done\n\n" + CRITERION
 
 

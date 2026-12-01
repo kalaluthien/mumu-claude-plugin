@@ -12,7 +12,7 @@ sys.path.insert(0, str(LIB))
 import replay_probe  # noqa: E402
 
 SCRIPTS = pathlib.Path(__file__).resolve().parents[1] / "scripts"
-BODY = "## Goal\n\nProbe the lint.\nPath: caller: probe-worker; before: filing; after: judging; meets: teamwork-manager\n\n## Definition of done\n\n1. [check] **The live session answers the greeting prompt**: `{command}` prints `PASS`; watches: app; on base `FAIL`.\n"
+BODY = "## Goal\n\nProbe the lint.\nPath: caller: probe-worker; before: filing; after: judging; meets: teamwork-manager\n\n## Definition of done\n\n1. [check] **The live session answers the greeting prompt**: `{command}` prints `PASS`; watches: app; on base `FAIL`; covers: `probe.py`.\n"
 CASES = (
     ("claude -p --model sonnet --allowedTools Read \"say hi\" | grep -c hi", "--allowedTools"),
     ("claude -p --disallowedTools Bash Edit \"say hi\" | grep -c hi", "--disallowedTools"),

@@ -255,6 +255,10 @@ NEXT_WORD = r"[^A-Za-z0-9-]+([A-Za-z0-9-]+)"  # the word after a marker such as 
 # the first task number filed after the commit that wrote this line, so every task filed before keeps its old rules
 CUT_OFF = 1195
 MOST = 5
+# the number of the task that added the covers check, so every criterion written before it keeps its old rules
+COVERS_CUT_OFF = 1610
+# as run-criteria.py reads the clause, whose `--since` judges again every criterion that names none
+COVERS = re.compile(r"\bcovers:\s*(?:`[^`]+`\s*,?\s*)+")
 # programs that only read or reshape text, so a check made of them alone never runs the system it judges
 SCANS = {"grep", "egrep", "fgrep", "rg", "ag", "awk", "gawk", "sed", "cat", "head", "tail", "wc", "sort", "uniq",
          "cut", "tr", "test", "[", "diff", "cmp", "jq", "echo", "printf", "true", "false"}
@@ -288,6 +292,8 @@ FIX = {
     "no sample": "name the sample with `sample:`",
     "no rubric": "name the rubric with `rubric:`",
     "no base measure": "state the base's measure on the sample, with the word `base`",
+    "no covers": "name the parts the criterion checks, after its other clauses: `covers: `<path>`, `<folder>` or `<path>#<section>``, as task-grammar.md says, "
+                 "since a fix re-judges every criterion that names none; one that checks a whole plugin names its folder",
     "more than 5 criteria": "keep one criterion per outcome, at most 5; group clauses that one outcome covers",
     "not a scenario": "make the check a scenario that runs the system and prints `PASS`, and quote `FAIL` on base",
     "live stage not replayable": "make the first pipe stage the only `claude -p` run, with no redirect, subshell or `&&` before the pipe, "
@@ -414,6 +420,10 @@ def defects(kind, name, detail):
     return found
 
 
+def uncovered(detail, task):
+    return (task is None or task >= COVERS_CUT_OFF) and not COVERS.search(detail)
+
+
 def lint(body, task=None):
     """[(position, key, defects)] of BODY's Goal and criteria, as check-criteria.py prints them, key naming what holds the defects so an old body's can be told from a new one's."""
     lines = task_state.ITEM.findall(task_state.sections(body).get("done", ""))
@@ -426,6 +436,9 @@ def lint(body, task=None):
     criteria = [(line_number, line, groups) for line_number, line, groups in matched if groups[0] != "task"]
     flagged = [(line_number, " ".join(line.split()), found) for line_number, line, groups in criteria
                for found in [defects(*groups) + (scenario_defects(groups[0], groups[2]) + live_defects(groups[0], groups[2]) + order_defects(groups[0], groups[2]) if new_rules else [])] if found]
+    held = {line_number: found for line_number, _, found in flagged}
+    bare = {line_number for line_number, _, groups in criteria if uncovered(groups[2], task)}
+    flagged = [(line_number, " ".join(line.split()), held.get(line_number, []) + ["no covers"] * (line_number in bare)) for line_number, line, _ in criteria if line_number in held.keys() | bare]
     if new_rules and len(criteria) > MOST:
         flagged.insert(0, ("body", "body", ["more than 5 criteria"]))
     return ([("goal", "goal", goal_found)] if goal_found else []) + flagged

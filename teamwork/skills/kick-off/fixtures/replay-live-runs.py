@@ -13,7 +13,7 @@ sys.path.insert(0, str(LIB))
 import replay_probe  # noqa: E402
 
 SCRIPTS = pathlib.Path(__file__).resolve().parents[1] / "scripts"
-CRITERION = "`claude -p hello | python3 judge.py` prints `PASS`; watches: app; on base `FAIL`"
+CRITERION = "`claude -p hello | python3 judge.py` prints `PASS`; watches: app; on base `FAIL`; covers: `app`"
 BODY = "## Goal\n\nProbe the replay.\nPath: caller: probe-worker; before: filing; after: judging; meets: teamwork-manager\n\n## Definition of done\n\n1. [check] **The stub session earns a verdict from the judge**: " + CRITERION + ".\n"
 JUDGE = "import sys\nprint('PASS' if 'verdict' in sys.stdin.read() else 'FAIL')\n"
 
