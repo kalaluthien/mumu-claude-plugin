@@ -3,11 +3,11 @@
 checks of 1 s each, the first killing nothing and the last the most. Print `ok <case>` or `fail <case>: <detail>` per case, then `PASS` or
 `FAIL`, and exit 1 on any failure:
 - `same-findings-faster`: the sweep prints the summary, finding lines and exit status that the sweep of a923dc2f, which ran the checks of each
-  revert and mutant one after another in order, printed for this change, in at most a third of the least time that sweep needs: three checks
-  at the head and at least the first two for each of the 26 reverts and mutants, 55 runs of a check timed once on this machine now, so a
+  revert and mutant one after another in order, printed for this change, with `return "small"` named as an unneeded line and counted among the unneeded, in at most a third of the least time that sweep needs: three checks
+  at the head and at least the first two for each of the 33 reverts and mutants, 69 runs of a check timed once on this machine now, so a
   loaded machine slows both sides, under a load the sweep reads as 0; with `--jobs 1 --fresh` it prints the same and runs fewer checks than that sweep's 76, since the check
   that killed most runs first, and takes a second for each check it runs, since one job runs them one at a time;
-- `second-sweep-replayed`: a second sweep of the same head runs no check, replays all 26 and prints the same summary and findings, while a
+- `second-sweep-replayed`: a second sweep of the same head runs no check, replays all 33 and prints the same summary and findings, while a
   sweep with `--fresh`, another `--timeout`, a reworded check, an edited file outside the repository that a check reads, a check that names
   a folder outside it, or after a committed edit to the data file the checks read, runs every revert and mutant again.
 - `timeout-not-kept`: a mutant killed by a check that timed out is swept again by the next sweep, running one check, while the revert and the
@@ -23,7 +23,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "lib"))
 import replay_probe  # noqa: E402
 
 SCRIPT = pathlib.Path(__file__).resolve().parents[1] / "scripts" / "run-criteria.py"
-SERIAL_RUNS = 3 + 26 * 2
+SERIAL_RUNS = 3 + 33 * 2
 OLD_RUNS = 76  # the checks a923dc2f's sweep ran for this change, in order
 CHECK = "{n}. [check] **The tool's check number {n} prints ok**: `sleep 1; echo run >> {counter}; {test} && echo ok` prints `ok`; on base nothing.\n"
 TESTS = [
@@ -51,15 +51,16 @@ words = open("data.txt").read().split()
 print(grade(len(words)), len(words), len(words) >= 1, level(len(words) + 0), sum(SIZES))
 '''
 # its number made 1 sleeps past the timeout, so that mutant is killed by a timeout; 60 made 0 changes nothing and survives
-SLOW = "import time\n\ntime.sleep(0 * 60)\nprint('hi')\n"
+SLOW = "import time; time.sleep(0 * 60); print('hi')\n"
 SLOW_CHECK = "## Definition of done\n\n1. [check] **The slow tool greets**: `echo run >> {counter}; python3 slow.py` prints `hi`; on base nothing.\n"
 LINE = "tool.py:{}: surviving mutant: no criterion fails when the number `{}` becomes `{}`, so make a criterion fail on it or drop it"
 OLD_LINES = sorted([
-    "hunks: 1 reverted against main, 2 conditions made False, 23 mutants made, 6 unneeded",
+    "hunks: 1 reverted against main, 2 conditions made False, 23 mutants made, 7 unneeded",
     LINE.format(1, 3, 0), LINE.format(1, 10, 0), LINE.format(12, 2, 0), LINE.format(18, 1, 0), LINE.format(18, 0, 1),
     "tool.py:12: unneeded condition: no criterion reaches this branch, so drop it or make a criterion refuse through it",
+    "tool.py:8: unneeded line: no criterion fails when the line `return \"small\"` is removed, so drop it or make a criterion need it",
 ])
-FINDING = re.compile(r"^(hunks: .*|.*: (surviving mutant|unneeded (hunk|condition)).*)$", re.M)
+FINDING = re.compile(r"^(hunks: .*|.*: (surviving mutant|unneeded (hunk|condition|line)).*)$", re.M)
 
 
 def sweep(box, counter, *flags, tests=TESTS):
@@ -113,8 +114,8 @@ def main(args):
         (box.repository / "data.txt").write_text("one two three four five\n\n")
         box.git("commit", "-qam", "data")
         runs["data edited"] = sweep(box, counter, tests=tests)
-        swept = [name for name, run in runs.items() if run[3] < 26 + 3 * (name != "data edited")]
-        cases.step("second-sweep-replayed", again[:2] == after[:2] and again[3] == 0 and "cached: 26 reverts and mutants replayed" in again[4]
+        swept = [name for name, run in runs.items() if run[3] < 33 + 3 * (name != "data edited")]
+        cases.step("second-sweep-replayed", again[:2] == after[:2] and again[3] == 0 and "cached: 33 reverts and mutants replayed" in again[4]
                    and all(run[1][1:] == after[1][1:] for name, run in runs.items() if name != "data edited") and not swept,
                    f"again ran {again[3]} checks; swept too little: {swept}; " + ", ".join(f"{name} {run[3]}" for name, run in runs.items()) + f"\nagain:\n{again[4]}")
         slow = replay_probe.Sandbox(work / "slow")

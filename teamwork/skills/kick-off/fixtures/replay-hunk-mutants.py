@@ -4,7 +4,7 @@ its output, writes it by two codecs and joins two tests by `and`, adds a line to
 checker under `fixtures/` that holds them too. Print `ok <case>` or `fail <case>: <detail>` per case, then `PASS` or `FAIL`, and exit 1 on any failure:
 - `survivors-named`: a check that needs only the scripts' last lines makes `--hunks` name, as surviving mutants with what each becomes, the
   argument list without its second and without its third element, a subscript's tuple without its slice, each of the three codecs swapped, and
-  the `and` without each operand, beside the argument's index, exit 1; fourteen mutants are made, each script raising at its first line, the list without `git` and a pair without
+  the `and` without each operand, beside the argument's index, and the two lines that print what it does not read as unneeded lines, exit 1; fourteen mutants are made, each script raising at its first line, the list without `git` and a pair without
   either word among them, which stop the script, and none for the tuple without its last element, which is no Python, a pair that is
   assigned to, a codec no Python knows or its second argument, one that is no text, or a word that names a codec given to another call;
 - `all-killed`: a check that reads what the script prints and writes for a name outside ASCII, an empty one and a refused one names none, fourteen made, exit 0;
@@ -40,7 +40,7 @@ with open("out.txt", "w", encoding="utf-8") as file:
 with open("raw.bin", "wb") as file:
     file.write(name.encode("utf-8"))
 print(head if name and not name.startswith("x") else tail)
-print(len(Pick()["a":"b", "c"]), len("ascii"))
+print(len(Pick()["a":"b", "c"]), len("ascii"), callable(Pick().unused))
 print("ok".strip("ascii"))
 '''
 OLD = 'WORDS = ["a", "b"]\nTEXT = b"a".decode("ascii") and WORDS[0] or WORDS[1]\n'
@@ -59,8 +59,8 @@ def wrote(name):
 
 passed = run("tool.py", "plain.txt").endswith("ok\\n") and run("old.py") == "old\\n"
 if sys.argv[1] == "strong":
-    passed = passed and wrote(b"plain") and run("tool.py", "name.txt") == "named\\n2 5\\nok\\n" and wrote(b"caf\\xc3\\xa9")
-    passed = passed and run("tool.py", "empty.txt") == "none\\n2 5\\nok\\n" and run("tool.py", "refused.txt") == "none\\n2 5\\nok\\n" and wrote(b"xyz")
+    passed = passed and wrote(b"plain") and run("tool.py", "name.txt") == "named\\n2 5 True\\nok\\n" and wrote(b"caf\\xc3\\xa9")
+    passed = passed and run("tool.py", "empty.txt") == "none\\n2 5 True\\nok\\n" and run("tool.py", "refused.txt") == "none\\n2 5 True\\nok\\n" and wrote(b"xyz")
 print("ok" if passed else "no")
 '''
 LINE = "tool.py:{}: surviving mutant: no criterion fails when the {} becomes {}, so make a criterion fail on it or drop it"
@@ -74,6 +74,8 @@ SURVIVORS = {
     LINE.format(20, 'operands `name and not name.startswith("x")`', "`name`"),
     LINE.format(20, 'operands `name and not name.startswith("x")`', "`not name.startswith('x')`"),
     LINE.format(21, 'tuple `"a":"b", "c"`', "`('c',)`"),
+    "tool.py:20: unneeded line: no criterion fails when the line `print(head if name and not name.startswith(\"x\") else tail)` is removed, so drop it or make a criterion need it",
+    "tool.py:21: unneeded line: no criterion fails when the line `print(len(Pick()[\"a\":\"b\", \"c\"]), len(\"ascii\"), callable(Pick().unused))` is removed, so drop it or make a criterion need it",
 }
 
 
@@ -103,7 +105,7 @@ def main(args):
         box.git("add", "-A")
         box.git("commit", "-qm", "change")
         code, counts, weak, text = sweep(box, "weak")
-        cases.step("survivors-named", (code, counts, weak) == (1, [14, 9], SURVIVORS), text)
+        cases.step("survivors-named", (code, counts, weak) == (1, [14, 11], SURVIVORS), text)
         code, counts, strong, text = sweep(box, "strong")
         cases.step("all-killed", (code, counts, strong) == (0, [14, 0], set()), text)
         cases.step("old-lines-spared", not any("old.py" in line or "fixtures/" in line for line in weak | strong) and len(weak | strong) == len(SURVIVORS), sorted(weak | strong))

@@ -50,7 +50,7 @@ for each whose branch no criterion reaches; each other comparison it adds is the
 name given to `decode`, `encode` or `encoding=` made `latin-1`, or `utf-8` when it is that, and each element of a list or tuple and each operand of `and` or `or` dropped, each path call swapped for its sibling (`resolve` and `absolute` for each other, `realpath` for `abspath`,
 `abspath` and `normpath` for each other, `is_dir` or `is_file` for `exists`, `exists` for `is_dir`) each `<side> == <text>` widened to `<text> in <side>` and each `sorted(<items>, ...)` made `list(<items>)`; once per Python file it sweeps, the file is
 made to raise at its first line, which a criterion that only finds two runs equal lets survive, so make a criterion read what a run prints; and
-`<file>:<line>: surviving mutant` is printed for each that fails no criterion; exit 1 on either, since a refusal, a bound, a weight, an argument or a codec no check
+`<file>:<line>: surviving mutant` is printed for each that fails no criterion; in a needed hunk that adds two or more lines to a code file (`.py`, `.ts`, `.tsx`, `.js` or `.cjs`) outside `fixtures/`, each added line that is not blank, a comment alone, a Python text standing alone, such as a docstring, or a later line of a Python text is then removed alone, a Python removal that is no Python left out, and `<file>:<line>: unneeded line` is printed for each whose removal fails no criterion; a hunk of more than 20 such lines prints `<file>:<line>: <n> lines not judged one by one` instead, and `--each` removes each; exit 1 on any of these, since a refusal, a bound, a weight, an argument or a codec no check
 reaches hides inside a hunk a check needs, and a judge would find each in a round of its own; a file under a `fixtures/` folder
 gets no mutant, since it is the check, not the change. It runs
 the checks once per reverted group and per such mutant, stopping at the first that fails, the checks that failed most so far first,
@@ -112,6 +112,9 @@ HEADER = f"{task_state.INFORM}: {REPORT}"
 CELL = 160
 LIVE_RUNS = 4
 FEW_HUNKS = 4  # a file with more hunks is reverted whole, then by halves
+FEW_LINES = 20  # a needed hunk adding more judged lines gets a removal of each only under --each, since each costs a run of the checks
+# a code file's suffix and how a line holding only a comment starts in it
+COMMENTS = {".py": ("#",), **{suffix: ("//", "/*", "*") for suffix in (".ts", ".tsx", ".js", ".cjs")}}
 # a path call and the sibling a mutant swaps it for, each pair differing on a link, a relative path or a file that is no folder
 SIBLINGS = {"resolve": "absolute", "absolute": "resolve", "realpath": "abspath", "abspath": "normpath", "normpath": "abspath", "is_dir": "exists", "is_file": "exists",
             "exists": "is_dir"}
@@ -758,6 +761,42 @@ def added_mutants(line, patch, text):
     return valid
 
 
+def removed_lines(file, line, patch, text):
+    """(line, start, end, replacement, kind) of each mutant that removes alone one line the hunk PATCH adds to the code file FILE of TEXT, its first
+    added line being LINE, as byte spans: each line that is not blank, a comment alone, a Python text standing alone, such as a docstring, or after the first line of a Python text;
+    a Python removal that is no Python is left out."""
+    count = sum(each.startswith("+") for each in patch.split("\n@@", 1)[-1].splitlines())
+    data = text.encode()
+    rows = re.findall(rb"[^\n]*\n|[^\n]+", data)
+    python = file.endswith(".py")
+    documented = set()
+    if python:
+        try:
+            tree = ast.parse(text)
+        except SyntaxError:
+            return []
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant):
+                documented.update(range(node.lineno, node.end_lineno + 1))
+            elif isinstance(node, ast.Constant):
+                # a text's lines, such as a usage text's, are prose, which the judge reads as needed; removing its first or last is never Python
+                documented.update(range(node.lineno, node.end_lineno))
+    found = []
+    for number in range(line, min(line + count, len(rows) + 1)):
+        words = rows[number - 1].decode(errors="replace").strip()
+        if not words or words.startswith(COMMENTS[pathlib.PurePosixPath(file).suffix]) or number in documented:
+            continue
+        start = sum(len(row) for row in rows[:number - 1])
+        end = start + len(rows[number - 1])
+        if python:
+            try:
+                ast.parse(data[:start] + data[end:])
+            except SyntaxError:
+                continue
+        found.append((number, start, end, b"", "line"))
+    return found
+
+
 def raised_at_start(text):
     """[(line, start, end, replacement, kind)] of the one mutant that makes the Python TEXT raise at its first line, so every run of it
     fails alike; none for a text that is empty, as that of a file the sweep does not mutate is, or no Python."""
@@ -884,7 +923,7 @@ def run_per_hunk(options, task, root, live):
         by_file = {}
         for hunk in hunks:
             by_file.setdefault(hunk[0], []).append(hunk)
-        unneeded, conditions, mutants, unjudged = [], 0, 0, []
+        unneeded, conditions, mutants, unjudged, crowded = [], 0, 0, [], []
         gate = LoadGate()
         with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
             reverts = {}
@@ -903,10 +942,22 @@ def run_per_hunk(options, task, root, live):
                     if failing:
                         unjudged.append((file, len(failing)))
                 path = pathlib.Path(first, file)
-                text = path.read_text() if file.endswith(".py") and path.is_file() and "fixtures" not in pathlib.PurePosixPath(file).parts else ""
-                needed = [added_mutants(line, patch, text) for _, line, patch in (hunk for hunk in group if hunk not in alone[file])]
+                python = file.endswith(".py")
+                try:
+                    code = pathlib.PurePosixPath(file).suffix in COMMENTS and path.is_file() and "fixtures" not in pathlib.PurePosixPath(file).parts
+                    text = path.read_text() if code else ""
+                except UnicodeDecodeError:
+                    text = ""
+                kept_hunks = [hunk for hunk in group if hunk not in alone[file]]
+                needed = [added_mutants(line, patch, text if python else "") for _, line, patch in kept_hunks]
+                for _, line, patch in kept_hunks:
+                    removals = removed_lines(file, line, patch, text) if text else []
+                    if len(removals) > FEW_LINES and not options.each:
+                        crowded.append((file, line, len(removals)))
+                    elif len(removals) >= 2:
+                        needed.append(removals)
                 # a file whose every hunk is unneeded is named already, so only one a criterion needs is made to raise
-                made = [mutant for each in needed + [raised_at_start(text)] * bool(needed) for mutant in each]
+                made = [mutant for each in needed + [raised_at_start(text if python else "")] * bool(kept_hunks) for mutant in each]
                 tried[file] = [(number, start, end, replacement, kind, text,
                                 pool.submit(gate.run, in_a_copy, mutant_survives, file, text, start, end, replacement, f" of {len(made)} in {file}, file {place} of {len(by_file)}"))
                                for number, start, end, replacement, kind in made]
@@ -916,16 +967,19 @@ def run_per_hunk(options, task, root, live):
                     data = text.encode()
                     if kind == "condition":
                         conditions += 1
-                    else:
+                    elif kind != "line":
                         mutants += 1
-                    if alive.result() and kind == "condition":
+                    if alive.result() and kind == "line":
+                        unneeded.append(f"{file}:{number}: unneeded line: no criterion fails when the line `{' '.join(data[start:end].decode().split())[:80]}` is removed, so drop it or make a criterion need it")
+                    elif alive.result() and kind == "condition":
                         unneeded.append(f"{file}:{number}: unneeded condition: no criterion reaches this branch, so drop it or make a criterion refuse through it")
                     elif alive.result():
                         unneeded.append(f"{file}:{number}: surviving mutant: no criterion fails when the {kind} `{' '.join(data[start:end].decode().split())[:80]}` becomes `{replacement.decode().strip()}`, so make a criterion fail on it or drop it")
     print(f"hunks: {len(hunks)} reverted against {ref}, {conditions} conditions made False, {mutants} mutants made, {len(unneeded)} unneeded"
           + (f", {len(kept)} unchanged since {options.since}, not swept" if options.since else ""))
     print(*unneeded, sep="\n")
-    print(*[f"{file}: {count} hunks not judged one by one, since reverting them together fails a criterion; --each judges each" for file, count in unjudged], sep="\n")
+    print(*[f"{file}: {count} hunks not judged one by one, since reverting them together fails a criterion; --each judges each" for file, count in unjudged]
+          + [f"{file}:{line}: {count} lines not judged one by one; --each judges each" for file, line, count in crowded], sep="\n")
     print(live.report() + memory.report() + sweep.report(), end="")
     return 1 if unneeded else 0
 

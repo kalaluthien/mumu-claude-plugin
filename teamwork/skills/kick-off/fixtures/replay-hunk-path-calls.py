@@ -3,9 +3,9 @@
 tests that it is a folder, prints what each other path call gives and prints three comparisons, with the checker under `fixtures/`, and edits the second line alone of a call an older script writes over two. Print `ok <case>` or
 `fail <case>: <detail>` per case, then `PASS` or `FAIL`, and exit 1 on any failure:
 - `survivors-named`: a check that needs only the script's last line makes `--hunks` name, as surviving mutants with what each becomes, each of the eight path calls as its sibling, `resolve` at the line that names it in a call written over two, the older script's `resolve` too, and the equality with `".."` as a membership test, beside the unneeded refusal
-  and the argument's index, exit 1; twenty mutants are made, none widening an inequality with a text, an equality with a number or one with a list, the script raising at its first line among them, which the check sees;
+  and the argument's index, and the four lines that print what it does not read as unneeded lines, exit 1; twenty mutants are made, none widening an inequality with a text, an equality with a number or one with a list, the script raising at its first line among them, which the check sees;
 - `all-killed`: a check that runs the script on a folder, a link to it, a file, a folder whose name holds `..` and `..` itself, and the older script on the link, names none, exit 0;
-- `siblings-only`: no sweep names `basename` or `isabs`, which have no sibling.
+- `siblings-only`: no sweep names `basename` or `isabs` as a mutant, since they have no sibling.
 
 usage: replay-hunk-path-calls.py"""
 import pathlib
@@ -75,6 +75,10 @@ SURVIVORS = {
     LINE.format(13, "number `2`", "`0`"),
     LINE.format(13, "number `1`", "`0`"),
     LINE.format(13, "list `[str(target)]`", "`[]`"),
+    "tool.py:10: unneeded line: no criterion fails when the line `print(folder.name if folder.is_dir() else \"none\")` is removed, so drop it or make a criterion need it",
+    "tool.py:11: unneeded line: no criterion fails when the line `print(os.path.basename(target), os.path.isabs(os.path.abspath(target)))` is removed, so drop it or make a criterion need it",
+    "tool.py:12: unneeded line: no criterion fails when the line `print(target.absolute().name, os.path.basename(os.path.realpath(target)), os.pat` is removed, so drop it or make a criterion need it",
+    "tool.py:13: unneeded line: no criterion fails when the line `print(target.name != \"\", len(sys.argv) == 2, sys.argv[1:] == [str(target)])` is removed, so drop it or make a criterion need it",
 }
 
 
@@ -109,10 +113,10 @@ def main(args):
         box.git("add", "-A")
         box.git("commit", "-qm", "change")
         code, counts, weak, text = sweep(box, "weak")
-        cases.step("survivors-named", (code, counts, weak) == (1, [1, 20, 19], SURVIVORS), text)
+        cases.step("survivors-named", (code, counts, weak) == (1, [1, 20, 23], SURVIVORS), text)
         code, counts, strong, text = sweep(box, "strong")
         cases.step("all-killed", (code, counts, strong) == (0, [1, 20, 0], set()), text)
-        cases.step("siblings-only", len(weak) == len(SURVIVORS) and not any("basename" in line or "isabs" in line for line in weak | strong), sorted(weak | strong))
+        cases.step("siblings-only", len(weak) == len(SURVIVORS) and not any(": surviving mutant" in line and ("basename" in line or "isabs" in line) for line in weak | strong), sorted(weak | strong))
     return cases.finish()
 
 

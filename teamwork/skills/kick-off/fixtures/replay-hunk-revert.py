@@ -11,7 +11,7 @@
   condition, not the hunk, the old condition, the string's line, the text file's line or the template, and exits 1;
 - `condition-needed`: a check that runs through that refusal makes it name none, two mutants made, the refusal's number and the script raising at its first line, not its test again, and exit 0;
 - `mutant-survives`: a later commit adds to a Python file with a comparison and numbers of its own a line whose comparison and two numbers, one a float, set a bound, printed with a
-  `True` flag, and an exit with 0, and a runner under `fixtures/` with an unused number that tries only a value far above the bound makes `--hunks` name
+  `True` flag, and an exit with 0 on the same line, and a runner under `fixtures/` with an unused number that tries only a value far above the bound makes `--hunks` name
   each number of the bound as a surviving mutant and the 0 as made 1, not the comparison, the flag, the old line or the runner's number, and exit 1;
 - `mutant-killed`: a check that also tries a value just below the bound and needs the exit makes it name none, six mutants made, the script raising at its first line among them, the index of the
   argument among them, and exit 0;
@@ -93,7 +93,7 @@ def replay(folder):
     (work / "h.py").write_text("import sys\nLIMIT = 7 if len(sys.argv) > 0 else 8\n")
     git("add", "h.py")
     git("commit", "-qm", "limit")
-    (work / "h.py").write_text("import sys\nLIMIT = 7 if len(sys.argv) > 0 else 8\nprint('big' if int(sys.argv[1]) > 10 * 2.0 else 'small', flush=True)\nsys.exit(0)\n")
+    (work / "h.py").write_text("import sys\nLIMIT = 7 if len(sys.argv) > 0 else 8\nprint('big' if int(sys.argv[1]) > 10 * 2.0 else 'small', flush=True); sys.exit(0)\n")
     (work / "fixtures").mkdir()
     (work / "fixtures" / "check-h.py").write_text("import subprocess, sys\nTRIES = 3\n"
                                                   "out = subprocess.run([sys.executable, 'h.py', sys.argv[1]], capture_output=True, text=True).stdout\n"
@@ -102,7 +102,7 @@ def replay(folder):
     git("commit", "-qm", "bound")
     code, out, error = call("python3 fixtures/check-h.py 30 && echo ok", "--hunks", "--ref", "bound~1")
     cases.step("mutant-survives", code == 1 and "h.py:3: surviving mutant: no criterion fails when the number `10` becomes `0`" in out
-         and "the number `2.0` becomes `0`" in out and "h.py:4: surviving mutant: no criterion fails when the number `0` becomes `1`" in out
+         and "the number `2.0` becomes `0`" in out and "h.py:3: surviving mutant: no criterion fails when the number `0` becomes `1`" in out
          and "comparison" not in out and "fixtures/" not in out and "h.py:2" not in out and "6 mutants made" in out, (code, out, error))
     code, out, error = call("python3 fixtures/check-h.py 30 && python3 h.py 15 > out.txt && grep -qx small out.txt && echo ok", "--hunks", "--ref", "bound~1")
     cases.step("mutant-killed", code == 0 and "0 unneeded" in out and "6 mutants made" in out, (code, out, error))
