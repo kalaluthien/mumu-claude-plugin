@@ -17,6 +17,7 @@ let teamChange = () => undefined as unknown
 let reads = 0
 const $ = {
   plugin: { root: '/plugin' },
+  session: { id: async () => 'probe-session' },
   ui: { open: async () => undefined, close: async () => undefined, panes: async () => [],
         resolve: () => ({ Box: 'Box', Text: 'Text', Link: 'Link', Button: 'Button', Markdown: 'Markdown' }) },
   tool: { register: async () => undefined },

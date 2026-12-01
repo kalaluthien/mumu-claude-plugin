@@ -40,12 +40,14 @@ async function openPane($: any) {
   if ((await $.ui.panes()).some((pane: { id: string }) => pane.id === PANE) || await read($, dismissed)) return
   await $.ui.open({ id: PANE, title: 'Tasks' })
 }
+// this session's name, read with its id, since Claude Code sets CLAUDE_CODE_SESSION_ID only in a tool's shell, and without it list-sessions.py finds no session renamed after its start
+const readName = async ($: any) => $.process.run([`${$.plugin.root}/skills/kick-off/scripts/list-sessions.py`, '--me'], { env: { CLAUDE_CODE_SESSION_ID: await $.session.id() } })
 // the session's name decides whether it is a manager; a failed name read lets the next event ask again
 async function begin($: any) {
   if (asked) return
   asked = true
   startFolder ||= (await read($, folder)) || undefined
-  const me = await $.process.run([`${$.plugin.root}/skills/kick-off/scripts/list-sessions.py`, '--me']).catch(() => undefined)
+  const me = await readName($).catch(() => undefined)
   if (!me || me.exitCode !== 0) asked = false
   watch($, me?.stdout.trim() ?? '')  // outside a team's host no session is a manager
 }
@@ -170,7 +172,7 @@ export const register: Register = on => {
     const ran = await next(event)
     // a typed argument may land garbled, so a herdr name stands in unless the argument is already a manager name
     const typed = event.args.trim()
-    const me = typed.endsWith('-manager') ? undefined : await $.process.run([`${$.plugin.root}/skills/kick-off/scripts/list-sessions.py`, '--me']).catch(() => undefined)
+    const me = typed.endsWith('-manager') ? undefined : await readName($).catch(() => undefined)
     watch($, me?.stdout.trim() || typed)
     return ran
   }).catch(($, event, next) => next(event))  // a failed open must never fail the rename

@@ -1,13 +1,15 @@
 // Load the pane module as a manager's session meets it, through stand-ins for `claude-code` and the JSX runtime, each load a fresh copy of the module
 // over the same session state, as a plugin reload or a compaction makes, and print `ok <case>` or `fail <case>: <what failed>` per case, then the last line
 // `PASS` when every case run passed, else `FAIL`, exit 1; a case named runs with the cases before it, whose loads it follows.
-// usage: bun teamwork/hooks/fixtures/replay-pane-refresh.ts [refresh | reopen | no-model-call]
+// usage: bun teamwork/hooks/fixtures/replay-pane-refresh.ts [refresh | reopen | no-model-call | renamed]
 // - refresh: a load whose first event is any of the kinds below, with no tool call, opens the pane, reads the board, and reads it again at each team change,
 //   while later events start no second board watch; a session that is no manager has its name read once over many events; a reload reads the board in the
 //   folder the session started in;
 // - reopen: a reload whose unload took the pane down opens it again, never with focus; a load that finds it up opens nothing; once the person closed it, a reload
 //   leaves it closed and the next board change opens it again, never with focus;
-// - no-model-call: no load registers a tool or a command, a Bash call marks no team change, and manager.md names no teamwork tool.
+// - no-model-call: no load registers a tool or a command, a Bash call marks no team change, and manager.md names no teamwork tool;
+// - renamed: a session that took its manager name after it started, which list-sessions.py --me finds only by the session id, opens the pane at its
+//   first event after a reload and at a `/rename` whose typed name came garbled.
 import { tmpdir } from 'os'
 
 import { handlers, on } from './stand-in-modules.ts'
@@ -26,6 +28,7 @@ let watches = 0
 let changes: (() => void)[] = []
 const $ = {
   plugin: { root: '/plugin' },
+  session: { id: async () => 'probe-session' },
   ui: {
     open: async (args: { id: string; focus?: boolean }) => { opens.push(args); if (!panes.some(pane => pane.id === args.id)) panes.push({ id: args.id, isShown: true }); return { isPlaced: true } },
     close: async ({ id }: { id: string }) => { panes = panes.filter(pane => pane.id !== id) },
@@ -37,7 +40,9 @@ const $ = {
   clock: { after: () => ({ cancel: () => undefined }) },
   process: {
     run: async (argv: string[], options?: { cwd?: string }) => {
-      if (argv[0].endsWith('list-sessions.py')) { nameReads++; return { exitCode: 0, stdout: `${session}\n`, stderr: '' } }
+      // list-sessions.py --me finds a session renamed after its start only by CLAUDE_CODE_SESSION_ID, which Claude Code sets in a tool's shell but not in its own
+      // environment, the one a module's process inherits; without it the script prints nothing and exits 0
+      if (argv[0].endsWith('list-sessions.py')) { nameReads++; return { exitCode: 0, stdout: (options as any)?.env?.CLAUDE_CODE_SESSION_ID === 'probe-session' ? `${session}\n` : '', stderr: '' } }
       if (argv[0] === 'touch') { touches.push(argv); return { exitCode: 0, stdout: '', stderr: '' } }
       boardReads++
       readFolder = options?.cwd
@@ -154,7 +159,24 @@ const noModelCall = async () => {
   return ''
 }
 
-const CASES = [['refresh', refresh], ['reopen', reopen], ['no-model-call', noModelCall]] as const
+const renamed = async () => {
+  session = 'probe-manager'
+  panes = []
+  await load()
+  await fire('turn.start')
+  if (!panes.some(pane => pane.id === PANE)) return 'a renamed manager\'s first event after a reload did not open the pane'
+  session = 'probe-one-worker'
+  panes = []
+  await load()
+  await fire('turn.start')
+  if (panes.length) return 'a worker\'s first event opened the pane'
+  session = 'probe-manager'
+  await fire('command.run rename', { args: 'garbled' })
+  if (!panes.some(pane => pane.id === PANE)) return 'a /rename to a manager name, typed garbled, did not open the pane'
+  return ''
+}
+
+const CASES = [['refresh', refresh], ['reopen', reopen], ['no-model-call', noModelCall], ['renamed', renamed]] as const
 const wanted = process.argv[2]
 const last = wanted === undefined ? CASES.length : CASES.findIndex(([name]) => name === wanted) + 1
 if (!last) {
