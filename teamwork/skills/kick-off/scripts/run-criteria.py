@@ -50,7 +50,7 @@ for each whose branch no criterion reaches; each other comparison it adds is the
 name given to `decode`, `encode` or `encoding=` made `latin-1`, or `utf-8` when it is that, and each element of a list or tuple and each operand of `and` or `or` dropped, each path call swapped for its sibling (`resolve` and `absolute` for each other, `realpath` for `abspath`,
 `abspath` and `normpath` for each other, `is_dir` or `is_file` for `exists`, `exists` for `is_dir`) each `<side> == <text>` widened to `<text> in <side>` and each `sorted(<items>, ...)` made `list(<items>)`; once per Python file it sweeps, the file is
 made to raise at its first line, which a criterion that only finds two runs equal lets survive, so make a criterion read what a run prints; and
-`<file>:<line>: surviving mutant` is printed for each that fails no criterion; in a needed hunk that adds two or more lines to a code file (`.py`, `.ts`, `.tsx`, `.js` or `.cjs`) outside `fixtures/`, each added line that is not blank, a comment alone, a Python text standing alone, such as a docstring, or a later line of a Python text is then removed alone, a Python removal that is no Python left out, and `<file>:<line>: unneeded line` is printed for each whose removal fails no criterion; a hunk of more than 20 such lines prints `<file>:<line>: <n> lines not judged one by one` instead, and `--each` removes each; exit 1 on any of these, since a refusal, a bound, a weight, an argument or a codec no check
+`<file>:<line>: surviving mutant` is printed for each that fails no criterion; in a needed hunk that adds two or more lines to a code file (`.py`, `.sh`, `.ts`, `.tsx`, `.js`, `.cjs` or `.mjs`) outside `fixtures/`, each added line that is not blank, a comment alone, a Python text standing alone, such as a docstring, or a later line of a Python text is then removed alone, a Python removal that is no Python left out, and `<file>:<line>: unneeded line` is printed for each whose removal fails no criterion; a hunk of more than 20 such lines prints `<file>:<line>: <n> lines not judged one by one` instead, and `--each` removes each; exit 1 on any of these, since a refusal, a bound, a weight, an argument or a codec no check
 reaches hides inside a hunk a check needs, and a judge would find each in a round of its own; a file under a `fixtures/` folder
 gets no mutant, since it is the check, not the change. It runs
 the checks once per reverted group and per such mutant, stopping at the first that fails, the checks that failed most so far first,
@@ -114,7 +114,7 @@ LIVE_RUNS = 4
 FEW_HUNKS = 4  # a file with more hunks is reverted whole, then by halves
 FEW_LINES = 20  # a needed hunk adding more judged lines gets a removal of each only under --each, since each costs a run of the checks
 # a code file's suffix and how a line holding only a comment starts in it
-COMMENTS = {".py": ("#",), **{suffix: ("//", "/*", "*") for suffix in (".ts", ".tsx", ".js", ".cjs")}}
+COMMENTS = {".py": ("#",), ".sh": ("#",), **{suffix: ("//", "/*", "*") for suffix in (".ts", ".tsx", ".js", ".cjs", ".mjs")}}
 # a path call and the sibling a mutant swaps it for, each pair differing on a link, a relative path or a file that is no folder
 SIBLINGS = {"resolve": "absolute", "absolute": "resolve", "realpath": "abspath", "abspath": "normpath", "normpath": "abspath", "is_dir": "exists", "is_file": "exists",
             "exists": "is_dir"}
