@@ -1,20 +1,25 @@
 #!/usr/bin/env python3
-"""Print the tag to push for each plugin a merge changes, and refuse a merge that changes a plugin without a greater `version` or onto a taken tag.
+"""Print the tag to push for each plugin a merge changes, setting its `version` when given a folder, and refuse a merge that changes a plugin without a greater `version` or onto a taken tag.
 
-usage: plan-release.py <base-rev> <merge-rev>
+usage: plan-release.py <base-rev> <merge-rev> [<folder>]
 
 A plugin is each top-level folder of the merge that holds `.claude-plugin/plugin.json`. A plugin with any file changed from
 the base to the merge must read a `version` greater than its version at the base, and its tag is `<name>-v<version>`, `name`
 from its manifest: no other plugin's tag can equal it, and the older `v<version>` tags, which several plugins share, never
-reach it. Prints one tag per line, none when no plugin changed, and exits 0; prints each refusal on stderr and exits 1.
-Standard library only, Python 3.9."""
+reach it. With `<folder>`, a plugin whose `version` is not above the base's or whose tag is taken gets the next patch
+version above both the base's and its highest tag's, written as its manifest under `<folder>` at the manifest's path, for
+the merge to commit. Prints one tag per line, none when no plugin changed, and exits 0; prints each refusal on stderr and
+exits 1. Standard library only, Python 3.9."""
 
 import json
+import pathlib
 import re
 import subprocess
 import sys
 
 VERSION = re.compile(r"\d+(?:\.\d+)*")
+TOKEN = re.compile(rb'"(?:\\.|[^"\\])*"|[{}]')
+VALUE = re.compile(rb'\s*:\s*"(?:\\.|[^"\\])*"')
 
 
 def git(*argv):
@@ -32,8 +37,33 @@ def number(version):
     return tuple(int(part) for part in version.split(".")) if isinstance(version, str) and VERSION.fullmatch(version) else None
 
 
-def plan(base, merge):
-    """The tags to push and the refusals, for the plugins that changed from BASE to MERGE."""
+def next_version(before, name):
+    """The patch version one above the greatest of BEFORE, the base's version as a tuple, and NAME's `<name>-v<version>` tags."""
+    tags = [number(tag[len(name) + 2:]) for tag in git("tag", "--list", f"{name}-v*").stdout.split()]
+    top = max([before, *filter(None, tags)])
+    return ".".join(map(str, (*top[:-1], top[-1] + 1)))
+
+
+def with_version(text, version):
+    """TEXT, a manifest's bytes, with its top-level `version` string set to VERSION and every other byte kept, since a nested `version` is another object's."""
+    depth = 0
+    for token in TOKEN.finditer(text):
+        depth += {b"{": 1, b"}": -1}.get(token.group(), 0)
+        if depth == 1 and token.group() == b'"version"' and (value := VALUE.match(text, token.end())):
+            return text[:token.end()] + value.group().rsplit(b'"', 2)[0] + b'"' + version.encode() + b'"' + text[value.end():]
+    return text
+
+
+def set_version(merge, folder, version, out):
+    """Writes FOLDER's manifest at MERGE with VERSION as its `version`, under OUT at the manifest's path."""
+    path = f"{folder}/.claude-plugin/plugin.json"
+    target = pathlib.Path(out, path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(with_version(subprocess.run(["git", "show", f"{merge}:{path}"], capture_output=True).stdout, version))
+
+
+def plan(base, merge, out=None):
+    """The tags to push and the refusals, for the plugins that changed from BASE to MERGE; with OUT, a version not above the base's or a taken tag is set anew under OUT instead of refused."""
     folders = git("ls-tree", "-d", "--name-only", "--full-tree", merge).stdout.split()
     tags, refusals = [], []
     for folder in folders:
@@ -47,9 +77,17 @@ def plan(base, merge):
         version, name = number(after.get("version")), after.get("name")
         if version is None or not name:
             refusals.append(f"{folder}: its manifest holds no dotted `version` and `name`, so it cannot be released")
-        elif before and number(before.get("version")) is not None and version <= number(before["version"]):
+            continue
+        before_version = number(before.get("version")) or () if before else ()
+        stale = version <= before_version
+        taken = git("rev-parse", "--verify", "--quiet", f"refs/tags/{name}-v{after['version']}").returncode == 0
+        if out and (stale or taken):
+            after["version"] = next_version(before_version, name)
+            set_version(merge, folder, after["version"], out)
+            tags.append(f"{name}-v{after['version']}")
+        elif stale:
             refusals.append(f"{folder}: {len(changed)} files changed (first: {changed[0]}) but `version` stays {after['version']}, not above {before['version']}; bump it in the change")
-        elif git("rev-parse", "--verify", "--quiet", f"refs/tags/{name}-v{after['version']}").returncode == 0:
+        elif taken:
             refusals.append(f"{folder}: the tag {name}-v{after['version']} is taken; bump `version` to a free one")
         else:
             tags.append(f"{name}-v{after['version']}")
@@ -60,7 +98,7 @@ def main(args):
     if {"-h", "--help"} & set(args):
         print(__doc__)
         return 0
-    if len(args) != 2 or args[0].startswith("-"):
+    if len(args) not in (2, 3) or args[0].startswith("-"):
         print(__doc__, file=sys.stderr)
         return 2
     tags, refusals = plan(*args)

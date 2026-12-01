@@ -2,7 +2,7 @@
 holding its title, body, branch and base, and once merged the head it took. A merge squashes that head onto the base as one commit, and with an `origin`
 pushes it there as a fast-forward of the base before it moves anything here, so a refused push leaves the change open and the base as it was.
 A repository that tracks `.github/plan-release.py` also releases at the merge: the merge asks that script, taken from the merge commit, for the tags to
-push, and a refusal by it refuses the merge."""
+push, commits each file it writes into the folder it is handed, such as a version it sets, as part of the merge, and a refusal by it refuses the merge."""
 import json
 import os
 import pathlib
@@ -162,18 +162,38 @@ def clobbered(holder, base, commit):
     return sorted(dirty & set(git("diff", "--name-only", "-z", base, commit, cwd=holder).stdout.split("\0")))
 
 
-def release_tags(number, base, commit):
-    """The tags the repository's release hook asks for when COMMIT lands on BASE; none when the repository tracks no hook. Raises LookupError with the hook's reason when it refuses."""
+def release(number, base, commit):
+    """COMMIT with the files the repository's release hook writes when COMMIT lands on BASE folded into its tree, and the tags the hook asks for; COMMIT and
+    no tags when the repository tracks no hook. Raises LookupError with the hook's reason when it refuses."""
     source = git("show", f"{commit}:{RELEASE_HOOK}")
     if source.returncode:
-        return []
+        return commit, []
     with tempfile.TemporaryDirectory() as folder:
-        script = pathlib.Path(folder, "plan-release.py")
+        script, written = pathlib.Path(folder, "plan-release.py"), pathlib.Path(folder, "written")
         script.write_text(source.stdout)
-        planned = subprocess.run([sys.executable, "-I", str(script), base, commit], capture_output=True, text=True)
-    if planned.returncode:
-        raise LookupError(f"change {number}: the release hook refused, so nothing was merged: {planned.stderr.strip() or planned.stdout.strip()}")
-    return planned.stdout.split()
+        written.mkdir()
+        planned = subprocess.run([sys.executable, str(script), base, commit, str(written)], capture_output=True, text=True)
+        if planned.returncode:
+            raise LookupError(f"change {number}: the release hook refused, so nothing was merged: {planned.stderr.strip()}")
+        return with_files(number, commit, written), planned.stdout.split()
+
+
+def with_files(number, commit, folder):
+    """A commit like COMMIT, same parent and message, whose tree also holds each file under FOLDER at its path there; LookupError when git refuses one."""
+    with tempfile.TemporaryDirectory() as scratch:
+        index = {**os.environ, "GIT_INDEX_FILE": str(pathlib.Path(scratch, "index"))}
+
+        def indexed(*argv, stdin=None):
+            done = subprocess.run(["git", *argv], env=index, input=stdin, capture_output=True, text=True)
+            if done.returncode:
+                raise LookupError(f"change {number}: the release hook's files were not committed, so nothing was merged: {done.stderr.strip()}")
+            return done.stdout.strip()
+
+        indexed("read-tree", commit)
+        for path in folder.rglob("*"):
+            if path.is_file():
+                indexed("update-index", "--add", "--cacheinfo", f"100644,{indexed('hash-object', '-w', '--', str(path))},{path.relative_to(folder).as_posix()}")
+        return indexed("commit-tree", indexed("write-tree"), "-p", f"{commit}^", "-F", "-", stdin=git("cat-file", "commit", commit).stdout.split("\n\n", 1)[1])
 
 
 def push(number, base_name, commit, tags=()):
@@ -210,7 +230,7 @@ def conflict_markers(base, head):
 
 
 def merge(number, sha):
-    """Squashes the change's head onto its base as one commit, only when SHA is its branch tip or a commit whose diff a rebase left the same, tags it as the repository's release hook asks, pushes both to
+    """Squashes the change's head onto its base as one commit, only when SHA is its branch tip or a commit whose diff a rebase left the same, commits the files and tags it as the repository's release hook asks, pushes both to
     `origin` when there is one, and fast-forwards the worktree that has the base checked out, which refuses rather than overwrites; the new commit's sha.
     The change is merged once `origin` holds the commit, or with no `origin` once the base moved; until then a failure leaves no tag behind."""
     entry = record(number)
@@ -231,10 +251,10 @@ def merge(number, sha):
     made = git("commit-tree", tree.stdout.split()[0], "-p", base, "-F", "-", stdin=f"{entry['title']} (change {number})\n\n{entry['body']}")
     if made.returncode:
         raise LookupError(f"change {number}: no commit made: {made.stderr.strip()}")
-    commit, holder = made.stdout.strip(), worktree_of(entry["base"])
+    commit, tags = release(number, base, made.stdout.strip())
+    holder, tagged = worktree_of(entry["base"]), []
     if holder and (files := clobbered(holder, base, commit)):
         raise LookupError(f"change {number}: {holder} holds uncommitted changes to {', '.join(files[:5])}, which the merge would overwrite; commit or move them")
-    tags, tagged = release_tags(number, base, commit), []
     closed = {**entry, "state": "CLOSED", "headRefOid": head, "baseOid": base, "mergeOid": commit, "tags": tags, "mergedAt": iso_time.stamp()}
     try:
         for tag in tags:
