@@ -1,4 +1,4 @@
-# contract
+# Contract
 
 Write the findings as one contract the checker accepts and a blind reader can rebuild the subject from.
 

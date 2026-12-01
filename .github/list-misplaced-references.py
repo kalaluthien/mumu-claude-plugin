@@ -6,7 +6,9 @@ usage: list-misplaced-references.py [root]
 A skill is each `<plugin>/skills/<skill>/` folder of root (default: this repository). It holds `SKILL.md` and the folders
 `references/` (playbooks, their split parts and domain folders), `assets/` (texts a script hands over by key or loads
 unchanged), `examples/`, `scripts/` and `fixtures/`; any other file or folder in it is misplaced, and a Markdown file under
-`scripts/` too, since a playbook there is never routed to. Prints `misplaced <path>: <reason>` lines, then a summary, and exits 1
+`scripts/` too, since a playbook there is never routed to. A playbook, each Markdown file under `references/`, opens with `# ` and its
+file name's words, hyphens as spaces, first letter capital and any other letter in either case, such as `# Landing GitHub` for
+`landing-github.md`, since a reader finds a playbook by its title; one that does not is listed too. Prints `misplaced <path>: <reason>` lines, then a summary, and exits 1
 when it printed any, else 0. Standard library only, Python 3.9."""
 
 import pathlib
@@ -48,6 +50,11 @@ def main(args):
             lines.append(f"misplaced {path}: {inside[0]}/ is no folder of a skill; use {', '.join(FOLDERS)}")
         elif len(inside) > 1 and inside[0] == "scripts" and path.endswith(".md"):
             lines.append(f"misplaced {path}: a playbook belongs in references/, a text a script hands over in assets/")
+        elif inside[0] == "references" and path.endswith(".md"):
+            words = parts[-1][:-3].replace("-", " ")
+            title = (root / path).read_text(encoding="utf-8", errors="replace").split("\n", 1)[0]
+            if title[2:].lower() != words.lower() or not title.startswith("# " + words[:1].upper()):
+                lines.append(f"misplaced {path}: titled {title!r}; a playbook's title is `# {words[:1].upper() + words[1:]}`, its file name's words")
     for line in lines:
         print(line)
     print(f"{checked} skill files, {len(lines)} misplaced")

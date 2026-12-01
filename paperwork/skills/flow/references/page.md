@@ -1,4 +1,4 @@
-# page
+# Page
 
 Show a checked flow contract as one HTML page a person reads and searches without leaving its diagram.
 

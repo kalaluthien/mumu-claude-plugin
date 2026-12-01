@@ -1,4 +1,4 @@
-# extract
+# Extract
 
 Find, topic by topic, what a reader needs to rebuild the subject, before any of it is written as a contract.
 

@@ -1,4 +1,4 @@
-# writing
+# Writing
 
 Word every text of a contract so that a reader new to the subject's field takes each level's point from its first line, meets one word for one concept, and reads nothing the rebuild does not need.
 

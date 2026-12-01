@@ -1,4 +1,4 @@
-# page
+# Page
 
 Show a checked contract as one HTML page a person reads, searches and plays without leaving its diagram.
 

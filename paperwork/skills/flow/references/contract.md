@@ -1,4 +1,4 @@
-# contract
+# Contract
 
 Write a flow as one contract the checker accepts and a reader who never saw the sources can build or run the work from.
 

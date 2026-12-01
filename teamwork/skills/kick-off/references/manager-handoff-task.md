@@ -1,4 +1,4 @@
-# Handoff task
+# Manager handoff task
 
 How a manager adds to the owner's words before passing them on, so a worker gets a finished task, a prompt that steers it and a judge a way to score it, with no owner re-decision after the routing.
 
