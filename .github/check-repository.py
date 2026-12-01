@@ -4,7 +4,7 @@
 usage: check-repository.py [--skip-fixtures] [--fresh [runner]...] [root]   (--skip-fixtures: no fixture runner, for a runner that checks a copy; --fresh: run each runner named, or every runner when none is named, even when it passed on the same files; a runner is its path from root, or its path and step, as a `fixture` line prints it)
 
 Prints one failure per line as `<kind> <path>: <detail>`, `unreached` lines being list-unreached.py's, `shared` lines
-list-cross-plugin-names.py's, `unreleased` lines list-unreleased.py's and `misplaced` lines list-misplaced-references.py's, `misnamed` lines list-misnamed.py's, `option` lines a plugin's `fixtures/replay-option-calls.py`'s, and `fixture <path>: exit <n>, <last line>` a runner's that failed, each of its other `FAIL` lines indented beneath, then a summary line, and exits 0 only when nothing failed. A Python fixture runner that passed is not run again by any session of the repository while each file under the root it, or a Python process it started, opened or imported has the same bytes and mode, each folder it listed or opened the same names of the same kind and each path it statted, entered or changed the same kind, size and mode, none of them now a link, as a `sitecustomize` the check puts first on `PYTHONPATH` traces, the import system's own listings aside, so a module an import failed to find, a file's times, a read by C code that raises no audit event, such as `sqlite3`'s or the `stat` of a listing's entry, or a read a process made before it replaced itself with a traced Python, as a version manager's wrapper named `python…` or a Python run with `-I` may, is not seen; a read whose note the trace cannot write fails with that error; a run whose read path changed after it began keeps no record, and a record another version of this check wrote is not read; a run the trace cannot see whole (a process that wrote no start line of its own, as a Python one does without the trace, with `-I` or behind another `sitecustomize`, any program other than Python, such as a shell, `git`, `nice` or `cat`, or a script whose first line passes Python an option, an `os` call the trace does not know, such as `os.system`, a read through a link of the root, a listing given no path, a path relative to a folder since removed or to a `dir_fd` that `os.open` did not give) and a TypeScript runner are not run again while their files stay the same: their plugin's folder, `.github/`, `.claude-plugin/` and the root files (every file for one in `.github/` or whose source names `.github`). The summary counts each as replayed; a failed runner always runs. Standard library only, Python 3.9.
+list-cross-plugin-names.py's, `unreleased` lines list-unreleased.py's and `misplaced` lines list-misplaced-references.py's, `misnamed` lines list-misnamed.py's, `option` lines a plugin's `fixtures/replay-option-calls.py`'s, and `fixture <path>: exit <n>, <last line>` a runner's that failed, each of its other `FAIL` lines indented beneath, then a summary line, and exits 0 only when nothing failed. A fixture runner, other than a step, runs offline: its home a new empty folder, no Claude config named, each proxy a closed local port with the loopback address left direct, `git` taking only `file` urls, and a `curl`, `wget`, `gh`, `claude` and `herdr` first on PATH that refuse. A Python fixture runner that passed is not run again by any session of the repository while each file under the root it, or a Python process it started, opened or imported has the same bytes and mode, each folder it listed or opened the same names of the same kind and each path it statted, entered or changed the same kind, size and mode, none of them now a link, as a `sitecustomize` the check puts first on `PYTHONPATH` traces, the import system's own listings aside, so a module an import failed to find, a file's times, a read by C code that raises no audit event, such as `sqlite3`'s or the `stat` of a listing's entry, or a read a process made before it replaced itself with a traced Python, as a version manager's wrapper named `python…` or a Python run with `-I` may, is not seen; a read whose note the trace cannot write fails with that error; a run whose read path changed after it began keeps no record, and a record another version of this check wrote is not read; a run the trace cannot see whole (a process that wrote no start line of its own, as a Python one does without the trace, with `-I` or behind another `sitecustomize`, any program other than Python, such as a shell, `git`, `nice` or `cat`, or a script whose first line passes Python an option, an `os` call the trace does not know, such as `os.system`, a read through a link of the root, a listing given no path, a path relative to a folder since removed or to a `dir_fd` that `os.open` did not give) and a TypeScript runner are not run again while their files stay the same: their plugin's folder, `.github/`, `.claude-plugin/` and the root files (every file for one in `.github/` or whose source names `.github`). The summary counts each as replayed; a failed runner always runs. Standard library only, Python 3.9.
 """
 
 import collections
@@ -17,6 +17,7 @@ import pathlib
 import pwd
 import re
 import select
+import socket
 import subprocess
 import sys
 import tempfile
@@ -45,6 +46,8 @@ INTERPRETERS = {".py": [sys.executable], ".ts": ["bun"], ".cjs": ["node"]}
 STEPS_SECONDS = 60  # a `steps` call only prints its words
 RUNNER_SECONDS = 1200
 STAND_IN = "#!/bin/sh\necho 'a fixture runner may not start a live session' >&2\nexit 1\n"
+NETWORK_STAND_IN = "#!/bin/sh\necho 'a fixture runner may not reach the network' >&2\nexit 1\n"
+PROXIES = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy")
 TRACE = "CHECK_REPOSITORY_TRACE"
 OWN_SOURCE = hashlib.sha256(pathlib.Path(__file__).read_bytes()).hexdigest()
 # a `sitecustomize` every Python process a runner starts loads first, writing to TRACE's files its own start, each path it opens, lists, stats or changes and each program it starts
@@ -633,7 +636,7 @@ def wait_for_job_end(seconds, seen):
 
 
 def run_fixtures(root, files, failures, fresh):
-    """Run each fixture runner from ROOT, one at a time and more while the machine's 1-minute load is below its CPU count, each start waiting for a fixture job's end on the machine, as LoadGate says, with stand-in `claude` and `herdr` first on PATH so none starts a live session, and
+    """Run each fixture runner from ROOT, one at a time and more while the machine's 1-minute load is below its CPU count, each start waiting for a fixture job's end on the machine, as LoadGate says, with stand-in `claude` and `herdr` first on PATH so none starts a live session, each but a step offline as the module's text says, and
     fail each that exits non-zero or runs past RUNNER_SECONDS, each step a skill script lists as its own runner, unless it passed on the same files before, unless FRESH is True (every runner) or holds its path; returns (how many, how many replayed)."""
     calls, stepped = [], []
     for path in files:
@@ -652,6 +655,19 @@ def run_fixtures(root, files, failures, fresh):
                 handle.write(STAND_IN)
             os.chmod(os.path.join(stand_ins, name), 0o755)
         environment = {**os.environ, "PATH": stand_ins + os.pathsep + os.environ.get("PATH", ""), "PYTHONDONTWRITEBYTECODE": "1"}
+        refusing = os.path.join(stand_ins, "refusing")
+        os.mkdir(refusing)
+        for name in ("curl", "wget", "gh"):
+            with open(os.path.join(refusing, name), "w") as handle:
+                handle.write(NETWORK_STAND_IN)
+            os.chmod(os.path.join(refusing, name), 0o755)
+        with socket.socket() as probe:
+            # a port nothing listens on, so a proxied request fails at once
+            probe.bind(("127.0.0.1", 0))
+            proxy = "http://127.0.0.1:{}".format(probe.getsockname()[1])
+        # a runner's own server on the loopback address is no way out
+        offline = {**{key: value for key, value in environment.items() if key not in ("CLAUDE_CONFIG_DIR", "XDG_CONFIG_HOME")}, "PATH": refusing + os.pathsep + environment["PATH"],
+                   "GIT_ALLOW_PROTOCOL": "file", "NO_PROXY": "127.0.0.1,localhost", "no_proxy": "127.0.0.1,localhost", **{key: proxy for key in PROXIES}}
         for path in stepped:
             listed, failure = runner_steps(root, path, environment)
             calls += listed
@@ -670,6 +686,14 @@ def run_fixtures(root, files, failures, fresh):
         def matches(record):
             return all(digest(path, kind) == kept for path, (kind, kept) in record.items())
 
+        def surroundings(index, step):
+            if step:
+                # a step keeps the home its browser lives under
+                return environment
+            home = os.path.join(stand_ins, "home-{}".format(index))
+            os.mkdir(home)
+            return {**offline, "HOME": home}
+
         def run(index_call):
             index, (path, argv, step) = index_call
             label = path + " " + step if step else path
@@ -686,6 +710,7 @@ def run_fixtures(root, files, failures, fresh):
                 replayed.append(path)
                 return None
             log = os.path.join(stand_ins, "trace-{}.log".format(index))
+            environment = surroundings(index, step)
             own = {**environment, TRACE: os.pathsep.join(filter(None, [environment.get(TRACE), log])), "PYTHONPATH": os.pathsep.join(filter(None, [stand_ins, environment.get("PYTHONPATH")]))} if traced else environment
             started = time.time()
             try:

@@ -1,20 +1,16 @@
 #!/usr/bin/env python3
-"""Run every teamwork fixture runner offline under an empty home, and on a copy of the plugin whose herdr caller makes a call the plugin never makes,
+"""Run, on a copy of the plugin whose herdr caller makes a call the plugin never makes, the runner that reads the sessions, offline under an empty home,
 printing `ok <case>` or `fail <case>: <what it saw>` per case, then `PASS fixture harness` or `FAIL fixture harness`, and exiting 1 on any failure.
 
 usage: replay-fixture-harness.py [<root>]
 
-ROOT is the repository whose teamwork runners run, this one by default. Cases:
-- `every`: each runner of teamwork, as `.github/list-unreached.py` defines one, other than this one, runs from ROOT with HOME a new empty folder, no Claude
-  config, proxies pointing at a closed local port, git taking only `file` urls and a `curl`, `wget`, `gh`, `claude` and `herdr` on PATH that refuse,
-  and must exit 0 within RUNNER_SECONDS; a failure names the runner and its last line;
+ROOT is the repository whose teamwork is copied, this one by default. Cases:
 - `strict`: in a copy of ROOT's teamwork whose `session_herdr.sessions` lists agents by `herdr agent list --json`, a call the plugin never makes,
-  the copy's replay-own-readers.py, which reads the sessions, runs offline as in `every` but from a scratch folder, and must exit non-zero with a `fail` line
-  naming that call."""
-import concurrent.futures
+  the copy's replay-own-readers.py, which reads the sessions, runs from a scratch folder with HOME a new empty folder, no Claude config, proxies
+  pointing at a closed local port, git taking only `file` urls and a `curl`, `wget`, `gh`, `claude` and `herdr` on PATH that refuse, and must exit
+  non-zero within RUNNER_SECONDS with a `fail` line naming that call."""
 import os
 import pathlib
-import re
 import shutil
 import socket
 import subprocess
@@ -24,26 +20,10 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "lib"))
 import replay_probe  # noqa: E402
 
 HERE = pathlib.Path(__file__).resolve()
-RUNNER = re.compile(r"(?:^|/)fixtures/replay-[^/]+\.(?:py|ts)$")  # as `.github/list-unreached.py` defines a runner
-FIXTURES_CALL = re.compile(r"^(?:usage:)? *\S+\.py fixtures\b", re.M)
 RUNNER_SECONDS = 900
 REFUSING = ("curl", "wget", "gh", "claude", "herdr")
 SESSIONS_CALL = ('listed = remember(run("herdr", "agent", "list"))', 'listed = remember(run("herdr", "agent", "list", "--json"))')
 STRICT_RUNNER = "skills/kick-off/fixtures/replay-own-readers.py"
-
-
-def runners(plugin):
-    """Each runner of PLUGIN as (its path from the plugin's folder, its argv), this one left out."""
-    found = []
-    for path in sorted(plugin.rglob("*")):
-        relative = path.relative_to(plugin).as_posix()
-        if path.name == HERE.name or "__pycache__" in path.parts or not path.is_file():
-            continue
-        if RUNNER.search(relative):
-            found.append((relative, ["bun", str(path)] if path.suffix == ".ts" else [sys.executable, str(path)]))
-        elif re.search(r"(?:^|/)scripts/[^/]+\.py$", relative) and FIXTURES_CALL.search(path.read_text(errors="replace")):
-            found.append((relative, [sys.executable, str(path), "fixtures"]))
-    return found
 
 
 def closed_port():
@@ -80,20 +60,6 @@ def run_offline(argv, cwd, work):
     return code, lines[-1][:300], out
 
 
-def every(root, cases):
-    with replay_probe.scratch("fixture-harness-") as work:
-        calls = runners(root / "teamwork")
-
-        def run(index_call):
-            index, (path, argv) = index_call
-            return path, run_offline(argv, root, work / str(index))
-
-        with concurrent.futures.ThreadPoolExecutor(6) as pool:
-            results = list(pool.map(run, enumerate(calls)))
-    failed = [f"{path}: {'no end in ' + str(RUNNER_SECONDS) + ' s' if code is None else 'exit ' + str(code)}, {last}" for path, (code, last, _) in results if code != 0]
-    cases.step("every", calls and not failed, "; ".join(failed) or "no runner found")
-
-
 def strict(root, cases):
     with replay_probe.scratch("fixture-harness-strict-") as work:
         copy = work / "teamwork"
@@ -114,7 +80,6 @@ def main(args):
         return 2
     root = pathlib.Path(args[0]).resolve() if args else HERE.parents[4]
     cases = replay_probe.Cases("fixture harness")
-    every(root, cases)
     strict(root, cases)
     return cases.finish()
 
