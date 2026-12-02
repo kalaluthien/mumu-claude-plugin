@@ -4,7 +4,7 @@ import type { Register } from 'claude-code'
 import type { BoardTask } from '../types'
 import { STATE_COLOR, drawRow } from './draw-task-row'
 import { matchesIn } from './match-task-text'
-import { begin, dismiss, layout, readBoard, readName, remember, session, watch } from './watch-task-board'
+import { begin, dismiss, layout, readBoard, readName, remember, session, STALE, watch } from './watch-task-board'
 
 // the tasks the manager folded, kept across redraws; every other is open, since the person reads the parts without a press
 const folded = atom({ plugin: 'teamwork', key: 'folded' } as const, [] as number[])
@@ -101,7 +101,8 @@ export const register: Register = on => {
           <Input key="teamwork-search" value={typed} placeholder="search by regex" onInput={(value: string) => { void update($, peeked, () => []); void update($, query, () => value) }} onSubmit={() => undefined} />
         </Box>
         {invalid ? <Text wrap="wrap" color="error">{`Not a regular expression, so every task shows: ${invalid}`}</Text> : null}
-        {error ? <Text wrap="wrap" color="error" weight="semibold">{`Board read failed${list.length > 0 ? ' (showing the last good board)' : ''}: ${error}`}</Text> : null}
+        {error === STALE ? <Text wrap="wrap" color="error" weight="semibold">{STALE}</Text>
+          : error ? <Text wrap="wrap" color="error" weight="semibold">{`Board read failed${list.length > 0 ? ' (showing the last good board)' : ''}: ${error}`}</Text> : null}
         {/* the summary answers at a look what waits on the owner, who does what, what is blocked and what landed; a search hides it, since it names no match */}
         {!pattern && list.length > 0 && lines.map(line => <Text color={STATE_COLOR[line.kind]} weight={line.kind === 'count' ? 'semibold' : undefined}>{line.line}</Text>)}
         {!pattern && list.length > 0 && lines.length > 0 && <Text dimColor>{'─'.repeat(Math.max(layout.width, 8))}</Text>}

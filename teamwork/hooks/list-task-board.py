@@ -4,7 +4,7 @@ its status (`holder wait-or-blocker n/m parts done`), then what the pane folds u
 
 usage: list-task-board.py <project> [--json [--pane] [--width <n>] | --width <n> | --check] [--repository <folder>]
        list-task-board.py --nodes <file> [--json [--pane] [--width <n>] | --width <n> | --check]
-`--json` prints the rows the pane draws, with `--pane` as `{summary, rows}` behind the summary lines the pane draws above them, laid out for `--width` cells, else for a narrow docked pane; `--width` alone wraps the
+`--json` prints the rows the pane draws, with `--pane` as `{shape, summary, rows}` behind the summary lines the pane draws above them, laid out for `--width` cells, else for a narrow docked pane; `--width` alone wraps the
 text to that many cells; `--check` prints per width 24, 30, 40, 60 and 80 whether the rows fit; `--nodes` reads the board's
 task nodes from a file instead of the board; `--repository` names the checkout, main or worktree, whose board is read, else the current folder's."""
 import json
@@ -18,6 +18,10 @@ import session  # noqa: E402
 import board_rows  # noqa: E402
 import board_summary  # noqa: E402
 import task_board  # noqa: E402
+
+# the pane's row shape: raise it with the pane module's SHAPE when a field the pane reads changes, since a session keeps its pane module until
+# /reload-plugins while this script runs fresh from the checkout, and the pane asks for a reload on a shape it does not know
+SHAPE = 2
 
 
 def main(args):
@@ -38,7 +42,7 @@ def main(args):
     if "--json" in args:
         laid = int(width) if width else board_rows.PANE_WIDTH
         rows = [{**row, "lines": board_rows.heading(row, laid)} for row in board_rows.rows(tree, laid)]
-        print(json.dumps({"summary": board_summary.summary(tree, laid), "rows": rows} if "--pane" in args else rows))
+        print(json.dumps({"shape": SHAPE, "summary": board_summary.summary(tree, laid), "rows": rows} if "--pane" in args else rows))
     elif "--check" in args:
         print("\n".join(board_rows.check(tree)))
     else:

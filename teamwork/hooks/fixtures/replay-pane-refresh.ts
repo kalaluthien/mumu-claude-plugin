@@ -47,7 +47,7 @@ const $ = {
       if (argv[0] === 'touch') { touches.push(argv); return { exitCode: 0, stdout: '', stderr: '' } }
       boardReads++
       readFolder = options?.cwd
-      return { exitCode: 0, stdout: '{"summary": [], "rows": []}', stderr: '' }
+      return { exitCode: 0, stdout: '{"shape": 2, "summary": [], "rows": []}', stderr: '' }
     },
     // the waiter says `changed` at its start, as wait-team-change.py does, then once per `change()`, until a reload ends it, as the engine ends an old copy's process
     spawn: () => {

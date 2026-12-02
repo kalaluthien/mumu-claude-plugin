@@ -17,6 +17,9 @@ const folder = atom({ plugin: 'teamwork', key: 'folder' } as const, '')
 const dismissed = atom({ plugin: 'teamwork', key: 'dismissed' } as const, false)
 // the ` ▾` or ` ▸` fold mark at a row's first line's end
 export const FOLD = 2
+// the row shape list-task-board.py's SHAPE states; a lister of another shape is newer than this module, which a session keeps until /reload-plugins
+const SHAPE = 2
+export const STALE = 'This pane is older than the board it reads: run /reload-plugins to draw it.'
 
 // a manager's pane and its waiter, once per load
 export const session = { startFolder: undefined as string | undefined, asked: false, watching: false }
@@ -77,13 +80,16 @@ export function watch($: any, name: string) {
         { cwd: session.startFolder, timeoutMs: 60000 })
       if (turn !== started) return  // a later read, for a new width or a new change, draws instead
       if (run.exitCode === 0) {
-        const listed = JSON.parse(run.stdout) as { summary: BoardLine[]; rows: BoardTask[] }
-        await update($, board, () => listed.rows)
-        await update($, summary, () => listed.summary)
+        const listed = JSON.parse(run.stdout) as { shape?: number; summary: BoardLine[]; rows: BoardTask[] }
+        const known = listed.shape === SHAPE
+        await update($, board, () => known ? listed.rows : [])
+        await update($, summary, () => known ? listed.summary : [])
         await update($, loaded, () => true)
+        await update($, failure, () => known ? '' : STALE)
+        return
       }
-      await update($, failure, () => run.exitCode === 0 ? '' : (run.stderr ?? '').trim() || `the board read exited ${run.exitCode}`)
-      if (run.exitCode !== 0) retry = $.clock.after(RETRY_MS, () => void load())
+      await update($, failure, () => (run.stderr ?? '').trim() || `the board read exited ${run.exitCode}`)
+      retry = $.clock.after(RETRY_MS, () => void load())
     } catch (error) {  // a failed read must not end the loop, whose end kills the waiter
       await update($, failure, () => `the board read failed: ${error}`).catch(() => undefined)
       retry = $.clock.after(RETRY_MS, () => void load())

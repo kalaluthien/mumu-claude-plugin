@@ -7,8 +7,10 @@
 // `strike <text>`, `dim <text>` or `color:<name> <text>`.
 // With `--search <regex>` and `--press <text>` (each repeatable; `none` presses nothing), it draws the rows at width 88, or at `--columns <n>`, with every row folded, or with `--fresh` as the pane first opens, then types each
 // regex into the search box and presses each button whose text holds a given text, in the order given, and prints the drawn lines as `<row number>|<line>`, a yellow background in ⟦ ⟧.
-// With no argument, it checks deep-task-nodes.json and deep-decision-nodes.json beside it and prints `PASS` when both are `same`, else `FAIL <file>` for each, exit 1.
-// usage: bun teamwork/hooks/fixtures/replay-task-pane.ts [<nodes-file> [--styled | --search <regex>... --press <text>... --columns <n> --fresh]]
+// With `--stale` too, the lister's stated row shape is one higher than its own, as a lister newer than the pane module states it.
+// With no argument, it checks deep-task-nodes.json and deep-decision-nodes.json beside it and prints `PASS` when both are `same` and deep-task-nodes.json drawn
+// `--stale` shows the one line naming `/reload-plugins` and no row, else `FAIL <file>` for each, exit 1.
+// usage: bun teamwork/hooks/fixtures/replay-task-pane.ts [<nodes-file> [--styled | --search <regex>... --press <text>... --columns <n> --fresh --stale]]
 import { drawPane, handlers, on, store } from './stand-in-modules.ts'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -16,12 +18,14 @@ import { tmpdir } from 'node:os'
 if (process.argv.length === 2) {
   const failed = ['deep-task-nodes.json', 'deep-decision-nodes.json']
     .filter(file => Bun.spawnSync(['bun', import.meta.path, `${import.meta.dir}/${file}`]).exitCode !== 0)
+  const stale = Bun.spawnSync(['bun', import.meta.path, `${import.meta.dir}/deep-task-nodes.json`, '--press', 'none', '--fresh', '--stale']).stdout.toString().trim().split('\n')
+  if (stale.filter(line => !line.startsWith('0|box') && !line.startsWith('0|input')).join('\n') !== '0|This pane is older than the board it reads: run /reload-plugins to draw it.') failed.push('--stale deep-task-nodes.json')
   console.log([...failed.map(file => `FAIL ${file}`), failed.length ? 'FAIL' : 'PASS'].join('\n'))
   process.exit(failed.length ? 1 : 0)
 }
 const nodes = process.argv[2]
 if (nodes.startsWith('-')) {
-  console.error('usage: bun teamwork/hooks/fixtures/replay-task-pane.ts [<nodes-file> [--styled | --search <regex>... --press <text>... --columns <n> --fresh]]')
+  console.error('usage: bun teamwork/hooks/fixtures/replay-task-pane.ts [<nodes-file> [--styled | --search <regex>... --press <text>... --columns <n> --fresh --stale]]')
   process.exit(2)
 }
 const lister = `${import.meta.dir}/../list-task-board.py`
@@ -69,7 +73,10 @@ const $ = {
         return { exitCode: run.exitCode, stdout: run.stdout.toString(), stderr: run.stderr.toString() }
       }
       reads++
-      return { exitCode: 0, stdout: listed(...argv.slice(2)), stderr: '' }
+      const stdout = listed(...argv.slice(2))
+      if (!process.argv.includes('--stale')) return { exitCode: 0, stdout, stderr: '' }
+      const pane = JSON.parse(stdout)
+      return { exitCode: 0, stdout: JSON.stringify({ ...pane, shape: pane.shape + 1 }), stderr: '' }
     },
     spawn: () => (async function* () { yield { text: 'changed' }; await new Promise(() => undefined) })(),  // a waiter never ends, since an end is drawn as a fault and started again
   },
