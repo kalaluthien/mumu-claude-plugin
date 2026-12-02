@@ -69,6 +69,11 @@ def refuse(verb, found):
         sys.exit(2)
 
 
+def warn(found):
+    if found:
+        print("use-board: posted, with advice to weigh:\n- " + "\n- ".join(found), file=sys.stderr)
+
+
 def numbers(words, option="--depends"):
     """The task numbers WORDS names, `12` or `#12`, split by spaces."""
     found = []
@@ -203,10 +208,13 @@ def file_task(options):
     # a Goal that names no flow of its changed part would sit on the board until a lint found it, so it is refused before it is filed
     refuse("file", task_state.defects("file", body) + task_state.defects("title", title) + criteria_check.body_refusals(body))
     if options.parent is not None:
-        return file_part(options, title, body)
-    scope = {"scope": options.scope} if options.scope is not None else {}
-    print(board.fresh(board.file(title, body, depends=numbers(options.depends or ""), **scope), comments=False)["url"])
-    return 0
+        done = file_part(options, title, body)
+    else:
+        scope = {"scope": options.scope} if options.scope is not None else {}
+        print(board.fresh(board.file(title, body, depends=numbers(options.depends or ""), **scope), comments=False)["url"])
+        done = 0
+    warn(criteria_check.body_refusals(body, warned=True))
+    return done
 
 
 def file_part(options, title, body):
@@ -295,6 +303,7 @@ def edit_body(options):
             return None
         url = board.comment(task, body_diff(line, old, new))
         board.edit(task, new)
+        warn(criteria_check.body_refusals(new, task, warned=True))
         added[:] = [part for part in task_links.parts(new) if part not in task_links.parts(old)]
         return url
 

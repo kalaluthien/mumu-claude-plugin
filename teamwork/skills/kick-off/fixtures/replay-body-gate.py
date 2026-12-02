@@ -3,6 +3,9 @@
 cut-offs, and print `ok <case>` or `fail <case>: <what it saw>` per case, then `PASS` or `FAIL`, and exit 1 on any failure:
 - `file <row>`, `edit <row>`: for each row of BAD, a filing of the bad body, and an edit of a filed task to it, exits 2 naming the row's message
   and leaves the board ref where it was;
+- `warned`: a filing of a body whose criterion names no `covers:`, and an edit of a filed task to it, exits 0, stores it and prints the `no covers` advice on
+  stderr, while the same body with a label for a criterion name is refused and stored nowhere; check-criteria.py exits 0 on the first and 1 on the second,
+  whose only other defect is a `write:` line;
 - `shown`: the pane's list shows the filed task's criterion sentence on its `☐` line;
 - `shared`: the Goal fix a refused filing prints is the one check-criteria.py prints for the same body, and no script holds a second copy of the rule;
 - `held <row>`: an edit of another line of a body written straight to the board with the row's defect, as a body filed before the rule was, is stored;
@@ -24,6 +27,7 @@ CHECKER = SKILL / "scripts" / "check-criteria.py"
 LISTER = SKILL.parents[1] / "hooks" / "list-task-board.py"
 GOOD = replay_probe.BODY
 NAME = "The probe prints PASS when it runs"
+UNCOVERED = GOOD.replace("; covers: `probe.py`", "")
 PATHLESS = GOOD.replace("Path: caller: the probe run; meets: the owner\n\n", "")
 # each row: its name, a body check-criteria.py refuses, the words its refusal holds
 BAD = (("criteria", GOOD + "".join(f"{n}. [check] **The probe prints PASS {n}**: `basename PASS` prints `PASS`; on base `FAIL`.\n" for n in range(2, 7)), "more than 5 criteria"),
@@ -70,7 +74,7 @@ def replay(box):
         code = "import board, sys; print(board.file('Probe a held body', open(sys.argv[1]).read()))"
         return box.evaluate(code, body(name, text), cwd=cwd)
 
-    floor(box, max(criteria_check.CUT_OFF, criteria_check.GOAL_CUT_OFF) - 1)
+    floor(box, max(criteria_check.CUT_OFF, criteria_check.GOAL_CUT_OFF, criteria_check.COVERS_CUT_OFF) - 1)
     filed = use("file", "--title", "Probe the gate", "--body", body("good", GOOD))
     task = number(filed.stdout) if filed.returncode == 0 else None
     refusals = {}
@@ -84,6 +88,18 @@ def replay(box):
 
     shown = box.python(LISTER, "").stdout
     step("shown", f"☐ {NAME}" in shown and f"○ {NAME}" not in shown, shown)
+
+    advice = "posted, with advice to weigh"
+    posted = use("file", "--title", "Probe an uncovered body", "--body", body("uncovered", UNCOVERED))
+    child = use("file", "--title", "Probe an uncovered part", "--parent", task, "--body", body("uncovered-part", UNCOVERED))
+    edited = use("edit", task, "--body", body("uncovered", UNCOVERED), "--reason", "drops the covers clause", "--base", sha(task))
+    before = ref()
+    labelled = use("file", "--title", "Probe an uncovered label", "--body", body("uncovered-label", UNCOVERED.replace(NAME, "Four closed")))
+    unsampled = UNCOVERED.replace("1. [check]", "1. [score]").replace("`basename PASS` prints `PASS`; on base `FAIL`", "rubric: yes 2, no 0; base scores 0")
+    lint_codes = [box.python(CHECKER, body(name, text)).returncode for name, text in (("lint-uncovered", UNCOVERED), ("lint-label", UNCOVERED.replace(NAME, "Four closed")), ("lint-unsampled", unsampled))]
+    step("warned", posted.returncode == 0 and edited.returncode == 0 and all(advice in done.stderr and "no covers" in done.stderr for done in (posted, child, edited)) and not filed.stderr
+         and "covers" not in use("read", task, "--body").stdout and labelled.returncode == 2 and ref() == before and lint_codes == [0, 1, 1],
+         [(done.returncode, done.stderr) for done in (filed, posted, child, edited, labelled)] + [lint_codes])
 
     linted = box.python(CHECKER, body("lint", PATHLESS)).stdout
     fix = re.search(r"^- no path in the Goal: (.*)$", linted, re.M)

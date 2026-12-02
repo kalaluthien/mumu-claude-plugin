@@ -25,13 +25,14 @@ line, and exit 1; a text they accept prints nothing and exits 0.
 
 Under the same rule it prints a `write: <defect>` line for each defect `use-board.py file` would refuse in the body, its summary line, headings and criterion names
 included, and exits 1; `edit` refuses only the defects the stored body did not already hold, so a `write:` line it keeps is no refusal of an edit.
-`file` and `edit` also refuse each line this lint prints on the new body, by the same `criteria_check.body_refusals`.
+`file` and `edit` also refuse each line this lint prints on the new body, by the same `criteria_check.body_refusals`, but post one whose only defect is `no covers`, with its advice on stderr.
 
 A task numbered at or above `criteria_check.GOAL_CUT_OFF`, or one given with no `--task`, whose body holds a `## Goal` must also have in it a `Path:` line
 naming the flow of the changed part, as protocol.md's **Scope the path** defines it; the lint prints it as `goal: <defects>`. A body with no Goal, such as a root, is not checked.
 
 A task numbered at or above `criteria_check.COVERS_CUT_OFF`, or one given with no `--task`, must also name in each `[check]` and `[score]` the parts it checks by a `covers:` clause
-of backticked parts, as `run-criteria.py --since` reads it; the lint prints `no covers` for one that names none."""
+of backticked parts, as `run-criteria.py --since` reads it; the lint prints `no covers` for one that names none, a warning that alone exits 0, since
+`file` and `edit` post such a body and print the advice on stderr."""
 import pathlib
 import sys
 
@@ -96,7 +97,7 @@ def main(args):
         print(f"write: {found}")
     if written:
         print("- write: `use-board.py file` would refuse this body, and `edit` would refuse each defect the stored body does not already hold; fix the line it names")
-    return 1 if flagged or written else 0
+    return 1 if written or any(set(found) - criteria_check.WARNINGS for _, found in flagged) else 0
 
 
 if __name__ == "__main__":

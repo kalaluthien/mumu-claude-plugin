@@ -259,6 +259,8 @@ MOST = 5
 COVERS_CUT_OFF = 1610
 # as run-criteria.py reads the clause, whose `--since` judges again every criterion that names none
 COVERS = re.compile(r"\bcovers:\s*(?:`[^`]+`\s*,?\s*)+")
+# defects a write posts with a warning, since a missing one only costs a fuller judge round later and the writer may judge an exception
+WARNINGS = {"no covers"}
 # programs that only read or reshape text, so a check made of them alone never runs the system it judges
 SCANS = {"grep", "egrep", "fgrep", "rg", "ag", "awk", "gawk", "sed", "cat", "head", "tail", "wc", "sort", "uniq",
          "cut", "tr", "test", "[", "diff", "cmp", "jq", "echo", "printf", "true", "false"}
@@ -292,8 +294,9 @@ FIX = {
     "no sample": "name the sample with `sample:`",
     "no rubric": "name the rubric with `rubric:`",
     "no base measure": "state the base's measure on the sample, with the word `base`",
-    "no covers": "name the parts the criterion checks, after its other clauses: `covers: `<path>`, `<folder>` or `<path>#<section>``, as task-grammar.md says, "
-                 "since a fix re-judges every criterion that names none; one that checks a whole plugin names its folder",
+    "no covers": "a warning, posted anyway: name the parts the criterion checks, after its other clauses: `covers: `<path>`, `<folder>` or `<path>#<section>``, "
+                 "as task-grammar.md says, since a fix re-judges every criterion that names none; one that checks a whole plugin names its folder, "
+                 "and one that truly checks the whole repository may leave it out",
     "more than 5 criteria": "keep one criterion per outcome, at most 5; group clauses that one outcome covers",
     "not a scenario": "make the check a scenario that runs the system and prints `PASS`, and quote `FAIL` on base",
     "live stage not replayable": "make the first pipe stage the only `claude -p` run, with no redirect, subshell or `&&` before the pipe, "
@@ -444,7 +447,9 @@ def lint(body, task=None):
     return ([("goal", "goal", goal_found)] if goal_found else []) + flagged
 
 
-def body_refusals(body, number=None, old=""):
-    """The sentences, each ending in its fix, that refuse BODY for what check-criteria.py prints on it, none for a defect OLD already held, so an edit to some other part is never blocked."""
+def body_refusals(body, number=None, old="", warned=False):
+    """The sentences, each ending in its fix, that refuse BODY for what check-criteria.py prints on it, none for a defect OLD already held, so an edit to some other part is never blocked;
+    WARNED gives instead the sentences of the defects in WARNINGS, which a write posts with a warning."""
     held = {(key, name) for _, key, found in lint(old, number) for name in found}
-    return [f"{position}: {name}: {FIX[name.split(' by ')[0]]}" for position, key, found in lint(body, number) for name in found if (key, name) not in held]
+    return [f"{position}: {name}: {FIX[name.split(' by ')[0]]}" for position, key, found in lint(body, number) for name in found
+            if (key, name) not in held and (name in WARNINGS) == warned]
