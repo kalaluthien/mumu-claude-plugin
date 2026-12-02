@@ -31,8 +31,11 @@ default; a miss prints the seed, the part and the edit.
 It prints `PASS <step>` or `FAIL <step>: <reason>` per step, then PASS or FAIL."""
 import collections
 import concurrent.futures
+import contextlib
 import copy
 import functools
+import importlib.util
+import io
 import json
 import operator
 import pathlib
@@ -42,6 +45,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
+import traceback
 
 LIB = pathlib.Path(__file__).resolve().parents[1]
 PLUGIN = LIB.parent
@@ -62,6 +67,33 @@ FLAGS = {"--seed"}
 def run(skill, script, *args, plugin=PLUGIN):
     done = subprocess.run([sys.executable, str(plugin / "skills" / skill / "scripts" / script), *map(str, args)], capture_output=True, text=True)
     return done.returncode, done.stdout, done.stderr
+
+
+@functools.lru_cache(maxsize=None)
+def checker(skill):
+    """The skill's check-contract.py loaded as a module, whose `main` the parts and fuzz steps call in this process, since a fresh
+    interpreter per call costs a hundredfold its check; it keeps no state between calls without `--tags`, which they never pass."""
+    spec = importlib.util.spec_from_file_location(f"check_contract_{skill}", PLUGIN / "skills" / skill / "scripts" / "check-contract.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+CHECKING = threading.Lock()  # one check at a time, since each captures this process's stdout and stderr
+
+
+def check(skill, *args):
+    """(exit status, stdout, stderr) of `check-contract.py ARGS` of SKILL run in this process, a raised error printed as its traceback."""
+    said, told = io.StringIO(), io.StringIO()
+    with CHECKING, contextlib.redirect_stdout(said), contextlib.redirect_stderr(told):
+        try:
+            status = checker(skill).main([str(arg) for arg in args])
+        except SystemExit as e:
+            status = e.code
+        except Exception:
+            traceback.print_exc()
+            status = 1
+    return status, said.getvalue(), told.getvalue()
 
 
 def lines(text):
@@ -282,18 +314,18 @@ def parts_step(folder):
         try:
             names = list(split(contract, SKILLS[skill]))
         except ValueError:
-            return None if run(skill, "check-contract.py", "check", file)[0] == 1 else f"{skill} {name}: no part holds a break, yet the whole check passes"
+            return None if check(skill, "check", file)[0] == 1 else f"{skill} {name}: no part holds a break, yet the whole check passes"
         root = PLUGIN / "skills" / skill
-        status, said, told = run(skill, "check-contract.py", "check", file, "--root", root)
+        status, said, told = check(skill, "check", file, "--root", root)
         if status not in (0, 1) or "Traceback" in said + told:
             return f"{skill} {name}: the whole check with --root did not run: exit {status}, {(said + told).strip()[:200]}"
         whole = lines(said)
-        by_part = lines(run(skill, "check-contract.py", "check", file, *[word for part in names for word in ("--part", part)], "--root", root)[1])
+        by_part = lines(check(skill, "check", file, *[word for part in names for word in ("--part", part)], "--root", root)[1])
         if whole != by_part:
             return f"{skill} {name}: the parts' checks give {sorted((by_part - whole).elements())[:2]} beyond and miss {sorted((whole - by_part).elements())[:2]}"
         if name.endswith("-reversed") or join(split(contract, SKILLS[skill]), SKILLS[skill]) != contract:
             return None
-        alone = [lines(run(skill, "check-contract.py", "check", file, "--part", part, "--root", root)[1]) for part in names]
+        alone = [lines(check(skill, "check", file, "--part", part, "--root", root)[1]) for part in names]
         beyond = [line for found in alone for line in (found - whole).elements()]
         missed = sorted((whole - functools.reduce(operator.or_, alone, collections.Counter())).elements())
         if not any(": unique-ids: " in line for line in whole):
@@ -342,7 +374,7 @@ def fuzz_step(folder, seed):
     for k, (skill, name, contract) in enumerate(contracts()):
         source = folder / f"{k}.json"
         source.write_text(json.dumps(contract, ensure_ascii=False))
-        if run(skill, "check-contract.py", "check", source)[0]:
+        if check(skill, "check", source)[0]:
             continue
         parts = split(contract, SKILLS[skill])
         made = 0
@@ -360,7 +392,7 @@ def fuzz_step(folder, seed):
         if run(skill, "make-page.py", source, page)[0]:
             return f"{skill} {name}: the unedited contract built no page", "unread"
         contract.write_text(json.dumps(join(parts, SKILLS[skill]), ensure_ascii=False))
-        whole_status, whole, _ = run(skill, "check-contract.py", "check", contract)
+        whole_status, whole, _ = check(skill, "check", contract)
         status, _, refused = run(skill, "make-page.py", contract, page)
         where = f"seed {seed}, {skill} {name}, {said}"
         if whole_status not in (0, 1):

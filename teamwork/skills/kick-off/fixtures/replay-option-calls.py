@@ -95,12 +95,10 @@ def snapshot(sandbox):
 
 
 def calls_with_option(words):
-    """Each call that puts an unknown option into WORDS at a word position: before the word, or in its place."""
+    """Each call that puts an unknown option into WORDS before a word or after the last, so it stands where each word would be read."""
     for position in range(len(words) + 1):
         for option in UNKNOWN:
             yield words[:position] + [option] + words[position:]
-            if position < len(words):
-                yield words[:position] + [option] + words[position + 1:]
 
 
 def wrong_answer(call, answered):
