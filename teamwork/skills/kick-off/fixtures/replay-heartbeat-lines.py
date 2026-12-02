@@ -12,6 +12,9 @@ Each case is a class of line found in past managers' transcripts (#1202):
 - merged-nothing-open: a merged change is named once its worker holds nothing open, and then without an `idle` line beside it, on a blocked pane with no prompt too
 - idle-waits: no `idle` line for a worker whose tasks wait on an open task or on an answer, whose `answer` line is its line
 - idle-background: no `idle` line while the worker's transcript shows a background command still running
+- idle-moved: nor while it shows a command moved to the background after printing output, however it was moved, while output that only quotes the move's words starts nothing
+- idle-failed-call: a failed command, whose record holds its error as text, leaves its worker idle
+- idle-agent: no `idle` line while the transcript shows an agent started, or resumed by a message, and not ended
 - answer-stale: no `answer` line for a question answered while the heartbeat makes its lines, after its read of the board
 - feed-steps: no `feed` line for a worker's `REPORTED: criteria at` or `REPORTED: task filed`
 - feed-own: no `feed` line for a report this manager posted through use-board.py
@@ -127,7 +130,7 @@ def line_cases(team, cases):
     transcript = sandbox.config / "projects" / "p" / "sess1.jsonl"
     transcript.parent.mkdir(parents=True)
     started = [{"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "t1", "name": "Bash", "input": {}}]}},
-               {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "content": "Command running in background with ID: abc"}]}}]
+               {"type": "user", "toolUseResult": {"backgroundTaskId": "abc"}, "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "content": "Command running in background with ID: abc"}]}}]
     transcript.write_text("".join(json.dumps(record) + "\n" for record in started))
     team.file("Probe a task a harness runs", holder="b-worker")
     background = replay_probe.agent("b-worker", 2, "idle", agent_session={"value": "sess1"})
@@ -137,6 +140,30 @@ def line_cases(team, cases):
         out.write(json.dumps({"type": "queue-operation", "content": "<task-id>abc</task-id><status>completed</status>"}) + "\n" + json.dumps(replayed) + "\n")
     ended = team.heartbeat(background)
     cases.step("idle-background", not about(running, "idle b-worker") and len(about(ended, "idle b-worker")) == 1, "\n".join(running + ["--"] + ended))
+
+    def said(content, **result):
+        record = {"type": "user", "toolUseResult": result, "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "content": content}]}}
+        transcript.write_text("".join(json.dumps(record) + "\n" for record in (started[0], record)))
+        return about(team.heartbeat(background), "idle b-worker")
+
+    moved = [line for flag in ({"timedOutAfterMs": 600000}, {"backgroundedToDeliverMessage": True}, {"backgroundedByUser": True})
+             for line in said("built 3 of 9\nCommand was moved to the background (ID: abc)", stdout="built 3 of 9", backgroundTaskId="abc", **flag)]
+    printed = said("Command was moved to the background (ID: abc)", stdout="Command was moved to the background (ID: abc)")  # a command's own output that says so starts nothing
+    cases.step("idle-moved", not moved and len(printed) == 1, "\n".join(moved + ["--"] + printed))
+
+    def records(*pairs):
+        written = [{"type": "user", "message": {"content": [{"type": "text", "text": "go on"}]}}]  # a block that answers no tool call
+        for number, (name, content, result) in enumerate(pairs):
+            written += [{"type": "assistant", "message": {"content": [{"type": "tool_use", "id": f"t{number}", "name": name, "input": {}}]}},
+                        {"type": "user", "toolUseResult": result, "message": {"content": [{"type": "tool_result", "tool_use_id": f"t{number}", "content": content}]}}]
+        transcript.write_text("".join(json.dumps(record) + "\n" for record in written))
+        return about(team.heartbeat(background), "idle b-worker")
+
+    failed = records(("Bash", "Exit code 1", "Error: Exit code 1"))
+    cases.step("idle-failed-call", len(failed) == 1, "\n".join(failed))
+    started_agent = records(("Agent", "agentId: a1 (internal)", {}))
+    resumed = records(("SendMessage", '{"success": true, "resumedAgentId": "a1"}', {}))
+    cases.step("idle-agent", not started_agent and not resumed, "\n".join(started_agent + ["--"] + resumed))
 
 
 def feed_cases(team, cases):

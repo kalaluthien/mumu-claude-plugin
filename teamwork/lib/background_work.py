@@ -5,8 +5,8 @@ import subprocess
 
 import claude_config
 
-# what a tool's result says when it starts background work, by tool
-STARTED = {"Agent": r"^agentId: (\w+)", "SendMessage": r"\"resumedAgentId\":\s*\"(\w+)\"", "Bash": r"\ACommand running in background with ID: (\w+)"}
+# what a tool's result says when it starts background work, by tool; a Bash command is read from the record instead, since one moved to the background says so after its own output
+STARTED = {"Agent": r"^agentId: (\w+)", "SendMessage": r"\"resumedAgentId\":\s*\"(\w+)\""}
 
 
 def text(content):
@@ -28,9 +28,13 @@ def running_work(transcript):
             continue
         for block in (block for block in content or [] if isinstance(block, dict)):
             if block.get("type") == "tool_use":
-                tools[block.get("id")] = STARTED.get(block.get("name"))
+                tools[block.get("id")] = block.get("name")
                 running.discard((block.get("input") or {}).get("task_id") if block.get("name") == "TaskStop" else None)
-            elif (pattern := tools.get(block.get("tool_use_id"))) and (found := re.search(pattern, text(block.get("content")), re.M)):
+            elif (name := tools.get(block.get("tool_use_id"))) == "Bash":
+                result = record.get("toolUseResult")  # a string for a refused or failed call
+                if isinstance(result, dict) and result.get("backgroundTaskId"):
+                    running.add(result["backgroundTaskId"])
+            elif name in STARTED and (found := re.search(STARTED[name], text(block.get("content")), re.M)):
                 running.add(found.group(1))
     return running
 
