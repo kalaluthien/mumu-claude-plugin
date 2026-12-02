@@ -1,0 +1,19 @@
+name: publish-release
+
+on:
+  push:
+    tags: ["*-v[0-9]*"]  # a plugin's tag `<plugin>-v<version>`, never the older `v<version>`
+
+permissions:
+  contents: write  # creating a release
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          gh release create "$GITHUB_REF_NAME" --verify-tag --latest=false --title "$GITHUB_REF_NAME" \
+            --notes "$(git log -1 --format=%B "$GITHUB_REF_NAME")"
+        env:
+          GH_TOKEN: ${{ github.token }}
