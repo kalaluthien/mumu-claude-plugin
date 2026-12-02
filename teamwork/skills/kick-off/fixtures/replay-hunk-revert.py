@@ -27,6 +27,9 @@
   text file's hunk, the failing runner's and each of the three files' as unneeded, not a failure at the head, makes three mutants that the runner kills,
   and exits 1.
 
+- `stray-gone`: a check that starts, in a session of its own, a process that exits once `ps` has listed it, as a stray can end between the
+  listing and its kill, makes `--hunks` name none and exit 0, not end by a traceback.
+
 usage: replay-hunk-revert.py"""
 import pathlib
 import sys
@@ -143,6 +146,25 @@ def replay(folder):
     cases.step("score-held-by-runner", done.returncode == 1 and "p/other.txt:1: unneeded hunk" in done.stdout and "p/fixtures/replay-broken.py:1: unneeded hunk" in done.stdout
          and all(f"p/{file}:1: unneeded hunk" in done.stdout for file in ("lib.py", "fixtures/helper.py", "fixtures/replay-deep/replay-deep.py"))
          and "p/tool.py" not in done.stdout and "notes" not in done.stdout and "fails at the head" not in done.stdout and "3 mutants made, 5 unneeded" in done.stdout, (done.returncode, done.stdout, done.stderr))
+    mark = folder / "brief"
+    mark.mkdir()
+    git("checkout", "-q", "-b", "strays", "main")
+    (work / "brief.py").write_text("import os, pathlib, sys, time\nmark = pathlib.Path(sys.argv[1])\n(mark / 'pid').write_text(str(os.getpid()))\n"
+                                   "for _ in range(1200):\n    if (mark / 'listed').exists():\n        break\n    time.sleep(0.05)\n")
+    (work / "start.py").write_text("import os, pathlib, subprocess, sys, time\nmark = pathlib.Path(sys.argv[1])\n(mark / 'pid').unlink(missing_ok=True)\n"
+                                   "subprocess.Popen([sys.executable, os.path.abspath('brief.py'), str(mark)], start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
+                                   "while not (mark / 'pid').exists():\n    time.sleep(0.01)\n")
+    git("add", "-A")
+    git("commit", "-qm", "strays")
+    (work / "a.txt").write_text("new\n")
+    git("commit", "-qam", "change")
+    shim = sandbox.bin / "ps"  # lists a stray, then answers only once it has exited, as a stray that ends between the listing and its kill
+    shim.write_text(f"#!/bin/sh\nlisted=$(/bin/ps \"$@\")\nif [ -f {mark}/pid ] && [ ! -f {mark}/listed ]; then\n  touch {mark}/listed\n"
+                    f"  while kill -0 \"$(cat {mark}/pid)\" 2>/dev/null; do sleep 0.05; done\n  kill -0 \"$(cat {mark}/pid)\" 2>/dev/null || touch {mark}/gone\nfi\nprintf '%s\\n' \"$listed\"\n")
+    shim.chmod(0o755)
+    code, out, error = call(f"python3 start.py {mark} && grep -q new a.txt && echo ok", "--hunks", "--jobs", "1", "--ref", "strays~1")
+    shim.unlink()
+    cases.step("stray-gone", code == 0 and "0 unneeded" in out and (mark / "gone").exists() and "Traceback" not in error, (code, out, error))
     return cases.finish()
 
 

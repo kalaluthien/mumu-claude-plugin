@@ -572,7 +572,10 @@ def end_strays(folder):
     for line in listed:
         pid, _, command = line.strip().partition(" ")
         if pid.isdigit() and int(pid) != os.getpid() and str(folder) + os.sep in command:
-            os.kill(int(pid), signal.SIGKILL)
+            try:
+                os.kill(int(pid), signal.SIGKILL)
+            except ProcessLookupError:  # it ended after the listing
+                pass
 
 
 def descendants(pid):
