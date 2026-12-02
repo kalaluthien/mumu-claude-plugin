@@ -21,3 +21,4 @@ Own your work from a root or the owner's words to its end. Work is done when the
 - **Live runs**: a `[check]` that starts a session runs `claude -p` as its first pipe stage and says `watches: <path>...`, so [run-criteria.py](../scripts/run-criteria.py) replays its transcript and counts its sessions toward the `live runs` cap.
 - **Changed task**: when the heartbeat prints `changed #<n>` or `holds nothing`, do what the line says, and compare your board state with your real progress, since the pane shows a task in progress only while `holders` names a session; fix any mismatch by a `decide` or a `BLOCKED:`.
 - **Return doubts**: return your doubts and any departure from the task with the result.
+- **Cleanup**: build a task that removes odd or unused parts as [cleanup.md](cleanup.md) says, since its lenses find more than the task's own words name.

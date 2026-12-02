@@ -9,4 +9,4 @@ The steering lines a manager hands a worker, one row per case, which [print-stee
 | shared-files | any | holding files another open task touches | `BLOCKED:` at once, and start the part whose files that task never touches. |
 | new-mechanism | any | using a mechanism new to the repository | Read its official docs before you design. |
 | piped-check | any | a `[check]` that pipes a producer into a tool | Run `run-criteria.py` with `--pass <n>=<sample-file>`, since the base run never reaches its pass path. |
-| cleanup | any | a cleanup or wrap-up task | Exercise abstract thinking: look for the same goal with fewer moving parts, surface implicit state machines and check them against intent, and surface relied-on but unenforced invariants and enforce those a short check can guard. |
+| cleanup | any | a cleanup or wrap-up task | Open `references/cleanup.md` of the kick-off skill with your task and follow it. |
