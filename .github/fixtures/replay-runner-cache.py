@@ -12,12 +12,14 @@ or `fail <case>: <detail>` per case, then `PASS` or `FAIL`, and exit 1 on any fa
 - `fresh-named-runs`: `--fresh <runner>` runs only the runner named on the same files;
 - `no-git-runs`: a folder that is no git checkout runs every runner on every call and keeps no memory;
 - `locked-git-dir-runs`: a git dir the run cannot write still runs every runner and prints a summary with 0 failures;
-- `failure-runs`: a failing runner runs on every call, and its `fixture` line is printed each time.
+- `failure-runs`: a failing runner runs on every call, and its `fixture` line is printed each time;
+- `case-lines-shown`: the check prints the `fail <case>` line of a runner that failed a case and the error line of one that crashed after a case line.
 
 usage: replay-runner-cache.py"""
 import os
 import pathlib
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -39,6 +41,7 @@ def main(args):
     if args:
         print(__doc__, file=sys.stderr)
         return 2
+    signal.signal(signal.SIGPIPE, signal.SIG_DFL)  # a reader that stops at the first matching line ends this run quietly, not with a broken-pipe error
     work = pathlib.Path(tempfile.mkdtemp(prefix="runner-cache-"))
     log = work.parent / f"{work.name}-runs.log"
     os.environ.update(HOME=str(work), RUNNERS_LOG=str(log), GIT_AUTHOR_NAME="probe", GIT_AUTHOR_EMAIL="probe@example.com",
@@ -108,6 +111,14 @@ def main(args):
     done = [subprocess.run([sys.executable, str(CHECK), str(plain)], capture_output=True, text=True) for _ in range(2)]
     ran = sorted(log.read_text().split())
     step("no-git-runs", ran == sorted(["alpha", "alpha-two", "beta", "gamma", "github"] * 2) and not list(plain.rglob("check-repository-passes")), (ran, [d.stdout for d in done]))
+    shown = pathlib.Path(tempfile.mkdtemp(prefix="runner-lines-"))
+    (shown / "p" / "fixtures").mkdir(parents=True)
+    (shown / "p" / "fixtures" / "replay-cases.py").write_text("print('ok first')\nprint('fail second: the count was 3')\nprint('FAIL third: a runner of the older form')\nprint('FAIL')\nraise SystemExit(1)\n")
+    (shown / "p" / "fixtures" / "replay-crash.py").write_text("print('ok first', flush=True)\nraise RuntimeError('the sandbox broke')\n")
+    subprocess.run(["git", "init", "-q", "-b", "main"], cwd=shown, check=True)
+    subprocess.run(["git", "add", "."], cwd=shown, check=True)
+    out = subprocess.run([sys.executable, str(CHECK), str(shown)], capture_output=True, text=True).stdout
+    step("case-lines-shown", "fail second: the count was 3" in out and "FAIL third: a runner of the older form" in out and "\n    FAIL\n" not in out and "RuntimeError: the sandbox broke" in out, out)
     print("PASS" if all(results.values()) else "FAIL")
     return 0 if all(results.values()) else 1
 

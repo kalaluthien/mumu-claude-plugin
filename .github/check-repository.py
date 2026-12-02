@@ -720,9 +720,11 @@ def run_fixtures(root, files, failures, fresh):
             except (OSError, subprocess.TimeoutExpired) as error:
                 return "fixture {}: {}".format(label, error)
             lines = (done.stdout.strip() or done.stderr.strip()).splitlines() or [""]
-            # a runner's last line is only its verdict, so the lines naming each fault go with it, for a reader of the CI log
-            faults = ["    " + line[:200] for line in lines[:-1] if line.startswith("FAIL")]
+            # a runner's last line is only its verdict, so the lines naming each fault, and the error a crash ended with, go with it, for a reader of the CI log
+            faults = ["    " + line[:200] for line in lines[:-1] if line.startswith(("FAIL", "fail "))]
             if done.returncode:
+                errors = done.stderr.strip().splitlines() if done.stdout.strip() else []  # a crash after a case line leaves its error on stderr
+                faults += ["    " + errors[-1][:200]] if errors else []
                 return "\n".join(["fixture {}: exit {}, {}".format(label, done.returncode, lines[-1][:200])] + faults)
             reads = traced_reads(root, log) if records else None
             try:
