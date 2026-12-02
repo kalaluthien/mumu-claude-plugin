@@ -14,6 +14,9 @@ usage: replay-local-landing.py [--case <name>]   (no argument: every one in turn
 - owned-branches: removing a worker removes each merged `<name>-<word>` branch it owns, here and on `origin`, keeps one with unmerged commits and an `origin` one of no worker branch name and says so, and leaves a branch of another name
 - rebased: a sha a judge approved still merges once a rebase onto a moved base left its diff the same, or onto a base that took one of its edits, and is refused once the rebased branch changed its diff, by its text or by whitespace alone
 - conflict-marker: a change whose file adds a leftover `|||||||` conflict marker line is refused with its file and line, and nothing moves, while one that adds a Markdown `=======` heading underline merges
+- marker-lines: a marker after a line holding a form feed is refused at the line git numbers it, and nothing moves, while a heading underline after a line holding a form feed,
+  a lone CR and U+2028, and one ending CRLF, merges; a marker in a file whose name is no UTF-8 is refused by that name
+- merge-bytes: a change whose lines are no UTF-8, one with trailing whitespace and one ending CRLF, merges with its bytes unchanged
 - dirty-base: an uncommitted file of the base checkout that the change also edits, its name holding a space, refuses the merge before any push, and nothing moves
 - release: a merge in a repository with a release hook commits the file the hook writes and pushes the tag it prints;
 - named-causes: a task number no `int` reads, a body file that is not UTF-8, a record that is no change record in each of its ways and a conflict marker on a line that is
@@ -184,6 +187,44 @@ def case_conflict_marker(work):
     run = merged(sandbox, tree, head)
     if run.returncode:
         return replay_probe.fail(f"a Markdown heading underline was refused: {run.stderr.strip()[-200:]}")
+    return 0
+
+
+def case_marker_lines(work):
+    sandbox = setup(work / "marker")
+    tree, head = worker(sandbox, text="a\x0c=======\n=======\n<<<<<<< x\n")
+    before = bases(sandbox)
+    run = merged(sandbox, tree, head)
+    if run.returncode != 1 or "b.txt:3" not in run.stderr or "b.txt:2" in run.stderr or before != bases(sandbox) or change_state(sandbox) != "OPEN":
+        return replay_probe.fail(f"a marker after a form feed: merge exited {run.returncode}: {run.stderr.strip()[-300:]}; the bases moved {before} -> {bases(sandbox)}")
+    sandbox = setup(work / "underline")
+    tree, head = worker(sandbox, name="b.md", text="a\x0cb\rc\u2028d\nTitle\n=======\ntext\nOther\r\n=======\r\n")
+    run = merged(sandbox, tree, head)
+    if run.returncode:
+        return replay_probe.fail(f"a heading underline after a form feed was refused: {run.stderr.strip()[-300:]}")
+    sandbox = setup(work / "name")
+    tree, _ = worker(sandbox, text="<<<<<<< x\n")
+    # only the index holds the name, since some filesystems refuse it
+    sandbox.git("update-index", "--add", "--cacheinfo", f"100644,{rev(sandbox, tree, 'HEAD:b.txt')},odd\udcff.txt", cwd=tree)
+    sandbox.git("commit", "-q", "-m", "a marker under a name that is no UTF-8", cwd=tree)
+    judge(sandbox, tree, "1")
+    run = merged(sandbox, tree, rev(sandbox, tree, "HEAD"))
+    if run.returncode != 1 or "odd\\udcff.txt:1" not in run.stderr or "Traceback" in run.stderr:
+        return replay_probe.fail(f"a marker under a name that is no UTF-8: merge exited {run.returncode}: {run.stderr.strip()[-300:]}")
+    return 0
+
+
+def case_merge_bytes(work):
+    sandbox = setup(work)
+    tree, _ = worker(sandbox)
+    held = b"caf\xe9 \nna\xefve\r\n"
+    (tree / "latin.txt").write_bytes(held)
+    sandbox.git("add", "-A", cwd=tree)
+    sandbox.git("commit", "-q", "-m", "lines that are no UTF-8", cwd=tree)
+    judge(sandbox, tree, "1")
+    run = merged(sandbox, tree, rev(sandbox, tree, "HEAD"))
+    if run.returncode or rev(sandbox, sandbox.repository, "main:latin.txt") != rev(sandbox, tree, "HEAD:latin.txt") or (sandbox.repository / "latin.txt").read_bytes() != held:
+        return replay_probe.fail(f"lines that are no UTF-8: merge exited {run.returncode}: {run.stderr.strip()[-300:]}")
     return 0
 
 
@@ -607,17 +648,9 @@ def case_named_causes(work):
     sandbox.git("commit", "-q", "-am", "marker", cwd=tree)
     marked = rev(sandbox, tree, "HEAD")
     script(sandbox, VERDICT, "--gaps", "--change", "1", marked, cwd=tree, check=True)
-    # git's output is read strictly, so nothing undecodable is run or committed
-    undecoded = refused(1, "use-landing: UnicodeDecodeError", "merge", "1", marked)
+    undecoded = refused(1, "leftover merge conflict marker at latin.txt:1", "merge", "1", marked)
     if undecoded:
         return replay_probe.fail(undecoded)
-    (tree / "latin.txt").write_text("<<<<<<< cafe\n")
-    sandbox.git("commit", "-q", "-am", "plain marker", cwd=tree)
-    marked = rev(sandbox, tree, "HEAD")
-    script(sandbox, VERDICT, "--gaps", "--change", "1", marked, cwd=tree, check=True)
-    marker = refused(1, "leftover merge conflict marker at latin.txt:1", "merge", "1", marked)
-    if marker:
-        return replay_probe.fail(marker)
     hook = tree / ".github" / "plan-release.py"
     hook.parent.mkdir()
     hook.write_text("import sys\nsys.stderr.buffer.write(b'no tag caf\\xe9')\nsys.exit(1)\n")
@@ -657,7 +690,7 @@ def case_release(work):
 
 
 CASES = {"release": case_release, "finder": case_finder, "fix-count": case_fix_count, "pushes": case_pushes, "push-refused": case_push_refused, "no-gh": case_no_gh, "no-origin": case_no_origin, "swap-retired": case_swap_retired, "rebased": case_rebased,
-         "conflict-marker": case_conflict_marker, "dirty-base": case_dirty_base, "owned-branches": case_owned_branches,
+         "conflict-marker": case_conflict_marker, "marker-lines": case_marker_lines, "merge-bytes": case_merge_bytes, "dirty-base": case_dirty_base, "owned-branches": case_owned_branches,
          "closed": case_closed, "named-causes": case_named_causes, "since-bytes": case_since_bytes, "strategy": case_strategy, "approved": case_approved}
 
 

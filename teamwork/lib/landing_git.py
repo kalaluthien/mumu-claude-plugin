@@ -328,9 +328,13 @@ def conflict_markers(base, head):
     """The `<file>:<line>` of each line HEAD adds since it left BASE that is a leftover merge conflict marker, as `git diff --check` finds them, but not a bare `=======`, which a Markdown heading underline also is
     and which a real conflict never holds without its `<<<<<<<` or `>>>>>>>` line."""
     fork = git("merge-base", base, head).stdout.strip()
-    found = git("diff", "--check", "--no-color", "--no-ext-diff", fork, head).stdout if fork else ""
-    places = [line.rsplit(":", 1)[0] for line in found.splitlines() if line.endswith(": leftover conflict marker")]
-    return [place for place in places if git("show", f"{head}:{place.rsplit(':', 1)[0]}").stdout.splitlines()[int(place.rsplit(":", 1)[1]) - 1].rstrip() != "======="]
+
+    def lines(*argv):  # bytes, since a diff or a file holds any, split at LF alone, as git numbers lines
+        return subprocess.run(["git", *argv], capture_output=True).stdout.split(b"\n")
+
+    found = lines("diff", "--check", "--no-color", "--no-ext-diff", fork, head) if fork else []
+    places = [os.fsdecode(line.rsplit(b":", 1)[0]) for line in found if line.endswith(b": leftover conflict marker")]
+    return [place for place in places if lines("show", f"{head}:{place.rsplit(':', 1)[0]}")[int(place.rsplit(":", 1)[1]) - 1].rstrip() != b"======="]
 
 
 def merge(number, sha):
