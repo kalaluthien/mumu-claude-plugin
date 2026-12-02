@@ -8,10 +8,10 @@
 usage: replay-protocol-rows.py
 
 It reads `references/protocol.md`'s Operations table, each adapter `references/adapters.md` names for a port, and the verbs of
-`use-board.py` and `use-landing.py`, and lists each operation no playbook or protocol rule names outside that table, each operation no adapter of its
+`use-board.py` and `use-landing.py`, and lists each operation no playbook and no rule of the protocol's `## Rules` names, each operation no adapter of its
 port has a row for, each adapter row that is no operation of its port, each script verb, of a usage line or of `use-board.py`'s `VERBS`, that no row of its
 adapter calls, and each adapter file a script of the plugin names that is not there. On this
-skill it must list none; on a copy that adds an operation no playbook names, a row outside its port and a verb with no row, it must
+skill it must list none; on a copy that adds an operation no playbook names, two named only in the Domain or another row's text (`rules-only`), a row outside its port and a verb with no row, it must
 list those alone, with a verb added to `VERBS` only and a script naming a missing adapter. Standard library only, Python 3.14."""
 
 import pathlib
@@ -45,7 +45,7 @@ def mismatches(skill):
     references = skill / "references"
     protocol = (references / "protocol.md").read_text()
     operations = set(ROW.findall(protocol))
-    playbooks = ROW.sub("", protocol) + "".join(path.read_text() for path in references.rglob("*.md")
+    playbooks = protocol.partition("\n## Rules\n")[2] + "".join(path.read_text() for path in references.rglob("*.md")
                                                 if path.name != "protocol.md" and "adapters" not in path.relative_to(references).parts)
     adapters = [(port, references / link) for port, link in ADAPTER.findall((references / "adapters.md").read_text())]
     found = ["{} `{}`: no playbook names it".format(port, name) for port, name in sorted(operations)
@@ -78,6 +78,11 @@ def plant(skill):
         assert after in text, (path, after)
         (skill / path).write_text(text.replace(after, after + line, 1))
     add("references/protocol.md", "| --- | --- | --- |\n", "| board | `ghost` | haunts a task |\n")
+    # named only where no step is: the protocol's Domain and another row's own text
+    add("references/protocol.md", "| --- | --- | --- |\n", "| board | `mute` | told by `phantom` |\n| board | `phantom` | told by the Domain |\n")
+    add("references/protocol.md", "## Domain\n\n", "A `mute` task.\n\n")
+    for name in ("mute", "phantom"):
+        add("references/adapters/board-git.md", "| operation | how |\n| --- | --- |\n", f"| `{name}` | nowhere |\n")
     add("references/adapters/board-git.md", "| operation | how |\n| --- | --- |\n", "| `ghost` | `use-board.py ghost` |\n")
     add("references/adapters/landing-git.md", "| operation | how |\n| --- | --- |\n", "| `wander` | nowhere |\n")
     add("scripts/use-board.py", "usage: use-board.py reopen <task>\n", "usage: use-board.py drift <task>\n")
@@ -98,7 +103,7 @@ def main(args):
         print(__doc__, file=sys.stderr)
         return 2
     holds = check("the protocol, its playbooks, adapters and scripts name the same operations", mismatches(SKILL))
-    wanted = {"board `ghost`: no playbook names it", "landing-git.md `wander`: no operation of the landing port",
+    wanted = {"board `mute`: no playbook names it", "board `phantom`: no playbook names it", "board `ghost`: no playbook names it", "landing-git.md `wander`: no operation of the landing port",
               "use-board.py `drift`: no row of board-git.md calls it", "use-board.py `stray`: no row of board-git.md calls it",
               "name-adapter.py: names the missing adapter gone.md"}
     with tempfile.TemporaryDirectory() as work:
@@ -107,6 +112,7 @@ def main(args):
         plant(copy)
         listed = set(mismatches(copy))
     problems = ["missing " + line for line in sorted(wanted - listed)] + ["wrongly lists " + line for line in sorted(listed - wanted)]
+    holds = check("rules-only", [line for line in problems if "`mute`" in line or "`phantom`" in line]) and holds
     holds = check("a planted operation no playbook names, row outside its port and verb with no row are listed alone", problems) and holds
     print("PASS" if holds else "FAIL")
     return 0 if holds else 1

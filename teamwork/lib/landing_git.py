@@ -19,7 +19,7 @@ import team_signal
 
 RELEASE_HOOK = ".github/plan-release.py"
 CITES = re.compile(r"\((?:#|task )(\d+)\)")
-TASK_URL = re.compile(r"refs/teamwork-blackboard/(?:[^\s#)]*/)?(\d+)\b")
+TASK_URL = re.compile(r"refs/teamwork-blackboard/(?:[^\s#);,]*/)?(\d+)\b")
 
 
 def git(*argv, cwd=None, stdin=None):
@@ -63,9 +63,11 @@ def cited(entry):
 
 
 def find(tasks):
-    """The url of each open change citing one of TASKS, numbers, in the changes' order."""
-    wanted = {int(number) for number in tasks}
-    return [f"file://{folder()}/{entry['number']}.json" for entry in sorted(records() or [], key=lambda entry: entry["number"])
+    """The url of each open change citing one of TASKS, numbers, in the changes' order; LookupError outside a repository, where none would read as none open."""
+    wanted, found = {int(number) for number in tasks}, records()
+    if found is None:
+        raise LookupError("run it inside the repository")
+    return [f"file://{folder()}/{entry['number']}.json" for entry in sorted(found, key=lambda entry: entry["number"])
             if entry["state"] == "OPEN" and cited(entry) & wanted]
 
 
@@ -229,8 +231,8 @@ def release(number, base, commit):
     source = git("show", f"{commit}:{RELEASE_HOOK}")
     if source.returncode:
         return commit, []
-    with tempfile.TemporaryDirectory() as folder:
-        script, written = pathlib.Path(folder, "plan-release.py"), pathlib.Path(folder, "written")
+    with tempfile.TemporaryDirectory() as scratch:
+        script, written = pathlib.Path(scratch, "plan-release.py"), pathlib.Path(scratch, "written")
         script.write_text(source.stdout)
         written.mkdir()
         planned = subprocess.run([sys.executable, str(script), base, commit, str(written)], capture_output=True, text=True)
@@ -239,8 +241,8 @@ def release(number, base, commit):
         return with_files(number, commit, written), planned.stdout.split()
 
 
-def with_files(number, commit, folder):
-    """A commit like COMMIT, same parent and message, whose tree also holds each file under FOLDER at its path there; LookupError when git refuses one."""
+def with_files(number, commit, written):
+    """A commit like COMMIT, same parent and message, whose tree also holds each file under WRITTEN at its path there; LookupError when git refuses one."""
     with tempfile.TemporaryDirectory() as scratch:
         index = {**os.environ, "GIT_INDEX_FILE": str(pathlib.Path(scratch, "index"))}
 
@@ -251,9 +253,9 @@ def with_files(number, commit, folder):
             return done.stdout.strip()
 
         indexed("read-tree", commit)
-        for path in folder.rglob("*"):
+        for path in written.rglob("*"):
             if path.is_file():
-                indexed("update-index", "--add", "--cacheinfo", f"100644,{indexed('hash-object', '-w', '--', str(path))},{path.relative_to(folder).as_posix()}")
+                indexed("update-index", "--add", "--cacheinfo", f"100644,{indexed('hash-object', '-w', '--', str(path))},{path.relative_to(written).as_posix()}")
         return indexed("commit-tree", indexed("write-tree"), "-p", f"{commit}^", "-F", "-", stdin=git("cat-file", "commit", commit).stdout.split("\n\n", 1)[1])
 
 

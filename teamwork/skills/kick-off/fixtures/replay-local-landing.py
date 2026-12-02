@@ -15,6 +15,8 @@ usage: replay-local-landing.py [--case <name>]   (no argument: every one in turn
 - rebased: a sha a judge approved still merges once a rebase onto a moved base left its diff the same, or onto a base that took one of its edits, and is refused once the rebased branch changed its diff, by its text or by whitespace alone
 - conflict-marker: a change whose file adds a leftover `|||||||` conflict marker line is refused with its file and line, and nothing moves, while one that adds a Markdown `=======` heading underline merges
 - dirty-base: an uncommitted file of the base checkout that the change also edits, its name holding a space, refuses the merge before any push, and nothing moves
+- release: a merge in a repository with a release hook commits the file the hook writes and pushes the tag it prints;
+- finder: `find` ends a body's task url at `;` or `,`, lists in the changes' order, and outside a repository exits 1 naming that;
 - closed: `find <task>...` lists each open change citing one of the tasks by its title, else its body's first task url, and none by a later mention, nor an abandoned one; an `abandon` with no reason and an unknown verb print the usage, exit 2 and change nothing; another worker's `abandon` of a change, and its own worker's with a blank reason, exit 1 and leave it open, its own worker's closes it unmerged with its reason, trimmed, the branch's tip and the time, and a second close and a merge of it are then refused, the base as it was
 - strategy: in a worktree whose change is an eight-line `tool.py`, an untracked nested repository and a broken link count no lines, so pick-check-strategy.py prints the code playbook
   at its small-change tier, `mid`, `medium`, under its 10 lines, and an unreadable untracked file counts as too many, so it prints the full tier, `mid`, `high`
@@ -420,7 +422,46 @@ def case_fix_count(work):
     return 0
 
 
-CASES = {"fix-count": case_fix_count, "pushes": case_pushes, "push-refused": case_push_refused, "no-gh": case_no_gh, "no-origin": case_no_origin, "swap-retired": case_swap_retired, "rebased": case_rebased,
+def case_finder(work):
+    sandbox = setup(work)
+    tree, _ = worker(sandbox)
+    urls = "git+file:///x/refs/teamwork-blackboard/team/"
+    for number, joint in ((2, ";"), (3, ",")):
+        replay_probe.write_text(sandbox.work, "joined.md", f"Task: {urls}{number}{joint}{urls}9\n")
+        script(sandbox, LANDING, "change", "probe-worker", "Joined urls", sandbox.work / "joined.md", cwd=tree, check=True)
+    found = [[int(pathlib.Path(line).stem) for line in script(sandbox, LANDING, "find", task, cwd=tree, check=True).stdout.split()] for task in ("2", "3", "9")]
+    if found != [[2], [3], []]:
+        return replay_probe.fail(f"`find` of 2, 3 and 9 over urls joined by `;` and `,` listed {found}")
+    for _ in range(4, 11):  # change 10's file name sorts before change 2's
+        script(sandbox, LANDING, "change", "probe-worker", "Later part (task 2)", sandbox.work / "joined.md", cwd=tree, check=True)
+    listed = [int(pathlib.Path(line).stem) for line in script(sandbox, LANDING, "find", "2", cwd=tree, check=True).stdout.split()]
+    if listed != [2, 4, 5, 6, 7, 8, 9, 10]:
+        return replay_probe.fail(f"`find 2` listed {listed}, not in the changes' order")
+    outside = work / "outside"
+    outside.mkdir()
+    run = script(sandbox, LANDING, "find", "2", cwd=outside)
+    if run.returncode != 1 or run.stdout or "inside the repository" not in run.stderr:
+        return replay_probe.fail(f"`find` outside a repository exited {run.returncode}: {run.stdout}{run.stderr}")
+    return 0
+
+
+def case_release(work):
+    sandbox = setup(work)
+    (sandbox.repository / ".github").mkdir()
+    replay_probe.write_text(sandbox.repository, ".github/plan-release.py",
+                            "import pathlib, sys\npathlib.Path(sys.argv[3], 'version.txt').write_text('1\\n')\nprint('probe-v1')\n")
+    sandbox.git("add", "-A")
+    sandbox.git("commit", "-q", "-m", "a release hook")
+    sandbox.git("push", "-q", "origin", "main")
+    tree, head = worker(sandbox)
+    run = merged(sandbox, tree, head)
+    written, tags = replay_probe.sh("git", "show", "main:version.txt", cwd=sandbox.repository, environment=sandbox.environment, check=False).stdout, sandbox.git("tag", cwd=sandbox.origin)
+    if run.returncode or written != "1\n" or tags.split() != ["probe-v1"]:
+        return replay_probe.fail(f"a merge with a release hook exited {run.returncode}: {run.stderr.strip()[-200:]}; main holds {written!r}, origin the tags {tags.split()}")
+    return 0
+
+
+CASES = {"release": case_release, "finder": case_finder, "fix-count": case_fix_count, "pushes": case_pushes, "push-refused": case_push_refused, "no-gh": case_no_gh, "no-origin": case_no_origin, "swap-retired": case_swap_retired, "rebased": case_rebased,
          "conflict-marker": case_conflict_marker, "dirty-base": case_dirty_base, "owned-branches": case_owned_branches,
          "closed": case_closed, "strategy": case_strategy, "approved": case_approved}
 
