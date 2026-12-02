@@ -42,7 +42,18 @@ usage: replay-local-landing.py [--case <name>]   (no argument: every one in turn
   after an `approve` and a fix `pick-verdict.py --since` calls `judge again`, the tip is refused, a verdict on the head the tip moved past is refused, and the
   approved head, named by a short sha, lands without the fix; a document fix it calls `merge` carries the approval to the tip, a rewritten tip is refused,
   and the rebased tip lands; with its branch deleted, a verdict and a merge exit 1 naming why; a verdict on a merged change exits 1 printing
-  nothing; a tip whose hunk is the approved one at other lines is refused"""
+  nothing; a tip whose hunk is the approved one at other lines is refused
+- approval-base: `--since` on a change of another base, rebased onto `main`, calls `judge again` and refuses `--ref main`, while a document fix on that base keeps
+  the approval, named by a short sha; an approval older than a `fix` at the tip or before it is not carried, nor one of a head no judge read, a newer one is; a tag named like the base hides no code, a head with two merge bases is refused, the merge refuses a rebased tip sent back, reworded or not, and takes one approved after that `fix`, an approved head with two merge bases is refused too, and the approved head itself lands under or after a rejected later commit and the merge refuses a rebase that kept a file the base deleted
+- since-kept: `pick-verdict.py --since` calls `judge again`, keeping nothing, on a rebased branch whose binary file or whose line endings alone changed, whose
+  conflict was resolved, or whose manifest changed in more than its `version`, on code or a manifest committed after the approval and reverted in the work
+  tree alone, on uncommitted or untracked code, on another JSON file's `version`, on code a `--ref` already holds, and names several files in order; it calls
+  `merge`, keeping the approval, on a rebased branch with no fix, with an added document sorting after the unchanged code, or with a `version` fix of a manifest
+  the base also edited, or beside an ignored file; it judges again a file the base deleted and the rebase kept, code renamed to a document, committed or staged,
+  code beside a file named `HEAD` or after an approved head named like a folder, a submodule the settings hide, a base file a merge of the base dropped, a
+  manifest's new file mode, its `0` turned `false`, its reordered keys, its edit a merge of the base dropped, its resolved conflict of `version`, a
+  manifest or file the base deleted and a rebase or merge kept; an unknown
+  approved head or `--ref`, a rebased branch against a `--ref` of no shared history and an index git cannot read exit 1 naming why"""
 import json
 import pathlib
 import re
@@ -1017,7 +1028,421 @@ def case_multiline_process(work):
         return replay_probe.fail(f"a command line holding a break was misread: exit {run.returncode}, {run.stdout}{run.stderr[-300:]}")
 
 
-CASES = {"multiline-process": case_multiline_process, "half-done": case_half_done, "manifest-bytes": case_manifest_bytes, "keeps-ignored": case_keeps_ignored, "release": case_release, "finder": case_finder, "fix-count": case_fix_count, "pushes": case_pushes, "push-refused": case_push_refused, "no-gh": case_no_gh, "no-origin": case_no_origin, "swap-retired": case_swap_retired, "rebased": case_rebased,
+MANIFEST = "probe/.claude-plugin/plugin.json"
+
+
+def manifest(version, name="probe", note="a"):
+    # the filler keeps `version` and `note` in separate hunks, so edits of the two merge cleanly
+    return json.dumps({"name": name, "version": version, **{f"gap{n}": n for n in range(8)}, "note": note}, indent=2) + "\n"
+
+
+SYMLINK = object()  # in the files of a base or a change, a file turned into a link
+
+
+def put(folder, name, text):
+    if text is SYMLINK:
+        (folder / name).unlink(missing_ok=True)
+        (folder / name).symlink_to("a.txt")
+    else:
+        replay_probe.write_text(folder, name, text)
+
+
+def since(work, rebase, fix, base=None, ref=(), of=None, own=None, change=True, within="."):
+    """`pick-verdict.py --since` on an approved change of a binary file, `code.py` and `b.txt`, after the base moved, by the files BASE too, and the branch was
+    rebased when REBASE, and after FIX of its tree; the run, the files it names and whether change 1 kept a second verdict."""
+    sandbox = setup(work)
+    (sandbox.repository / MANIFEST).parent.mkdir(parents=True)
+    replay_probe.write_text(sandbox.repository, MANIFEST, manifest("1.0.0"))
+    replay_probe.write_text(sandbox.repository, "probe/plugin.json", manifest("1.0.0"))
+    replay_probe.write_text(sandbox.repository, "notes.md", "base\n")
+    sandbox.git("add", "-A")
+    sandbox.git("commit", "-q", "-m", "a manifest")
+    tree = pathlib.Path(script(sandbox, SCRIPTS / "add-worktree.py", "probe-worker", "main", check=True).stdout.strip())
+    (tree / "data.bin").write_bytes(b"\0approved")
+    (tree / "code.py").write_bytes(b"first = 1\nsecond = 2\n")
+    (tree / "a.txt").write_text("worked on\n")
+    for name, text in (own or {}).items():
+        put(tree, name, text)
+    commit_in(sandbox, tree, "b.txt", "work\n", "work")
+    replay_probe.write_text(sandbox.work, "body.md", "Probe change. Closes #1.\n")
+    script(sandbox, LANDING, "change", "probe-worker", "Probe change", sandbox.work / "body.md", cwd=tree, check=True)
+    judge(sandbox, tree, "1")
+    approved = rev(sandbox, tree, "HEAD")
+    sandbox.git("tag", "probe", approved, cwd=tree)  # a name that is also a folder
+    if rebase:
+        for name, text in {"c.txt": "base moved\n", **(base or {})}.items():
+            if text is None:
+                (sandbox.repository / name).unlink()
+            else:
+                put(sandbox.repository, name, text)
+        sandbox.git("add", "-A")
+        sandbox.git("commit", "-q", "-m", "moved")
+        try:
+            sandbox.git("rebase", "-q", "main", cwd=tree)
+        except RuntimeError:
+            if "b.txt" in (base or {}):  # a file the base deleted is kept as the change had it
+                replay_probe.write_text(tree, "b.txt", "resolved\n")
+            for name, text in (own or {}).items():
+                for left in tree.glob(f"{name}*"):  # git leaves each side of a conflict of two types under a name of its own
+                    left.unlink()
+                put(tree, name, text)
+            sandbox.git("add", "-A", cwd=tree)
+            sandbox.git("-c", "core.editor=true", "rebase", "--continue", cwd=tree)
+    fix(sandbox, tree)
+    (tree / within).mkdir(exist_ok=True)
+    run = script(sandbox, VERDICT, "--since", of or approved, *(["--ref", *ref] if ref else []), *(["--change", "1"] if change else []), cwd=tree / within)
+    named = re.search(r"no judge read: (.*?)\. Brief", run.stdout)
+    record = json.loads((sandbox.repository / ".teamwork" / "changes" / "1.json").read_text())
+    return run, named[1].split(", ") if named else [], len(record["verdicts"]) > 1
+
+
+def committed(name, data):
+    def fix(sandbox, tree):
+        (tree / name).write_bytes(data)
+        sandbox.git("add", "-A", cwd=tree)
+        sandbox.git("commit", "-q", "-m", f"fix {name}", cwd=tree)
+    return fix
+
+
+def reverted(name, data):
+    """A commit of DATA to NAME, its work tree file then put back."""
+    def fix(sandbox, tree):
+        before = (tree / name).read_bytes()
+        committed(name, data)(sandbox, tree)
+        (tree / name).write_bytes(before)
+    return fix
+
+
+def several(sandbox, tree):
+    for name in ("f.py", "e.py", "data.bin", "code.py", "b.txt", "a.txt"):
+        (tree / name).write_text("unjudged\n")
+    sandbox.git("add", "-A", cwd=tree)
+    sandbox.git("commit", "-q", "-m", "fix several", cwd=tree)
+
+
+def renamed(commit):
+    def fix(sandbox, tree):
+        sandbox.git("mv", "code.py", "code.md", cwd=tree)
+        if commit:
+            sandbox.git("commit", "-q", "-m", "code becomes a document", cwd=tree)
+    return fix
+
+
+def head_named(sandbox, tree):
+    (tree / "HEAD").write_text("a file named like the head\n")
+    committed("code.py", b"unjudged = 1\n")(sandbox, tree)
+
+
+def submodule(sandbox, tree):
+    sandbox.git("config", "diff.ignoreSubmodules", "all", cwd=tree)
+    sandbox.git("update-index", "--add", "--cacheinfo", f"160000,{rev(sandbox, tree, 'HEAD')},sub", cwd=tree)
+    sandbox.git("commit", "-q", "-m", "a submodule", cwd=tree)
+
+
+def ignored(sandbox, tree):
+    (sandbox.repository / ".git" / "info" / "exclude").write_text("*.log\n")
+    (tree / "run.log").write_text("ignored\n")
+
+
+def broken_index(sandbox, tree):
+    pathlib.Path(sandbox.git("rev-parse", "--git-path", "index", cwd=tree).strip()).write_bytes(b"no index")
+
+
+def ours(sandbox, tree):
+    """The base moves, and the branch merges it keeping its own tree, which drops the base's file."""
+    replay_probe.write_text(sandbox.repository, "m.py", "the base's\n")
+    sandbox.git("add", "m.py")  # not the worktrees beneath the checkout
+    sandbox.git("commit", "-q", "-m", "moved")
+    sandbox.git("merge", "-q", "-s", "ours", "-m", "keep ours", "main", cwd=tree)
+
+
+def merging(name, text, *how):
+    """The base writes TEXT to NAME, or deletes NAME for no TEXT, and the branch merges it by the options HOW, keeping its own NAME in a conflict."""
+    def fix(sandbox, tree):
+        path = sandbox.repository / name
+        path.unlink() if text is None else path.write_text(text)
+        sandbox.git("add", name)  # not the worktrees beneath the checkout
+        sandbox.git("commit", "-q", "-m", "moved")
+        try:
+            sandbox.git("merge", "-q", "-m", "merge the base", *how, "main", cwd=tree)
+        except RuntimeError:
+            sandbox.git("add", name, cwd=tree)
+            sandbox.git("-c", "core.editor=true", "merge", "--continue", cwd=tree)
+    return fix
+
+
+def executable(commit):
+    def fix(sandbox, tree):
+        (tree / MANIFEST).chmod(0o755)
+        if commit:
+            sandbox.git("commit", "-q", "-a", "-m", "an executable manifest", cwd=tree)
+            (tree / MANIFEST).chmod(0o644)
+    return fix
+
+
+def orphan(sandbox, tree):
+    sandbox.git("branch", "lone", sandbox.git("commit-tree", "-m", "lone", "HEAD^{tree}", cwd=tree).strip(), cwd=tree)
+
+
+def leftover(commit, link=False):
+    """A file under a name git invents for a side of a conflict, holding code, or with LINK a link to nothing; when COMMIT, committed and then gone from the work
+    tree."""
+    def fix(sandbox, tree):
+        path = tree / f"tool.md~{rev(sandbox, tree, 'HEAD')}"
+        if commit:
+            committed(path.name, b"unjudged = 1\n")(sandbox, tree)
+            path.unlink()
+        elif link:
+            path.symlink_to("nowhere")
+        else:
+            path.write_text("unjudged = 1\n")
+    return fix
+
+
+def case_since_kept(work):
+    unfixed = lambda sandbox, tree: None
+    noted = {MANIFEST: manifest("1.0.0", note="b")}
+    judged = {"binary": (True, committed("data.bin", b"\0other"), None, "data.bin"),
+              "endings": (True, committed("code.py", b"first = 1\r\nsecond = 2\r\n"), None, "code.py"),
+              "resolved": (True, unfixed, {"b.txt": "the base's\n"}, "b.txt"),
+              "renamed-manifest": (True, committed(MANIFEST, manifest("1.0.1", "other", "b").encode()), noted, MANIFEST),
+              "reverted-code": (False, reverted("code.py", b"unjudged = 1\n"), None, "code.py"),
+              "reverted-rebased": (True, reverted("code.py", b"unjudged = 1\n"), None, "code.py"),
+              "reverted-manifest": (False, reverted(MANIFEST, manifest("1.0.0", "other").encode()), None, MANIFEST),
+              "uncommitted": (True, lambda sandbox, tree: (tree / "code.py").write_text("unjudged = 1\n"), None, "code.py"),
+              "untracked": (False, lambda sandbox, tree: (tree / "new.py").write_text("unjudged = 1\n"), None, "new.py"),
+              "edited-manifest": (False, lambda sandbox, tree: (tree / MANIFEST).write_text(manifest("1.0.0", "other")), None, MANIFEST),
+              "other-json": (False, committed("probe/plugin.json", manifest("1.0.1").encode()), None, "probe/plugin.json"),
+              "several": (False, several, None, "a.txt, b.txt, code.py, data.bin, e.py, f.py"),
+              "kept-deleted": (True, unfixed, {"a.txt": None}, "a.txt"),
+              "renamed": (False, renamed(True), None, "code.py"),
+              "renamed-staged": (False, renamed(False), None, "code.py"),
+              "head-named": (False, head_named, None, "HEAD, code.py"),
+              "submodule": (False, submodule, None, "sub"),
+              "merged-dropping": (False, ours, None, "m.py"),
+              "dropped-manifest": (False, merging(MANIFEST, manifest("1.0.0", note="b"), "-s", "ours"), None, MANIFEST),
+              "merged-kept-deleted": (False, merging("a.txt", None), None, "a.txt"),
+              "reordered-manifest": (False, committed(MANIFEST, json.dumps(dict(reversed(json.loads(manifest("1.0.0")).items()))).encode()), None, MANIFEST),
+              "mode": (False, executable(True), None, MANIFEST),
+              "mode-uncommitted": (False, executable(False), None, MANIFEST),
+              "typed-manifest": (False, committed(MANIFEST, manifest("1.0.0").replace('"gap0": 0', '"gap0": false').encode()), None, MANIFEST)}
+    for name, (rebase, fix, base, expected) in judged.items():
+        run, named, kept = since(work / name, rebase, fix, base)
+        if run.returncode or not run.stdout.startswith("judge again") or named != expected.split(", ") or kept:
+            return replay_probe.fail(f"{name}: exit {run.returncode}, kept {kept}, expected {expected} judged again: {run.stdout}{run.stderr[-300:]}")
+    sandbox = setup(work / "odd-conflict")
+    tree, _ = worker(sandbox)
+
+    def odd(path, blob, message):
+        # only the index holds the name, since some filesystems refuse it
+        sandbox.git("update-index", "--add", "--cacheinfo", f"100644,{rev(sandbox, path, blob)},odd\udcff.txt", cwd=path)
+        sandbox.git("commit", "-q", "-m", message, cwd=path)
+
+    odd(tree, "HEAD:b.txt", "the odd name")
+    approved = rev(sandbox, tree, "HEAD")
+    odd(sandbox.repository, "HEAD:a.txt", "the base's odd name")
+    sandbox.git("reset", "-q", "--soft", "main", cwd=tree)
+    sandbox.git("read-tree", "main", cwd=tree)
+    sandbox.git("add", "b.txt", cwd=tree)
+    odd(tree, f"{approved}:b.txt", "rebased")
+    run = script(sandbox, VERDICT, "--since", approved, cwd=tree)
+    if run.returncode or "no judge read: odd\\xff.txt." not in run.stdout:
+        return replay_probe.fail(f"a conflict on a name that is no UTF-8: exit {run.returncode}: {run.stdout}{run.stderr[-300:]}")
+    for name, fix in (("leftover-committed", leftover(True)), ("leftover-untracked", leftover(False)), ("leftover-link", leftover(False, True))):
+        run, named, kept = since(work / name, False, fix)
+        if run.returncode or len(named) != 1 or not named[0].startswith("tool.md~") or kept:
+            return replay_probe.fail(f"{name}: exit {run.returncode}, kept {kept}: {run.stdout}{run.stderr[-300:]}")
+    run, named, kept = since(work / "folder-named", False, committed("code.py", b"unjudged = 1\n"), of="probe")
+    if run.returncode or named != ["code.py"] or kept:
+        return replay_probe.fail(f"an approved head named like a folder: exit {run.returncode}, kept {kept}: {run.stdout}{run.stderr[-300:]}")
+    bumped = manifest("1.0.1")
+    run, named, kept = since(work / "version-conflict", True, unfixed, {MANIFEST: manifest("1.0.2")}, own={MANIFEST: bumped})
+    if run.returncode or named != [MANIFEST] or kept:
+        return replay_probe.fail(f"a resolved conflict of the version: exit {run.returncode}, kept {kept}: {run.stdout}{run.stderr[-300:]}")
+    run, named, kept = since(work / "deleted-manifest", True, unfixed, {MANIFEST: None}, own={MANIFEST: bumped})
+    if run.returncode or named != [MANIFEST] or kept:
+        return replay_probe.fail(f"a manifest the base deleted and the rebase kept: exit {run.returncode}, kept {kept}: {run.stdout}{run.stderr[-300:]}")
+    run, named, kept = since(work / "within", False, lambda sandbox, tree: (tree / MANIFEST).write_text(manifest("1.0.0", "other")), within="probe")
+    if run.returncode or named != [MANIFEST] or kept:
+        return replay_probe.fail(f"an uncommitted manifest read from a subfolder: exit {run.returncode}, kept {kept}: {run.stdout}{run.stderr[-300:]}")
+    run, named, kept = since(work / "beside-conflict", True, committed(MANIFEST, manifest("1.0.1").encode()), {"a.txt": None, "notes.md": "theirs\n"}, own={"a.txt": "mine\n", "notes.md": "mine\n"})
+    if run.returncode or named != ["a.txt"] or kept:
+        return replay_probe.fail(f"a version fix beside a conflicted file: exit {run.returncode}, kept {kept}: {run.stdout}{run.stderr[-300:]}")
+    run, named, kept = since(work / "linked-document", True, unfixed, {"notes.md": SYMLINK}, own={"notes.md": "mine\n"})
+    if run.returncode or not run.stdout.startswith("merge") or not kept:
+        return replay_probe.fail(f"a document the base made a symlink: exit {run.returncode}, kept {kept}: {run.stdout}{run.stderr[-300:]}")
+    run, named, kept = since(work / "document-linked", True, unfixed, {"notes.md": "theirs\n"}, own={"notes.md": SYMLINK})
+    if run.returncode or not run.stdout.startswith("merge") or not kept:
+        return replay_probe.fail(f"a document the change made a symlink: exit {run.returncode}, kept {kept}: {run.stdout}{run.stderr[-300:]}")
+    merges = {"untouched": (unfixed, None), "ignored": (ignored, None), "document": (committed("z.md", b"a note\n"), None),
+              "merged-base": (merging("m.py", "the base's\n"), None),
+              "version": (committed(MANIFEST, manifest("1.0.1", note="b").encode()), noted)}
+    for name, (fix, base) in merges.items():
+        run, named, kept = since(work / name, True, fix, base)
+        if run.returncode or not run.stdout.startswith("merge") or not kept:
+            return replay_probe.fail(f"{name}: exit {run.returncode}, kept {kept}, expected merge: {run.stdout}{run.stderr[-300:]}")
+    refused = {"no-head": (False, orphan, "nosuch", [], "cannot read nosuch"), "no-ref": (False, orphan, None, ["nosuch"], "cannot read nosuch"),
+               "no-base": (True, orphan, None, ["lone"], "cannot replay"), "no-listing": (False, broken_index, None, [], "cannot list"),
+               "contained": (False, committed("code.py", b"unjudged = 1\n"), None, ["HEAD"], "holds the head")}
+    for name, (rebase, fix, of, ref, cause) in refused.items():
+        run, _, kept = since(work / name, rebase, fix, ref=ref, of=of, change=name not in ("no-ref", "no-base", "contained"))
+        if run.returncode != 1 or cause not in run.stderr or "Traceback" in run.stderr or kept:
+            return replay_probe.fail(f"{name}: exit {run.returncode}, kept {kept}, expected {cause!r}: {run.stdout}{run.stderr[-300:]}")
+    return 0
+
+
+def case_approval_base(work):
+    def probe(name, base="main"):
+        sandbox = setup(work / name)
+        if base != "main":
+            sandbox.git("switch", "-q", "-c", base)
+            commit_in(sandbox, sandbox.repository, "other.py", "of the other base\n", "other")
+            sandbox.git("switch", "-q", "main")
+        tree = pathlib.Path(script(sandbox, SCRIPTS / "add-worktree.py", "probe-worker", base, check=True).stdout.strip())
+        commit_in(sandbox, tree, "b.txt", "work\n", "work")
+        replay_probe.write_text(sandbox.work, "body.md", "Probe change. Closes #1.\n")
+        script(sandbox, LANDING, "change", "probe-worker", "Probe change", sandbox.work / "body.md", base, cwd=tree, check=True)
+        judge(sandbox, tree, "1")
+        return sandbox, tree, rev(sandbox, tree, "HEAD")
+
+    def carry(sandbox, tree, approved, *ref):
+        run = script(sandbox, VERDICT, "--since", approved, *ref, "--change", "1", cwd=tree)
+        record = json.loads((sandbox.repository / ".teamwork" / "changes" / "1.json").read_text())
+        return run, record["verdicts"][-1]["sha"] == rev(sandbox, tree, "HEAD") and record["verdicts"][-1]["verdict"] == "approve"
+
+    sandbox, tree, approved = probe("based", "side")
+    commit_in(sandbox, sandbox.repository, "c.txt", "main moved\n", "moved")
+    sandbox.git("rebase", "-q", "--onto", "main", "side", cwd=tree)
+    run, kept = carry(sandbox, tree, approved)
+    if run.returncode or not run.stdout.startswith("judge again") or "c.txt" not in run.stdout or kept:
+        return replay_probe.fail(f"a branch of another base rebased onto main: exit {run.returncode}, kept {kept}: {run.stdout}{run.stderr[-300:]}")
+    run, kept = carry(sandbox, tree, approved, "--ref", "main")
+    if run.returncode != 1 or "merges into side" not in run.stderr or kept:
+        return replay_probe.fail(f"a ref that is not the base: exit {run.returncode}, kept {kept}: {run.stdout}{run.stderr[-300:]}")
+
+    sandbox, tree, approved = probe("own-base", "side")
+    commit_in(sandbox, tree, "z.md", "a note\n", "note")
+    run, kept = carry(sandbox, tree, approved[:12], "--ref", "side")  # the base itself may be named
+    if run.returncode or not run.stdout.startswith("merge") or not kept:
+        return replay_probe.fail(f"a document fix on another base: exit {run.returncode}, kept {kept}: {run.stdout}{run.stderr[-300:]}")
+
+    sandbox, tree, approved = probe("rejected")
+    commit_in(sandbox, tree, "z.md", "a note\n", "note")
+    judge(sandbox, tree, "1", "code-fault")
+    run, kept = carry(sandbox, tree, approved)
+    if run.returncode != 1 or "newest verdict holds" not in run.stderr or kept:
+        return replay_probe.fail(f"an approval older than a fix at the head: exit {run.returncode}, kept {kept}: {run.stdout}{run.stderr[-300:]}")
+    judge(sandbox, tree, "1")
+    approved = rev(sandbox, tree, "HEAD")
+    commit_in(sandbox, tree, "y.md", "a note\n", "second note")
+    run, kept = carry(sandbox, tree, approved)
+    if run.returncode or not kept:
+        return replay_probe.fail(f"an approval newer than the fix: exit {run.returncode}, kept {kept}: {run.stdout}{run.stderr[-300:]}")
+    commit_in(sandbox, tree, "x.md", "a note\n", "third note")
+    unjudged = rev(sandbox, tree, "HEAD")
+    commit_in(sandbox, tree, "w.md", "a note\n", "fourth note")
+    run, kept = carry(sandbox, tree, unjudged)
+    if run.returncode != 1 or "no judge approved" not in run.stderr or kept:
+        return replay_probe.fail(f"a carry from a head no judge read: exit {run.returncode}, kept {kept}: {run.stdout}{run.stderr[-300:]}")
+
+    sandbox, tree, approved = probe("between")
+    commit_in(sandbox, tree, "z.md", "a note\n", "note")
+    judge(sandbox, tree, "1", "code-fault")
+    commit_in(sandbox, tree, "y.md", "a note\n", "second note")
+    run, kept = carry(sandbox, tree, approved)
+    if run.returncode != 1 or "newest verdict holds" not in run.stderr or kept:
+        return replay_probe.fail(f"a fix at a head before the tip: exit {run.returncode}, kept {kept}: {run.stdout}{run.stderr[-300:]}")
+
+    sandbox, tree, approved = probe("rejected-rebase")
+    commit_in(sandbox, sandbox.repository, "c.txt", "base moved\n", "moved")
+    sandbox.git("rebase", "-q", "main", cwd=tree)
+    judge(sandbox, tree, "1")
+    judge(sandbox, tree, "1", "code-fault")
+    run = script(sandbox, LANDING, "merge", "1", approved, cwd=tree)
+    if run.returncode != 1 or "newest verdict holds" not in run.stderr:
+        return replay_probe.fail(f"a merge of a rebased tip sent back: exit {run.returncode}: {run.stdout}{run.stderr[-300:]}")
+    sandbox.git("commit", "-q", "--amend", "-m", "reworded", cwd=tree)
+    run = script(sandbox, LANDING, "merge", "1", approved, cwd=tree)
+    if run.returncode != 1 or "newest verdict holds" not in run.stderr:
+        return replay_probe.fail(f"a merge of a rejected tip reworded: exit {run.returncode}: {run.stdout}{run.stderr[-300:]}")
+    judge(sandbox, tree, "1")
+    approved = rev(sandbox, tree, "HEAD")
+    commit_in(sandbox, sandbox.repository, "d.txt", "base moved again\n", "moved again")
+    sandbox.git("rebase", "-q", "main", cwd=tree)
+    run = script(sandbox, LANDING, "merge", "1", approved, cwd=tree)
+    if run.returncode:
+        return replay_probe.fail(f"a merge of a rebased head approved after a fix: exit {run.returncode}: {run.stdout}{run.stderr[-300:]}")
+
+    for name, back in (("rejected-above", False), ("rejected-dropped", True)):
+        sandbox, tree, approved = probe(name)
+        commit_in(sandbox, tree, "z.md", "a note\n", "note")
+        judge(sandbox, tree, "1", "code-fault")
+        if back:
+            sandbox.git("reset", "-q", "--hard", approved, cwd=tree)
+        run = script(sandbox, LANDING, "merge", "1", approved, cwd=tree)
+        if run.returncode:
+            return replay_probe.fail(f"{name}: a merge of an approved head under a later fix: exit {run.returncode}: {run.stdout}{run.stderr[-300:]}")
+
+    sandbox, tree, approved = probe("reapproved")
+    commit_in(sandbox, tree, "z.md", "a note\n", "note")
+    judge(sandbox, tree, "1", "code-fault")
+    commit_in(sandbox, tree, "y.md", "a note\n", "second note")
+    judge(sandbox, tree, "1")
+    run, kept = carry(sandbox, tree, approved)
+    if run.returncode != 1 or "newest verdict holds" not in run.stderr:
+        return replay_probe.fail(f"an approval older than a fix a later approval follows: exit {run.returncode}: {run.stdout}{run.stderr[-300:]}")
+
+    sandbox, tree, first = probe("crossed-approval")
+    commit_in(sandbox, sandbox.repository, "c.txt", "base moved\n", "moved")
+    sandbox.git("merge", "-q", "--no-edit", "main", cwd=tree)
+    sandbox.git("merge", "-q", "--no-ff", "--no-edit", first)
+    judge(sandbox, tree, "1")
+    approved = rev(sandbox, tree, "HEAD")
+    sandbox.git("reset", "-q", "--hard", "main", cwd=tree)
+    commit_in(sandbox, tree, "z.md", "a note\n", "note")
+    run, kept = carry(sandbox, tree, approved)
+    if run.returncode != 1 or "more than one commit" not in run.stderr or kept:
+        return replay_probe.fail(f"an approved head that left the base from two commits: exit {run.returncode}, kept {kept}: {run.stdout}{run.stderr[-300:]}")
+
+    sandbox, tree, approved = probe("tagged")
+    commit_in(sandbox, tree, "code.py", "unjudged = 1\n", "code")
+    sandbox.git("tag", "main", "HEAD", cwd=tree)  # shadows the base under its bare name
+    commit_in(sandbox, tree, "z.md", "a note\n", "note")
+    run, kept = carry(sandbox, tree, approved)
+    if run.returncode or "no judge read: code.py." not in run.stdout or kept:
+        return replay_probe.fail(f"a tag named like the base: exit {run.returncode}, kept {kept}: {run.stdout}{run.stderr[-300:]}")
+
+    sandbox, tree, approved = probe("crossed")
+    commit_in(sandbox, sandbox.repository, "c.txt", "base moved\n", "moved")
+    sandbox.git("merge", "-q", "--no-edit", "main", cwd=tree)
+    sandbox.git("merge", "-q", "--no-ff", "--no-edit", approved)
+    sandbox.git("rm", "-q", "b.txt", cwd=tree)
+    sandbox.git("commit", "-q", "-m", "the judged file goes", cwd=tree)
+    run, kept = carry(sandbox, tree, approved)
+    if run.returncode != 1 or "more than one commit" not in run.stderr or kept:
+        return replay_probe.fail(f"a head that left the base from two commits: exit {run.returncode}, kept {kept}: {run.stdout}{run.stderr[-300:]}")
+    run = script(sandbox, LANDING, "merge", "1", approved, cwd=tree)
+    if "Traceback" in run.stderr or "Error:" in run.stderr:
+        return replay_probe.fail(f"a merge of a head with two merge bases: exit {run.returncode}: {run.stdout}{run.stderr[-300:]}")
+
+    sandbox, tree, approved = probe("deleted")
+    sandbox.git("rm", "-q", "a.txt")
+    sandbox.git("commit", "-q", "-m", "the base drops a file")
+    commit_in(sandbox, tree, "a.txt", "mine\n", "edit")
+    judge(sandbox, tree, "1")
+    approved = rev(sandbox, tree, "HEAD")
+    try:
+        sandbox.git("rebase", "-q", "main", cwd=tree)
+    except RuntimeError:
+        sandbox.git("add", "a.txt", cwd=tree)
+        sandbox.git("-c", "core.editor=true", "rebase", "--continue", cwd=tree)
+    run = script(sandbox, LANDING, "merge", "1", approved, cwd=tree)
+    if run.returncode != 1 or "judge the tip again" not in run.stderr:
+        return replay_probe.fail(f"a rebase that kept a file the base deleted: exit {run.returncode}: {run.stdout}{run.stderr[-300:]}")
+    return 0
+
+
+CASES = {"approval-base": case_approval_base, "since-kept": case_since_kept, "multiline-process": case_multiline_process, "half-done": case_half_done, "manifest-bytes": case_manifest_bytes, "keeps-ignored": case_keeps_ignored, "release": case_release, "finder": case_finder, "fix-count": case_fix_count, "pushes": case_pushes, "push-refused": case_push_refused, "no-gh": case_no_gh, "no-origin": case_no_origin, "swap-retired": case_swap_retired, "rebased": case_rebased,
          "conflict-marker": case_conflict_marker, "marker-lines": case_marker_lines, "merge-bytes": case_merge_bytes, "dirty-base": case_dirty_base, "owned-branches": case_owned_branches,
          "closed": case_closed, "named-causes": case_named_causes, "since-bytes": case_since_bytes, "strategy": case_strategy, "approved": case_approved}
 

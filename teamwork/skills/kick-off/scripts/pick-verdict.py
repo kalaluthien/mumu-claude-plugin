@@ -11,13 +11,14 @@ usage: pick-verdict.py --since <sha> [--ref <ref>] [--change <n>]
 `failed-scenario` (a scenario or probe fails at the head, or passes at the base), `not-run` (a check approval rests on did not run),
 `fixture-gap` (a surviving mutant or an input no criterion tries), `document`, `form`, `scope`, `release` or `other` (a gap none of these names). It prints `fix` when any is
 one of the first three, else `approve` and, with a gap, a line telling the judge to list them for the worker.
-`--since` lists the files the head changes against <sha>, the head a judge approved, committed or not, from any folder of the
-repository, a moved file under both its names; when the head was rebased, so <sha> is not its ancestor, only the files whose patch from
-the merge base with `--ref` (default `main`) differs from that file's patch at <sha>, so a file main gained is never named. It prints
-`merge` when each is a document (`*.md`), a file under a `fixtures/` folder or a plugin's `plugin.json` that differs in its `version`
+`--since` lists the files the head changes against <sha>, the head a judge approved, and those the work tree changes against the head, from any folder of
+the repository, a moved file under both its names. The head is compared with <sha>'s change since it left `--ref` replayed onto where the head left it, so a
+file the base gained, rebased onto or merged, is never named, and a file that replay conflicts in is. `--ref` is the base of `--change`'s change, and takes no
+other, else `main` by default; one that holds the head is refused, as is a head or <sha> that left it from more than one commit. It prints `merge` when each is a document (`*.md`), a file under a `fixtures/` folder or a plugin's `plugin.json` that differs in its `version`
 alone, else `judge again` with the other files and the other way: merge <sha> as approved and file each such fix as a task.
 `--change` keeps the verdict on the local landing's change <n>, the one record its merge accepts, refusing a head that is not the branch tip:
-`--gaps` the judge's at <head>, the sha it judged, and `--since` on `merge` the approval of <sha> carried to the checkout's head. Once the changes
+`--gaps` the judge's at <head>, the sha it judged, and `--since` on `merge` the approval of <sha> carried to the checkout's head, unless a `fix` was kept after
+that approval. Once the changes
 citing a task keep `fix` at three or more heads, a kept `fix` prints `BLOCKED due: a judge returned fix <n> times on #<task>; ask your manager by BLOCKED:`,
 or, when a change record cannot be read, the line naming it.
 Exits 0 after a verdict, 1 naming the cause when git cannot read <sha> or <ref> or the change keeps no verdict, 2 with this text for a class it
@@ -25,7 +26,9 @@ does not know or a call it cannot read. Python 3.14, with the plugin's lib."""
 
 import fnmatch
 import json
+import os
 import pathlib
+import re
 import subprocess
 import sys
 
@@ -41,50 +44,73 @@ ASKS = 3  # the `fix` verdicts on one task at which its worker asks the manager,
 
 
 def git(root, *words):
-    # a diff holds any bytes; each that is no UTF-8 stays its own, so two patches that differ only in one still differ
+    # a file name or text may hold bytes that are no UTF-8; each stays its own, so the name still names its file
     return subprocess.run(["git", "-C", root, "-c", "core.quotepath=false", *words], capture_output=True, text=True, errors="surrogateescape")
 
 
-def changed_files(root, sha):
-    """The files the head and the work tree of the repository at ROOT change against SHA, each from ROOT."""
-    listed = git(root, "diff", "--name-only", "--no-renames", sha, "--")
+def replayed(root, sha, ref):
+    """The tree the head would be had no fix followed SHA, SHA's change since it left REF replayed onto where the head left REF, as the merge compares them,
+    the files whose replay conflicts, and the suffix git adds to a name it invents for one. A tree, since a patch's text hides a binary file's bytes and its
+    line endings."""
+    found = landing.replay(ref, sha, "HEAD", root)
+    if found is None:
+        sys.exit(f"pick-verdict: {sha} or the head left {ref} from more than one commit, so no replay shows the fix; judge the tip")
+    made, new = found
+    if made.returncode not in (0, 1):
+        sys.exit(f"pick-verdict: git cannot replay {sha} onto {new}: {made.stderr.strip()}")
+    tree, *conflicted = made.stdout.split("\0")
+    invented = re.compile(f"~(?:{sha}|{new})$")
+    return tree, [invented.sub("", file) for file in conflicted if file], invented
+
+
+def real_name(root, invented, file):
+    """FILE without the suffix INVENTED matches, when only the replayed tree holds it; a file the head or the work tree holds under such a name keeps it, since
+    its text is what lands."""
+    if os.path.lexists(os.path.join(root, file)) or not git(root, "cat-file", "-e", f"HEAD:{file}").returncode:
+        return file
+    return invented.sub("", file)
+
+
+def names(root, *words):
+    """The files `git WORDS`, a listing that ends each name with a NUL, lists; a listing git refuses ends the run, since it would read as nothing changed."""
+    listed = git(root, *words, "-z", "--")
     if listed.returncode:
-        sys.exit(f"pick-verdict: git cannot read {sha}: {listed.stderr.strip()}")
-    return sorted(set(listed.stdout.splitlines() + git(root, "ls-files", "--others", "--exclude-standard").stdout.splitlines()))
+        sys.exit(f"pick-verdict: git cannot list the changed files: {listed.stderr.strip()}")
+    return [file for file in listed.stdout.split("\0") if file]
 
 
-def patches(root, *words):
-    """{file: its patch} of `git diff WORDS`, without the index and hunk lines, which a rebase moves while the change stays the same."""
-    found = {}
-    for part in git(root, "diff", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", *words, "--").stdout.split("\ndiff --git "):
-        lines = part.removeprefix("diff --git ").split("\n")
-        if lines[0]:
-            found[lines[0].rsplit(" b/", 1)[-1]] = [line for line in lines[1:] if not line.startswith(("index ", "@@"))]
-    return found
+def changed_files(root, baseline):
+    """The files of the repository at ROOT the head changes against the tree BASELINE, and those the work tree changes against the head; apart, since a work
+    tree that puts a commit back would hide what the merge takes."""
+    # a repository's settings may hide a moved submodule, which the merge still takes
+    diff = ("diff", "--name-only", "--no-renames", "--ignore-submodules=none")
+    return names(root, *diff, baseline, "HEAD") + names(root, *diff, "HEAD") + names(root, "ls-files", "--others", "--exclude-standard")
 
 
-def moved_files(root, sha, ref):
-    """The files whose patch from the head's merge base with REF, work tree included, differs from their patch at SHA from its fork point."""
-    fork = git(root, "merge-base", sha, "HEAD").stdout.strip()
-    base = git(root, "merge-base", "HEAD", ref).stdout.strip()
-    if not fork or not base:
-        sys.exit(f"pick-verdict: git cannot read {ref}: no merge base with the head")
-    before, after = patches(root, fork, sha), patches(root, base)
-    untracked = git(root, "ls-files", "--others", "--exclude-standard").stdout.splitlines()
-    return sorted({file for file in set(before) | set(after) if before.get(file) != after.get(file)} | set(untracked))
-
-
-def only_version(root, sha, file):
-    """Whether the manifest FILE differs from its text at SHA in nothing but its `version`."""
+def only_version(root, baseline, file):
+    """Whether the manifest FILE, at the head and in the work tree, differs from its text at BASELINE in nothing but its `version`."""
+    if any(git(root, "diff", "--summary", baseline, *at, "--", file).stdout for at in ([], ["HEAD"])):  # such as a new file mode
+        return False
     try:
-        before, after = json.loads(git(root, "show", f"{sha}:{file}").stdout), json.loads(pathlib.Path(root, file).read_text())
-        return {**before, "version": None} == {**after, "version": None}
+        texts = git(root, "show", f"{baseline}:{file}").stdout, git(root, "show", f"HEAD:{file}").stdout, pathlib.Path(root, file).read_text()
+        # compared as written again, since Python holds `false` equal to `0`
+        before, *after = (json.dumps({**json.loads(text), "version": None}) for text in texts)
+        return all(one == before for one in after)
     except (OSError, ValueError, TypeError):
         return False
 
 
-def unjudged(root, sha, file):
-    return any(fnmatch.fnmatchcase(file, pattern) for pattern in UNJUDGED) or fnmatch.fnmatchcase(file, MANIFEST) and only_version(root, sha, file)
+def unjudged(root, baseline, file, conflicted):
+    # the replay of a conflicted manifest may hold the very side its resolution kept, such as a file the base deleted
+    return any(fnmatch.fnmatchcase(file, pattern) for pattern in UNJUDGED) \
+        or fnmatch.fnmatchcase(file, MANIFEST) and file not in conflicted and only_version(root, baseline, file)
+
+
+def base_of(change):
+    try:
+        return landing.record(change)["base"]
+    except LookupError as e:
+        sys.exit(f"pick-verdict: {e}")
 
 
 def keep(change, said, read, since=None):
@@ -124,18 +150,29 @@ def main(args):
         else:
             print(f"approve{kept}")
         return 0
-    ref = dict(zip(args[2::2], args[3::2])).get("--ref", "main")
+    ref = dict(zip(args[2::2], args[3::2])).get("--ref")
     if args[:1] == ["--since"] and len(args) in (2, 4) and not any(word.startswith("-") for word in args[1::2]) and args[2:3] in ([], ["--ref"]):
         top = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True)
         if top.returncode:
             sys.exit(f"pick-verdict: git cannot read {args[1]}: {top.stderr.strip()}")
         root = top.stdout.rstrip("\n")
-        changed = changed_files(root, args[1])
-        if git(root, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}").returncode:
-            sys.exit(f"pick-verdict: git cannot read {ref}: no such commit")
-        if git(root, "merge-base", "--is-ancestor", args[1], "HEAD").returncode:
-            changed = moved_files(root, args[1], ref)
-        judged = [file for file in changed if not unjudged(root, args[1], file)]
+        base = base_of(change) if change else None
+        if base and ref and ref != base:
+            sys.exit(f"pick-verdict: change {change} merges into {base}, so --ref names no other: {ref}")
+        # the base is a branch, which a tag of its name would shadow
+        ref = f"refs/heads/{base}" if base else ref or "main"
+        commits = []
+        for named_ref in (args[1], ref, "HEAD"):
+            read = git(root, "rev-parse", "--verify", f"{named_ref}^{{commit}}")
+            if read.returncode:
+                sys.exit(f"pick-verdict: git cannot read {named_ref}: {read.stderr.strip()}")
+            commits.append(read.stdout.strip())
+        sha, at, head = commits
+        if not git(root, "merge-base", "--is-ancestor", head, at).returncode:
+            sys.exit(f"pick-verdict: {ref} holds the head, so a replay onto it shows no fix; name the base the change merges into")
+        tree, conflicted, invented = replayed(root, sha, ref)
+        changed = {real_name(root, invented, file) for file in changed_files(root, tree)}
+        judged = sorted(file for file in changed | set(conflicted) if not unjudged(root, tree, file, conflicted))
         if judged:
             named = ", ".join(judged).encode(errors="surrogateescape").decode(errors="backslashreplace")
             print(f"judge again\nThe fix changes what no judge read: {named}. Brief the judge with `Last judged: {args[1]}`;"

@@ -226,8 +226,11 @@ def verdict(number, said, read, since=None):
     head = head_of(number, entry)
     if tip(read) != head:
         raise LookupError(f"change {number}: the files were read at {read}, not at the tip of {entry['headRefName']} ({head}); judge the tip")
-    if since is not None and not approved(entry, tip(since)):
-        raise LookupError(f"change {number}: no judge approved {since}, so no approval carries to the tip")
+    if since is not None:
+        if not approved(entry, tip(since)):
+            raise LookupError(f"change {number}: no judge approved {since}, so no approval carries to the tip")
+        if rejected := sent_back_after(entry, tip(since)):
+            raise LookupError(f"change {number}: a judge returned fix at {rejected} after approving {since}, and the newest verdict holds; judge the tip")
     save({**entry, "verdicts": [*entry.get("verdicts", []), {"sha": head, "verdict": said, "at": iso_time.stamp()}]})
     return head
 
@@ -250,6 +253,12 @@ def approved(entry, sha):
     return said[-1:] == ["approve"]
 
 
+def sent_back_after(entry, sha):
+    """The head of a `fix` ENTRY keeps after its newest verdict at SHA, an approved head; None for none."""
+    word = [one for one in entry["verdicts"] if one["sha"] == sha or one["verdict"] == "fix"][-1]
+    return word["sha"] if word["verdict"] == "fix" else None
+
+
 def landed_head(number, entry, base, sha, head):
     """The commit a merge of SHA squashes: HEAD, the tip, when it is SHA rebased, else SHA, an approved head the tip's later commits left for their own task.
     LookupError naming the rule when no judge approved SHA."""
@@ -257,6 +266,9 @@ def landed_head(number, entry, base, sha, head):
         raise LookupError(f"change {number}: no judge approved {sha}, and a worker merges only a head a judge approved;"
                           " the judge keeps its verdict by `pick-verdict.py --gaps <class>... --change <n> <head>`")
     if same_diff(base, sha, head):
+        # a rebase of a rejected tip keeps its diff, so a `fix` at any head since the approval holds it back, but never the approved commit itself
+        if head != tip(sha) and (rejected := sent_back_after(entry, tip(sha))):
+            raise LookupError(f"change {number}: a judge returned fix at {rejected} after approving {sha}, and the newest verdict holds; judge the tip")
         return head
     if git("merge-base", "--is-ancestor", sha, head).returncode == 0:
         return sha
@@ -377,12 +389,22 @@ def push(number, base_name, commit, tags=()):
     return True
 
 
+def replay(base, judged, head, cwd=None):
+    """JUDGED's change since it left BASE replayed onto where HEAD left BASE: the `git merge-tree` run, which prints the tree and then each file in conflict, each
+    ending in a NUL, and the commit replayed onto. None when either left BASE from more than one commit, since a replay from one of them hides what the other holds."""
+    bases = [git("merge-base", "--all", base, ref, cwd=cwd).stdout.split() for ref in (judged, head)]
+    if any(len(found) > 1 for found in bases):
+        return None
+    old, new = ("".join(found) for found in bases)
+    return git("merge-tree", "--write-tree", "--no-messages", "--name-only", "-z", f"--merge-base={old}", new, judged, cwd=cwd, errors="surrogateescape"), new
+
+
 def same_diff(base, judged, head):
     """Whether HEAD's tree is JUDGED's change replayed onto where HEAD left BASE, so a rebase that moved only the base keeps the judge's verdict,
     while a change that only matches its context, at other lines, does not."""
-    old, new = (git("merge-base", base, ref).stdout.strip() for ref in (judged, head))
-    replayed = git("merge-tree", "--write-tree", f"--merge-base={old}", new, judged).stdout.split()[:1]  # empty when git cannot merge
-    return replayed == [git("rev-parse", f"{head}^{{tree}}").stdout.strip()]
+    found = replay(base, judged, head)
+    # a conflict such as a file the base deleted leaves a tree that may equal the head, whose resolution no judge read
+    return found is not None and (made := found[0]).returncode == 0 and made.stdout.split("\0")[0] == git("rev-parse", f"{head}^{{tree}}").stdout.strip()
 
 
 def conflict_markers(base, head):
