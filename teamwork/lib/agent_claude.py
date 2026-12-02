@@ -68,7 +68,7 @@ def own_transcript():
 
 def nearest_claude():
     """The words of the command line of the nearest `claude` process above this one; None when there is none."""
-    listed = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,command="], capture_output=True, text=True).stdout.splitlines()
+    listed = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,command="], capture_output=True, text=True, errors="replace").stdout.splitlines()
     processes = {int(pid): (int(ppid), words) for pid, ppid, *words in (line.split() for line in listed) if words}
     at = os.getppid()
     while at in processes and at > 1:
