@@ -16,6 +16,10 @@ usage: replay-local-landing.py [--case <name>]   (no argument: every one in turn
 - conflict-marker: a change whose file adds a leftover `|||||||` conflict marker line is refused with its file and line, and nothing moves, while one that adds a Markdown `=======` heading underline merges
 - dirty-base: an uncommitted file of the base checkout that the change also edits, its name holding a space, refuses the merge before any push, and nothing moves
 - release: a merge in a repository with a release hook commits the file the hook writes and pushes the tag it prints;
+- named-causes: a task number no `int` reads, a body file that is not UTF-8, a record that is no change record in each of its ways and a conflict marker on a line that is
+  not UTF-8, a record or a changes folder that cannot be read, which the polled reads leave out, an argument that is not UTF-8, a deleted
+  base branch, a main checkout whose branch cannot be read, a release hook or its refusal that is not UTF-8, which moves nothing, and a merge outside a repository each end in the named cause,
+  never a traceback; a file no digit opens is no record, and a process list that is not UTF-8 fails no abandon;
 - finder: `find` ends a body's task url at `;` or `,`, lists in the changes' order, and outside a repository exits 1 naming that;
 - closed: `find <task>...` lists each open change citing one of the tasks by its title, else its body's first task url, and none by a later mention, nor an abandoned one; an `abandon` with no reason and an unknown verb print the usage, exit 2 and change nothing; another worker's `abandon` of a change, and its own worker's with a blank reason, exit 1 and leave it open, its own worker's closes it unmerged with its reason, trimmed, the branch's tip and the time, and a second close and a merge of it are then refused, the base as it was
 - strategy: in a worktree whose change is an eight-line `tool.py`, an untracked nested repository and a broken link count no lines, so pick-check-strategy.py prints the code playbook
@@ -29,6 +33,7 @@ usage: replay-local-landing.py [--case <name>]   (no argument: every one in turn
 import json
 import pathlib
 import re
+import subprocess
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "lib"))
@@ -445,6 +450,161 @@ def case_finder(work):
     return 0
 
 
+def case_named_causes(work):
+    sandbox = setup(work)
+    tree, head = worker(sandbox)
+
+    def refused(code, said, *argv):
+        run = script(sandbox, LANDING, *argv, cwd=tree)
+        if run.returncode != code or said not in run.stderr or "Traceback" in run.stderr:
+            return f"`{' '.join(map(str, argv))}` exited {run.returncode}: {run.stdout}{run.stderr}"
+
+    superscript = refused(2, "usage:", "find", "\u00b2") or refused(2, "usage:", "find", "9" * 5000) or refused(1, "no change \u00b2", "merge", "\u00b2", head) or refused(2, "usage:", "xfind", "1")
+    if superscript:
+        return replay_probe.fail(superscript)
+    (sandbox.work / "latin.md").write_bytes(b"caf\xe9\n")
+    body = refused(1, f"cannot read {sandbox.work / 'latin.md'}", "change", "probe-worker", "Latin body", sandbox.work / "latin.md")
+    outside = work / "outside"
+    outside.mkdir()
+    run = script(sandbox, LANDING, "merge", "1", head, cwd=outside)
+    if run.returncode != 1 or "no change 1" not in run.stderr or "Traceback" in run.stderr:
+        return replay_probe.fail(f"`merge` outside a repository exited {run.returncode}: {run.stdout}{run.stderr}")
+    if body:
+        return replay_probe.fail(body)
+    file = sandbox.repository / ".teamwork" / "changes" / "1.json"
+    entry = json.loads(file.read_text())
+    broken = ("{", "[]", *(json.dumps({**entry, name: None}) for name in ("title", "body", "headRefName", "base", "state", "updatedAt")),
+              json.dumps({key: value for key, value in entry.items() if key != "state"}),
+              json.dumps({**entry, "number": 7}), json.dumps({**entry, "verdicts": [{}]}), json.dumps({**entry, "verdicts": [1]}),
+              json.dumps({**entry, "number": "1"}), json.dumps({**entry, "verdicts": [{"sha": [], "verdict": "fix"}]}), json.dumps({**entry, "verdicts": [{"sha": head, "verdict": 1}]}),
+              *(json.dumps({**entry, name: 1}) for name in ("mergedAt", "mergeOid", "baseOid", "headRefOid")),
+              json.dumps({**entry, "mergeOid": head, "headRefOid": head}), json.dumps({**entry, "mergeOid": head, "baseOid": head, "headRefOid": None}),
+              json.dumps({**entry, "mergeOid": 1, "baseOid": head, "headRefOid": head}),
+              "[" * 100000)
+    for text in broken:
+        file.write_text(text)
+        for argv in (("find", "1"), ("merge", "1", head), ("abandon", "1", "why"), ("change", "probe-worker", "Another", sandbox.work / "body.md")):
+            run = refused(1, f"cannot read {file}", *argv)
+            if run:
+                return replay_probe.fail(f"a record of {text[:60]!r}: {run}")
+    file.write_text(json.dumps(entry))
+    other = file.with_name("9.json")
+    other.mkdir()
+    run = refused(1, f"cannot read {other}", "find", "1")
+    if run:
+        return replay_probe.fail(f"a record that cannot be opened: {run}")
+    # the reads a monitor polls leave such a record out, and a verdict is still printed
+    polled = f"import sys; sys.path.insert(0, {str(SCRIPTS.parents[2] / 'lib')!r}); import landing_git; found = landing_git.pulls('open'); print(found and [pull['number'] for pull in found], landing_git.starts(), landing_git.changed_since('0'))"
+    away = sandbox.python("-c", polled, cwd=outside)
+    if away.stdout.strip() != "None {} False":
+        return replay_probe.fail(f"the polled reads outside a repository: {away.stdout}{away.stderr}")
+    listed = sandbox.python("-c", polled, cwd=tree)
+    if listed.stdout.strip() != "[1] {} True" or f"left out, cannot read {other}" not in listed.stderr:
+        return replay_probe.fail(f"the polled reads over a broken record: {listed.stdout}{listed.stderr}")
+    kept = script(sandbox, VERDICT, "--gaps", "code-fault", "--change", "1", head, cwd=tree)
+    if kept.returncode or not kept.stdout.startswith("fix") or f"not counted: cannot read {other}" not in kept.stdout:
+        return replay_probe.fail(f"a verdict beside a broken record exited {kept.returncode}: {kept.stdout}{kept.stderr}")
+    other.rmdir()
+    file.parent.chmod(0)
+    unlisted = refused(1, f"cannot list {file.parent}", "find", "1") or refused(1, f"cannot list {file.parent}", "merge", "1", head)
+    quiet = sandbox.python("-c", polled, cwd=tree)
+    file.parent.chmod(0o755)
+    if unlisted or quiet.stdout.strip() != "[] {} False" or "left out, cannot list" not in quiet.stderr:
+        return replay_probe.fail(unlisted or f"the polled reads over an unlistable folder: {quiet.stdout}{quiet.stderr}")
+    unnamed = refused(1, "is not UTF-8", "abandon", "1", "r\udcff")
+    odd = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", b"r\xff"])
+    beside = script(sandbox, LANDING, "abandon", "1", " ", cwd=tree)
+    odd.kill()
+    odd.wait()
+    if unnamed or beside.returncode != 1 or "names its reason" not in beside.stderr:
+        return replay_probe.fail(unnamed or f"an abandon beside a command line that is not UTF-8 exited {beside.returncode}: {beside.stderr[-600:]}")
+    file.write_text(json.dumps({**entry, "base": "gone"}))
+    gone = refused(1, "no branch gone", "merge", "1", head)
+    file.write_text(json.dumps(entry))
+    sandbox.git("checkout", "-q", "--detach", cwd=sandbox.repository)
+    detached = refused(1, "is not a symbolic ref; name the base", "change", "probe-worker", "Detached", sandbox.work / "body.md")
+    based_detached = refused(1, "no branch nobase", "change", "probe-worker", "Detached", sandbox.work / "body.md", "nobase")
+    sandbox.git("checkout", "-q", "main", cwd=sandbox.repository)
+    # a repository whose git folder sits elsewhere has no checkout beside it, which is not a detached HEAD
+    (work / "stores").mkdir()
+    apart = work / "apart"
+    sandbox.git("init", "-q", f"--separate-git-dir={work / 'stores' / 'apart.git'}", apart, cwd=work)
+    unplaced = script(sandbox, LANDING, "change", "probe-worker", "Apart", sandbox.work / "body.md", cwd=apart)
+    if unplaced.returncode != 1 or f"HEAD of {(work / 'stores').resolve()}:" not in unplaced.stderr or "not a git repository" not in unplaced.stderr or "detached" in unplaced.stderr:
+        return replay_probe.fail(f"a change beside a separate git folder exited {unplaced.returncode}: {unplaced.stdout}{unplaced.stderr}")
+    # a record is a `.json` whose name a digit opens
+    note, copied = file.with_name("notes.json"), file.with_name("1 copy.json")
+    note.write_text("{")
+    ignored = script(sandbox, LANDING, "find", "1", cwd=tree)
+    copied.write_text(json.dumps(entry))
+    taken = refused(1, f"cannot read {copied}", "find", "1")
+    note.unlink()
+    copied.unlink()
+    if ignored.returncode or taken:
+        return replay_probe.fail(taken or f"`find` beside a file that is no record exited {ignored.returncode}: {ignored.stderr}")
+    fresh = work / "fresh"
+    fresh.mkdir()
+    sandbox.git("init", "-q", cwd=fresh)
+    none = script(sandbox, LANDING, "find", "1", cwd=fresh)
+    if none.returncode or none.stdout or based_detached:
+        return replay_probe.fail(based_detached or f"`find` before the first change exited {none.returncode}: {none.stdout}{none.stderr}")
+    if gone or detached:
+        return replay_probe.fail(gone or detached)
+    based = refused(1, "no branch nobase", "change", "probe-worker", "Based", sandbox.work / "body.md", "nobase")
+    file.write_text(json.dumps({**entry, "headRefName": "a\0b"}))
+    nul = refused(1, "use-landing: ValueError: embedded null byte", "merge", "1", head)
+    file.write_text(json.dumps(entry))
+    # a title citing a number too long to read cites no task
+    file.write_text(json.dumps({**entry, "title": "Long (task " + "9" * 5000 + ")"}))
+    long = script(sandbox, LANDING, "find", "1", cwd=tree)
+    file.write_text(json.dumps(entry))
+    file.write_text(json.dumps({**entry, "title": "No task", "body": "refs/teamwork-blackboard/teamwork/" + "9" * 5000}))
+    url = script(sandbox, LANDING, "find", "1", cwd=tree)
+    file.write_text(json.dumps(entry))
+    if url.returncode:
+        return replay_probe.fail(f"`find` over a very long task url exited {url.returncode}: {url.stderr[-600:]}")
+    if long.returncode:
+        return replay_probe.fail(f"`find` over a very long task number exited {long.returncode}: {long.stderr[-600:]}")
+    if based or nul:
+        return replay_probe.fail(based or nul)
+    commit_in(sandbox, tree, "latin.txt", "x\n", "latin")
+    (tree / "latin.txt").write_bytes(b"<<<<<<< caf\xe9\n")
+    sandbox.git("commit", "-q", "-am", "marker", cwd=tree)
+    marked = rev(sandbox, tree, "HEAD")
+    script(sandbox, VERDICT, "--gaps", "--change", "1", marked, cwd=tree, check=True)
+    # git's output is read strictly, so nothing undecodable is run or committed
+    undecoded = refused(1, "use-landing: UnicodeDecodeError", "merge", "1", marked)
+    if undecoded:
+        return replay_probe.fail(undecoded)
+    (tree / "latin.txt").write_text("<<<<<<< cafe\n")
+    sandbox.git("commit", "-q", "-am", "plain marker", cwd=tree)
+    marked = rev(sandbox, tree, "HEAD")
+    script(sandbox, VERDICT, "--gaps", "--change", "1", marked, cwd=tree, check=True)
+    marker = refused(1, "leftover merge conflict marker at latin.txt:1", "merge", "1", marked)
+    if marker:
+        return replay_probe.fail(marker)
+    hook = tree / ".github" / "plan-release.py"
+    hook.parent.mkdir()
+    hook.write_text("import sys\nsys.stderr.buffer.write(b'no tag caf\\xe9')\nsys.exit(1)\n")
+    (tree / "latin.txt").write_text("x\n")
+    sandbox.git("add", "-A", cwd=tree)
+    sandbox.git("commit", "-q", "-m", "hook", cwd=tree)
+    hooked = rev(sandbox, tree, "HEAD")
+    script(sandbox, VERDICT, "--gaps", "--change", "1", hooked, cwd=tree, check=True)
+    release = refused(1, "use-landing: UnicodeDecodeError", "merge", "1", hooked)
+    if release:
+        return replay_probe.fail(release)
+    hook.write_bytes(b"# caf\xe9\n")
+    sandbox.git("commit", "-q", "-am", "latin hook", cwd=tree)
+    latin = rev(sandbox, tree, "HEAD")
+    script(sandbox, VERDICT, "--gaps", "--change", "1", latin, cwd=tree, check=True)
+    before = rev(sandbox, sandbox.repository, "main")
+    altered = refused(1, "use-landing: UnicodeDecodeError", "merge", "1", latin)
+    if altered or rev(sandbox, sandbox.repository, "main") != before:
+        return replay_probe.fail(altered or "a release hook that is not UTF-8 moved main")
+    return 0
+
+
 def case_release(work):
     sandbox = setup(work)
     (sandbox.repository / ".github").mkdir()
@@ -463,7 +623,7 @@ def case_release(work):
 
 CASES = {"release": case_release, "finder": case_finder, "fix-count": case_fix_count, "pushes": case_pushes, "push-refused": case_push_refused, "no-gh": case_no_gh, "no-origin": case_no_origin, "swap-retired": case_swap_retired, "rebased": case_rebased,
          "conflict-marker": case_conflict_marker, "dirty-base": case_dirty_base, "owned-branches": case_owned_branches,
-         "closed": case_closed, "strategy": case_strategy, "approved": case_approved}
+         "closed": case_closed, "named-causes": case_named_causes, "strategy": case_strategy, "approved": case_approved}
 
 
 def main(args):

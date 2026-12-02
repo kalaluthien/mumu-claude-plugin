@@ -18,8 +18,9 @@ import iso_time
 import team_signal
 
 RELEASE_HOOK = ".github/plan-release.py"
-CITES = re.compile(r"\((?:#|task )(\d+)\)")
-TASK_URL = re.compile(r"refs/teamwork-blackboard/(?:[^\s#);,]*/)?(\d+)\b")
+# a task number holds at most 18 digits, since `int` refuses a very long one
+CITES = re.compile(r"\((?:#|task )(\d{1,18})\)")
+TASK_URL = re.compile(r"refs/teamwork-blackboard/(?:[^\s#);,]*/)?(\d{1,18})\b")
 
 
 def git(*argv, cwd=None, stdin=None):
@@ -31,16 +32,63 @@ def folder():
     return data_folder.folder("changes")
 
 
-def records():
+def read(path):
+    """The change record at PATH; LookupError naming the file and why when it is no record, such as one edited by hand."""
+    try:
+        entry = json.loads(path.read_text())
+        wrong = [name for name in ("title", "body", "headRefName", "base", "state", "updatedAt") if not isinstance(entry[name], str)]
+        wrong += ["number"] if type(entry["number"]) is not int or str(entry["number"]) != path.stem else []
+        wrong += [name for name in ("mergedAt", "mergeOid", "baseOid", "headRefOid") if not isinstance(entry.get(name), str | None)]
+        wrong += [name for name in ("baseOid", "headRefOid") if entry.get("mergeOid") and not entry.get(name)]
+        wrong += ["verdicts" for kept in entry.get("verdicts", []) if not (isinstance(kept["sha"], str) and isinstance(kept["verdict"], str))]
+    except Exception as e:  # whatever a hand-edited file raises, the cause to name is that file
+        raise LookupError(f"cannot read {path}: {e!r}") from e
+    if wrong:
+        raise LookupError(f"cannot read {path}: wrong {', '.join(wrong)}")
+    return entry
+
+
+def listed(directory):
+    """The record files of the changes folder DIRECTORY, none before the first change; LookupError when it cannot be listed, which would read as no change."""
+    try:
+        return [directory / name for name in os.listdir(directory) if re.fullmatch(r"\d.*\.json", name)]
+    except FileNotFoundError:
+        return []
+    except OSError as e:
+        raise LookupError(f"cannot list {directory}: {e}") from e
+
+
+def records(skip=False):
+    """Every change record; None outside a repository. SKIP leaves out one that cannot be read, naming it on stderr, for a read a monitor polls, which an error would end."""
     directory = folder()
-    return None if directory is None else [json.loads(path.read_text()) for path in directory.glob("[0-9]*.json")]
+    if directory is None:
+        return None
+    found = []
+
+    def left_out(e):
+        if not skip:
+            raise e
+        print(f"landing: left out, {e}", file=sys.stderr)
+
+    try:
+        paths = listed(directory)
+    except LookupError as e:
+        left_out(e)
+        paths = []
+    for path in paths:
+        try:
+            found.append(read(path))
+        except LookupError as e:
+            left_out(e)
+    return found
 
 
 def record(number):
-    try:
-        return json.loads((folder() / f"{int(number)}.json").read_text())
-    except (TypeError, OSError, ValueError) as e:
-        raise LookupError(f"no change {number} in this repository") from e
+    directory = folder()
+    found = {path.stem: path for path in listed(directory)} if directory else {}
+    if str(number) not in found:
+        raise LookupError(f"no change {number} in this repository")
+    return read(found[str(number)])
 
 
 def save(entry, new=False):
@@ -75,7 +123,7 @@ def starts():
     """{task number: the author time of the first commit of the merged change that cites it, the earliest when several do}; {} outside a repository.
     A change cites its task as `cited` reads it; a rebase keeps author times."""
     found = {}
-    for entry in records() or []:
+    for entry in records(skip=True) or []:
         numbers = cited(entry)
         # a merge stamps the base and head it took with the merge commit, so a record with no merge commit is open or closed unmerged
         if not numbers or not entry.get("mergeOid"):
@@ -95,7 +143,7 @@ def tip(ref):
 
 def pulls(state="open", limit=None, branch=None):
     """Changes as `number`, `headRefName`, `headRefOid`, `mergedAt`, newest update first; an open one's head is its branch tip now. None outside a repository."""
-    found = records()
+    found = records(skip=True)
     if found is None:
         return None
     keep = sorted((entry for entry in found if state in ("all", entry["state"].lower()) and branch in (None, entry["headRefName"])),
@@ -115,7 +163,7 @@ def conflicts(number):
 
 def changed_since(stamp):
     """Whether any change was filed or merged since STAMP (an ISO time)."""
-    return any(entry["updatedAt"] >= stamp for entry in records() or [])
+    return any(entry["updatedAt"] >= stamp for entry in records(skip=True) or [])
 
 
 def worktree_of(branch):
@@ -170,12 +218,9 @@ def sent_back(number):
     """{task: how many heads of the changes citing it keep a `fix` verdict, a head kept twice counted once}, of each task the change NUMBER cites;
     LookupError naming a record it cannot read."""
     found = {task: set() for task in cited(record(number))}
-    for path in folder().glob("[0-9]*.json"):
-        try:
-            entry = json.loads(path.read_text())
-            numbers, heads = cited(entry), {kept["sha"] for kept in entry.get("verdicts", []) if kept["verdict"] == "fix"}
-        except (OSError, ValueError, KeyError, TypeError) as e:
-            raise LookupError(f"cannot read {path}: {e!r}") from e
+    for path in listed(folder()):
+        entry = read(path)
+        numbers, heads = cited(entry), {kept["sha"] for kept in entry.get("verdicts", []) if kept["verdict"] == "fix"}
         for task in numbers & set(found):
             found[task] |= heads
     return {task: len(heads) for task, heads in found.items()}
@@ -300,6 +345,8 @@ def merge(number, sha):
     # only a sha names what the judge approved; a branch name would follow the tip wherever it moved
     if not head or not re.fullmatch(r"[0-9a-f]{7,40}", sha) or not (named := tip(sha)):
         raise LookupError(f"change {number}: {sha} is not the tip of {entry['headRefName']} ({head}), and the tip is not it rebased; judge the tip again")
+    if not base:
+        raise LookupError(f"change {number}: no branch {entry['base']} in this repository")
     head = landed_head(number, entry, base, named, head)
     if markers := conflict_markers(base, head):
         raise LookupError(f"change {number} adds a leftover merge conflict marker at {', '.join(markers[:5])}; resolve it and judge the tip again")

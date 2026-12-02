@@ -11,6 +11,7 @@ usage: use-landing.py <operation> <args> [--repository <folder>]
   abandon <change> <reason>                    close an open change unmerged, a worker only its own; print its url
   find <task>...                               print the url of each open change citing one of the tasks"""
 import pathlib
+import re
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[6] / "lib"))
@@ -28,17 +29,29 @@ def main(args):
     if any(argument.startswith("--") for argument in args):
         print(__doc__, file=sys.stderr)
         return 2
+    for argument in args:
+        # what is kept on a record or in a commit is UTF-8
+        if any("\udc80" <= letter <= "\udcff" for letter in argument):
+            sys.exit(f"use-landing: the argument {argument!r} is not UTF-8")
     try:
         if verb == "change" and len(operands) in (3, 4):
             if landing_git.folder() is None:
                 sys.exit("use-landing: run it inside the repository")
-            base = landing_git.git("symbolic-ref", "--short", "HEAD", cwd=data_folder.common_folder().parent).stdout.strip()
-            print(landing_git.change(operands[0], operands[1], pathlib.Path(operands[2]).read_text(), operands[3] if operands[3:] else base))
+            main_checkout = data_folder.common_folder().parent
+            read = landing_git.git("symbolic-ref", "--short", "HEAD", cwd=main_checkout)
+            base = read.stdout.strip()
+            if not base and not operands[3:]:
+                sys.exit(f"use-landing: no branch read from the HEAD of {main_checkout}: {read.stderr.strip()}; name the base")
+            try:
+                body = pathlib.Path(operands[2]).read_text()
+            except UnicodeError as e:
+                sys.exit(f"use-landing: cannot read {operands[2]}: {e}")
+            print(landing_git.change(operands[0], operands[1], body, operands[3] if operands[3:] else base))
         elif verb == "merge" and len(operands) == 2:
             print(landing_git.merge(*operands))
         elif verb == "abandon" and len(operands) == 2:
             print(landing_git.abandon(operands[0], operands[1], board_writers.writer()))
-        elif verb == "find" and operands and all(operand.isdigit() for operand in operands):
+        elif verb == "find" and operands and all(re.fullmatch(r"\d{1,18}", operand) for operand in operands):
             for url in landing_git.find(operands):
                 print(url)
         else:
@@ -46,6 +59,8 @@ def main(args):
             return 2
     except (OSError, LookupError) as e:
         sys.exit(f"use-landing: {e}")
+    except Exception as e:  # an input no check above foresaw still ends in its cause, never a traceback
+        sys.exit(f"use-landing: {type(e).__name__}: {e}")
 
 
 if __name__ == "__main__":
