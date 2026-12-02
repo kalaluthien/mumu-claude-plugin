@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """Replay the relay server of `../relay_server.py` from a skill script of no skill, over HTTP as a page and a session would.
 
 usage: replay-relay-server.py

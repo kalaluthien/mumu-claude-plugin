@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """Run `.github/check-repository.py` on a temporary git repository of three plugins and `.github` whose fixture runners log each run, one of the plugins naming `.github`, each runner starting a Python child the check does not trace, so each keeps the plugin rule. Print `ok <case>`
 or `fail <case>: <detail>` per case, then `PASS` or `FAIL`, and exit 1 on any failure:
 - `same-files-once`: a second run on the same files runs no runner and its summary counts all five replayed;

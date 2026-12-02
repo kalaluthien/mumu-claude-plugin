@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """Rename this session to <name> in herdr (tab, pane, agent) and in Claude Code (a `/rename` prompt), then read the name Claude Code
 recorded from the session's transcript and send the prompt again, only while the prompt box is empty, until it is exactly <name>; print `renamed to <name>`, or
 `not renamed to <name>: <reason>` and exit 1, as for a name of another role than the session's. The name is kept as the session's own for the board's

@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """Print one task as Markdown, the text the task pane draws when a task's number is pressed: its title, state, body, then each comment after a rule.
 
 usage: print-task-markdown.py <number> [--repository <folder>]

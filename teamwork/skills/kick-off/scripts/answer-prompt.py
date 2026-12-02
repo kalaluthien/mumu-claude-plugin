@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """Answer the tool prompt a session waits at with the choice of that number, only for a listed kind of prompt and never with
 a choice that allows more than the one action asked; else print why and exit 1, leaving the prompt to the owner.
 

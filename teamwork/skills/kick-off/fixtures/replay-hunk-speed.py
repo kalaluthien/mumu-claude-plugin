@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """Run run-criteria.py `--hunks` on a temporary git repository whose change adds a script of surviving and killed mutants under three
 checks, the first killing nothing and the last the most. Print `ok <case>` or `fail <case>: <detail>` per case, then `PASS` or `FAIL`, and
 exit 1 on any failure:

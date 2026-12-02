@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """Print the worker prompt's steering lines by key, so a manager never reads the table whole. With no key it prints each key with the case it fits,
 never the lines; with keys it prints their lines, refusing, exit 2, an unknown key, a key beside one that takes its line alone, and lines over the cap.
 

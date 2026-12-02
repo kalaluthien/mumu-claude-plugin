@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """Replay wording faults on every text of each example contract and of the contract with Korean descriptions, and fail when the checker misses one.
 
 usage: replay-prose-faults.py           run both steps

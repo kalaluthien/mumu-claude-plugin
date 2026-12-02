@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """Tell whether the owner manages each repository a fix would touch, by its origin's owner, before writing there.
 
 usage: check-repository-owner.py <login> <root>...   one line per root: `own <root>` when its origin's owner is

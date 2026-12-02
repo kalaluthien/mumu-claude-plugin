@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """Print one row per closed task that holds no parts: number, labels, criteria count, start, end, hours and where the start came
 from (`change`: the first commit of the merged change that cites it; `created`: no such change, so its creation), then
 the count of rows per start source.

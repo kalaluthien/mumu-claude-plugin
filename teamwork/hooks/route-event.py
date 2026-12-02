@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """Route each hook event to its role's timing-bound steps, kept in this hook instead of in the playbooks.
 
 usage: route-event.py

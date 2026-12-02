@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """Call each Python script of this plugin's skills with `--help` and with an unknown `--x` at each word position of a valid call, in a scratch folder, and list each call not answered: for `--help` exit 0, `usage:` on stdout and nothing on stderr, for `--x` exit 2, `usage:` on stderr and nothing on stdout, and the folder left as it was.
 
 usage: replay-option-calls.py [<repository root>]

@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """Score a contract against its sources both ways: how many rebuild questions it answers, and how many of its quoted values its sources hold.
 
 usage: score-contract.py <contract> --root <subject root>

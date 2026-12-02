@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """Print the tag to push for each plugin a merge changes, setting its `version` when given a folder, and refuse a merge that changes a plugin without a greater `version` or onto a taken tag.
 
 usage: plan-release.py <base-rev> <merge-rev> [<folder>]
@@ -9,7 +12,7 @@ from its manifest: no other plugin's tag can equal it, and the older `v<version>
 reach it. With `<folder>`, a plugin whose `version` is not above the base's or whose tag is taken gets the next patch
 version above both the base's and its highest tag's, written as its manifest under `<folder>` at the manifest's path, for
 the merge to commit. Prints one tag per line, none when no plugin changed, and exits 0; prints each refusal on stderr and
-exits 1. Standard library only, Python 3.9."""
+exits 1. Standard library only, Python 3.14."""
 
 import json
 import pathlib

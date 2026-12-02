@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """List each plugin release tag that has no GitHub release.
 
 usage: list-unpublished.py [root]
@@ -7,7 +10,7 @@ A plugin release tag is a tag `<name>-v<version>` of root (default: this reposit
 share are no plugin's. A repository with no `origin` remote prints a summary of 0 and exits 0, since it has no GitHub releases. The releases come from `gh release list` run in root. A tag whose commit is under an hour old is skipped,
 since the workflow that publishes it is still running. Prints `unpublished <tag>: <detail>` lines, then `<n> tags, <n> unpublished`,
 and exits 1 when it printed any `unpublished` line, else 0. When `gh` cannot list the releases, prints one `unpublished` line saying
-so and no summary. Standard library only, Python 3.9."""
+so and no summary. Standard library only, Python 3.14."""
 
 import json
 import pathlib

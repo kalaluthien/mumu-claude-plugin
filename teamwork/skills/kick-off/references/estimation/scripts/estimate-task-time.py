@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """Print a time range per open task, its sample count and a total range at levels fitted on the history, from the hours past tasks of the same first label
 took (all past tasks when fewer than 5 share it).
 

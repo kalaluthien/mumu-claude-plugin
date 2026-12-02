@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """Paste the relay runtime inline into an HTML page, between its marker comments before `</body>`, and add empty page-data and page-threads blocks when the page lacks them.
 
 usage: connect-page.py <page.html>

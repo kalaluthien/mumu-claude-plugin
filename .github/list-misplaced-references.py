@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """List each file of a skill that sits outside the skill's folder hierarchy.
 
 usage: list-misplaced-references.py [root]
@@ -9,7 +12,7 @@ unchanged), `examples/`, `scripts/` and `fixtures/`; any other file or folder in
 `scripts/` too, since a playbook there is never routed to. A playbook, each Markdown file under `references/`, opens with `# ` and its
 file name's words, hyphens as spaces, first letter capital and any other letter in either case, such as `# Landing GitHub` for
 `landing-github.md`, since a reader finds a playbook by its title; one that does not is listed too. Prints `misplaced <path>: <reason>` lines, then a summary, and exits 1
-when it printed any, else 0. Standard library only, Python 3.9."""
+when it printed any, else 0. Standard library only, Python 3.14."""
 
 import pathlib
 import subprocess

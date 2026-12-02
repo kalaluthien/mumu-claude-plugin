@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """Run `.github/check-repository.py` on a throwaway git root whose Python fixture runners each read the root one way and log each run, change
 one file at a time, and print `ok <case>` or `FAIL <case>: <detail>` per case, then `PASS` as the last line when all hold, else `FAIL`.
 
@@ -50,7 +53,7 @@ Cases:
 - `other-check`: a copy of the check whose source differs runs every traced runner, since it reads no record this one wrote;
 - `own-site`: a `sitecustomize` first on `PYTHONPATH` still loads in a runner `--fresh <runner>` names, which alone runs;
 - `relinked`: the path `stat` asked for becoming a link to a file of the same size runs `stat` beside the untraced ones.
-Exits 0 on `PASS`, 1 on `FAIL`, 2 with this text for any argument. Standard library only, Python 3.9."""
+Exits 0 on `PASS`, 1 on `FAIL`, 2 with this text for any argument. Standard library only, Python 3.14."""
 
 import os
 import pathlib

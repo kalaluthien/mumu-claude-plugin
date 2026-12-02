@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """List each part only one plugin has that no reason below names.
 
 usage: list-lone-parts.py [root]
@@ -7,7 +10,7 @@ A plugin is each folder of root (default: this repository) that holds `.claude-p
 folders and files, the keys of its `plugin.json` and the keys of its `hooks/hooks.json`. With more than one plugin, a part only
 one of them has is lone, and `REASONS` names each lone part kept with what reads it, by the part alone, never by the plugin that
 has it. Prints `lone <plugin>/<part>: <detail>` lines, then a summary, and exits 1 when it printed any, else 0. Standard library
-only, Python 3.9."""
+only, Python 3.14."""
 
 import collections
 import json

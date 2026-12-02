@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """Check that `use-board.py file` and `edit` refuse a body check-criteria.py refuses, on a scratch git board whose tasks take numbers past both rule
 cut-offs, and print `ok <case>` or `fail <case>: <what it saw>` per case, then `PASS` or `FAIL`, and exit 1 on any failure:
 - `file <row>`, `edit <row>`: for each row of BAD, a filing of the bad body, and an edit of a filed task to it, exits 2 naming the row's message

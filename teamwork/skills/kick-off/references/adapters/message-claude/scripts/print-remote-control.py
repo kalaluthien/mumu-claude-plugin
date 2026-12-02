@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """Print whether Remote Control is active in this session, and so whether a push (`notify`) reaches the owner away.
 
 usage: print-remote-control.py"""

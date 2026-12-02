@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """Print one line per action the team session's board and sessions call for, each once, polling until killed, or until `--polls` polls when given.
 
 usage: print-team-gaps.py [--polls <n>]

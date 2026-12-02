@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """Check what a dream run must not leave undone or unsafe, with no model call.
 
 usage: check-dream-run.py facets <dejavu>

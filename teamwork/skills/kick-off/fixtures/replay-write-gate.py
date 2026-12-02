@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """Check that only the owner's own words record an owner decision, that each role writes only the records the gate's table lets it, and that only a
 change's own worker closes it, on a scratch git board with a worker, a manager, a sentinel and a session in no team, each started as its name, under a
 stand-in `claude`, with a transcript of what a person typed into it; print `ok <case>` or `fail <case>: <what it saw>` per case, then `PASS write gate`

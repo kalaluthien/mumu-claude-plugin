@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """Queue the change events an open HTML page sends for a Claude Code session to apply, and tell the page to reload when its file changes.
 
 usage: serve-relay.py <page.html> [--port <n>] [--quiet <seconds>]

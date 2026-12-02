@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """Tell a session herdr lists the text in the file, once it is idle or done, and print `delivered to <name>`, with how, or
 `not delivered to <name>: <reason>` and exit 1, at once for a session of the kind the team runs, which its own message adapter tells. TEAMWORK_TELL_SESSION_TIMEOUT (default 600) bounds the wait in seconds.
 

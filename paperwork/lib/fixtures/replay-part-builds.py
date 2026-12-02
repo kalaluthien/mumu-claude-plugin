@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """Replay a session's edit of one middle level of a system and a flow contract, and fuzz the check by part against the whole check.
 
 usage: replay-part-builds.py [--seed N]

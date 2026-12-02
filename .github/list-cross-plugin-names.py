@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """List each plugin file that names a file or a skill of another plugin, or is a symlink resolving outside its plugin.
 
 usage: list-cross-plugin-names.py [root]
@@ -8,7 +11,7 @@ file when list-unreached.py's reference parsing, run over every plugin at once, 
 that plugin and none of its own plugin; it names a skill when its text holds `<plugin>:<skill>` of another plugin. A symlink, of a file or
 a folder, links outside its plugin when its target resolves outside that plugin's folder.
 Prints `shared <path> names <other path>`, `shared <path> names <plugin>:<skill>` and `shared <path> links <target>` lines, then a summary, and exits 1 when it
-printed any of them, else 0. Standard library only, Python 3.9."""
+printed any of them, else 0. Standard library only, Python 3.14."""
 
 import importlib.util
 import os

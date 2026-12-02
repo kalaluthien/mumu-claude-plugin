@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """Run `.github/check-repository.py` on a throwaway git root whose fixture runners say what they find around them, and print `ok <case>` or
 `FAIL <case>: <detail>` per case, then `PASS` as the last line when all hold, else `FAIL`.
 
@@ -15,7 +18,7 @@ writes the home it finds. The check runs with a home that holds a file, a Claude
 - `refusing`: `curl`, `wget`, `gh`, `claude` and `herdr` each exit non-zero for `probe` saying a fixture runner may not;
 - `needy`: the check fails, naming `needy` with its exit status;
 - `step`: the step finds the caller's home.
-Exits 0 on `PASS`, 1 on `FAIL`, 2 with this text for any argument. Standard library only, Python 3.9."""
+Exits 0 on `PASS`, 1 on `FAIL`, 2 with this text for any argument. Standard library only, Python 3.14."""
 
 import json
 import os

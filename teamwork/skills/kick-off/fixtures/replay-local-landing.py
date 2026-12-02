@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """Land a worker's change by use-landing.py in a scratch repository whose `origin` is a bare repository beside it, with the `gh` stand-in, which logs each call and fails,
 and print `PASS` as the last line when the case holds, else `FAIL: <what differed>` and exit 1.
 

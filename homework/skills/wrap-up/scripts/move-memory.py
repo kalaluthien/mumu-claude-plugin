@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """Move a memory file to another memory folder, such as from a repository's folder to the auto-memory home, with its index line.
 
 usage: move-memory.py <memory file> <destination folder>

@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """Print one line per named live agent: name, pane id, workspace id, status; an unnamed session has no name key, so it is skipped.
 `--me` prints only this session's name, or nothing outside a named session and for a name that ends in no role.
 

@@ -1,9 +1,12 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """Ask this manager session's Tasks pane to open or come forward: the pane module watches its own session's Bash calls for this script's name.
 
 usage: raise-task-pane.py
 
-Prints what the call asks and exits 0; the pane opens, or closes and opens again to come forward, as the call ends. Standard library only, Python 3.9."""
+Prints what the call asks and exits 0; the pane opens, or closes and opens again to come forward, as the call ends. Standard library only, Python 3.14."""
 
 import sys
 

@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """Print the owner's decisions on a task that no body edit has folded in yet, and the body's sha, so a worker folds every addition in one edit.
 A body edit folds a decision when its keyword line names the decision's url; exit 1 when the board read failed.
 

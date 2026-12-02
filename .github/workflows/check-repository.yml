@@ -10,17 +10,17 @@ permissions:
 
 jobs:
   check:
-    # Users run macOS, whose system Python is 3.9, so newer syntax must fail here.
+    # Every script runs by uv under Python 3.14, which users install with uv.
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0  # list-unreleased.py compares HEAD with the release tags
-      - uses: actions/setup-python@v5
+      - uses: astral-sh/setup-uv@v6
         with:
-          python-version: "3.9"
+          python-version: "3.14"
       - uses: oven-sh/setup-bun@v2  # the `.ts` fixture runners run under bun
       - run: npm install --prefix /private/tmp/relay-playwright playwright-core@1.65.0  # the page fixtures drive the runner's Google Chrome through it
-      - run: python3 .github/check-repository.py
+      - run: uv run --script .github/check-repository.py
         env:
           GH_TOKEN: ${{ github.token }}  # the pull-request fixture runs `gh pr list`

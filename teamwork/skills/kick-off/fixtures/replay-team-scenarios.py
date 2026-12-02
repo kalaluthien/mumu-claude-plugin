@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """Replay the team in varied scenarios, each in a scratch repository with a git board and the fake herdr `fake-herdr/herdr`, each run under a stand-in `claude` started
 as the session its pane holds; print `ok <scenario>` or `fail <scenario>: <the output that failed>` per scenario, then `PASS` or `FAIL`, and exit 1
 on any failure.

@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """Print per name and project folder its sessions, restarts (a further session of the same name in that folder), the hours
 each restart cost and, apart,
 its idle gaps over 30 minutes inside a session (a wait for the owner, not a restart).

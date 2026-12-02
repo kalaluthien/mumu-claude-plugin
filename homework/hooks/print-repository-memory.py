@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """Print, as a session starts, that lessons go to the auto-memory home by default and the index of this repository's rare folder when it holds an entry.
 
 usage: print-repository-memory.py   a SessionStart hook; reads the event's JSON on stdin

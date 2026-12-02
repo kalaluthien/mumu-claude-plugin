@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """Replay the lines a manager's heartbeat once printed to no purpose, on a scratch repository with a git board and landing and the fake herdr, with the real heartbeat
 monitor run as the manager for a set number of polls, and print `ok <case>` or `fail <case>: <what it saw>` per case, then `PASS` or `FAIL`; exit 1 on any fail.
 Each case is a class of line found in past managers' transcripts (#1202):

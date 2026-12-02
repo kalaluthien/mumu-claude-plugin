@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """Start the Dreamer, the interactive Claude Code session a Workflow-off dream hands over to, in a new herdr tab of this
 pane's workspace, with this same plugin, and print what happened.
 

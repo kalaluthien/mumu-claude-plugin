@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """Convert every task and comment of this repository's board to the form whose records carry their kind, once, right after the merge that brought it.
 
 usage: convert-records.py [--repository <folder>]
@@ -9,7 +12,7 @@ kind, keyword line, author, time and own ref, its `Judge note:` paragraphs becom
 Prints `converted <t> tasks and <c> comments` and exits 0, or `nothing to convert` when no record is in the old form; prints why
 and exits 1, the board unchanged, when a converted record does not fit its type, the backup ref names another commit or
 the board moved meanwhile; exits 2 for a call it cannot read.
-Undo by `git update-ref refs/teamwork-blackboard refs/teamwork-blackboard-backup/4`. Standard library and the plugin's lib only, Python 3.9."""
+Undo by `git update-ref refs/teamwork-blackboard refs/teamwork-blackboard-backup/4`. Standard library and the plugin's lib only, Python 3.14."""
 
 import json
 import os

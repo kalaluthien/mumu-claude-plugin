@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """Run run-criteria.py `--hunks` on a temporary git repository whose change has two hunks. Print `ok <case>` or
 `fail <case>: <detail>` per case, then `PASS` or `FAIL`, and exit 1 on any failure:
 - `one-needed`: a sole check that needs only the first hunk, beside a score, makes `--hunks` name the second hunk's file and line and exit 1;

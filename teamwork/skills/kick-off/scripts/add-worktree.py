@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """Add a worker's worktree at `.claude/worktrees/<name>` of the main checkout, wherever in the checkout this runs, so it
 sits beside the other workers' and remove-worktree.py finds it; print its path.
 

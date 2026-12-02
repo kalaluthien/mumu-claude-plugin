@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """Run the real Stop hook for two sessions that use two plugin data folders over one memory home, and print one line per step
 and `probe: <passed> of <steps> steps pass`; exit 0 only when all pass.
 

@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """Start a named agent session in herdr and send it its kick-off, placed by its role, which its kick-off arguments name:
 a worker or sentinel in a new tab of its manager's workspace, a successor `<p>-next` of `succeed <p>` in a new tab of p's,
 any other manager in a new workspace of its own. `--allow` turns a tool on that its role has off.

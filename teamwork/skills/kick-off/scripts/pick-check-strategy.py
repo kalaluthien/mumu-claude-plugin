@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """Print the one check strategy playbook for the change at the head, by the routing table of references/check.md.
 
 usage: pick-check-strategy.py [--ref <base>] [--refactor] [<file>...]
@@ -9,7 +12,7 @@ them, `--refactor` matching when given and `none` when no file is changed or nam
 naming it from the references folder, for the change's body and the `judge` brief, and the judge's tier the playbook names, the one it
 names for a small change when the change adds and removes fewer lines than the playbook says and no <file> is named, then exits 0;
 exits 1 naming the cause when git cannot read the change or the table names no row that fits.
-Standard library only, Python 3.9."""
+Standard library only, Python 3.14."""
 
 import fnmatch
 import math

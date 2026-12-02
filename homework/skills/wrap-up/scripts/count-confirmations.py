@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """Raise a memory file's confirmation count when its lesson is found again.
 
 usage: count-confirmations.py <memory file>   raise `confirmed` by one and set

@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """Take the dream's run lock, <data>/dream.lock, before this session runs the dreaming workflow on <data>, and print
 whether to run it.
 

@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """Run test-gap-features.py on the kept table of past `fix` rounds and on tables made from it. Print `ok <case>` or
 `fail <case>: <detail>` per case, then `PASS` or `FAIL`, and exit 1 on any failure:
 - `history`: the kept table holds at least 150 rounds of at least 30 changes with a known later outcome; the script prints its counts,

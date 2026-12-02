@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """Print the folder a manager's root tasks are filed in, `--scope`'s value: the top-level folder named like the project in the manager's name, else an empty line for the repository root.
 A name that is no `<project>-manager` name, or whose project is not lowercase words joined by `-` and at most 22 characters, gets exit 2, so a wrong folder is never printed.
 

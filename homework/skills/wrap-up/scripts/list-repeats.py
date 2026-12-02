@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """List what recurs across mapped sessions, the agent's mistakes or the owner's preferences, one line each, details below it.
 
 usage: list-repeats.py mistakes <data> [--sessions <map>] [--groups <file>]

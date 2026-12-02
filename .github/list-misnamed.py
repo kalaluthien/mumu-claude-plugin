@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """List each plugin file whose name, or an environment variable it reads, breaks the form of its kind.
 
 usage: list-misnamed.py [root]
@@ -8,7 +11,7 @@ A plugin is each folder of root (default: this repository) holding `.claude-plug
 capitals, and a command found on PATH, an executable file, has no extension; a file under `examples/` keeps the name of what it imitates.
 An environment variable a plugin's code reads is `<PLUGIN>_<WORDS>`, since every plugin's scripts share one environment, unless a tool
 outside the plugins sets it, such as Claude Code's `CLAUDE_` names. Prints `misnamed <path>: <reason>` lines, then a summary, and exits 1
-when it printed any, else 0. Standard library only, Python 3.9."""
+when it printed any, else 0. Standard library only, Python 3.14."""
 
 import os
 import pathlib

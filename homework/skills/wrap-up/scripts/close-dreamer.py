@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """Close this Dreamer's own herdr tab once its turn ends, and print what happened.
 
 usage: close-dreamer.py

@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """Restore each lesson a dream's tidy took from a past owner correction that no other lesson still serves, then print
 every correction and the dream's whole memory diff for the dream's review.
 

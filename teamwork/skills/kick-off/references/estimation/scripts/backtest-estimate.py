@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """Replay `estimate-task-time.py` over the closed tasks of the repository the current folder is in, in time order.
 
 usage: backtest-estimate.py [--from-json <file>] [--repository <folder>]

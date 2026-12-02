@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """Plant each way a plugin tag and its GitHub release can differ in a throwaway git repository with a stand-in `gh`, and print `ok <case>` or `FAIL <case>: <detail>` per case, then `PASS` as the last line when all hold, else `FAIL`.
 
 usage: replay-unpublished-cases.py

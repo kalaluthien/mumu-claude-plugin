@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """Check an HTML page file against the relay interface, printing `follows`, or one `break <rule>: <detail>` line per break.
 
 usage: check-page.py <page.html>

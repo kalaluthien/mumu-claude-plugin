@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """Measure each Claude Code rules file and the set every session loads, so a dream keeps rules lean and scoped to the files they govern.
 
 usage: measure-rules.py <config> [<root>...]   reads <config>/rules/ and each <root>/.claude/rules/, every `*.md` below;

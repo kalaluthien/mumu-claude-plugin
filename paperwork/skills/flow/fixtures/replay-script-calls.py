@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """Replay the calls a reader makes of check-contract.py and make-page.py, and the checker's `fixtures` call on broken fixture folders.
 
 usage: replay-script-calls.py

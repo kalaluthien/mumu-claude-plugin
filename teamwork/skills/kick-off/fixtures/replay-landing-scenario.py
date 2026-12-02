@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """Land two workers' changes in a scratch repository with no remote, through use-landing.py, a git board and the fake herdr, and print `ok <step>` or
 `fail <step>: <what differed>` for each step, then `PASS` or `FAIL`; exit 1 on any fail.
 

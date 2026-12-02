@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """Print the project's open tasks as the task pane draws them: each part under its parent by a guide, a row's title led by its state's mark,
 its status (`holder wait-or-blocker n/m parts done`), then what the pane folds under it: open questions, decisions, next step, criteria, closed parts.
 

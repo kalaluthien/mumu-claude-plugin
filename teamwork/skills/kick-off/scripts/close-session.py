@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """Close a named session once it stops working: send it its exit, answer the dialogs it shows, then close its tab.
 
 usage: close-session.py <name> [--force] [--repository <folder>]

@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """Print whether any feature of a `fix` round's gaps shows, in a table of past rounds, that the judge missed a code fault.
 
 usage: test-gap-features.py [<table.tsv>]
@@ -9,7 +12,7 @@ its changed lines or `-`, and its count of gaps per class. Prints the rate of `m
 changes, the price of a fault on main, in judge rounds, above which another round pays, and per feature the rate by value, the Brier
 gain over the base rate cross-validated in five folds by change, and the share of 400 label shuffles that reach that gain; a feature
 `predicts` when under 0.05 of them, divided by the count of features tried (Bonferroni), do and each value has 10 rounds. Ends with the features that predict, or `no feature predicts`.
-Exits 0, or 2 with this text for a call or table it cannot read. Standard library only, Python 3.9."""
+Exits 0, or 2 with this text for a call or table it cannot read. Standard library only, Python 3.14."""
 
 import collections
 import hashlib

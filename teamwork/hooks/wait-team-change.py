@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """Print `changed` once at start, then once per burst of marks by team sessions to the tasks of the current folder's repository, after the mark has been quiet for QUIET seconds, until killed.
 
 usage: wait-team-change.py

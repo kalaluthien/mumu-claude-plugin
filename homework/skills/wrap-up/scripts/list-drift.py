@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """List the drift of auto-memory pools that a shell can find, one line per finding.
 
 usage: list-drift.py <config> [<pool>...]   every memory folder: the auto-memory home its

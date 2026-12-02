@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """Print a judge's verdict for the classes of its gaps, or whether a fix made after an approval needs another judge.
 
 usage: pick-verdict.py --gaps [<class>...]
@@ -14,7 +17,7 @@ the merge base with `--ref` (default `main`) differs from that file's patch at <
 `merge` when each is a document (`*.md`), a file under a `fixtures/` folder or a plugin's `plugin.json` that differs in its `version`
 alone, else `judge again` with the other files and the other way: merge <sha> as approved and file each such fix as a task.
 Exits 0 after a verdict, 1 naming the cause when git cannot read <sha> or <ref>, 2 with this text for a class it does not know or a call it
-cannot read. Standard library only, Python 3.9."""
+cannot read. Standard library only, Python 3.14."""
 
 import fnmatch
 import json

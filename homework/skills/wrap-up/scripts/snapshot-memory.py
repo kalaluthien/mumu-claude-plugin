@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """Record the auto-memory home as a commit of its history, so a lesson a session or a tidy changes can be read and put back.
 
 usage: snapshot-memory.py <config> <message> [--export <folder>]

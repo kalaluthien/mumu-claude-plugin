@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """List each project root that still exists, read from the `cwd` its interactive transcripts record, so a dream reads every project.
 
 usage: list-projects.py <config>   reads <config>/projects/*/*.jsonl; one `project <root>` line per root, a worktree

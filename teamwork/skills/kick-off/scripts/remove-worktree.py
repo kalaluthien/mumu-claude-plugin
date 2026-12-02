@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """Remove the worktree and every branch each merged worker owns, `<name>` or `<name>-<word>` behind any prefix, local and on
 `origin`, then fast-forward the main checkout. An unclean worktree is kept, never forced; a branch with unmerged commits is kept;
 a remote branch is deleted only under a worker branch name. A call whose folder is inside a worktree it would remove removes nothing, exits 2 and prints

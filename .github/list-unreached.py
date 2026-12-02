@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """List each file, function and import of a plugin that no entry point reaches.
 
 usage: list-unreached.py [root]
@@ -20,7 +23,7 @@ dunder or stub function and `main` aside; a `# kept <name> until #<task>` or `# 
 A file outside fixtures also lists each `${CLAUDE_PLUGIN_ROOT}/<path>`, and each `<plugin>/<path>` whose first folder some plugin has, that names
 no file or folder, as `unreached <path>:<line> path <target>`.
 Prints `unreached <path>`, `unreached <path>:<line> <name>`, `unreached <path>:<line> import <name>` and `unreached <path>:<line> <kind> <name>`
-lines, then the `kept` lines and a summary, and exits 1 when it printed an `unreached` line, else 0. Standard library only, Python 3.9."""
+lines, then the `kept` lines and a summary, and exits 1 when it printed an `unreached` line, else 0. Standard library only, Python 3.14."""
 
 import ast
 import fnmatch
@@ -74,7 +77,7 @@ def read_text(folder, path):
 def parse(text):
     try:
         return ast.parse(text)
-    except (SyntaxError, ValueError, RecursionError):  # ValueError: a NUL byte, on Python 3.9
+    except (SyntaxError, ValueError, RecursionError):  # ValueError: a NUL byte, on Python 3.14
         return None
 
 

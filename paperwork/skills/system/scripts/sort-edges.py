@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """Sort a contract's edges against its sources: which relations the files show, which only the contract claims, which only the files show.
 
 usage: sort-edges.py <contract> --root <subject root>

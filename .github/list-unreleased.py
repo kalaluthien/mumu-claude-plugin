@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """List each plugin whose files where HEAD left `main` no release tag covers.
 
 usage: list-unreleased.py [root]
@@ -10,7 +13,7 @@ equals its folder at that commit, and waits for its release when no tag names it
 own changes are released by its merge, which sets their `version`. Any other plugin holds a change no release covers. A shallow clone, or one that holds no release tag,
 lists every plugin, since the tags it lacks are what a release is read from; a root with no git history lists no plugin.
 Prints `unreleased <folder>: <detail>` lines, then `<n> plugins, <n> unreleased`, and exits 1 when it printed any
-`unreleased` line, else 0. Standard library only, Python 3.9."""
+`unreleased` line, else 0. Standard library only, Python 3.14."""
 
 import json
 import pathlib

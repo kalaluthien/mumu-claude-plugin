@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """Do one board operation through the board port, so a session writes the same way on any board.
 
 usage: use-board.py read <task> [--as worker|judge] [--full] [--body]

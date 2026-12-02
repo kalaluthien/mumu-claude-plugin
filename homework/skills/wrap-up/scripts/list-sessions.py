@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """Map a window of sessions for the dream: write digests for the haiku facet agents, and tool-failure signatures.
 
 usage: list-sessions.py due <data>                       `due` when <data>/last-map is missing or as old as homework/lib/stamp.py

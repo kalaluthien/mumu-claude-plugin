@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """Run the dream's backup copy on a scratch config and print PASS when each memory folder lands at its own path with its
 `memory/` level, FAIL otherwise.
 

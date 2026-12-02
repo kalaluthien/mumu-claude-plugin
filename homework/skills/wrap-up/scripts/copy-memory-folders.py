@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """Copy each project memory folder that git does not track into a dream's backup, at its own path below `/`.
 
 usage: copy-memory-folders.py <config> <backup>   copies <config>/projects/*/memory to <backup><config>/projects/*/memory;

@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """Ask for a wrap-up at a stop, with a sentence of counts the wrap-up skill routes on.
 
 usage: signal-wrap-up.py                        the Stop hook: its payload on stdin;

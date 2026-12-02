@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """Run run-criteria.py on a scratch git repository whose one `[check]` logs each run. Print `ok <case>` or `fail <case>: <detail>`
 per case, then `PASS` or `FAIL`, and exit 1 on any failure:
 - `same-files-once`: the call twice on the same files runs the check once, and the second table says one check was replayed;

@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """List a retro's surprise candidates, one line each: time, kind, what.
 
 usage: list-candidates.py [<transcript|session>]   the session in CLAUDE_CODE_SESSION_ID by default

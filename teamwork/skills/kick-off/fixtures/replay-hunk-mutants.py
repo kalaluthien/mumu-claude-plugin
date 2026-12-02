@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """Run run-criteria.py `--hunks` on a temporary git repository whose change adds a script that calls git with an argument list, decodes
 its output, writes it by two codecs and joins two tests by `and`, adds a line to a script that held all three kinds already, and adds the
 checker under `fixtures/` that holds them too. Print `ok <case>` or `fail <case>: <detail>` per case, then `PASS` or `FAIL`, and exit 1 on any failure:

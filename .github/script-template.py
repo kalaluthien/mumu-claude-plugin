@@ -1,9 +1,12 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """Echo a word: the docstring opens with one sentence saying what the script does.
 
 usage: script-template.py <word> [--upper-case]
 
-One `usage:` line per call, then what the script prints and how it exits. Standard library only, Python 3.9."""
+One `usage:` line per call, then what the script prints and how it exits. Standard library only, Python 3.14."""
 
 import pathlib
 import sys

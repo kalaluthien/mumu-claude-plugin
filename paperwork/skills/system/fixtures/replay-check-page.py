@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """Replay check-page.py on each page in this folder and on the starter diagram page, comparing each with the verdict its name expects.
 
 usage: replay-check-page.py

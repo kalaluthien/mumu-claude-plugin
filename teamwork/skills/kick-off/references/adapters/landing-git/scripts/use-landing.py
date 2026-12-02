@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """Do one operation of the local git landing, which keeps each change in the main checkout's `.teamwork/changes`.
 
 usage: use-landing.py <operation> <args> [--repository <folder>]

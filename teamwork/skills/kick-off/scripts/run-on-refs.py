@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """Run one shell command in an exported copy (`git archive`) of each ref, so a test kept in the scratchpad runs on the
 base and on the head without entering either checkout. Prints the command's output and its exit code per
 ref, then whether it fails on the base ref and passes on every other ref, which is what a throwaway test must show.

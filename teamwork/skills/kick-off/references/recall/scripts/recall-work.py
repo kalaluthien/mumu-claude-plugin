@@ -1,4 +1,7 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
 """Print the earlier tasks of this repository most related to WORDS and to the history of each PATH,
 best first: each line is `#<n> <kind> <state> <title>`, then the first line of each of its comments
 that is a question, report, decision or event of task-grammar.md.
