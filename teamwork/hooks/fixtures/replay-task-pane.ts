@@ -9,7 +9,7 @@
 // regex into the search box and presses each button whose text holds a given text, in the order given, and prints the drawn lines as `<row number>|<line>`, a yellow background in ⟦ ⟧.
 // With `--stale` too, the lister's stated row shape is one higher than its own, as a lister newer than the pane module states it.
 // With no argument, it checks deep-task-nodes.json and deep-decision-nodes.json beside it and prints `PASS` when both are `same` and deep-task-nodes.json drawn
-// `--stale` shows the one line naming `/reload-plugins` and no row, else `FAIL <file>` for each, exit 1.
+// `--stale` shows the one line naming `/reload-plugins` and no row, and no hook file exports a function expression that takes `$`, else `FAIL <file>` for each, exit 1.
 // usage: bun teamwork/hooks/fixtures/replay-task-pane.ts [<nodes-file> [--styled | --search <regex>... --press <text>... --columns <n> --fresh --stale]]
 import { drawPane, handlers, on, store } from './stand-in-modules.ts'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -20,6 +20,9 @@ if (process.argv.length === 2) {
     .filter(file => Bun.spawnSync(['bun', import.meta.path, `${import.meta.dir}/${file}`]).exitCode !== 0)
   const stale = Bun.spawnSync(['bun', import.meta.path, `${import.meta.dir}/deep-task-nodes.json`, '--press', 'none', '--fresh', '--stale']).stdout.toString().trim().split('\n')
   if (stale.filter(line => !line.startsWith('0|box') && !line.startsWith('0|input')).join('\n') !== '0|This pane is older than the board it reads: run /reload-plugins to draw it.') failed.push('--stale deep-task-nodes.json')
+  // a stricter Claude Code follows `$` past an import only into a function declaration, and refuses to load the mod otherwise
+  for (const file of new Bun.Glob('*.ts{,x}').scanSync(`${import.meta.dir}/..`))
+    for (const [, name] of readFileSync(`${import.meta.dir}/../${file}`, 'utf8').matchAll(/export const (\w+)\s*=\s*(?:async\s+)?(?:function\s*\w*\s*)?(?:\([^)]*\$[\s:,)][^)]*\)|\$\s*=>)/g)) failed.push(`${file} exports ${name}, taking $, as a function expression`)
   console.log([...failed.map(file => `FAIL ${file}`), failed.length ? 'FAIL' : 'PASS'].join('\n'))
   process.exit(failed.length ? 1 : 0)
 }
