@@ -213,7 +213,9 @@ CASES = {"whole": case_whole, "cloud-refused": case_cloud_refused, "layout": cas
 def main(args):
     if not args:
         return replay_probe.run_every(__file__, "--case", CASES)
-    if len(args) != 2 or args[0] != "--case" or args[1] not in CASES:
+    if len(args) == 2 and args[0] == "--case" and args[1] not in CASES:
+        return replay_probe.fail(f"no case {args[1]!r}; the cases are {', '.join(CASES)}")
+    if len(args) != 2 or args[0] != "--case":
         print(__doc__, file=sys.stderr)
         return 2
     with replay_probe.scratch("local-task-") as work:
