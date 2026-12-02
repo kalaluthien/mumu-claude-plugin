@@ -152,9 +152,9 @@ def find_reached(files, references, imports, texts):
     checkers = {path: path.rsplit("/scripts/", 1)[0] + "/fixtures" for path in files
                 if re.search(r"(?:^|/)scripts/[^/]+\.py$", path) and FIXTURES_CALL.search(texts[path])}
     reader_of = {path: fixture_folder(path) if is_fixture(path) else checkers.get(path) for path in files}
-    # a fixture file reaches only files of its own fixture folder, and only a checker beside a fixture folder reaches into it from outside
     # a fixture file reaches files of its own fixture folder, one in a subfolder only by a name holding its folder, so a common file name
     # such as MEMORY.md reaches no data by chance; a file outside reaches a fixture program it names, a runner run by hand, and no data
+    # unless it is a checker beside the fixture folder
     reaches = {path: imports[path] | {target for target in references[path]
                                       if (is_fixture(target) and fixture_folder(target) == reader_of[path] and named_within(texts[path], reader_of[path], target)
                                           if reader_of[path] else not is_fixture(target) or target.endswith(PROGRAMS))}
