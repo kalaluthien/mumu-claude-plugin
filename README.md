@@ -23,7 +23,7 @@ Type these lines inside a Claude Code session, for the plugins you want. Then ru
 /plugin install homework@mumu-claude-plugin
 ```
 
-Every plugin needs Claude Code (`claude update` updates it) and Python 3.9 or later. Each plugin section below lists what it adds.
+Every plugin needs Claude Code (`claude update` updates it) and [uv](https://docs.astral.sh/uv/), which runs each script under Python 3.14. Each plugin section below lists what it adds.
 
 ## Teamwork
 
