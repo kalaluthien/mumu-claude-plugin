@@ -4,8 +4,8 @@
 # ///
 """Print a judge's verdict for the classes of its gaps, or whether a fix made after an approval needs another judge.
 
-usage: pick-verdict.py --gaps [<class>...]
-usage: pick-verdict.py --since <sha> [--ref <ref>]
+usage: pick-verdict.py --gaps [<class>...] [--change <n> <head>]
+usage: pick-verdict.py --since <sha> [--ref <ref>] [--change <n>]
 
 `--gaps` takes the class of each gap the round found: `code-fault` (the code does what its task or callers do not expect),
 `failed-scenario` (a scenario or probe fails at the head, or passes at the base), `not-run` (a check approval rests on did not run),
@@ -16,14 +16,19 @@ repository, a moved file under both its names; when the head was rebased, so <sh
 the merge base with `--ref` (default `main`) differs from that file's patch at <sha>, so a file main gained is never named. It prints
 `merge` when each is a document (`*.md`), a file under a `fixtures/` folder or a plugin's `plugin.json` that differs in its `version`
 alone, else `judge again` with the other files and the other way: merge <sha> as approved and file each such fix as a task.
-Exits 0 after a verdict, 1 naming the cause when git cannot read <sha> or <ref>, 2 with this text for a class it does not know or a call it
-cannot read. Standard library only, Python 3.14."""
+`--change` keeps the verdict on the local landing's change <n>, the one record its merge accepts, refusing a head that is not the branch tip:
+`--gaps` the judge's at <head>, the sha it judged, and `--since` on `merge` the approval of <sha> carried to the checkout's head.
+Exits 0 after a verdict, 1 naming the cause when git cannot read <sha> or <ref> or the change keeps no verdict, 2 with this text for a class it
+does not know or a call it cannot read. Python 3.14, with the plugin's lib."""
 
 import fnmatch
 import json
 import pathlib
 import subprocess
 import sys
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "lib"))
+import landing  # noqa: E402
 
 BLOCKING = ("code-fault", "failed-scenario", "not-run")
 LISTED = ("fixture-gap", "document", "form", "scope", "release", "other")
@@ -78,19 +83,37 @@ def unjudged(root, sha, file):
     return any(fnmatch.fnmatchcase(file, pattern) for pattern in UNJUDGED) or fnmatch.fnmatchcase(file, MANIFEST) and only_version(root, sha, file)
 
 
+def keep(change, said, read, since=None):
+    """Keeps SAID on CHANGE at READ, when a change is named, before the verdict is printed, so a verdict never shows unkept; the line saying so."""
+    if not change:
+        return ""
+    try:
+        return f"\nKept on change {change} at {landing.verdict(change, said, read, since)}."
+    except LookupError as e:
+        sys.exit(f"pick-verdict: {e}")
+
+
 def main(args):
     if {"-h", "--help"} & set(args):
         print(__doc__)
         return 0
+    named = "--change" in args
+    at = args.index("--change") if named else len(args)
+    width = 3 if args[:1] == ["--gaps"] else 2
+    change, judged, args = "".join(args[at + 1:at + 2]), "".join(args[at + 2:at + width]), args[:at] + args[at + width:]
+    if named and not (change.isdigit() and (judged or width == 2)):
+        print(__doc__, file=sys.stderr)
+        return 2
     gaps = args[1:]
     if args[:1] == ["--gaps"] and all(name in BLOCKING + LISTED for name in gaps):
         blocking = sorted({name for name in gaps if name in BLOCKING})
+        kept = keep(change, "fix" if blocking else "approve", judged)
         if blocking:
-            print(f"fix\nA gap of class {', '.join(blocking)} sends the change back.")
+            print(f"fix\nA gap of class {', '.join(blocking)} sends the change back.{kept}")
         elif gaps:
-            print(f"approve\nList the {len(gaps)} gaps under `Fix before merging:`; the worker fixes them and runs `pick-verdict.py --since <this head>` before it merges.")
+            print(f"approve\nList the {len(gaps)} gaps under `Fix before merging:`; the worker fixes them and runs `pick-verdict.py --since <this head>` before it merges.{kept}")
         else:
-            print("approve")
+            print(f"approve{kept}")
         return 0
     ref = dict(zip(args[2::2], args[3::2])).get("--ref", "main")
     if args[:1] == ["--since"] and len(args) in (2, 4) and not any(word.startswith("-") for word in args[1::2]) and args[2:3] in ([], ["--ref"]):
@@ -108,7 +131,8 @@ def main(args):
             print(f"judge again\nThe fix changes what no judge read: {', '.join(judged)}. Brief the judge with `Last judged: {args[1]}`;"
                   f" or, for a gap the approval listed, merge {args[1]} as approved and file each such fix as a task with the same parent.")
         else:
-            print("merge\nThe fix changes only documents, fixtures and the version, so the approval holds.")
+            kept = keep(change, "approve", git(root, "rev-parse", "HEAD").stdout.strip(), args[1])
+            print(f"merge\nThe fix changes only documents, fixtures and the version, so the approval holds.{kept}")
         return 0
     print(__doc__, file=sys.stderr)
     return 2

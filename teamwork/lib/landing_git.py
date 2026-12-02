@@ -1,5 +1,5 @@
 """Changes in local git: each is a record `<n>.json` in the main checkout's `.teamwork/changes`, the same for every worktree and never committed,
-holding its title, body, branch and base, and once merged the head it took. A merge squashes that head onto the base as one commit, and with an `origin`
+holding its title, body, branch and base, each judge verdict by the head it judged, and once merged the head it took. A merge squashes that head onto the base as one commit, and with an `origin`
 pushes it there as a fast-forward of the base before it moves anything here, so a refused push leaves the change open and the base as it was.
 A repository that tracks `.github/plan-release.py` also releases at the merge: the merge asks that script, taken from the merge commit, for the tags to
 push, commits each file it writes into the folder it is handed, such as a version it sets, as part of the merge, and a refusal by it refuses the merge."""
@@ -131,10 +131,44 @@ def change(branch, title, body, base):
     number = max((entry["number"] for entry in records()), default=0) + 1
     while True:  # two workers filing at once take the next free number each, never one record
         try:
-            save({"number": number, "title": title, "body": body, "headRefName": branch, "base": base, "state": "OPEN", "createdAt": iso_time.stamp()}, new=True)
+            save({"number": number, "title": title, "body": body, "headRefName": branch, "base": base, "state": "OPEN", "verdicts": [], "createdAt": iso_time.stamp()}, new=True)
             return f"file://{directory}/{number}.json"
         except FileExistsError:
             number += 1
+
+
+def verdict(number, said, read, since=None):
+    """Keeps SAID, `approve` or `fix`, on the change NUMBER at READ, the head whose files were read, which must be its branch tip, or with SINCE, a head a judge
+    approved, the approval carried to the tip by a fix no judge needs to read; the tip's sha. LookupError, nothing kept, naming why not."""
+    entry = record(number)
+    if entry["state"] != "OPEN":
+        raise LookupError(f"change {number} is closed, so no verdict on it counts")
+    head = tip(f"refs/heads/{entry['headRefName']}")
+    if not head or tip(read) != head:
+        raise LookupError(f"change {number}: the files were read at {read}, not at the tip of {entry['headRefName']} ({head}); judge the tip")
+    if since is not None and not approved(entry, tip(since)):
+        raise LookupError(f"change {number}: no judge approved {since}, so no approval carries to the tip")
+    save({**entry, "verdicts": [*entry.get("verdicts", []), {"sha": head, "verdict": said, "at": iso_time.stamp()}]})
+    return head
+
+
+def approved(entry, sha):
+    """Whether the newest verdict ENTRY keeps at SHA is `approve`."""
+    said = [kept["verdict"] for kept in entry.get("verdicts", []) if kept["sha"] == sha]
+    return said[-1:] == ["approve"]
+
+
+def landed_head(number, entry, base, sha, head):
+    """The commit a merge of SHA squashes: HEAD, the tip, when it is SHA rebased, else SHA, an approved head the tip's later commits left for their own task.
+    LookupError naming the rule when no judge approved SHA."""
+    if not approved(entry, sha):
+        raise LookupError(f"change {number}: no judge approved {sha}, and a worker merges only a head a judge approved;"
+                          " the judge keeps its verdict by `pick-verdict.py --gaps <class>... --change <n> <head>`")
+    if same_diff(base, sha, head):
+        return head
+    if git("merge-base", "--is-ancestor", sha, head).returncode == 0:
+        return sha
+    raise LookupError(f"change {number}: {sha} is not the tip of {entry['headRefName']} ({head}), and the tip is not it rebased; judge the tip again")
 
 
 def close(number, reason, writer):
@@ -208,16 +242,12 @@ def push(number, base_name, commit, tags=()):
     return True
 
 
-def change_text(base, ref):
-    """REF's diff from where it left BASE, whitespace kept, without the line numbers and blob ids a rebase alone changes; None for no diff."""
-    fork = git("merge-base", base, ref).stdout.strip()
-    diff = git("diff", "--no-color", "--no-ext-diff", fork, ref).stdout if fork else ""
-    return "".join(re.sub(r"^@@ [^@]* @@", "@@", line) for line in diff.splitlines(keepends=True) if not line.startswith("index ")) or None
-
-
 def same_diff(base, approved, head):
-    """Whether APPROVED and HEAD make the same change, so a rebase that moved only the base keeps the judge's verdict."""
-    return bool(approved) and change_text(base, approved) is not None and change_text(base, approved) == change_text(base, head)
+    """Whether HEAD's tree is APPROVED's change replayed onto where HEAD left BASE, so a rebase that moved only the base keeps the judge's verdict,
+    while a change that only matches its context, at other lines, does not."""
+    old, new = (git("merge-base", base, ref).stdout.strip() for ref in (approved, head))
+    replayed = git("merge-tree", "--write-tree", f"--merge-base={old}", new, approved).stdout.split()[:1]  # empty when git cannot merge
+    return replayed == [git("rev-parse", f"{head}^{{tree}}").stdout.strip()]
 
 
 def conflict_markers(base, head):
@@ -230,7 +260,8 @@ def conflict_markers(base, head):
 
 
 def merge(number, sha):
-    """Squashes the change's head onto its base as one commit, only when SHA is its branch tip or a commit whose diff a rebase left the same, commits the files and tags it as the repository's release hook asks, pushes both to
+    """Squashes the change's head onto its base as one commit, only when a judge approved SHA: the branch tip, or the tip when SHA's diff a rebase left the same,
+    or SHA itself when later commits of the branch follow it; commits the files and tags it as the repository's release hook asks, pushes both to
     `origin` when there is one, and fast-forwards the worktree that has the base checked out, which refuses rather than overwrites; the new commit's sha.
     The change is merged once `origin` holds the commit, or with no `origin` once the base moved; until then a failure leaves no tag behind."""
     entry = record(number)
@@ -238,8 +269,9 @@ def merge(number, sha):
         raise LookupError(f"change {number} is closed")
     head, base = tip(f"refs/heads/{entry['headRefName']}"), tip(f"refs/heads/{entry['base']}")
     # only a sha names what the judge approved; a branch name would follow the tip wherever it moved
-    if not head or not re.fullmatch(r"[0-9a-f]{7,40}", sha) or tip(sha) != head and not same_diff(base, tip(sha), head):
-        raise LookupError(f"change {number}: {sha} is not the tip of {entry['headRefName']} ({head and head[:9]}), and its diff is not the tip's; judge the tip again")
+    if not head or not re.fullmatch(r"[0-9a-f]{7,40}", sha) or not (named := tip(sha)):
+        raise LookupError(f"change {number}: {sha} is not the tip of {entry['headRefName']} ({head}), and the tip is not it rebased; judge the tip again")
+    head = landed_head(number, entry, base, named, head)
     if markers := conflict_markers(base, head):
         raise LookupError(f"change {number} adds a leftover merge conflict marker at {', '.join(markers[:5])}; resolve it and judge the tip again")
     # git then lists the main checkout as bare, so no worktree holds the base and a ref move would leave its files behind

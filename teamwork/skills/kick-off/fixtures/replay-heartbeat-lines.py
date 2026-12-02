@@ -99,6 +99,7 @@ def line_cases(team, cases):
     sandbox.git("commit", "-q", "--allow-empty", "-m", "the probe change")
     sandbox.git("switch", "-q", "main")
     change = sandbox.python(USE_LANDING, "change", "m-worker", "Probe a change", replay_probe.write_text(team.work, "change.md", "Probe it.\n")).stdout.strip().rsplit("/", 1)[-1].removesuffix(".json")
+    sandbox.python(SCRIPTS / "pick-verdict.py", "--gaps", "--change", change, sandbox.git("rev-parse", "m-worker").strip())
     merged = sandbox.python(USE_LANDING, "merge", change, sandbox.git("rev-parse", "m-worker").strip())
     out = team.heartbeat(replay_probe.agent("m-worker", 2, "idle"))
     cases.step("merged-later", not about(out, "merged") and len(about(out, "idle m-worker")) == 1, "\n".join([merged.stdout + merged.stderr] + out))

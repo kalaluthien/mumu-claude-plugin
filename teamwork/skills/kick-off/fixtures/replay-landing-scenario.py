@@ -28,6 +28,7 @@ import replay_probe  # noqa: E402
 
 PLUGIN = pathlib.Path(__file__).resolve().parents[3]
 LANDING = PLUGIN / "skills" / "kick-off" / "references" / "adapters" / "landing-git" / "scripts" / "use-landing.py"
+PICK_VERDICT = PLUGIN / "skills" / "kick-off" / "scripts" / "pick-verdict.py"
 MONITOR = PLUGIN / "monitors" / "print-team-gaps.py"
 TEAM = (replay_probe.agent("teamwork-manager", 1, "working"), replay_probe.agent("landing-probe-worker", 2), replay_probe.agent("clash-probe-worker", 3, "working"))
 POLLS, POLL = 400, 0.25  # the heartbeat outlasts its first read, the second the records carry and the merge, and is ended once it prints the merge
@@ -83,6 +84,7 @@ def scenario(sandbox, cases):
     def state():
         return library(sandbox, "landing_git.record(1)")["state"]
 
+    run(sandbox, [sys.executable, PICK_VERDICT, "--gaps", "--change", "1", probe])
     base = git("rev-parse", "main").strip()
     code, out = run(sandbox, [LANDING, "merge", "1", base])
     named, _ = run(sandbox, [LANDING, "merge", "1", "landing-probe-worker"])  # a branch name follows the tip, so it never stands for an approved head

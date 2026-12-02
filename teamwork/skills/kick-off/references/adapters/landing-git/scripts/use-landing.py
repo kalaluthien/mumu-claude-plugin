@@ -7,7 +7,7 @@
 usage: use-landing.py <operation> <args> [--repository <folder>]
 
   change <branch> <title> <body-file> [base]   file BRANCH as a change into BASE, by default the main checkout's branch; print its url
-  merge <change> <sha>                         squash SHA, the branch tip a judge approved, onto the base; print the new commit
+  merge <change> <sha>                         squash SHA, a head a judge approved by `pick-verdict.py --change`, onto the base; print the new commit
   close <change> <reason>                      close an open change unmerged, a worker only its own; print its url"""
 import pathlib
 import sys

@@ -17,7 +17,12 @@ usage: replay-local-landing.py [--case <name>]   (no argument: every one in turn
 - dirty-base: an uncommitted file of the base checkout that the change also edits, its name holding a space, refuses the merge before any push, and nothing moves
 - closed: a `close` with no reason and an unknown verb print the usage, exit 2 and change nothing; another worker's `close` of a change, and its own worker's with a blank reason, exit 1 and leave it open, its own worker's closes it unmerged with its reason, trimmed, the branch's tip and the time, and a second close and a merge of it are then refused, the base as it was
 - strategy: in a worktree whose change is an eight-line `tool.py`, an untracked nested repository and a broken link count no lines, so pick-check-strategy.py prints the code playbook
-  at its small-change tier, `mid`, `medium`, under its 10 lines, and an unreadable untracked file counts as too many, so it prints the full tier, `mid`, `high`"""
+  at its small-change tier, `mid`, `medium`, under its 10 lines, and an unreadable untracked file counts as too many, so it prints the full tier, `mid`, `high`
+- approved: a merge of a head no judge approved, or one sent back by `fix`, exits 1 and moves nothing, as a `--change` with no number or head exits 2;
+  after an `approve` and a fix `pick-verdict.py --since` calls `judge again`, the tip is refused, a verdict on the head the tip moved past is refused, and the
+  approved head, named by a short sha, lands without the fix; a document fix it calls `merge` carries the approval to the tip, a rewritten tip is refused,
+  and the rebased tip lands; with its branch deleted, a verdict and a merge exit 1 naming why; a verdict on a merged change exits 1 printing
+  nothing; a tip whose hunk is the approved one at other lines is refused"""
 import json
 import pathlib
 import re
@@ -28,6 +33,7 @@ import replay_probe  # noqa: E402
 
 SCRIPTS = pathlib.Path(__file__).resolve().parents[1] / "scripts"
 LANDING = SCRIPTS.parent / "references" / "adapters" / "landing-git" / "scripts" / "use-landing.py"
+VERDICT = SCRIPTS / "pick-verdict.py"
 
 
 def setup(work, remote=True):
@@ -58,6 +64,7 @@ def worker(sandbox, name="b.txt", text="work\n"):
     commit_in(sandbox, tree, name, text, "work")
     replay_probe.write_text(sandbox.work, "body.md", "Probe change. Closes #1.\n")
     script(sandbox, LANDING, "change", "probe-worker", "Probe change", sandbox.work / "body.md", cwd=tree, check=True)
+    script(sandbox, VERDICT, "--gaps", "--change", "1", rev(sandbox, tree, "HEAD"), cwd=tree, check=True)
     return tree, rev(sandbox, tree, "HEAD")
 
 
@@ -133,6 +140,7 @@ def case_swap_retired(work):
     new = pathlib.Path(script(sandbox, SCRIPTS / "add-worktree.py", "probe-opus-worker", "probe-worker", check=True).stdout.strip())
     commit_in(sandbox, new, "c.txt", "more\n", "more")
     script(sandbox, LANDING, "change", "probe-opus-worker", "Successor change", work / "body.md", cwd=new, check=True)
+    script(sandbox, VERDICT, "--gaps", "--change", "2", rev(sandbox, new, "HEAD"), cwd=new, check=True)
     run = merged(sandbox, new, rev(sandbox, new, "HEAD"), "2")
     if run.returncode:
         return replay_probe.fail(f"merge exited {run.returncode}: {run.stderr.strip()}")
@@ -258,9 +266,98 @@ def case_strategy(work):
     return 0
 
 
+def judge(sandbox, tree, change, *gaps, head=None, check=True):
+    """The judge's `pick-verdict.py` call keeping its verdict on CHANGE at HEAD, by default the tree's."""
+    return script(sandbox, VERDICT, "--gaps", *gaps, "--change", change, head or rev(sandbox, tree, "HEAD"), cwd=tree, check=check)
+
+
+def case_approved(work):
+    sandbox = setup(work)
+    tree = pathlib.Path(script(sandbox, SCRIPTS / "add-worktree.py", "probe-worker", "main", check=True).stdout.strip())
+    commit_in(sandbox, tree, "b.txt", "work\n", "work")
+    replay_probe.write_text(sandbox.work, "body.md", "Probe change. Closes #1.\n")
+    script(sandbox, LANDING, "change", "probe-worker", "Probe change", sandbox.work / "body.md", cwd=tree, check=True)
+    approved, before = rev(sandbox, tree, "HEAD"), bases(sandbox)
+    unkept = script(sandbox, VERDICT, "--gaps", cwd=tree)
+    malformed = [script(sandbox, VERDICT, "--gaps", *tail, cwd=tree).returncode for tail in (["--change"], ["--change", "1"], ["--change", "one", approved])]
+    run, unknown = merged(sandbox, tree, approved), merged(sandbox, tree, "0123456")
+    if unkept.returncode or "Kept" in unkept.stdout or malformed != [2, 2, 2] or unknown.returncode != 1 or run.returncode != 1 or "no judge approved" not in run.stderr \
+            or bases(sandbox) != before:
+        return replay_probe.fail(f"a merge no judge approved exited {run.returncode}: {run.stdout}{run.stderr}; a malformed call exited {malformed};"
+                                 f" the bases moved {before} -> {bases(sandbox)}")
+    judge(sandbox, tree, "1")
+    sent_back = judge(sandbox, tree, "1", "code-fault")  # the newest verdict at a head counts
+    run = merged(sandbox, tree, approved)
+    if f"Kept on change 1 at {approved}." not in sent_back.stdout or run.returncode != 1 or "no judge approved" not in run.stderr:
+        return replay_probe.fail(f"a head sent back: pick-verdict said {sent_back.stdout!r}, its merge exited {run.returncode}: {run.stderr}")
+    judge(sandbox, tree, "1", "form")
+    commit_in(sandbox, tree, "b.txt", "work, fixed\n", "a fix a judge must read")
+    fixed = rev(sandbox, tree, "HEAD")
+    again = script(sandbox, VERDICT, "--since", approved, "--change", "1", cwd=tree, check=True)
+    run = merged(sandbox, tree, fixed)
+    stale = judge(sandbox, tree, "1", head=approved, check=False)  # a verdict on a head the tip has moved past
+    judge(sandbox, tree, "1", "code-fault")
+    carried = script(sandbox, VERDICT, "--since", fixed, "--change", "1", cwd=tree)
+    if not again.stdout.startswith("judge again") or run.returncode != 1 or "no judge approved" not in run.stderr or stale.returncode != 1 or carried.returncode != 1:
+        return replay_probe.fail(f"the unjudged fix: pick-verdict said {again.stdout!r}, its merge exited {run.returncode}: {run.stderr};"
+                                 f" a verdict on the moved head exited {stale.returncode}, carrying a head sent back {carried.returncode}")
+    run = merged(sandbox, tree, approved[:12])  # a short sha names the approved head as its whole one does
+    landed = rev(sandbox, sandbox.repository, "main")
+    if run.returncode or replay_probe.sh("git", "show", f"{landed}:b.txt", cwd=sandbox.repository, environment=sandbox.environment).stdout != "work\n":
+        return replay_probe.fail(f"the approved head before the fix: merge exited {run.returncode}: {run.stdout}{run.stderr}")
+    sandbox.git("rebase", "-q", "main", cwd=tree)
+    replay_probe.write_text(sandbox.work, "body.md", "Probe the fix. Closes #2.\n")
+    script(sandbox, LANDING, "change", "probe-worker", "Probe the fix", sandbox.work / "body.md", cwd=tree, check=True)
+    judge(sandbox, tree, "2")
+    judged = rev(sandbox, tree, "HEAD")
+    commit_in(sandbox, tree, "notes.md", "a note\n", "a document fix")
+    noted = rev(sandbox, tree, "HEAD")
+    sandbox.git("checkout", "-q", "--detach", judged, cwd=tree)
+    elsewhere = script(sandbox, VERDICT, "--since", judged, "--change", "2", cwd=tree)  # read at the judged head, not at the tip it would carry to
+    sandbox.git("checkout", "-q", "probe-worker", cwd=tree)
+    carried = script(sandbox, VERDICT, "--since", judged, "--change", "2", cwd=tree, check=True)
+    replay_probe.write_text(tree, "b.txt", "work, rewritten\n")
+    sandbox.git("commit", "-q", "-a", "--amend", "--no-edit", cwd=tree)
+    rewritten = merged(sandbox, tree, noted, "2")  # the tip neither follows the approved head nor has its diff
+    sandbox.git("reset", "-q", "--hard", noted, cwd=tree)
+    commit_in(sandbox, sandbox.repository, "c.txt", "the base moves\n", "base")
+    sandbox.git("rebase", "-q", "main", cwd=tree)
+    rebased = rev(sandbox, tree, "HEAD")
+    run = merged(sandbox, tree, noted, "2")  # the rebased tip has the approved diff
+    took = json.loads((sandbox.repository / ".teamwork" / "changes" / "2.json").read_text()).get("headRefOid")
+    if elsewhere.returncode != 1 or not carried.stdout.startswith("merge") or rewritten.returncode != 1 or "judge the tip again" not in rewritten.stderr \
+            or run.returncode or took != rebased:
+        return replay_probe.fail(f"the document fix: read elsewhere exited {elsewhere.returncode}, pick-verdict said {carried.stdout!r}, a rewritten tip's merge"
+                                 f" exited {rewritten.returncode}: {rewritten.stderr}; the rebased tip's merge exited {run.returncode}, taking {took} for {rebased}:"
+                                 f" {run.stderr}")
+    sandbox.git("branch", "probe-gone", "main", cwd=sandbox.repository)
+    script(sandbox, LANDING, "change", "probe-gone", "Probe a gone branch", sandbox.work / "body.md", cwd=tree, check=True)
+    gone = rev(sandbox, sandbox.repository, "probe-gone")
+    judge(sandbox, tree, "3", head=gone)
+    sandbox.git("branch", "-D", "probe-gone", cwd=sandbox.repository)
+    calls = [judge(sandbox, tree, "3", head="0123456", check=False), merged(sandbox, tree, gone, "3")]  # the branch was deleted after its approval
+    if [call.returncode for call in calls] != [1, 1] or any("Traceback" in call.stderr for call in calls):
+        return replay_probe.fail(f"a deleted branch: {[(call.returncode, call.stderr[-300:]) for call in calls]}")
+    closed = judge(sandbox, tree, "2", check=False)  # change 2 merged above
+    lines = ["p\n"] * 9 + ["q\n"] + ["p\n"] * 10
+    commit_in(sandbox, sandbox.repository, "x.txt", "".join(lines), "twenty lines")
+    shifted = pathlib.Path(script(sandbox, SCRIPTS / "add-worktree.py", "probe-lines", "main", check=True).stdout.strip())
+    commit_in(sandbox, shifted, "x.txt", "".join(lines[:4] + ["z\n"] + lines[5:]), "line 5")
+    script(sandbox, LANDING, "change", "probe-lines", "Probe moved lines", sandbox.work / "body.md", cwd=shifted, check=True)
+    seen = rev(sandbox, shifted, "HEAD")
+    judge(sandbox, shifted, "4")
+    sandbox.git("reset", "-q", "--hard", "HEAD~1", cwd=shifted)
+    commit_in(sandbox, shifted, "x.txt", "".join(lines[:14] + ["z\n"] + lines[15:]), "line 15, the same hunk but its line numbers")
+    moved = merged(sandbox, shifted, seen, "4")
+    if closed.returncode != 1 or closed.stdout or moved.returncode != 1 or "judge the tip again" not in moved.stderr:
+        return replay_probe.fail(f"a verdict on a merged change exited {closed.returncode}, printing {closed.stdout!r}; a tip whose hunk differs from the"
+                                 f" approved one only in its line numbers merged with exit {moved.returncode}: {moved.stderr}")
+    return 0
+
+
 CASES = {"pushes": case_pushes, "push-refused": case_push_refused, "no-gh": case_no_gh, "no-origin": case_no_origin, "swap-retired": case_swap_retired, "rebased": case_rebased,
          "conflict-marker": case_conflict_marker, "dirty-base": case_dirty_base, "owned-branches": case_owned_branches,
-         "closed": case_closed, "strategy": case_strategy}
+         "closed": case_closed, "strategy": case_strategy, "approved": case_approved}
 
 
 def main(args):
