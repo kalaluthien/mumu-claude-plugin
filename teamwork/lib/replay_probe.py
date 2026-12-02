@@ -33,12 +33,13 @@ _refusal_logs, _refused = [], []
 
 class Cases:
     """A runner's cases: `step` prints `ok <case>` or `fail <case>: <detail>`, `finish` the last line `PASS` or `FAIL`, followed by WORDS, and returns
-    the exit code; ONLY, when given, names the cases `wanted` runs."""
+    the exit code; ONLY, when given, names the cases `wanted` runs, and `finish` fails each name `wanted` never met."""
 
-    def __init__(self, words="", only=None):
-        self.words, self.only, self.failed = words, only, []
+    def __init__(self, words="", only=()):
+        self.words, self.only, self.failed, self.met = words, only, [], set()
 
     def wanted(self, name):
+        self.met.add(name)
         return not self.only or name in self.only
 
     def step(self, name, ok, detail=""):
@@ -54,6 +55,9 @@ class Cases:
         for call in dict.fromkeys(_refused):
             self.step("herdr-calls", False, f"{call}: the fake herdr refused this call, which the plugin must not make")
         _refused.clear()
+        for name in self.only:
+            if name not in self.met:
+                self.step(name, False, "no case of this name")
         print(("FAIL" if self.failed else "PASS") + (f" {self.words}" if self.words else ""), flush=True)
         return 1 if self.failed else 0
 
