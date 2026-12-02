@@ -9,21 +9,29 @@
 // With `--search <regex>` and `--press <text>` (each repeatable; `none` presses nothing), it draws the rows at width 88, or at `--columns <n>`, with every row folded, or with `--fresh` as the pane first opens, then types each
 // regex into the search box and presses each button whose text holds a given text, in the order given, and prints the drawn lines as `<row number>|<line>`, a yellow background in ⟦ ⟧.
 // With `--stale` too, the lister's stated row shape is one higher than its own, as a lister newer than the pane module states it.
-// A lister that exits non-zero ends the run, exit 1, since the pane would retry its read for good.
+// A lister that exits non-zero, or runs past 20 s, ends the run, exit 1, since the pane would retry its read for good; so does one that lists no row to compare.
 // With no argument, it checks deep-task-nodes.json and deep-decision-nodes.json beside it and prints `PASS` when both are `same`, deep-task-nodes.json drawn
-// `--stale` shows the one line naming `/reload-plugins` and no row, a run on a failing lister fails each of those so (`ok failed-lister`), and no hook file
+// `--stale` shows the one line naming `/reload-plugins` and no row, a run on a failing lister fails each of those so (`ok failed-lister`), a hung lister is
+// ended with every process under it and one printing `[]` fails, even while a child it left holds its output open (`ok lister-gaps`), and no hook file
 // exports a function expression that takes `$`, else `FAIL <file or case>: <the failed run's error output, on one line>` for each, exit 1.
-// TEAMWORK_REPLAY_LISTER names a lister to run in place of list-task-board.py, as the failing one is, and leaves its case out.
+// TEAMWORK_REPLAY_LISTER names a lister to run in place of list-task-board.py, as the broken ones are, which leaves their cases out.
 // usage: bun teamwork/hooks/fixtures/replay-task-pane.ts [<nodes-file> [--styled | --search <regex>... --press <text>... --columns <n> --fresh --stale]]
 import { drawPane, handlers, on, store } from './stand-in-modules.ts'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 
 const standIn = process.env.TEAMWORK_REPLAY_LISTER
+// runs a command and, at the limit, kills it with every process under it, since a kill of a lister's `uv` launcher alone leaves its Python running;
+// the command stays in the replay's process group, so a signal to that group reaches it
+const BOUNDED = 'my $limit = shift; my $child = fork // die; if (!$child) { exec @ARGV; die "$!\\n" } ' +
+  '$SIG{ALRM} = sub { my %under; for (`ps -A -o ppid=,pid=`) { my ($up, $pid) = split; push @{$under{$up}}, $pid } ' +
+  'my @tree = ($child); for (my $at = 0; $at < @tree; $at++) { push @tree, @{$under{$tree[$at]} // []} } ' +
+  'kill "KILL", @tree; warn "ran past $limit s\\n"; exit 124 }; alarm $limit; waitpid $child, 0; exit($? >> 8 || $? && 1)'
+const SECONDS = 20  // a lister's call takes a few seconds at most
 
 // a run of this replay, its cause being its error output, else the last line printed, on one line
-const replay = (args: string[], env: Record<string, string> = {}) => {
-  const run = Bun.spawnSync(['bun', import.meta.path, ...args], { env: { ...process.env, ...env } })
+const replay = (args: string[], env: Record<string, string> = {}, timeout?: number) => {
+  const run = Bun.spawnSync(['bun', import.meta.path, ...args], { env: { ...process.env, ...env }, timeout })
   const out = run.stdout.toString().trim()
   return { ok: run.exitCode === 0, out, cause: (run.stderr.toString().trim() || out.split('\n').pop()!).replace(/\s*\n\s*/g, ' ') }
 }
@@ -44,11 +52,27 @@ if (process.argv.length === 2) {
     writeFileSync(`${broken}/lister`, '#!/bin/sh\necho boom >&2\nexit 3\n', { mode: 0o755 })
     // the whole run carries each failed run's error on its `FAIL` line, of which the repository check shows the first 200 characters
     const run = replay([], { TEAMWORK_REPLAY_LISTER: `${broken}/lister` })
-    rmSync(broken, { recursive: true, force: true })
     const named = ['deep-task-nodes.json', 'deep-decision-nodes.json', '--stale deep-task-nodes.json']
       .every(name => run.out.split('\n').some(line => line.startsWith(`FAIL ${name}: error: `) && line.includes('list-task-board.py --json --pane exited 3: boom')))
     if (!run.ok && named) console.log('ok failed-lister')
     else fail('failed-lister', run.out.replace(/\n/g, ' '))
+    // a lister that hangs with a grandchild in a session of its own, and one that answers every call with nothing and leaves a child holding its output
+    writeFileSync(`${broken}/hung`, `#!/bin/sh\n(perl -MPOSIX -e 'setsid; exec "sleep", "600"' &\necho $! > '${broken}/hung.pid'\nwait) &\nwait\n`, { mode: 0o755 })
+    writeFileSync(`${broken}/empty`, `#!/bin/sh\nsleep 600 &\necho $! >> '${broken}/empty.pid'\necho '[]'\n`, { mode: 0o755 })
+    const nodesFile = `${import.meta.dir}/deep-task-nodes.json`
+    const hung = replay([nodesFile], { TEAMWORK_REPLAY_LISTER: `${broken}/hung` }, 40000)
+    const ended = (pid: string) => { try { process.kill(Number(pid), 'SIGKILL'); return false } catch { return true } }
+    const left = !ended(readFileSync(`${broken}/hung.pid`, 'utf8'))
+    const empty = replay([nodesFile], { TEAMWORK_REPLAY_LISTER: `${broken}/empty` }, 40000)
+    readFileSync(`${broken}/empty.pid`, 'utf8').trim().split('\n').forEach(ended)
+    rmSync(broken, { recursive: true, force: true })
+    const gaps = [
+      ...(!hung.ok && hung.cause.includes('list-task-board.py --json --pane exited 124: ran past 20 s') ? [] : [`a hung lister: ${hung.cause}`]),
+      ...(left ? ["a hung lister's child outlived the run"] : []),
+      ...(!empty.ok && empty.out === 'differ: width 30: the lister lists no row' ? [] : [`a lister printing []: ${empty.cause}`]),
+    ]
+    if (gaps.length) fail('lister-gaps', gaps.join('; '))
+    else console.log('ok lister-gaps')
   }
   // a stricter Claude Code follows `$` past an import only into a function declaration, and refuses to load the mod otherwise
   for (const file of new Bun.Glob('*.ts{,x}').scanSync(`${import.meta.dir}/..`))
@@ -72,10 +96,15 @@ writeFileSync(`${work}/herdr.json`, JSON.stringify({ n: 20, agents, tabs: agents
 const env = { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(HERDR_|CLAUDE|TEAMWORK_|GH_|GIT_)/.test(key))), HOME: work, CLAUDE_CONFIG_DIR: `${work}/.claude`,
   PATH: `${import.meta.dir}/../../skills/kick-off/fixtures/fake-herdr:${process.env.PATH}`, TEAMWORK_FAKE_HERDR_STATE: `${work}/herdr.json`,
   TEAMWORK_FAKE_HERDR_REFUSED: `${work}/refused.log`, PYTHONDONTWRITEBYTECODE: '1' }
+// the lister writes to files, since a pipe would hold the replay while any process the lister left keeps it open
 const listed = (...args: string[]) => {
-  const run = Bun.spawnSync([lister, '--nodes', nodes, ...args], { env })
-  if (run.exitCode !== 0) throw new Error(`list-task-board.py ${args.join(' ')} exited ${run.exitCode}: ${run.stderr}`)
-  return run.stdout.toString()
+  const [out, err] = [`${work}/listed.out`, `${work}/listed.err`]
+  const [outFile, errFile] = [openSync(out, 'w'), openSync(err, 'w')]
+  const run = Bun.spawnSync(['perl', '-e', BOUNDED, String(SECONDS), lister, '--nodes', nodes, ...args], { env, stdout: outFile, stderr: errFile })
+  closeSync(outFile)
+  closeSync(errFile)
+  if (run.exitCode !== 0) throw new Error(`list-task-board.py ${args.join(' ')} exited ${run.exitCode}: ${readFileSync(err, 'utf8')}`)
+  return readFileSync(out, 'utf8')
 }
 
 type Node = { type?: string; props?: { children?: unknown; label?: string; text?: string } }
@@ -149,6 +178,7 @@ const searching = process.argv.includes('--press') || process.argv.includes('--s
 for (const width of searching ? [] : [30, 40, 60, 88]) {
   const laid = String(width - FOLD)
   const rows = JSON.parse(listed('--json', '--width', laid)) as Row[]
+  if (!rows.length) differ(`width ${width}: the lister lists no row`)
   // every row unfolded, since a folded row draws too little to compare with the listing
   store.set('folded', [])
   // the first draw at a new width reads the board again for it, and the draw after that read shows the rows
