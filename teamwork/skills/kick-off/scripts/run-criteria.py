@@ -20,7 +20,7 @@ judge runs; `judged` for a `[score]`. A timeout is a `fail`. Exit 1 on any `fail
 first 16 hex digits of the hash of the criterion's kind, name and details, so a judge sees a criterion reworded after
 its first judged table. A `[check]` that passed on the same files, not counting ignored ones, and the same commit, branch and index (or with `--base` the base's files), and on the same files outside the repository that it names by an absolute or `~/` path (it always runs when it names such a folder), is not run again by any session of the
 repository: its row is its earlier output, and `cached: <n> checks replayed` follows the table. `--fresh` runs every check again; a failed check always runs. A `BLOCKED due: <name>` line follows
-when a criterion fails with the output it had in an earlier table on the task: ask your manager by `BLOCKED:`, since
+when a criterion, known by its `sha-256`, fails with the output it had in an earlier table on the task, unless a table since that one passed it: ask your manager by `BLOCKED:`, since
 it has failed twice the same way.
 
 `--base` runs each `[check]` in an export of the base instead, `--ref` or else the first of `origin/HEAD`, `origin/main` and `main` that exists, and prints `base ok` when
@@ -655,14 +655,18 @@ def task_criteria(task):
 
 
 def earlier_fails(task):
-    """{name: {output, ...}} of the `fail` rows in earlier tables on the task."""
+    """{sha-256: {output, ...}} of the `fail` rows in earlier tables on the task, dropped by a later table whose every row of that criterion passes;
+    the `sha-256` tells apart criteria that share a name."""
     found = {}
     for comment in task.get("comments", []):
         if comment["kind"] == "report" and comment["line"].startswith(REPORT):
-            for line in comment["text"].splitlines():
-                cells = [part.strip() for part in re.split(r"(?<!\\)\|", line)[1:-1]]
-                if len(cells) in (4, 5) and cells[2] == "fail":
-                    found.setdefault(cells[1], set()).add(cells[3])
+            rows = [[part.strip() for part in re.split(r"(?<!\\)\|", line)[1:-1]] for line in comment["text"].splitlines()]
+            rows = [cells for cells in rows if len(cells) == 5]
+            for mark in {cells[4] for cells in rows} - {cells[4] for cells in rows if cells[2] != "pass"}:
+                found.pop(mark, None)
+            for cells in rows:
+                if cells[2] == "fail":
+                    found.setdefault(cells[4], set()).add(cells[3])
     return found
 
 
@@ -1043,8 +1047,8 @@ def run_at_head(options, task, root, live):
     for table_row in rows:
         print(table_line(table_row))
     before = earlier_fails(task)
-    for _, name, result, out, _ in rows:
-        if result == "fail" and out in before.get(name.replace("|", "\\|"), ()):
+    for _, name, result, out, mark in rows:
+        if result == "fail" and out in before.get(mark, ()):
             print(f"\nBLOCKED due: {name} failed with the same output as in an earlier table; ask your manager by `BLOCKED:`.")
     print(live.report() + memory.report(), end="")
     return 1 if any(table_row[2] == "fail" for table_row in rows) else 0

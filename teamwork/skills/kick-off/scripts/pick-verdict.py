@@ -17,7 +17,9 @@ the merge base with `--ref` (default `main`) differs from that file's patch at <
 `merge` when each is a document (`*.md`), a file under a `fixtures/` folder or a plugin's `plugin.json` that differs in its `version`
 alone, else `judge again` with the other files and the other way: merge <sha> as approved and file each such fix as a task.
 `--change` keeps the verdict on the local landing's change <n>, the one record its merge accepts, refusing a head that is not the branch tip:
-`--gaps` the judge's at <head>, the sha it judged, and `--since` on `merge` the approval of <sha> carried to the checkout's head.
+`--gaps` the judge's at <head>, the sha it judged, and `--since` on `merge` the approval of <sha> carried to the checkout's head. Once the changes
+citing a task keep `fix` at three or more heads, a kept `fix` prints `BLOCKED due: a judge returned fix <n> times on #<task>; ask your manager by BLOCKED:`,
+or, when a change record cannot be read, the line naming it.
 Exits 0 after a verdict, 1 naming the cause when git cannot read <sha> or <ref> or the change keeps no verdict, 2 with this text for a class it
 does not know or a call it cannot read. Python 3.14, with the plugin's lib."""
 
@@ -35,6 +37,7 @@ LISTED = ("fixture-gap", "document", "form", "scope", "release", "other")
 # what a fix of a listed gap may change with no judge reading it: a soft gap's fix lands here, and a later fault was made elsewhere
 UNJUDGED = ("*.md", "fixtures/*", "*/fixtures/*")
 MANIFEST = "*/.claude-plugin/plugin.json"
+ASKS = 3  # the `fix` verdicts on one task at which its worker asks the manager, as protocol.md's Authority says
 
 
 def git(root, *words):
@@ -88,9 +91,14 @@ def keep(change, said, read, since=None):
     if not change:
         return ""
     try:
-        return f"\nKept on change {change} at {landing.verdict(change, said, read, since)}."
+        line = f"\nKept on change {change} at {landing.verdict(change, said, read, since)}."
     except LookupError as e:
         sys.exit(f"pick-verdict: {e}")
+    try:
+        due = landing.sent_back(change) if said == "fix" else {}
+    except LookupError as e:  # the verdict is kept, so it is still printed
+        return f"{line}\nThe `fix` verdicts are not counted: {e}"
+    return line + "".join(f"\nBLOCKED due: a judge returned fix {count} times on #{task}; ask your manager by BLOCKED:" for task, count in due.items() if count >= ASKS)
 
 
 def main(args):

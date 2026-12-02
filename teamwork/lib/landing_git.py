@@ -164,6 +164,21 @@ def verdict(number, said, read, since=None):
     return head
 
 
+def sent_back(number):
+    """{task: how many heads of the changes citing it keep a `fix` verdict, a head kept twice counted once}, of each task the change NUMBER cites;
+    LookupError naming a record it cannot read."""
+    found = {task: set() for task in cited(record(number))}
+    for path in folder().glob("[0-9]*.json"):
+        try:
+            entry = json.loads(path.read_text())
+            numbers, heads = cited(entry), {kept["sha"] for kept in entry.get("verdicts", []) if kept["verdict"] == "fix"}
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            raise LookupError(f"cannot read {path}: {e!r}") from e
+        for task in numbers & set(found):
+            found[task] |= heads
+    return {task: len(heads) for task, heads in found.items()}
+
+
 def approved(entry, sha):
     """Whether the newest verdict ENTRY keeps at SHA is `approve`."""
     said = [kept["verdict"] for kept in entry.get("verdicts", []) if kept["sha"] == sha]

@@ -21,6 +21,7 @@ per case, then `PASS` or `FAIL`, and exit 1 on any failure:
 - `failure-runs`: a check that fails runs on every call;
 - `base-once`: `--base` twice runs the check once;
 - `base-moves-runs`: after a commit on the base ref, `--base` runs the check again;
+- `fail-reset`: on a scratch board, a criterion that failed, then passed, then fails with the first output asks nothing, and, after another output and a table that left it `unclear`, the first output again prints `BLOCKED due`, an output only an `unclear` row held does not, nor does a row passing with an output an earlier row failed with, and a table passing one of a criterion's two rows resets nothing, while another criterion that keeps failing is asked each time, and a standing criterion of the same name neither resets the count nor shares it;
 - `outside-file-runs`: a check that reads a file outside the repository by its absolute path runs again once that file changed, and is replayed while it did not.
 
 usage: replay-criteria-cache.py"""
@@ -32,6 +33,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "lib"))
 import replay_probe  # noqa: E402
 
 SCRIPT = pathlib.Path(__file__).resolve().parents[1] / "scripts" / "run-criteria.py"
+BOARD = SCRIPT.with_name("use-board.py")
 BODY = ("## Goal\n\nThe probe has a flow.\n\nPath: caller: a probe; before: nothing prints; after: it prints ok; meets: the caller's need.\n\n"
         "## Definition of done\n\n1. [check] **The probe prints ok when it runs**: `{command}` prints `ok`; on base nothing.\n")
 
@@ -153,6 +155,40 @@ def replay(work):
     done = box.python(SCRIPT, body, cwd=locked)
     subprocess.run(["chmod", "-R", "u+w", str(locked / ".git")], check=True)
     step("locked-git-dir-runs", done.returncode == 0 and "| pass | ok |" in done.stdout and "Traceback" not in done.stderr, (done.returncode, done.stdout, done.stderr))
+    replay_probe.write_text(repository, "probe.sh", "grep -q good a.txt && echo PASS || cat a.txt\n")
+    # a standing criterion of the same name passes or fails on its own, and the task's other criterion always fails
+    (repository / ".teamwork").mkdir(exist_ok=True)
+    replay_probe.write_text(repository, ".teamwork/default-criteria.md", "1. [check] **The probe prints ok when it runs**: `sh standing.sh` prints `PASS`; on base `FAIL`.\n")
+    replay_probe.write_text(repository, "standing.sh", "cat s.txt\n")
+    replay_probe.write_text(repository, "other.sh", "echo FAIL\n")
+    scenario = BODY.replace("1. [check]", "1. [check] **The other probe keeps failing**: `sh other.sh` prints `PASS`; on base `FAIL`.\n2. [check]") \
+        .replace("`{command}` prints `ok`; on base nothing.", "`sh probe.sh` prints `PASS`; on base `FAIL`.")
+    author = ["--name", "probe-worker"]  # a board write is signed by a session's name
+    filed = box.python(BOARD, "file", "--title", "Probe a failure count", "--body", replay_probe.write_text(work, "task.md", scenario), claude=author)
+    task = filed.stdout.strip().rsplit("/", 1)[-1]
+    asked, posted, table = [], filed, ""
+
+    def post(name, text):
+        return box.python(BOARD, "comment", task, "--reported", "--text", replay_probe.write_text(work, name, text.removeprefix("REPORTED: ")), claude=author)
+
+    # the task criterion's output and the standing one's, per run
+    runs = (("FAIL", "PASS"), ("good", "FAIL"), ("FAIL", "ELSE"), ("OTHER", "PASS"), ("FAIL", "PASS"), ("NEW", "PASS"))
+    for number, (text, standing) in enumerate(runs if task else ()):
+        (repository / "a.txt").write_text(f"{text}\n")
+        (repository / "s.txt").write_text(f"{standing}\n")
+        if number == 4:  # a table that passes only one of a criterion's two rows, then one that decides nothing, keep the count
+            twin = next(line for line in table.splitlines() if "| fail | OTHER |" in line).replace("| fail | OTHER |", "| pass | PASS |")
+            post("mixed.md", f"{table}\n{twin}\n")
+            post("undecided.md", table.replace("| fail | OTHER |", "| unclear | NEW |").replace("| fail |", "| unclear |"))
+        table = box.python(SCRIPT, task).stdout
+        asked.append((table.count("BLOCKED due: The probe prints ok when it runs "), "BLOCKED due: The other probe keeps failing " in table))
+        posted = post(f"table-{number}.md", table)
+    if task:  # a row that passes with the output an earlier row failed with asks nothing
+        (repository / "a.txt").write_text("good\n")
+        post("failed-as-pass.md", table.replace("| fail | NEW |", "| fail | PASS |"))
+        passed = box.python(SCRIPT, task).stdout
+        asked.append((passed.count("BLOCKED due: The probe prints ok when it runs "), "BLOCKED due: The other probe keeps failing " in passed))
+    step("fail-reset", asked == [(0, False), (0, True), (0, True), (0, True), (1, True), (0, True), (0, True)], (task, asked, posted.stderr, table))
     return cases.finish()
 
 
