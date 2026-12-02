@@ -17,7 +17,7 @@ async function until(probe, ms, what) {
 }
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-const python = (script, ...args) => spawnSync("python3", [script, ...args], { encoding: "utf8" });
+const python = (script, ...args) => spawnSync(script, args, { encoding: "utf8" });
 const tags = (own) => JSON.parse(spawnSync("python3", ["-c", "import json, sys; sys.path.insert(0, sys.argv[1]); from contract_tags import catalogue; print(json.dumps(catalogue(sys.argv[2])))",
   __dirname, own], { encoding: "utf8" }).stdout);
 

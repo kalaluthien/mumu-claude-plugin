@@ -43,10 +43,10 @@ if (process.argv.length > 4 || process.argv.length === 3 || (process.argv.length
 }
 const COMMENT = "Add a node Test after this one";
 
-const python = (script, ...args) => spawnSync("python3", [path.join(ROOT, "scripts", script), ...args], { encoding: "utf8" });
+const python = (script, ...args) => spawnSync(path.join(ROOT, "scripts", script), args, { encoding: "utf8" });
 
 function startServer(page) {
-  const child = spawn("python3", [SERVER, page, "--quiet", String(QUIET)], { stdio: ["ignore", "pipe", "pipe"] });
+  const child = spawn(SERVER, [page, "--quiet", String(QUIET)], { stdio: ["ignore", "pipe", "pipe"] });
   const lines = [];
   readline.createInterface({ input: child.stdout }).on("line", (line) => lines.push(line));
   child.stderr.on("data", (chunk) => process.stderr.write(chunk));

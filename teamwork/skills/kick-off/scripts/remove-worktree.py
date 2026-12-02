@@ -107,7 +107,7 @@ def main(args):
         tree = data_folder.worktree(inside[0])
         script = root / script.relative_to(tree) if tree in script.parents else script
         print(f"remove-worktree.py: the folder you stand in is inside the worktree of {', '.join(inside)}, so removing it would leave your shell in a deleted folder; nothing removed. "
-                 f'Run: cd ~ && python3 {script} --repository {root} {" ".join(args)}', file=sys.stderr)
+                 f'Run: cd ~ && {script} --repository {root} {" ".join(args)}', file=sys.stderr)
         return 2
     os.chdir(root)  # a worker removing its own worktree would otherwise read the landing from a deleted folder and keep its merged branch
     git("fetch", "origin", cwd=root)

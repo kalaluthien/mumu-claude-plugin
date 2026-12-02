@@ -37,7 +37,7 @@ def main(args):
         tree = worktree(box)
         inside = box.python(SCRIPTS / "remove-worktree.py", "probe-worker", cwd=tree)
         main_checkout = box.repository.resolve()
-        cases.step("inside", inside.returncode == 2 and tree.is_dir() and 'cd ~ && python3 ' in inside.stderr
+        cases.step("inside", inside.returncode == 2 and tree.is_dir() and 'cd ~ && ' in inside.stderr
                    and f"--repository {main_checkout}" in inside.stderr and "remove-worktree.py --repository" in inside.stderr, [inside.returncode, inside.stderr])
         call = inside.stderr.split("Run: ", 1)[-1].strip()
         # the stand-in shell is at $HOME of the sandbox, which is where the printed call moves to

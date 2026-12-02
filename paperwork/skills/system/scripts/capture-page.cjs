@@ -318,7 +318,7 @@ async function main() {
     for (const name of fs.readdirSync(path.join(ROOT, "examples")).sort()) {
       const source = path.join(ROOT, "examples", name, "contract.json"), file = path.join(scratch, name + ".html");
       if (!fs.existsSync(source)) continue;
-      const made = spawnSync("python3", [path.join(ROOT, "scripts", "make-page.py"), source, file], { encoding: "utf8" });
+      const made = spawnSync(path.join(ROOT, "scripts", "make-page.py"), [source, file], { encoding: "utf8" });
       if (made.status !== 0) { console.log(`FAIL ${name}: make-page.py refused it: ${(made.stderr || "").split("\n")[0]}`); return 1; }
       pages.push({ name, file });
     }

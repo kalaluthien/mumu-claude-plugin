@@ -25,7 +25,7 @@ class OldRecord(SystemExit):
     printed here, since an exit status carries none."""
 
     def __init__(self, name):
-        self.message = f"{name} is a board record in the form before records carry their kind, which no board call reads: run `python3 {CONVERT}` once, then call again"
+        self.message = f"{name} is a board record in the form before records carry their kind, which no board call reads: run `{CONVERT}` once, then call again"
         print(self.message, file=sys.stderr)
         super().__init__(2)
 
