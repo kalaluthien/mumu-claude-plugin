@@ -21,6 +21,8 @@ usage: replay-local-landing.py [--case <name>]   (no argument: every one in turn
 - half-done: a hook of a push, a tag or a ref move that writes bytes that are no UTF-8 fails no merge, and a push such a hook refuses names its reason; a record whose branch or base
   holds a NUL or a lone surrogate is named wrong, and the polled reads leave it out, while a filed body holding a NUL is read; an `info/exclude`, absent, ending a line or not UTF-8, keeps its bytes and takes the data's line once; a changes
   folder that cannot be written ends a verdict in the named cause, and a merge in one naming the moved base; with its branch deleted, a verdict and a merge name the branch;
+- manifest-bytes: with this repository's release hook, a plugin's file name that is no UTF-8 is named in its refusal, a merge leaving a changed plugin's manifest not UTF-8, wide, marked, not JSON, nested too deep or no object is refused naming each such file, and
+  nothing moves, while a change that repairs such a manifest of the base merges and tags it, and one beside it, in a folder holding no manifest, merges;
 - release: a merge in a repository with a release hook commits the file the hook writes and pushes the tag it prints;
 - keeps-ignored: a merge that would write over or remove a file the base's checkout holds and git ignores, at the same path, above it or below it, or in a repository
   nested there, exits 1 naming it and moves nothing, while an ignored file beside what it adds, the change's own renames, a tracked link it turns into a folder and a submodule it drops, refuse nothing;
@@ -917,6 +919,78 @@ def case_half_done(work):
     return 0
 
 
+def case_manifest_bytes(work):
+    manifest, good = "probe/.claude-plugin/plugin.json", b'{"name": "probe", "version": "0.1.0"}\n'
+    hook = (SCRIPTS.parents[3] / ".github" / "plan-release.py").read_text()
+
+    def landing(name, base, changed, path=manifest):
+        sandbox = setup(work / name)
+        (sandbox.repository / ".github").mkdir()
+        replay_probe.write_text(sandbox.repository, ".github/plan-release.py", hook)
+        (sandbox.repository / manifest).parent.mkdir(parents=True)
+        (sandbox.repository / manifest).write_bytes(base)
+        sandbox.git("add", "-A")
+        sandbox.git("commit", "-q", "-m", "a plugin")
+        sandbox.git("push", "-q", "origin", "main")
+        tree, _ = worker(sandbox)
+        (tree / path).parent.mkdir(exist_ok=True)
+        (tree / path).write_bytes(changed)
+        sandbox.git("commit", "-q", "-am", "the manifest", cwd=tree) if path == manifest else commit_in(sandbox, tree, path, changed.decode(), "beside")
+        head = rev(sandbox, tree, "HEAD")
+        script(sandbox, VERDICT, "--gaps", "--change", "1", head, cwd=tree, check=True)
+        before = bases(sandbox)
+        return sandbox, merged(sandbox, tree, head), before
+
+    for name, text in (("latin", b'{"name": "probe", "version": "0.1.0", "description": "caf\xe9"}\n'), ("wide", good.decode().encode("utf-16")), ("marked", b"\xef\xbb\xbf" + good),
+                       ("cut", b"{"), ("deep", b"[" * 100000), ("list", b"[]\n"), ("null", b"null\n"), ("scalar", b"1\n")):
+        sandbox, run, before = landing(name, good, text)
+        if run.returncode != 1 or "Traceback" in run.stderr or f"{manifest}: it " not in run.stderr or bases(sandbox) != before:
+            return replay_probe.fail(f"{name}: a merge leaving a broken manifest exited {run.returncode}: {run.stderr.strip()[-400:]}")
+    sandbox, run, _ = landing("set", good, b'{"name": "probe", "version": "0.1.0", "description": "x"}\n')
+    if run.returncode or sandbox.git("tag", cwd=sandbox.origin).split() != ["probe-v0.1.1"]:
+        return replay_probe.fail(f"a version set in place: exit {run.returncode}: {run.stderr.strip()[-400:]}")
+    sandbox, run, before = landing("twice", good, b'{"name": "probe", "version": "0.1.0", "version": "0.1.0"}\n')
+    if run.returncode != 1 or "could not be set to 0.1.1" not in run.stderr or bases(sandbox) != before:
+        return replay_probe.fail(f"a version that cannot be set in place: exit {run.returncode}: {run.stderr.strip()[-400:]}")
+    # every broken manifest is named in one refusal
+    sandbox, run, _ = landing("both", good, b"{")
+    tree = sandbox.repository / ".claude" / "worktrees" / "probe-worker"
+    replay_probe.write_text(tree, "probe/other.txt", "x\n")
+    (tree / "second" / ".claude-plugin").mkdir(parents=True)
+    replay_probe.write_text(tree, "second/.claude-plugin/plugin.json", "{")
+    sandbox.git("add", "-A", cwd=tree)
+    sandbox.git("commit", "-q", "-m", "a second", cwd=tree)
+    said = sandbox.python(sandbox.repository / ".github" / "plan-release.py", "main", "probe-worker", cwd=sandbox.repository)
+    if said.returncode != 1 or any(f"{plugin}/.claude-plugin/plugin.json: it " not in said.stderr for plugin in ("probe", "second")):
+        return replay_probe.fail(f"two broken manifests: exit {said.returncode}: {said.stderr[-400:]}")
+    replay_probe.write_text(tree, "probe/.claude-plugin/plugin.json", good.decode())
+    sandbox.git("rm", "-qr", "--cached", "second", cwd=tree)
+    sandbox.git("add", "probe", cwd=tree)
+    # a name no filesystem here takes, listed as it is
+    sandbox.git("config", "core.quotePath", "false")
+    blob = sandbox.git("rev-parse", "main:a.txt").strip()
+    subprocess.run(["git", "update-index", "--add", "--cacheinfo", b"100644," + blob.encode() + b",probe/-caf\xe9"], cwd=tree, env=sandbox.environment, check=True)
+    sandbox.git("commit", "-q", "-m", "a name", cwd=tree)
+    said = sandbox.python(sandbox.repository / ".github" / "plan-release.py", "main", "probe-worker", cwd=sandbox.repository)
+    if said.returncode != 1 or "Traceback" in said.stderr or "(first: probe/-caf\\udce9)" not in said.stderr:
+        return replay_probe.fail(f"a file name that is no UTF-8: exit {said.returncode}: {said.stderr[-400:]}")
+    # a folder no filesystem here takes, so its set version has nowhere to be written
+    blob = sandbox.git("rev-parse", "main:probe/.claude-plugin/plugin.json").strip()
+    subprocess.run(["git", "update-index", "--add", "--cacheinfo", b"100644," + blob.encode() + b",odd\xe9/.claude-plugin/plugin.json"], cwd=tree, env=sandbox.environment, check=True)
+    sandbox.git("commit", "-q", "-m", "an odd folder", cwd=tree)
+    sandbox.git("tag", "probe-v0.1.0", "main")
+    said = sandbox.python(sandbox.repository / ".github" / "plan-release.py", "main~0", "probe-worker", work / "written", cwd=sandbox.repository)
+    if said.returncode != 1 or "Traceback" in said.stderr or "odd\\udce9: its manifest" not in said.stderr:
+        return replay_probe.fail(f"a plugin folder no filesystem takes: exit {said.returncode}: {said.stdout}{said.stderr[-400:]}")
+    sandbox, run, _ = landing("repaired", b"{", good)
+    if run.returncode or sandbox.git("tag", cwd=sandbox.origin).split() != ["probe-v0.1.0"]:
+        return replay_probe.fail(f"a merge repairing the base's manifest exited {run.returncode}: {run.stderr.strip()[-400:]}")
+    sandbox, run, _ = landing("beside", b"{", b"beside\n", path="docs/c.txt")
+    if run.returncode:
+        return replay_probe.fail(f"a merge beside a broken manifest exited {run.returncode}: {run.stderr.strip()[-400:]}")
+    return 0
+
+
 def case_multiline_process(work):
     sandbox = setup(work)
     session = "probe-session"
@@ -943,7 +1017,7 @@ def case_multiline_process(work):
         return replay_probe.fail(f"a command line holding a break was misread: exit {run.returncode}, {run.stdout}{run.stderr[-300:]}")
 
 
-CASES = {"multiline-process": case_multiline_process, "half-done": case_half_done, "keeps-ignored": case_keeps_ignored, "release": case_release, "finder": case_finder, "fix-count": case_fix_count, "pushes": case_pushes, "push-refused": case_push_refused, "no-gh": case_no_gh, "no-origin": case_no_origin, "swap-retired": case_swap_retired, "rebased": case_rebased,
+CASES = {"multiline-process": case_multiline_process, "half-done": case_half_done, "manifest-bytes": case_manifest_bytes, "keeps-ignored": case_keeps_ignored, "release": case_release, "finder": case_finder, "fix-count": case_fix_count, "pushes": case_pushes, "push-refused": case_push_refused, "no-gh": case_no_gh, "no-origin": case_no_origin, "swap-retired": case_swap_retired, "rebased": case_rebased,
          "conflict-marker": case_conflict_marker, "marker-lines": case_marker_lines, "merge-bytes": case_merge_bytes, "dirty-base": case_dirty_base, "owned-branches": case_owned_branches,
          "closed": case_closed, "named-causes": case_named_causes, "since-bytes": case_since_bytes, "strategy": case_strategy, "approved": case_approved}
 

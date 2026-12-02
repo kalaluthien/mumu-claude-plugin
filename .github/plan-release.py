@@ -26,13 +26,23 @@ VALUE = re.compile(rb'\s*:\s*"(?:\\.|[^"\\])*"')
 
 
 def git(*argv):
-    return subprocess.run(["git", *argv], capture_output=True, text=True)
+    # a file name is any bytes, which `core.quotePath=false` lists as they are
+    return subprocess.run(["git", *argv], capture_output=True, text=True, errors="surrogateescape")
 
 
 def manifest(rev, folder):
-    """The parsed plugin.json of FOLDER at REV; None when there is none."""
-    shown = git("show", f"{rev}:{folder}/.claude-plugin/plugin.json")
-    return json.loads(shown.stdout) if shown.returncode == 0 else None
+    """The object plugin.json of FOLDER at REV holds; None when there is none; ValueError naming the file when it holds no JSON object in UTF-8."""
+    path = f"{folder}/.claude-plugin/plugin.json"
+    shown = subprocess.run(["git", "show", f"{rev}:{path}"], capture_output=True)
+    if shown.returncode:
+        return None
+    try:
+        held = json.loads(shown.stdout.decode())
+    except (ValueError, RecursionError) as e:
+        raise ValueError(f"{path}: it cannot be read as JSON in UTF-8: {e}") from e
+    if not isinstance(held, dict):
+        raise ValueError(f"{path}: it holds no JSON object")
+    return held
 
 
 def number(version):
@@ -76,13 +86,20 @@ def plan(base, merge, out=None):
     folders = git("ls-tree", "-d", "--name-only", "--full-tree", merge).stdout.split()
     tags, refusals = [], []
     for folder in folders:
-        after = manifest(merge, folder)
-        if after is None:
-            continue
         changed = git("diff", "--name-only", base, merge, "--", f":(top){folder}").stdout.split()
         if not changed:
             continue
-        before = manifest(base, folder)
+        try:
+            after = manifest(merge, folder)
+        except ValueError as e:
+            refusals.append(str(e))
+            continue
+        if after is None:
+            continue
+        try:
+            before = manifest(base, folder)
+        except ValueError:  # as with no manifest, so the merge that repairs it passes
+            before = None
         version, name = number(after.get("version")), after.get("name")
         if version is None or not name:
             refusals.append(f"{folder}: its manifest holds no dotted `version` and `name`, so it cannot be released")
@@ -92,7 +109,12 @@ def plan(base, merge, out=None):
         taken = git("rev-parse", "--verify", "--quiet", f"refs/tags/{name}-v{after['version']}").returncode == 0
         if out and (stale or taken):
             after["version"] = next_version(before_version, name)
-            if set_version(merge, folder, after["version"], out):
+            try:
+                written = set_version(merge, folder, after["version"], out)
+            except OSError as e:  # such as a folder name no filesystem here takes
+                refusals.append(f"{folder}: its manifest with `version` {after['version']} could not be written: {e}")
+                continue
+            if written:
                 tags.append(f"{name}-v{after['version']}")
             else:
                 refusals.append(f"{folder}: its manifest's top-level `version` could not be set to {after['version']} in place; write it once as one plain `\"version\"` key")
