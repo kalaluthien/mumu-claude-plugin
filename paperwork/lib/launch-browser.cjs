@@ -1,11 +1,14 @@
 // Start the browser a page check drives: the newest headless shell Playwright installed, else the installed Google
 // Chrome, run headless with a profile of its own, so a machine whose only browser is Chrome runs the checks too.
-// Playwright itself is loaded from /private/tmp/relay-playwright/node_modules/playwright-core.
+// Playwright itself is loaded from ~/.local/share/relay-playwright/node_modules/playwright-core, outside the temporary
+// folders the system empties.
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
 
-const PLAYWRIGHT = "/private/tmp/relay-playwright/node_modules/playwright-core";
+// the account's home, not HOME, since the repository check gives each fixture runner an empty one
+const INSTALL = path.join(os.userInfo().homedir, ".local/share/relay-playwright");
+const PLAYWRIGHT = path.join(INSTALL, "node_modules/playwright-core");
 
 function headlessShell() {
   const cache = path.join(os.homedir(), "Library/Caches/ms-playwright");
@@ -15,7 +18,7 @@ function headlessShell() {
 }
 
 // What keeps a browser from starting before any is tried, or "".
-const missing = () => fs.existsSync(path.join(PLAYWRIGHT, "package.json")) ? "" : "install playwright-core into /private/tmp/relay-playwright";
+const missing = () => fs.existsSync(path.join(PLAYWRIGHT, "package.json")) ? "" : `install playwright-core into ${INSTALL}`;
 
 async function launch() {
   const binary = headlessShell();
@@ -26,4 +29,4 @@ async function launch() {
   }
 }
 
-module.exports = { PLAYWRIGHT, headlessShell, missing, launch };
+module.exports = { INSTALL, PLAYWRIGHT, headlessShell, missing, launch };

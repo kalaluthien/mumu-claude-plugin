@@ -17,7 +17,7 @@
 // them pending, and prints `queued 2 changes for <folder>/page.html`, or `FAIL queue: <reason>` and exit 1.
 // --verify serves <folder>/page.html again after a session applied and acked them, prints `PASS <check>` or
 // `FAIL <check>: <reason>` per check, then PASS or FAIL, and exits 1 on a failure; it ignores stdin.
-// Playwright is loaded from /private/tmp/relay-playwright/node_modules/playwright-core and the browser is the
+// Playwright is loaded from ~/.local/share/relay-playwright/node_modules/playwright-core and the browser is the
 // newest headless shell Playwright installed, never an installed Google Chrome.
 const fs = require("fs");
 const net = require("net");
@@ -27,7 +27,7 @@ const readline = require("readline");
 const { spawn, spawnSync } = require("child_process");
 const { sleep, check, until } = require(path.join(__dirname, "..", "..", "..", "lib", "check-step.cjs"));
 const { request } = require(path.join(__dirname, "..", "..", "..", "lib", "send-request.cjs"));
-const { PLAYWRIGHT, headlessShell } = require(path.join(__dirname, "..", "..", "..", "lib", "launch-browser.cjs"));
+const { INSTALL, PLAYWRIGHT, headlessShell } = require(path.join(__dirname, "..", "..", "..", "lib", "launch-browser.cjs"));
 
 const ROOT = path.resolve(__dirname, "..");
 const SERVER = path.join(ROOT, "scripts", "serve-relay.py");
@@ -297,7 +297,7 @@ async function outageStep(shared) {
 async function openBrowser() {
   const binary = headlessShell();
   if (!fs.existsSync(path.join(PLAYWRIGHT, "package.json")) || !binary) {
-    throw new Error("install playwright-core into /private/tmp/relay-playwright and its chromium-headless-shell");
+    throw new Error(`install playwright-core into ${INSTALL} and its chromium-headless-shell`);
   }
   return require(PLAYWRIGHT).chromium.launch({ executablePath: binary });
 }
@@ -414,7 +414,7 @@ async function main() {
   if (MODE === "--verify") return verifyMode();
   const binary = headlessShell();
   if (!fs.existsSync(path.join(PLAYWRIGHT, "package.json")) || !binary) {
-    console.log(`FAIL setup: install playwright-core into /private/tmp/relay-playwright and its chromium-headless-shell`);
+    console.log(`FAIL setup: install playwright-core into ${INSTALL} and its chromium-headless-shell`);
     return 1;
   }
   const { chromium } = require(PLAYWRIGHT);
