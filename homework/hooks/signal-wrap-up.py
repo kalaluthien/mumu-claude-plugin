@@ -17,8 +17,11 @@ reading one counts nothing and a write by any tool or command counts; a command 
 That time and the lesson threshold are kept once per memory home, in `<home>.wrap-up.json` beside it,
 so every plugin data folder reads the one count of the one memory folder; with no `autoMemoryDirectory` the
 hook neither asks nor writes.
+A stop, an outcome and a dream's end change that file one at a time, under a lock on `<home>.wrap-up.json.lock`, and replace it whole; a stop's
+`git` call gets 10 s, since every other change waits on it.
 Enabling the plugin for a project is the opt-in, so no arm step writes anything.
 """
+import fcntl
 import glob
 import json
 import os
@@ -38,6 +41,7 @@ MEMORY_LIMIT = 8
 FIRST_RETRO = 25
 ASK_GAP = 3
 SESSIONS_KEPT = 200  # asked and pending keep the newest sessions only, so the state file stays small
+GIT_SECONDS = 10
 TEMPLATE = (transcript.SIGNAL + " {failures} failed tool calls and {calls} tool calls since the last stop "
             "make {points:g} lesson points of {threshold:g}; this session's first retro {first}; {memory} memory files changed since the last "
             "dream, of {memory_limit}.")
@@ -54,7 +58,10 @@ def segment(entries):
 
 
 def toplevel(folder):
-    run = subprocess.run(["git", "-C", folder or ".", "rev-parse", "--show-toplevel"], capture_output=True, text=True)
+    try:
+        run = subprocess.run(["git", "-C", folder or ".", "rev-parse", "--show-toplevel"], capture_output=True, text=True, timeout=GIT_SECONDS)
+    except subprocess.TimeoutExpired:
+        return None
     return run.stdout.strip() if run.returncode == 0 else None
 
 
@@ -104,9 +111,18 @@ def load(home):
 def save(home, state):
     for key in ("asked", "pending"):
         state[key] = dict(list(state[key].items())[-SESSIONS_KEPT:])
-    os.makedirs(os.path.dirname(state_file(home)), exist_ok=True)
-    with open(state_file(home), "w", encoding="utf-8") as handle:
+    written = state_file(home) + ".new"
+    with open(written, "w", encoding="utf-8") as handle:
         json.dump(state, handle)
+    os.replace(written, state_file(home))  # so a reader, which takes no lock, never meets half a file
+
+
+def lock(home):
+    """Lock the memory home's state until the returned handle is dropped, so no change made between a load and its save is lost."""
+    os.makedirs(os.path.dirname(state_file(home)), exist_ok=True)
+    handle = open(state_file(home) + ".lock", "ab")
+    fcntl.flock(handle, fcntl.LOCK_EX)
+    return handle
 
 
 def first_retro(found, asked):
@@ -130,6 +146,7 @@ def hook():
     entrypoint = next((str(e["entrypoint"]) for e in entries if "entrypoint" in e), "")
     if entrypoint.startswith("sdk"):
         return 0
+    held = lock(home)  # noqa: F841, kept until the return drops it
     state = load(home)
     found = counts(entries)
     threshold = state["threshold"]
@@ -154,6 +171,8 @@ def hook():
 
 
 def outcome(home, session, result):
+    # with no state nothing waits for an outcome, and a mistyped home stays untouched
+    held = lock(home) if os.path.exists(state_file(home)) else None  # noqa: F841, kept until the return drops it
     state = load(home)
     if state["pending"].pop(session, False):
         step = UP if result == "empty" else -DOWN
@@ -164,6 +183,7 @@ def outcome(home, session, result):
 
 
 def dreamed(home):
+    held = lock(home)  # noqa: F841, kept until the return drops it
     state = load(home)
     state["dreamed"] = time.time()
     save(home, state)
@@ -174,6 +194,10 @@ def dreamed(home):
 def main(args):
     if not args:
         return hook()
+    if any(argument.startswith("-") for argument in args):  # never a transcript, a session or a home
+        known = bool({"-h", "--help"} & set(args))
+        print(__doc__, file=sys.stdout if known else sys.stderr)
+        return 0 if known else 2
     if args[0] == "dreamed" and len(args) == 2:
         return dreamed(args[1])
     if args[0] == "outcome" and len(args) == 4 and args[3] in ("filed", "empty"):
