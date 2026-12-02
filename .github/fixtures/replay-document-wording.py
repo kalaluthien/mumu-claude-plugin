@@ -42,7 +42,7 @@ def main(args):
         subprocess.run(["git", "init", "-q", work], check=True)
         subprocess.run(["git", "-C", work, "add", "-A"], check=True)
         planted = python_lines(root)
-    holds = case("a README that asks for the old interpreter is named", [] if planted == ["python README.md"] else planted)
+    holds = case("a README that asks for the old interpreter is named", [] if planted == ["python README.md"] else "got {}".format(planted))
     holds = case("no document of the repository asks for it", python_lines(CHECK.parents[1])) and holds
     print("PASS" if holds else "FAIL")
     return 0 if holds else 1

@@ -782,7 +782,7 @@ def main(args):
         full = os.path.join(root, path)
         if not os.path.isfile(full):
             continue
-        if path.endswith((".py", ".md")) and b"Python 3." + b"9" in open(full, "rb").read() and "/fixtures/" not in path:
+        if path.endswith((".py", ".md")) and "/fixtures/" not in path and b"Python 3." + b"9" in open(full, "rb").read():
             failures.append("python {}: names the old interpreter, but every script needs uv with Python 3.14".format(path))
         if path.endswith(".py"):
             compiled += 1
