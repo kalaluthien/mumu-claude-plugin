@@ -18,6 +18,9 @@ usage: replay-local-landing.py [--case <name>]   (no argument: every one in turn
   a lone CR and U+2028, and one ending CRLF, merges; a marker in a file whose name is no UTF-8 is refused by that name
 - merge-bytes: a change whose lines are no UTF-8, one with trailing whitespace and one ending CRLF, merges with its bytes unchanged
 - dirty-base: an uncommitted file of the base checkout that the change also edits, its name holding a space, refuses the merge before any push, and nothing moves
+- half-done: a hook of a push, a tag or a ref move that writes bytes that are no UTF-8 fails no merge, and a push such a hook refuses names its reason; a record whose branch or base
+  holds a NUL or a lone surrogate is named wrong, and the polled reads leave it out, while a filed body holding a NUL is read; an `info/exclude`, absent, ending a line or not UTF-8, keeps its bytes and takes the data's line once; a changes
+  folder that cannot be written ends a verdict in the named cause, and a merge in one naming the moved base; with its branch deleted, a verdict and a merge name the branch;
 - release: a merge in a repository with a release hook commits the file the hook writes and pushes the tag it prints;
 - keeps-ignored: a merge that would write over or remove a file the base's checkout holds and git ignores, at the same path, above it or below it, or in a repository
   nested there, exits 1 naming it and moves nothing, while an ignored file beside what it adds, the change's own renames, a tracked link it turns into a folder and a submodule it drops, refuse nothing;
@@ -631,7 +634,7 @@ def case_named_causes(work):
         return replay_probe.fail(gone or detached)
     based = refused(1, "no branch nobase", "change", "probe-worker", "Based", sandbox.work / "body.md", "nobase")
     file.write_text(json.dumps({**entry, "headRefName": "a\0b"}))
-    nul = refused(1, "use-landing: ValueError: embedded null byte", "merge", "1", head)
+    nul = refused(1, f"cannot read {file}: wrong headRefName", "merge", "1", head)
     file.write_text(json.dumps(entry))
     # a title citing a number too long to read cites no task
     file.write_text(json.dumps({**entry, "title": "Long (task " + "9" * 5000 + ")"}))
@@ -807,6 +810,113 @@ def case_release(work):
     return 0
 
 
+def case_half_done(work):
+    loud = "#!/bin/sh\nprintf 'hook says \\377\\n' >&2\n"
+
+    def hook(folder, name, body):
+        replay_probe.write_text(folder, name, body).chmod(0o755)
+
+    def released(name):
+        sandbox = setup(work / name)
+        (sandbox.repository / ".github").mkdir()
+        replay_probe.write_text(sandbox.repository, ".github/plan-release.py", "print('probe-v1')\n")
+        sandbox.git("add", "-A")
+        sandbox.git("commit", "-q", "-m", "a release hook")
+        sandbox.git("push", "-q", "origin", "main")
+        return sandbox
+
+    def failed(run, *said):
+        return run.returncode != 1 or "Traceback" in run.stderr or any(word not in run.stderr for word in said)
+
+    # a checkout on the base moves by `merge --ff-only`, one elsewhere by `update-ref`
+    for name, held in (("held", True), ("unheld", False)):
+        sandbox = released(name)
+        tree, head = worker(sandbox)
+        if not held:
+            sandbox.git("switch", "-q", "-c", "elsewhere")
+        for each in ("pre-push", "reference-transaction", "post-merge"):
+            hook(sandbox.repository / ".git" / "hooks", each, loud)
+        run = merged(sandbox, tree, head)
+        if run.returncode or bases(sandbox) != (run.stdout.strip(),) * 2 or change_state(sandbox) != "CLOSED":
+            return replay_probe.fail(f"{name}: a merge under loud hooks exited {run.returncode}: {run.stderr.strip()[-300:]}")
+    sandbox = released("refused")
+    tree, head = worker(sandbox)
+    hook(sandbox.origin / "hooks", "pre-receive", loud + "exit 1\n")
+    # the tag is dropped under a loud hook too
+    hook(sandbox.repository / ".git" / "hooks", "reference-transaction", loud)
+    before = bases(sandbox)
+    run = merged(sandbox, tree, head)
+    if failed(run, "origin refused the push", "hook says \\xff") or bases(sandbox) != before or sandbox.git("tag").split():
+        return replay_probe.fail(f"a push a loud hook refused: exit {run.returncode}: {run.stderr.strip()[-300:]}")
+
+    line = b"/.teamwork/changes/\n"
+    for name, old, new in (("absent", None, line), ("ended", b"x\n", b"x\n" + line), ("record", b"\xff", b"\xff\n" + line)):
+        sandbox = setup(work / name)
+        exclude = sandbox.repository / ".git" / "info" / "exclude"
+        exclude.parent.mkdir(exist_ok=True)
+        exclude.unlink(missing_ok=True) if old is None else exclude.write_bytes(old)
+        tree, head = worker(sandbox)
+        if exclude.read_bytes() != new:
+            return replay_probe.fail(f"{name}: info/exclude holds {exclude.read_bytes()!r}")
+    record = sandbox.repository / ".teamwork" / "changes" / "1.json"
+    kept = record.read_text()
+    polled = (f"import sys; sys.path.insert(0, {str(SCRIPTS.parents[2] / 'lib')!r}); import landing_git; "
+              "print(landing_git.starts(), landing_git.pulls('all'))")
+    broken = [(name, "\udfff") for name in ("title", "body", "headRefName", "base", "state", "updatedAt", "mergedAt", "mergeOid", "baseOid", "headRefOid")]
+    for field, value in [*broken, ("mergedAt", "\ud800"), *((name, "a\0b") for name in ("headRefName", "base", "mergeOid", "baseOid", "headRefOid"))]:
+        record.write_text(json.dumps({**json.loads(kept), "mergeOid": head, "headRefOid": head, "baseOid": head, field: value}))
+        run = merged(sandbox, sandbox.repository, head)
+        read = sandbox.python("-c", polled)
+        if failed(run, "cannot read", f"wrong {field}") or read.returncode or read.stdout.strip() != "{} []" or "left out" not in read.stderr:
+            return replay_probe.fail(f"a record with a broken {field}: merge exit {run.returncode}: {run.stderr.strip()[-200:]}; polled exit {read.returncode}: {read.stdout}{read.stderr[-200:]}")
+    record.write_text(kept)
+    # a body holding a NUL is filed, so it is read
+    (sandbox.work / "nul.md").write_bytes(b"a\0b\n")
+    filed = script(sandbox, LANDING, "change", "probe-worker", "Nul (task 1)", sandbox.work / "nul.md", cwd=tree)
+    found = script(sandbox, LANDING, "find", "1", cwd=tree)
+    if filed.returncode or found.returncode or "2.json" not in found.stdout:
+        return replay_probe.fail(f"a body holding a NUL: change exit {filed.returncode}; find exit {found.returncode}: {found.stdout}{found.stderr[-300:]}")
+
+    before = bases(sandbox)
+    record.parent.chmod(0o555)
+    try:
+        said = script(sandbox, VERDICT, "--gaps", "--change", "1", head, cwd=tree)
+        run = merged(sandbox, tree, head)
+    finally:
+        record.parent.chmod(0o755)
+    if failed(said, "pick-verdict: ", "Permission denied") or said.stdout:
+        return replay_probe.fail(f"a verdict in a read-only folder: exit {said.returncode}: {said.stdout}{said.stderr[-300:]}")
+    after = bases(sandbox)
+    if after == before or failed(run, f"merged as {after[0][:9]} on origin, but its record still says it is open, so do not merge it again", "Permission denied"):
+        return replay_probe.fail(f"a merge in a read-only folder: exit {run.returncode}: {run.stderr.strip()[-300:]}; the bases moved {before} -> {after}")
+
+    # an unsaved merge says where it landed, and that the checkout stayed behind when it did
+    for name, remote in (("alone", False), ("locked", True)):
+        sandbox = setup(work / name, remote)
+        tree, head = worker(sandbox)
+        records = sandbox.repository / ".teamwork" / "changes"
+        if remote:
+            (sandbox.repository / ".git" / "index.lock").write_text("")
+        records.chmod(0o555)
+        try:
+            run = merged(sandbox, tree, head)
+        finally:
+            records.chmod(0o755)
+        landed = rev(sandbox, sandbox.origin, "refs/heads/main") if remote else rev(sandbox, sandbox.repository, "main")
+        said = ("did not take it", "pull --rebase", "still says it is open") if remote else (f"merged as {landed[:9]}, but its record still says it is open",)
+        if failed(run, *said):
+            return replay_probe.fail(f"{name}: an unsaved merge exited {run.returncode}: {run.stderr.strip()[-500:]}")
+
+    sandbox = setup(work / "deleted", remote=False)
+    tree, head = worker(sandbox)
+    record = sandbox.repository / ".teamwork" / "changes" / "1.json"
+    sandbox.git("update-ref", "-d", "refs/heads/probe-worker")
+    for run in (script(sandbox, VERDICT, "--gaps", "--change", "1", head, cwd=sandbox.repository), merged(sandbox, sandbox.repository, head)):
+        if failed(run, "change 1: no branch probe-worker in this repository"):
+            return replay_probe.fail(f"with the branch deleted: exit {run.returncode}: {run.stdout}{run.stderr[-300:]}")
+    return 0
+
+
 def case_multiline_process(work):
     sandbox = setup(work)
     session = "probe-session"
@@ -833,7 +943,7 @@ def case_multiline_process(work):
         return replay_probe.fail(f"a command line holding a break was misread: exit {run.returncode}, {run.stdout}{run.stderr[-300:]}")
 
 
-CASES = {"multiline-process": case_multiline_process, "keeps-ignored": case_keeps_ignored, "release": case_release, "finder": case_finder, "fix-count": case_fix_count, "pushes": case_pushes, "push-refused": case_push_refused, "no-gh": case_no_gh, "no-origin": case_no_origin, "swap-retired": case_swap_retired, "rebased": case_rebased,
+CASES = {"multiline-process": case_multiline_process, "half-done": case_half_done, "keeps-ignored": case_keeps_ignored, "release": case_release, "finder": case_finder, "fix-count": case_fix_count, "pushes": case_pushes, "push-refused": case_push_refused, "no-gh": case_no_gh, "no-origin": case_no_origin, "swap-retired": case_swap_retired, "rebased": case_rebased,
          "conflict-marker": case_conflict_marker, "marker-lines": case_marker_lines, "merge-bytes": case_merge_bytes, "dirty-base": case_dirty_base, "owned-branches": case_owned_branches,
          "closed": case_closed, "named-causes": case_named_causes, "since-bytes": case_since_bytes, "strategy": case_strategy, "approved": case_approved}
 

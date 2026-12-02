@@ -24,10 +24,11 @@ def exclude(common, name):
     """Adds `/.teamwork/<name>/` to the common folder's `info/exclude`, so the data never reaches a commit."""
     line = f"/.teamwork/{name}/"
     path = common / "info" / "exclude"
-    old = path.read_text() if path.exists() else ""
-    if line not in old.splitlines():
+    # bytes, since the person's patterns may be in any encoding
+    old = path.read_bytes() if path.exists() else b""
+    if line.encode() not in old.splitlines():
         path.parent.mkdir(exist_ok=True)
-        path.write_text(old + "\n" * bool(old and not old.endswith("\n")) + line + "\n")
+        path.write_bytes(old + b"\n" * bool(old and not old.endswith(b"\n")) + line.encode() + b"\n")
 
 
 def claim(common, name):

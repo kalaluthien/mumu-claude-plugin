@@ -93,7 +93,7 @@ def keep(change, said, read, since=None):
         return ""
     try:
         line = f"\nKept on change {change} at {landing.verdict(change, said, read, since)}."
-    except LookupError as e:
+    except (OSError, LookupError) as e:
         sys.exit(f"pick-verdict: {e}")
     try:
         due = landing.sent_back(change) if said == "fix" else {}

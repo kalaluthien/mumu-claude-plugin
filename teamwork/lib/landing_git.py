@@ -23,8 +23,13 @@ CITES = re.compile(r"\((?:#|task )(\d{1,18})\)")
 TASK_URL = re.compile(r"refs/teamwork-blackboard/(?:[^\s#);,]*/)?(\d{1,18})\b")
 
 
-def git(*argv, cwd=None, stdin=None):
-    return subprocess.run(["git", *argv], cwd=cwd, input=stdin, capture_output=True, text=True)
+def git(*argv, cwd=None, stdin=None, errors=None):
+    return subprocess.run(["git", *argv], cwd=cwd, input=stdin, capture_output=True, text=True, errors=errors)
+
+
+def shown(*argv, cwd=None):
+    """`git` for a command that moves a ref or a checkout, whose output is only shown: a hook of it writes any bytes, and failing to decode them would hide the move."""
+    return git(*argv, cwd=cwd, errors="backslashreplace")
 
 
 def folder():
@@ -43,6 +48,11 @@ def read(path):
         wrong += ["verdicts" for kept in entry.get("verdicts", []) if not (isinstance(kept["sha"], str) and isinstance(kept["verdict"], str))]
     except Exception as e:  # whatever a hand-edited file raises, the cause to name is that file
         raise LookupError(f"cannot read {path}: {e!r}") from e
+    # no output holds a lone surrogate and git takes no NUL in an argument, while a filed body may hold a NUL
+    texts = {name: value for name in ("title", "body", "headRefName", "base", "state", "updatedAt", "mergedAt", "mergeOid", "baseOid", "headRefOid")
+             if isinstance(value := entry.get(name), str)}
+    wrong += [name for name, value in texts.items() if re.search("[\ud800-\udfff]", value)]
+    wrong += [name for name in ("headRefName", "base", "mergeOid", "baseOid", "headRefOid") if "\0" in texts.get(name, "")]
     if wrong:
         raise LookupError(f"cannot read {path}: wrong {', '.join(wrong)}")
     return entry
@@ -199,14 +209,22 @@ def change(branch, title, body, base):
             number += 1
 
 
+def head_of(number, entry):
+    """The tip of the branch of the change ENTRY; LookupError naming the branch when it is gone."""
+    head = tip(f"refs/heads/{entry['headRefName']}")
+    if not head:
+        raise LookupError(f"change {number}: no branch {entry['headRefName']} in this repository")
+    return head
+
+
 def verdict(number, said, read, since=None):
     """Keeps SAID, `approve` or `fix`, on the change NUMBER at READ, the head whose files were read, which must be its branch tip, or with SINCE, a head a judge
     approved, the approval carried to the tip by a fix no judge needs to read; the tip's sha. LookupError, nothing kept, naming why not."""
     entry = record(number)
     if entry["state"] != "OPEN":
         raise LookupError(f"change {number} is closed, so no verdict on it counts")
-    head = tip(f"refs/heads/{entry['headRefName']}")
-    if not head or tip(read) != head:
+    head = head_of(number, entry)
+    if tip(read) != head:
         raise LookupError(f"change {number}: the files were read at {read}, not at the tip of {entry['headRefName']} ({head}); judge the tip")
     if since is not None and not approved(entry, tip(since)):
         raise LookupError(f"change {number}: no judge approved {since}, so no approval carries to the tip")
@@ -352,7 +370,7 @@ def push(number, base_name, commit, tags=()):
     repository with no `origin` pushes nothing. Raises LookupError with the remote's reason when it refuses."""
     if git("remote", "get-url", "origin").returncode:
         return False
-    result = git("push", "--atomic", "--porcelain", "origin", f"{commit}:refs/heads/{base_name}", *(f"refs/tags/{tag}" for tag in tags))
+    result = shown("push", "--atomic", "--porcelain", "origin", f"{commit}:refs/heads/{base_name}", *(f"refs/tags/{tag}" for tag in tags))
     if result.returncode:
         reason = (result.stderr.strip() or result.stdout.strip()).splitlines()
         raise LookupError(f"change {number}: origin refused the push of {base_name}, so nothing was merged: {' | '.join(reason[-4:])}")
@@ -388,9 +406,9 @@ def merge(number, sha):
     entry = record(number)
     if entry["state"] != "OPEN":
         raise LookupError(f"change {number} is closed")
-    head, base = tip(f"refs/heads/{entry['headRefName']}"), tip(f"refs/heads/{entry['base']}")
+    head, base = head_of(number, entry), tip(f"refs/heads/{entry['base']}")
     # only a sha names what the judge approved; a branch name would follow the tip wherever it moved
-    if not head or not re.fullmatch(r"[0-9a-f]{7,40}", sha) or not (named := tip(sha)):
+    if not re.fullmatch(r"[0-9a-f]{7,40}", sha) or not (named := tip(sha)):
         raise LookupError(f"change {number}: {sha} is not the tip of {entry['headRefName']} ({head}), and the tip is not it rebased; judge the tip again")
     if not base:
         raise LookupError(f"change {number}: no branch {entry['base']} in this repository")
@@ -413,20 +431,24 @@ def merge(number, sha):
     closed = {**entry, "state": "CLOSED", "headRefOid": head, "baseOid": base, "mergeOid": commit, "tags": tags, "mergedAt": iso_time.stamp()}
     try:
         for tag in tags:
-            result = git("tag", tag, commit)
+            result = shown("tag", tag, commit)
             if result.returncode:
                 raise LookupError(f"change {number}: tag {tag} was not made, so nothing was merged: {result.stderr.strip()}")
             tagged.append(tag)
         pushed = push(number, entry["base"], commit, tags)
         # the worktree that has the base checked out moves with it, so its files never fall behind the branch
-        result = git("merge", "--ff-only", "--quiet", commit, cwd=holder) if holder else git("update-ref", f"refs/heads/{entry['base']}", commit, base)
+        result = shown("merge", "--ff-only", "--quiet", commit, cwd=holder) if holder else shown("update-ref", f"refs/heads/{entry['base']}", commit, base)
         if result.returncode and not pushed:
             raise LookupError(f"change {number}: {holder or entry['base']} did not take the merge, so nothing was merged: {result.stderr.strip()}")
     except LookupError:
         for tag in tagged:  # a tag stays only with the merge it names
-            git("tag", "-d", tag)
+            shown("tag", "-d", tag)
         raise
-    save(closed)
+    try:
+        save(closed)
+        unsaved = ""
+    except OSError as e:  # the base has moved, so the failure names the move
+        unsaved = f"change {number}: merged as {commit[:9]}{' on origin' if pushed else ''}, but its record still says it is open, so do not merge it again: {e}"
     if result.returncode:
         # a pull --rebase replays the base's own commits on origin's tip; with no worktree on the base, a worktree made for it moves no other branch
         name = shlex.quote(entry["base"])
@@ -437,5 +459,7 @@ def merge(number, sha):
             catch_up = (f"git -C {shlex.quote(str(folder()))} worktree add {spare} {name} && git -C {spare} pull --rebase origin {name} "
                         f"&& git -C {shlex.quote(str(folder()))} worktree remove {spare}")
         raise LookupError(f"change {number}: merged on origin as {commit[:9]}, but {holder or entry['base']} did not take it: {result.stderr.strip()}; "
-                          f"bring it up to origin by `{catch_up}`")
+                          f"bring it up to origin by `{catch_up}`" + (f"; {unsaved}" if unsaved else ""))
+    if unsaved:
+        raise LookupError(unsaved)
     return commit
