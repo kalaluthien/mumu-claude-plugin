@@ -25,6 +25,8 @@ usage: replay-local-landing.py [--case <name>]   (no argument: every one in turn
 - strategy: in a worktree whose change is an eight-line `tool.py`, an untracked nested repository and a broken link count no lines, so pick-check-strategy.py prints the code playbook
   at its small-change tier, `mid`, `medium`, under its 10 lines, and an unreadable untracked file counts as too many, so it prints the full tier, `mid`, `high`
 - fix-count: across the changes of one task, an abandoned one included, a `fix` from the third judged head on prints a `BLOCKED due` line naming that task, a head kept twice or on two changes counting once, a change citing two tasks counting for each, and no other verdict nor a task with two does; beside an unreadable record the `fix` is kept and printed with a line naming the record;
+- since-bytes: on a branch rebased since an approval, whose diff holds a line that is no UTF-8, `pick-verdict.py --since` calls `merge`, and `judge again` naming the file once one
+  such byte of it becomes its escaped spelling, or another byte beside a second changed file; a removed file whose name is no UTF-8 is named with that byte written `\\xff`;
 - approved: a merge of a head no judge approved, or one sent back by `fix`, exits 1 and moves nothing, as a `--change` with no number or head exits 2;
   after an `approve` and a fix `pick-verdict.py --since` calls `judge again`, the tip is refused, a verdict on the head the tip moved past is refused, and the
   approved head, named by a short sha, lands without the fix; a document fix it calls `merge` carries the approval to the tip, a rewritten tip is refused,
@@ -392,6 +394,39 @@ def case_approved(work):
     return 0
 
 
+def case_since_bytes(work):
+    sandbox = setup(work)
+    tree, _ = worker(sandbox)
+    latin = tree / "latin.txt"
+    latin.write_bytes(b"caf\xe9\n")
+    sandbox.git("add", "-A", cwd=tree)
+    sandbox.git("commit", "-q", "-m", "a line that is no UTF-8", cwd=tree)
+    approved = rev(sandbox, tree, "HEAD")
+    commit_in(sandbox, sandbox.repository, "c.txt", "base moved\n", "moved")
+    sandbox.git("rebase", "-q", "main", cwd=tree)
+    same = script(sandbox, VERDICT, "--since", approved, cwd=tree)
+    latin.write_bytes(b"caf\\xe9\n")  # the byte's own escaped spelling, as text
+    sandbox.git("commit", "-q", "-a", "--amend", "--no-edit", cwd=tree)
+    spelled = script(sandbox, VERDICT, "--since", approved, cwd=tree)
+    latin.write_bytes(b"caf\xe8\n")
+    (tree / "more.py").write_text("MORE = 1\n")
+    sandbox.git("add", "-A", cwd=tree)
+    sandbox.git("commit", "-q", "--amend", "--no-edit", cwd=tree)
+    other = script(sandbox, VERDICT, "--since", approved, cwd=tree)
+    # only the index holds the name, since some filesystems refuse it
+    sandbox.git("update-index", "--add", "--cacheinfo", f"100644,{rev(sandbox, tree, 'HEAD:b.txt')},odd\udcff.txt", cwd=tree)
+    sandbox.git("commit", "-q", "-m", "an odd name", cwd=tree)
+    named = rev(sandbox, tree, "HEAD")
+    sandbox.git("rm", "-q", "--cached", "odd\udcff.txt", cwd=tree)
+    sandbox.git("commit", "-q", "-m", "the odd name goes", cwd=tree)
+    gone = script(sandbox, VERDICT, "--since", named, cwd=tree)
+    said = [(run.returncode, run.stdout, run.stderr[-300:]) for run in (same, spelled, other, gone)]
+    if [run.returncode for run in (same, spelled, other, gone)] != [0, 0, 0, 0] or not same.stdout.startswith("merge") \
+            or "no judge read: latin.txt." not in spelled.stdout or "no judge read: latin.txt, more.py." not in other.stdout or f"Last judged: {approved}" not in other.stdout or "no judge read: odd\\xff.txt." not in gone.stdout:
+        return replay_probe.fail(f"a diff that is no UTF-8: {said}")
+    return 0
+
+
 def case_fix_count(work):
     sandbox = setup(work)
     tree = pathlib.Path(script(sandbox, SCRIPTS / "add-worktree.py", "probe-worker", "main", check=True).stdout.strip())
@@ -623,7 +658,7 @@ def case_release(work):
 
 CASES = {"release": case_release, "finder": case_finder, "fix-count": case_fix_count, "pushes": case_pushes, "push-refused": case_push_refused, "no-gh": case_no_gh, "no-origin": case_no_origin, "swap-retired": case_swap_retired, "rebased": case_rebased,
          "conflict-marker": case_conflict_marker, "dirty-base": case_dirty_base, "owned-branches": case_owned_branches,
-         "closed": case_closed, "named-causes": case_named_causes, "strategy": case_strategy, "approved": case_approved}
+         "closed": case_closed, "named-causes": case_named_causes, "since-bytes": case_since_bytes, "strategy": case_strategy, "approved": case_approved}
 
 
 def main(args):

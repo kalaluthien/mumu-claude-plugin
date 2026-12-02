@@ -41,7 +41,8 @@ ASKS = 3  # the `fix` verdicts on one task at which its worker asks the manager,
 
 
 def git(root, *words):
-    return subprocess.run(["git", "-C", root, "-c", "core.quotepath=false", *words], capture_output=True, text=True)
+    # a diff holds any bytes; each that is no UTF-8 stays its own, so two patches that differ only in one still differ
+    return subprocess.run(["git", "-C", root, "-c", "core.quotepath=false", *words], capture_output=True, text=True, errors="surrogateescape")
 
 
 def changed_files(root, sha):
@@ -136,7 +137,8 @@ def main(args):
             changed = moved_files(root, args[1], ref)
         judged = [file for file in changed if not unjudged(root, args[1], file)]
         if judged:
-            print(f"judge again\nThe fix changes what no judge read: {', '.join(judged)}. Brief the judge with `Last judged: {args[1]}`;"
+            named = ", ".join(judged).encode(errors="surrogateescape").decode(errors="backslashreplace")
+            print(f"judge again\nThe fix changes what no judge read: {named}. Brief the judge with `Last judged: {args[1]}`;"
                   f" or, for a gap the approval listed, merge {args[1]} as approved and file each such fix as a task with the same parent.")
         else:
             kept = keep(change, "approve", git(root, "rev-parse", "HEAD").stdout.strip(), args[1])
