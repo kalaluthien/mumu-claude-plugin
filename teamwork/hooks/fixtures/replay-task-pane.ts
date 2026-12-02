@@ -43,7 +43,7 @@ const env = { ...Object.fromEntries(Object.entries(process.env).filter(([key]) =
   PATH: `${import.meta.dir}/../../skills/kick-off/fixtures/fake-herdr:${process.env.PATH}`, TEAMWORK_FAKE_HERDR_STATE: `${work}/herdr.json`,
   TEAMWORK_FAKE_HERDR_REFUSED: `${work}/refused.log`, PYTHONDONTWRITEBYTECODE: '1' }
 const listed = (...args: string[]) => {
-  const run = Bun.spawnSync(['python3', lister, '--nodes', nodes, ...args], { env })
+  const run = Bun.spawnSync([lister, '--nodes', nodes, ...args], { env })
   if (run.exitCode !== 0) throw new Error(`list-task-board.py ${args.join(' ')} exited ${run.exitCode}: ${run.stderr}`)
   return run.stdout.toString()
 }
@@ -72,7 +72,7 @@ const $ = {
     run: async (argv: string[]) => {
       if (argv[0].endsWith('list-sessions.py')) return { exitCode: 0, stdout: 'probe-manager\n' }
       if (argv[0].endsWith('print-task-markdown.py')) {
-        const run = Bun.spawnSync(['python3', `${import.meta.dir}/../print-task-markdown.py`, '--nodes', nodes, argv[1]], { env })
+        const run = Bun.spawnSync([`${import.meta.dir}/../print-task-markdown.py`, '--nodes', nodes, argv[1]], { env })
         return { exitCode: run.exitCode, stdout: run.stdout.toString(), stderr: run.stderr.toString() }
       }
       reads++
