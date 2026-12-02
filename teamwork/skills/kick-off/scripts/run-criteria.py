@@ -10,6 +10,8 @@ usage: run-criteria.py [--timeout <s>] [--run-timeout <s>] [--fresh] [--base [--
 
 `--repository` names the checkout, main or worktree, whose root the checks run in and whose board the task is read from, with no `cd`; a body-file path is read from that folder. A task is its number, `#n` or url; `-` reads the task as JSON, its `body` and `comments`, each comment
 as the board reads it, `kind`, `line` and `text`. A word that names no file and no task on the board prints one line saying which, exit 1.
+Each check, at the head, on the base or in a sweep, runs once it holds one of the machine's job slots, which every run on the machine shares: half the
+CPU count of them, or the number in `check-job-slots/count` under `CLAUDE_CONFIG_DIR`, else under `~/.claude`.
 `--timeout` is each check's limit, 900 s unless given; a check past it is killed with every process it started. It bounds each git, tar
 or ps call too: one past it is killed the same way, and the run exits 1 naming it. `--run-timeout` is the whole run's limit, 7200 s unless
 given: the check or call running at it is killed the same way, and the run exits 1 naming that limit.
@@ -83,6 +85,9 @@ import ast
 import codecs
 import collections
 import concurrent.futures
+import contextlib
+import fcntl
+import functools
 import hashlib
 import html.parser
 import json
@@ -173,6 +178,10 @@ def call(argv, cwd=None, env=None, text=False):
 JOB_ENDS = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(pwd.getpwuid(os.getuid()).pw_dir, ".claude"), "check-job-ends")
 JOB_WAKE_SECONDS = 30  # the longest a waiting pool sleeps without a job end, as where kqueue is missing
 JOB_SPACING = 1  # seconds between one pool's starts once the load reaches half the CPU count, since the 1-minute load lags the jobs just started
+# a heavy job holds one of the machine's slots while it runs: a lock on one numbered file there, which the kernel frees when its holder dies
+JOB_SLOTS = os.path.join(os.path.dirname(JOB_ENDS), "check-job-slots")
+SLOT_SECONDS = 1  # how long a job waiting for a slot sleeps before it tries each again
+holding = threading.local()  # whether this thread holds a slot
 
 
 class LoadGate:
@@ -205,6 +214,99 @@ class LoadGate:
                 pathlib.Path(JOB_ENDS).touch()
             except OSError:
                 pass  # a folder the run cannot write leaves the waiting pools to their timer
+
+
+def slot_count():
+    """How many heavy jobs may run on the machine at once: the number in JOB_SLOTS/count, else half the CPU count, since a job runs more than one process; at least 1."""
+    try:
+        return max(1, int(pathlib.Path(JOB_SLOTS, "count").read_text()))
+    except (OSError, ValueError):
+        return max(1, os.cpu_count() // 2)
+
+
+@functools.cache
+def ancestors():
+    """The pid of every process above this one."""
+    listed = call(["ps", "-A", "-o", "pid=,ppid="], text=True).stdout
+    parents = dict(tuple(map(int, line.split())) for line in listed.splitlines())
+    found, process = set(), os.getpid()
+    while process in parents:
+        process = parents[process]
+        found.add(str(process).encode())
+    return found
+
+
+def lock_slot(name):
+    """(the descriptor that locks the slot file NAME, None), or (None, the pid its holder wrote) while another holds it."""
+    handle = os.open(os.path.join(JOB_SLOTS, name), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        holder = os.pread(handle, 20, 0).partition(b"\n")[0]
+        os.close(handle)
+        return None, holder
+    return handle, None
+
+
+def keep_slot(handle):
+    """What frees the slot HANDLE locks, once this process's pid is written in it."""
+    os.pwrite(handle, f"{os.getpid()}\n".encode(), 0)  # the line end cuts off what a longer pid left
+    return functools.partial(os.close, handle)
+
+
+def claim_slot(turn):
+    """What frees the slot just claimed for a job, or None. A numbered slot goes only to a job whose TURN it is. A job below a process that
+    holds a slot may instead claim that slot's `+` file, which one job on the machine holds at a time, and one below that file's holder the next `+`,
+    since each holder waits for the job below it and every numbered slot may be held by such a holder."""
+    held = {}
+    for number in range(slot_count()):
+        handle, holder = lock_slot(str(number))
+        if handle is None:
+            held[str(number)] = holder
+        elif turn:
+            return keep_slot(handle)
+        else:
+            os.close(handle)
+    for name, holder in held.items():
+        while holder in ancestors():
+            name += "+"
+            handle, holder = lock_slot(name)
+            if handle is not None:
+                return keep_slot(handle)
+    return None
+
+
+@contextlib.contextmanager
+def job_slot(waiting):
+    """Hold a slot for the block, once one is free, calling WAITING before each wait; a block inside another
+    of its thread shares that one's slot, and a run that cannot write JOB_SLOTS holds none. A waiting job keeps the `turn` file until it has
+    a slot, so a run that just freed one cannot take it back ahead of that job."""
+    if getattr(holding, "slot", False):
+        yield
+        return
+    turn = None
+    try:
+        while True:
+            try:
+                os.makedirs(JOB_SLOTS, exist_ok=True)
+                if turn is None:
+                    turn = lock_slot("turn")[0]
+                free = claim_slot(turn is not None)
+            except OSError:
+                free = lambda: None
+            if free:
+                break
+            waiting()
+            time.sleep(SLOT_SECONDS)
+    finally:
+        if turn is not None:
+            os.close(turn)
+    holding.slot = True
+    try:
+        yield
+    finally:
+        holding.slot = False
+        free()
 
 
 def job_end_stamp():
@@ -383,6 +485,10 @@ class Memory:
         self.fresh = fresh
         self.replayed = 0
 
+    def current(self):
+        """The memory of the files as they are now: this one, unless its maker, whose files can change under it, gives it another."""
+        return self
+
     def entry(self, detail):
         return self.folder / hashlib.sha256((self.prefix + detail).encode()).hexdigest()[:32]
 
@@ -494,9 +600,13 @@ def recalled(memory, detail, command, cwd, timeout, live, passes):
     found = memory.recall(key) if memory and outside else None
     if found:
         return found
-    status, out = execute(command, detail, cwd, timeout, live)
-    if memory and outside and passes(status, out):
-        memory.keep(key, status, out)
+    with job_slot(lambda: within(timeout)):
+        # a pass is kept under the files the check runs on, which a wait for the slot may have changed
+        kept = memory.current() if memory else None
+        outside = outside_files(command, memory.root) if memory else None
+        status, out = execute(command, detail, cwd, timeout, live)
+    if outside and passes(status, out):
+        kept.keep(f"{detail}\0{outside}", status, out)
     return status, out
 
 
@@ -593,6 +703,12 @@ def descendants(pid):
 
 
 def run(command, cwd, timeout):
+    """Run COMMAND under a job slot, its wait counted against the run's limit and never against TIMEOUT."""
+    with job_slot(lambda: within(timeout)):
+        return run_in_slot(command, cwd, timeout)
+
+
+def run_in_slot(command, cwd, timeout):
     """(exit status or None on a timeout, stdout and stderr as one UTF-8 text, a byte that is none written as `\\xNN`)."""
     limit = within(timeout)
     process = subprocess.Popen(["bash", "-c", command], cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8", errors="backslashreplace",
@@ -1052,7 +1168,11 @@ def run_at_head(options, task, root, live):
     standing = pathlib.Path(root, ".teamwork", "default-criteria.md")
     found = [(str(n), criterion) for n, criterion in enumerate(task_criteria(task), 1)]
     found += [("standing", criterion) for criterion in criteria(standing.read_text())] if standing.exists() else []
-    memory = Memory(root, tree_of_files(root), f"{root}\0{git_state(root)}", options.fresh)
+    def files():
+        return Memory(root, tree_of_files(root), f"{root}\0{git_state(root)}", options.fresh)
+
+    memory = files()
+    memory.current = files
     rows = [(*row(label, *criterion, root, options.timeout, live, memory), fingerprint(criterion)) for label, criterion in found]
     print(f"{HEADER}{git_output('rev-parse', 'HEAD', cwd=root)}" + (" with uncommitted changes" if git_output("status", "--porcelain", cwd=root) else ""))
     print("\n| # | criterion | result | output | sha-256 |\n| --- | --- | --- | --- | --- |")

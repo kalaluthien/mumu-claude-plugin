@@ -2,7 +2,7 @@
 # /// script
 # requires-python = ">=3.14"
 # ///
-"""Check every tracked file: Python compiles, manifests parse, Markdown links resolve, to an anchor where they name one (only an unquoted ATX heading gives one: a quoted heading, a setext heading, one on a list marker's line and an HTML `id` or `name` give none, one in an HTML comment still gives one, and a reference link or a combining mark in a heading is not slugged as GitHub does; emphasis around a code span, a double-backtick code span, an HTML comment inside a heading and a heading indented four spaces under a list item are not slugged as GitHub does either), each plugin's manifest names its folder and the marketplace lists it, each hook, monitor and module path a manifest names exists, a command's file executable, each skill or `.github` script answers an unknown flag with exit 2, `usage:` on stderr and nothing on stdout, and `--help` with exit 0, `usage:` on stdout and nothing on stderr, no plugin file, function or import is unreached, no plugin file names another plugin's file or skill or is a symlink resolving outside its plugin, no skill file sits outside the skill folder hierarchy, no plugin file name or environment variable it reads breaks its kind's form, no plugin holds a change its `version` does not cover, no script a plugin replays takes an unknown option as data, and every fixture runner passes: each `replay-*.py` or `replay-*.ts` directly in a `fixtures/` folder, each run with no argument, each `scripts/` script whose usage lists a `fixtures` call, run with it, and each step a skill script lists by a `steps` call in its usage, one per line, run as its own call with that step's word and replayed while its skill's folder and its plugin's `lib/` stay the same, one at a time and more while the machine's 1-minute load is below its CPU count, each start waiting for a fixture job's end on the machine, as LoadGate says, with stand-in `claude` and `herdr` first on PATH so none starts a live session. A `fixtures/replay-option-calls.py` calls each script of its part with `--help` and an unknown option at each word position and must exit 0 and print a summary line.
+"""Check every tracked file: Python compiles, manifests parse, Markdown links resolve, to an anchor where they name one (only an unquoted ATX heading gives one: a quoted heading, a setext heading, one on a list marker's line and an HTML `id` or `name` give none, one in an HTML comment still gives one, and a reference link or a combining mark in a heading is not slugged as GitHub does; emphasis around a code span, a double-backtick code span, an HTML comment inside a heading and a heading indented four spaces under a list item are not slugged as GitHub does either), each plugin's manifest names its folder and the marketplace lists it, each hook, monitor and module path a manifest names exists, a command's file executable, each skill or `.github` script answers an unknown flag with exit 2, `usage:` on stderr and nothing on stdout, and `--help` with exit 0, `usage:` on stdout and nothing on stderr, no plugin file, function or import is unreached, no plugin file names another plugin's file or skill or is a symlink resolving outside its plugin, no skill file sits outside the skill folder hierarchy, no plugin file name or environment variable it reads breaks its kind's form, no plugin holds a change its `version` does not cover, no script a plugin replays takes an unknown option as data, and every fixture runner passes: each `replay-*.py` or `replay-*.ts` directly in a `fixtures/` folder, each run with no argument, each `scripts/` script whose usage lists a `fixtures` call, run with it, and each step a skill script lists by a `steps` call in its usage, one per line, run as its own call with that step's word and replayed while its skill's folder and its plugin's `lib/` stay the same, one at a time and more while the machine's 1-minute load is below its CPU count, each start waiting for a fixture job's end on the machine, as LoadGate says, and each run holding one of the machine's job slots, half the CPU count of them or the number in `check-job-slots/count` under `CLAUDE_CONFIG_DIR`, else under `~/.claude`, with stand-in `claude` and `herdr` first on PATH so none starts a live session. A `fixtures/replay-option-calls.py` calls each script of its part with `--help` and an unknown option at each word position and must exit 0 and print a summary line, its run holding a job slot too.
 
 usage: check-repository.py [--skip-fixtures] [--fresh [runner]...] [root]   (--skip-fixtures: no fixture runner, for a runner that checks a copy; --fresh: run each runner named, or every runner when none is named, even when it passed on the same files; a runner is its path from root, or its path and step, as a `fixture` line prints it)
 
@@ -12,6 +12,8 @@ list-cross-plugin-names.py's, `unreleased` lines list-unreleased.py's, `unpublis
 
 import collections
 import concurrent.futures
+import contextlib
+import fcntl
 import functools
 import hashlib
 import html
@@ -617,6 +619,9 @@ def read_digest(root, path, kind):
 JOB_ENDS = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(pwd.getpwuid(os.getuid()).pw_dir, ".claude"), "check-job-ends")
 JOB_WAKE_SECONDS = 30  # the longest a waiting pool sleeps without a job end, as where kqueue is missing
 JOB_SPACING = 1  # seconds between one pool's starts once the load reaches half the CPU count, since the 1-minute load lags the jobs just started
+# a heavy job holds one of the machine's slots while it runs: a lock on one numbered file there, which the kernel frees when its holder dies
+JOB_SLOTS = os.path.join(os.path.dirname(JOB_ENDS), "check-job-slots")
+SLOT_SECONDS = 1  # how long a job waiting for a slot sleeps before it tries each again
 
 
 class LoadGate:
@@ -649,6 +654,92 @@ class LoadGate:
                 pathlib.Path(JOB_ENDS).touch()
             except OSError:
                 pass  # a folder the run cannot write leaves the waiting pools to their timer
+
+
+def slot_count():
+    """How many heavy jobs may run on the machine at once: the number in JOB_SLOTS/count, else half the CPU count, since a job runs more than one process; at least 1."""
+    try:
+        return max(1, int(pathlib.Path(JOB_SLOTS, "count").read_text()))
+    except (OSError, ValueError):
+        return max(1, os.cpu_count() // 2)
+
+
+@functools.cache
+def ancestors():
+    """The pid of every process above this one."""
+    listed = subprocess.run(["ps", "-A", "-o", "pid=,ppid="], capture_output=True, text=True, check=True).stdout
+    parents = dict(tuple(map(int, line.split())) for line in listed.splitlines())
+    found, process = set(), os.getpid()
+    while process in parents:
+        process = parents[process]
+        found.add(str(process).encode())
+    return found
+
+
+def lock_slot(name):
+    """(the descriptor that locks the slot file NAME, None), or (None, the pid its holder wrote) while another holds it."""
+    handle = os.open(os.path.join(JOB_SLOTS, name), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        holder = os.pread(handle, 20, 0).partition(b"\n")[0]
+        os.close(handle)
+        return None, holder
+    return handle, None
+
+
+def keep_slot(handle):
+    """What frees the slot HANDLE locks, once this process's pid is written in it."""
+    os.pwrite(handle, f"{os.getpid()}\n".encode(), 0)  # the line end cuts off what a longer pid left
+    return functools.partial(os.close, handle)
+
+
+def claim_slot(turn):
+    """What frees the slot just claimed for a job, or None. A numbered slot goes only to a job whose TURN it is. A job below a process that
+    holds a slot may instead claim that slot's `+` file, which one job on the machine holds at a time, and one below that file's holder the next `+`,
+    since each holder waits for the job below it and every numbered slot may be held by such a holder."""
+    held = {}
+    for number in range(slot_count()):
+        handle, holder = lock_slot(str(number))
+        if handle is None:
+            held[str(number)] = holder
+        elif turn:
+            return keep_slot(handle)
+        else:
+            os.close(handle)
+    for name, holder in held.items():
+        while holder in ancestors():
+            name += "+"
+            handle, holder = lock_slot(name)
+            if handle is not None:
+                return keep_slot(handle)
+    return None
+
+
+@contextlib.contextmanager
+def job_slot():
+    """Hold a slot for the block, once one is free; a run that cannot write JOB_SLOTS holds none. A waiting job keeps the `turn` file until it has
+    a slot, so a run that just freed one cannot take it back ahead of that job."""
+    turn = None
+    try:
+        while True:
+            try:
+                os.makedirs(JOB_SLOTS, exist_ok=True)
+                if turn is None:
+                    turn = lock_slot("turn")[0]
+                free = claim_slot(turn is not None)
+            except OSError:
+                free = lambda: None
+            if free:
+                break
+            time.sleep(SLOT_SECONDS)
+    finally:
+        if turn is not None:
+            os.close(turn)
+    try:
+        yield
+    finally:
+        free()
 
 
 def job_end_stamp():
@@ -761,7 +852,10 @@ def run_fixtures(root, files, failures, fresh):
             own = {**environment, TRACE: os.pathsep.join(filter(None, [environment.get(TRACE), log])), "PYTHONPATH": os.pathsep.join(filter(None, [stand_ins, environment.get("PYTHONPATH")]))} if traced else environment
             started = time.time()
             try:
-                done = subprocess.run(argv, cwd=root, env=own, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=RUNNER_SECONDS)
+                with job_slot():
+                    if folder:
+                        marker = runner_marker(root, readable, folder, path, argv, bool(step))  # of the files as they are once the wait ends
+                    done = subprocess.run(argv, cwd=root, env=own, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=RUNNER_SECONDS)
             except (OSError, subprocess.TimeoutExpired) as error:
                 return "fixture {}: {}".format(label, error)
             lines = (done.stdout.strip() or done.stderr.strip()).splitlines() or [""]
@@ -851,10 +945,11 @@ def main(args):
                 links += check_markdown(root, path, handle.read(), failures)
     paths = check_plugins(root, files, failures)
     scripts = check_scripts(root, files, failures)
-    replays = [(path, "option ", OPTION_SUMMARY) for path in files if path.endswith("/fixtures/" + OPTION_REPLAY) and not skip_fixtures]
-    for script, kind, summary in [(str(pathlib.Path(__file__).with_name(name)), kind, summary) for name, kind, summary in LISTERS] + [(os.path.join(root, path), kind, summary) for path, kind, summary in replays]:
+    replays = [(path, "option ", OPTION_SUMMARY, job_slot) for path in files if path.endswith("/fixtures/" + OPTION_REPLAY) and not skip_fixtures]
+    for script, kind, summary, slot in [(str(pathlib.Path(__file__).with_name(name)), kind, summary, contextlib.nullcontext) for name, kind, summary in LISTERS] + [(os.path.join(root, path), kind, summary, slot) for path, kind, summary, slot in replays]:
         # no bytecode, since list-cross-plugin-names.py loads list-unreached.py and a replay imports its plugin's modules, which would leave __pycache__ in a checked root
-        listed = subprocess.run([sys.executable, script, root], capture_output=True, text=True, errors="replace", env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
+        with slot():  # a replay calls every script of its part, which is a heavy job, and a lister only reads
+            listed = subprocess.run([sys.executable, script, root], capture_output=True, text=True, errors="replace", env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
         if listed.returncode or not summary.search(listed.stdout):
             lines = [line for line in listed.stdout.splitlines() if line.startswith(kind)]
             failures += lines or ["{}{}: exit {}, no summary line: {}".format(kind, os.path.basename(script), listed.returncode, listed.stderr.strip())]
