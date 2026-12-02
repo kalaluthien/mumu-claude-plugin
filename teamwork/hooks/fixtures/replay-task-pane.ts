@@ -1,3 +1,4 @@
+#!/usr/bin/env bun
 // Render a manager's task pane from the board in a nodes file, every row unfolded, at body widths 30, 40, 60 and 88, through stand-ins for
 // `claude-code` and the JSX runtime, and check it row for row against `list-task-board.py` laid out for that width less the fold mark: each
 // row's title, status, `?`, `◆` and `next step:` lines, guide included, are the lines its `--json` row lays out, in the order `--width` prints them,
@@ -8,21 +9,50 @@
 // With `--search <regex>` and `--press <text>` (each repeatable; `none` presses nothing), it draws the rows at width 88, or at `--columns <n>`, with every row folded, or with `--fresh` as the pane first opens, then types each
 // regex into the search box and presses each button whose text holds a given text, in the order given, and prints the drawn lines as `<row number>|<line>`, a yellow background in ⟦ ⟧.
 // With `--stale` too, the lister's stated row shape is one higher than its own, as a lister newer than the pane module states it.
-// With no argument, it checks deep-task-nodes.json and deep-decision-nodes.json beside it and prints `PASS` when both are `same` and deep-task-nodes.json drawn
-// `--stale` shows the one line naming `/reload-plugins` and no row, and no hook file exports a function expression that takes `$`, else `FAIL <file>` for each, exit 1.
+// A lister that exits non-zero ends the run, exit 1, since the pane would retry its read for good.
+// With no argument, it checks deep-task-nodes.json and deep-decision-nodes.json beside it and prints `PASS` when both are `same`, deep-task-nodes.json drawn
+// `--stale` shows the one line naming `/reload-plugins` and no row, a run on a failing lister fails each of those so (`ok failed-lister`), and no hook file
+// exports a function expression that takes `$`, else `FAIL <file or case>: <the failed run's error output, on one line>` for each, exit 1.
+// TEAMWORK_REPLAY_LISTER names a lister to run in place of list-task-board.py, as the failing one is, and leaves its case out.
 // usage: bun teamwork/hooks/fixtures/replay-task-pane.ts [<nodes-file> [--styled | --search <regex>... --press <text>... --columns <n> --fresh --stale]]
 import { drawPane, handlers, on, store } from './stand-in-modules.ts'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 
+const standIn = process.env.TEAMWORK_REPLAY_LISTER
+
+// a run of this replay, its cause being its error output, else the last line printed, on one line
+const replay = (args: string[], env: Record<string, string> = {}) => {
+  const run = Bun.spawnSync(['bun', import.meta.path, ...args], { env: { ...process.env, ...env } })
+  const out = run.stdout.toString().trim()
+  return { ok: run.exitCode === 0, out, cause: (run.stderr.toString().trim() || out.split('\n').pop()!).replace(/\s*\n\s*/g, ' ') }
+}
+
 if (process.argv.length === 2) {
-  const failed = ['deep-task-nodes.json', 'deep-decision-nodes.json']
-    .filter(file => Bun.spawnSync(['bun', import.meta.path, `${import.meta.dir}/${file}`]).exitCode !== 0)
-  const stale = Bun.spawnSync(['bun', import.meta.path, `${import.meta.dir}/deep-task-nodes.json`, '--press', 'none', '--fresh', '--stale']).stdout.toString().trim().split('\n')
-  if (stale.filter(line => !line.startsWith('0|box') && !line.startsWith('0|input')).join('\n') !== '0|This pane is older than the board it reads: run /reload-plugins to draw it.') failed.push('--stale deep-task-nodes.json')
+  const failed: string[] = []
+  const fail = (name: string, cause: string) => failed.push(`${name}: ${cause}`)
+  // a child run fails on its exit, and on output other than the expected where one is given
+  const judge = (name: string, args: string[], expected?: (out: string) => boolean) => {
+    const run = replay(args)
+    if (!run.ok || expected?.(run.out) === false) fail(name, run.cause)
+  }
+  for (const file of ['deep-task-nodes.json', 'deep-decision-nodes.json']) judge(file, [`${import.meta.dir}/${file}`])
+  judge('--stale deep-task-nodes.json', [`${import.meta.dir}/deep-task-nodes.json`, '--press', 'none', '--fresh', '--stale'],
+    out => out.split('\n').filter(line => !line.startsWith('0|box') && !line.startsWith('0|input')).join('\n') === '0|This pane is older than the board it reads: run /reload-plugins to draw it.')
+  if (!standIn) {
+    const broken = mkdtempSync(`${tmpdir()}/task-pane-broken-`)
+    writeFileSync(`${broken}/lister`, '#!/bin/sh\necho boom >&2\nexit 3\n', { mode: 0o755 })
+    // the whole run carries each failed run's error on its `FAIL` line, of which the repository check shows the first 200 characters
+    const run = replay([], { TEAMWORK_REPLAY_LISTER: `${broken}/lister` })
+    rmSync(broken, { recursive: true, force: true })
+    const named = ['deep-task-nodes.json', 'deep-decision-nodes.json', '--stale deep-task-nodes.json']
+      .every(name => run.out.split('\n').some(line => line.startsWith(`FAIL ${name}: error: `) && line.includes('list-task-board.py --json --pane exited 3: boom')))
+    if (!run.ok && named) console.log('ok failed-lister')
+    else fail('failed-lister', run.out.replace(/\n/g, ' '))
+  }
   // a stricter Claude Code follows `$` past an import only into a function declaration, and refuses to load the mod otherwise
   for (const file of new Bun.Glob('*.ts{,x}').scanSync(`${import.meta.dir}/..`))
-    for (const [, name] of readFileSync(`${import.meta.dir}/../${file}`, 'utf8').matchAll(/export const (\w+)\s*=\s*(?:async\s+)?(?:function\s*\w*\s*)?(?:\([^)]*\$[\s:,)][^)]*\)|\$\s*=>)/g)) failed.push(`${file} exports ${name}, taking $, as a function expression`)
+    for (const [, name] of readFileSync(`${import.meta.dir}/../${file}`, 'utf8').matchAll(/export const (\w+)\s*=\s*(?:async\s+)?(?:function\s*\w*\s*)?(?:\([^)]*\$[\s:,)][^)]*\)|\$\s*=>)/g)) fail(file, `exports ${name}, taking $, as a function expression`)
   console.log([...failed.map(file => `FAIL ${file}`), failed.length ? 'FAIL' : 'PASS'].join('\n'))
   process.exit(failed.length ? 1 : 0)
 }
@@ -31,7 +61,7 @@ if (nodes.startsWith('-')) {
   console.error('usage: bun teamwork/hooks/fixtures/replay-task-pane.ts [<nodes-file> [--styled | --search <regex>... --press <text>... --columns <n> --fresh --stale]]')
   process.exit(2)
 }
-const lister = `${import.meta.dir}/../list-task-board.py`
+const lister = standIn ?? `${import.meta.dir}/../list-task-board.py`
 // the lister keeps a recorded holder only while herdr lists it, so it runs with a home of its own and the fake herdr listing every holder the nodes record, never this machine's sessions
 const work = mkdtempSync(`${tmpdir()}/task-pane-`)
 process.on('exit', () => rmSync(work, { recursive: true, force: true }))
@@ -67,7 +97,12 @@ const $ = {
   ui: { open: async () => undefined, close: async () => undefined, panes: async () => [],
         resolve: () => ({ Box: 'Box', Text: 'Text', Link: 'Link', Button: 'Button', Input: 'Input', Markdown: 'Markdown' }) },
   tool: { register: async () => undefined },
-  clock: { after: (ms: number, tick: () => void) => { const timer = setTimeout(tick, ms); return { cancel: () => clearTimeout(timer) } } },
+  clock: { after: (ms: number, tick: () => void) => {
+    // the pane waits a minute or more only to retry a failed read
+    if (ms >= 60000) { console.error(`error: ${store.get('failure')}`); process.exit(1) }
+    const timer = setTimeout(tick, ms)
+    return { cancel: () => clearTimeout(timer) }
+  } },
   process: {
     run: async (argv: string[]) => {
       if (argv[0].endsWith('list-sessions.py')) return { exitCode: 0, stdout: 'probe-manager\n' }
