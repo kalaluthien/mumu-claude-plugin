@@ -8,7 +8,7 @@
 usage: replay-call-forms.py
 
 `.github/check-repository.py --skip-fixtures` on the planted repository must print a `call` line for a Markdown file that runs a placeholder
-(`{script}` or `<runner>`) through python3 and for a `.cjs` file that spawns python3 on a script, and none for a `.cjs` file that spawns `python3 -c`, a
+(`{script}` or `<runner>`) through python3 and for a `.cjs` file that spawns or spawnSyncs python3 on a script, and none for a `.cjs` file that spawns `python3 -c`, a
 Markdown file that runs the placeholder by itself, or this repository. Standard library only, Python 3.14."""
 
 import pathlib
@@ -22,10 +22,11 @@ PLANTED = {
     "brace.md": "Run `" + PY + " {script}` once.\n",
     "angle.md": "Run `" + PY + " <runner>` for each.\n",
     "spawn.cjs": 'const made = spawnSync("' + PY + '", [script, file]);\n',
+    "plain.cjs": 'const child = spawn("' + PY + '", [server, page]);\n',
     "inline.cjs": 'const tags = spawnSync("' + PY + '", ["-c", "print(1)"]);\n',
     "path.md": "Run `<runner>` for each.\n",
 }
-WANTED = ["call angle.md", "call brace.md", "call spawn.cjs"]
+WANTED = ["call angle.md", "call brace.md", "call plain.cjs", "call spawn.cjs"]
 
 
 def call_lines(root):

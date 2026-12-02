@@ -198,7 +198,7 @@ async function drive(browser, page, contract) {
       const step = `${skill} ${name}`, contract = plant(JSON.parse(fs.readFileSync(file, "utf8")));
       const planted = path.join(scratch, `${skill}-${name}.json`), page = path.join(scratch, `${skill}-${name}.html`);
       fs.writeFileSync(planted, JSON.stringify(contract, null, 1));
-      const built = spawnSync("python3", [path.join(PLUGIN, "skills", skill, "scripts", "make-page.py"), planted, page], { encoding: "utf8" });
+      const built = spawnSync(path.join(PLUGIN, "skills", skill, "scripts", "make-page.py"), [planted, page], { encoding: "utf8" });
       if (built.status !== 0) { failed = true; console.log(`FAIL ${step}: make-page.py refused the planted claims: ${(built.stdout + built.stderr).trim().split("\n").slice(-3).join(" ")}`); continue; }
       try {
         const found = await drive(browser, page, contract), reasons = Object.entries(found).filter(([, lines]) => lines.length).map(([part, lines]) => `${part}: ${lines.slice(0, 4).join("; ")}${lines.length > 4 ? ` and ${lines.length - 4} more` : ""}`);
