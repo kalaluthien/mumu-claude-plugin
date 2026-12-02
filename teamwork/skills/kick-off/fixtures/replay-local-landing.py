@@ -12,7 +12,9 @@ usage: replay-local-landing.py [--case <name>]   (no argument: every one in turn
 - rebased: a sha a judge approved still merges once a rebase onto a moved base left its diff the same, and is refused once the rebased branch changed its diff, by its text or by whitespace alone
 - conflict-marker: a change whose file adds a leftover `|||||||` conflict marker line is refused with its file and line, and nothing moves, while one that adds a Markdown `=======` heading underline merges
 - dirty-base: an uncommitted file of the base checkout that the change also edits, its name holding a space, refuses the merge before any push, and nothing moves
-- closed: a `close` with no reason and an unknown verb print the usage, exit 2 and change nothing; another worker's `close` of a change, and its own worker's with a blank reason, exit 1 and leave it open, its own worker's closes it unmerged with its reason, trimmed, the branch's tip and the time, and a second close and a merge of it are then refused, the base as it was"""
+- closed: a `close` with no reason and an unknown verb print the usage, exit 2 and change nothing; another worker's `close` of a change, and its own worker's with a blank reason, exit 1 and leave it open, its own worker's closes it unmerged with its reason, trimmed, the branch's tip and the time, and a second close and a merge of it are then refused, the base as it was
+- strategy: in a worktree whose change is an eight-line `tool.py`, an untracked nested repository and a broken link count no lines, so pick-check-strategy.py prints the code playbook
+  at its small-change tier, `mid`, `medium`, under its 10 lines, and an unreadable untracked file counts as too many, so it prints the full tier, `mid`, `high`"""
 import json
 import pathlib
 import re
@@ -235,9 +237,27 @@ def case_closed(work):
     return 0
 
 
+def case_strategy(work):
+    sandbox = setup(work, remote=False)
+    tree = pathlib.Path(script(sandbox, SCRIPTS / "add-worktree.py", "probe-worker", "main", check=True).stdout.strip())
+    commit_in(sandbox, tree, "tool.py", "print(1)\n" * 8, "tool")
+    sandbox.init(tree / "lib" / "nested")
+    (tree / "gone").symlink_to(work / "missing")
+    locked = tree / "locked.py"
+    for tier in ("medium", "high"):
+        if tier == "high":
+            replay_probe.write_text(tree, locked.name, "print(2)\n").chmod(0)
+        run = script(sandbox, SCRIPTS / "pick-check-strategy.py", cwd=tree)
+        if run.returncode or "Strategy: check/code.md." not in run.stdout or f"start the judge at `mid`, `{tier}`." not in run.stdout:
+            locked.unlink(missing_ok=True)
+            return replay_probe.fail(f"the pick at the {tier} tier exited {run.returncode}: {run.stdout}{run.stderr}")
+    locked.unlink()
+    return 0
+
+
 CASES = {"pushes": case_pushes, "push-refused": case_push_refused, "no-gh": case_no_gh, "no-origin": case_no_origin, "swap-retired": case_swap_retired, "rebased": case_rebased,
          "conflict-marker": case_conflict_marker, "dirty-base": case_dirty_base, "owned-branches": case_owned_branches,
-         "closed": case_closed}
+         "closed": case_closed, "strategy": case_strategy}
 
 
 def main(args):

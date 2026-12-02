@@ -24,7 +24,8 @@ TIER = re.compile(r"\*\*Judge tier\*\*: (?P<tier>[^;\n]+?)(?:; under (?P<lines>\
 
 
 def changed(base):
-    """(the files, the count of lines added and removed) of the head against the merge base with BASE, committed or not, a moved file under both its names; a binary file counts as too many lines to be small."""
+    """(the files, the count of lines added and removed) of the head against the merge base with BASE, committed or not, a moved file under both its names; a binary
+    or unreadable file counts as too many lines to be small, and an untracked entry that is no file, such as a nested repository or a broken link, as none."""
     merge_base = subprocess.run(["git", "merge-base", base, "HEAD"], capture_output=True, text=True)
     if merge_base.returncode:
         sys.exit(f"pick-check-strategy: git found no merge base of {base} and the head: {merge_base.stderr.strip()}")
@@ -36,7 +37,11 @@ def changed(base):
         lines += math.inf if added == "-" else int(added) + int(removed)
     for file in untracked.stdout.splitlines():
         files.append(file)
-        lines += len(pathlib.Path(file).read_bytes().splitlines())
+        path = pathlib.Path(file)
+        try:  # git lists a nested repository as its folder
+            lines += len(path.read_bytes().splitlines()) if path.is_file() else 0
+        except OSError:
+            lines = math.inf
     return files, lines
 
 
