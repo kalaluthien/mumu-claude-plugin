@@ -3940,8 +3940,8 @@
     ]
    },
    "evidence": [
-    "src-launch:8",
-    "src-launch:10"
+    "src-launch:10",
+    "src-launch:13"
    ],
    "basis": "observed"
   },
@@ -3954,7 +3954,7 @@
    "purpose": "Run the five steps in order on one scratch folder and one server.",
    "info": {
     "steps": [
-     "when Playwright's package.json or {browser} binary is missing: print `FAIL setup: install playwright-core into ~/.local/share/relay-playwright and its chromium-headless-shell`, exit 1",
+     "when Playwright's package.json or {browser} binary is missing: print `FAIL setup: install playwright-core into <home>/.local/share/relay-playwright and its chromium-headless-shell`, exit 1",
      "make a temporary folder named relay-`<random>` under the system's temporary folder and copy assets/diagram-page.html to page.html in it",
      "launch {browser} and start {server} on page.html with --quiet 1.5, its stderr passed through",
      "run the steps `a file`, `b served`, `c session`, `d refusals`, `e outage` in order, each going on after a failure; print `PASS <step>` or `FAIL <step>: <reason>`",
@@ -5871,7 +5871,7 @@
    "tag": "dependsOn",
    "info": {
     "kind": "at run time",
-    "on-failure": "`FAIL setup: install playwright-core into ~/.local/share/relay-playwright and its chromium-headless-shell` and exit 1"
+    "on-failure": "`FAIL setup: install playwright-core into <home>/.local/share/relay-playwright and its chromium-headless-shell` and exit 1"
    },
    "evidence": [
     "src-e2e:417"
@@ -6585,7 +6585,7 @@
    ],
    "evidence": [
     "src-skill:19",
-    "src-launch:13"
+    "src-launch:16"
    ]
   },
   {
