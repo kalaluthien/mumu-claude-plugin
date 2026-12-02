@@ -593,9 +593,9 @@ def descendants(pid):
 
 
 def run(command, cwd, timeout):
-    """(exit status or None on a timeout, stdout and stderr as one text)."""
+    """(exit status or None on a timeout, stdout and stderr as one UTF-8 text, a byte that is none written as `\\xNN`)."""
     limit = within(timeout)
-    process = subprocess.Popen(["bash", "-c", command], cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+    process = subprocess.Popen(["bash", "-c", command], cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8", errors="backslashreplace",
                                start_new_session=True)
     try:
         out, _ = process.communicate(timeout=limit)
@@ -621,7 +621,7 @@ def cell(text):
     text = " / ".join(line.strip() for line in text.splitlines() if line.strip()).replace("|", "\\|")
     if len(text) <= CELL:
         return text
-    mark = "… " + hashlib.sha256(text.encode(errors="surrogateescape")).hexdigest()[:12]  # so two outputs cut to one prefix stay two
+    mark = "… " + hashlib.sha256(text.encode()).hexdigest()[:12]  # so two outputs cut to one prefix stay two
     return text[:CELL - len(mark)] + mark
 
 

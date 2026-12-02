@@ -23,6 +23,7 @@ per case, then `PASS` or `FAIL`, and exit 1 on any failure:
 - `base-moves-runs`: after a commit on the base ref, `--base` runs the check again;
 - `fail-reset`: on a scratch board, a criterion that failed, then passed, then fails with the first output asks nothing, and, after another output and a table that left it `unclear`, the first output again prints `BLOCKED due`, an output only an `unclear` row held does not, nor does a row passing with an output an earlier row failed with, and a table passing one of a criterion's two rows resets nothing, while another criterion that keeps failing is asked each time, and a standing criterion of the same name neither resets the count nor shares it;
 - `long-differs`: two failures that differ only on a line far past the cut of the output cell are not a repeat, and the first one again is, its cell cut to 160 characters, while an output of 160 stays whole;
+- `undecodable-row`: a check whose output holds a byte that is no UTF-8 prints its row with the byte written as `\\xNN`, under a locale that is not UTF-8 too;
 - `outside-file-runs`: a check that reads a file outside the repository by its absolute path runs again once that file changed, and is replayed while it did not.
 
 usage: replay-criteria-cache.py"""
@@ -196,7 +197,7 @@ def replay(work):
     filed = box.python(BOARD, "file", "--title", "Probe a long failure", "--body", replay_probe.write_text(work, "long.md", body), claude=author)
     task = filed.stdout.strip().rsplit("/", 1)[-1]
     asked = []
-    for number, text in enumerate(("one", "two", "one") if task else ()):
+    for number, text in enumerate(("\ud558\ub098", "\ub450\uc6b8", "\ud558\ub098") if task else ()):
         (repository / "a.txt").write_text(f"{text}\n")
         table = box.python(SCRIPT, task).stdout
         asked.append("BLOCKED due" in table)
@@ -205,6 +206,9 @@ def replay(work):
     exact = box.python(SCRIPT, replay_probe.write_text(work, "exact.md", BODY.format(command=f"printf {'y' * 160}")), cwd=repository).stdout
     step("long-differs", asked == [False, False, True] and [len(cell) for cell in cells] == [160] and f"| {'y' * 160} |" in exact,
          (task, asked, cells, filed.stderr, posted.stderr, table, exact))
+    replay_probe.write_text(repository, "bytes.sh", "printf 'a\\377b\\n'\n")
+    done = box.python(SCRIPT, replay_probe.write_text(work, "bytes.md", BODY.format(command="sh bytes.sh")), cwd=repository, LC_ALL="en_US.ISO8859-1", PYTHONIOENCODING="utf-8")
+    step("undecodable-row", "| fail | a\\xffb |" in done.stdout and "Traceback" not in done.stderr, (done.returncode, done.stdout, done.stderr))
     return cases.finish()
 
 
