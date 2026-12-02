@@ -50,7 +50,9 @@ async function openPane($: any) {
 }
 
 // this session's name, read with its id, since Claude Code sets CLAUDE_CODE_SESSION_ID only in a tool's shell, and without it list-sessions.py finds no session renamed after its start
-export const readName = async ($: any) => $.process.run([`${$.plugin.root}/skills/kick-off/scripts/list-sessions.py`, '--me'], { env: { CLAUDE_CODE_SESSION_ID: await $.session.id() } })
+export async function readName($: any) {
+  return $.process.run([`${$.plugin.root}/skills/kick-off/scripts/list-sessions.py`, '--me'], { env: { CLAUDE_CODE_SESSION_ID: await $.session.id() } })
+}
 
 // the session's name decides whether it is a manager; a failed name read lets the next event ask again
 export async function begin($: any) {
