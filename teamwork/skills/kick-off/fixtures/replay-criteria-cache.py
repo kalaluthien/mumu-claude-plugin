@@ -22,6 +22,7 @@ per case, then `PASS` or `FAIL`, and exit 1 on any failure:
 - `base-once`: `--base` twice runs the check once;
 - `base-moves-runs`: after a commit on the base ref, `--base` runs the check again;
 - `fail-reset`: on a scratch board, a criterion that failed, then passed, then fails with the first output asks nothing, and, after another output and a table that left it `unclear`, the first output again prints `BLOCKED due`, an output only an `unclear` row held does not, nor does a row passing with an output an earlier row failed with, and a table passing one of a criterion's two rows resets nothing, while another criterion that keeps failing is asked each time, and a standing criterion of the same name neither resets the count nor shares it;
+- `long-differs`: two failures that differ only on a line far past the cut of the output cell are not a repeat, and the first one again is, its cell cut to 160 characters, while an output of 160 stays whole;
 - `outside-file-runs`: a check that reads a file outside the repository by its absolute path runs again once that file changed, and is replayed while it did not.
 
 usage: replay-criteria-cache.py"""
@@ -189,6 +190,21 @@ def replay(work):
         passed = box.python(SCRIPT, task).stdout
         asked.append((passed.count("BLOCKED due: The probe prints ok when it runs "), "BLOCKED due: The other probe keeps failing " in passed))
     step("fail-reset", asked == [(0, False), (0, True), (0, True), (0, True), (1, True), (0, True), (0, True)], (task, asked, posted.stderr, table))
+    (repository / ".teamwork" / "default-criteria.md").unlink()
+    replay_probe.write_text(repository, "long.sh", f"printf '%s\\n' {'x' * 1200}; cat a.txt\n")
+    body = BODY.replace("`{command}` prints `ok`; on base nothing.", "`sh long.sh` prints `PASS`; on base `FAIL`.")
+    filed = box.python(BOARD, "file", "--title", "Probe a long failure", "--body", replay_probe.write_text(work, "long.md", body), claude=author)
+    task = filed.stdout.strip().rsplit("/", 1)[-1]
+    asked = []
+    for number, text in enumerate(("one", "two", "one") if task else ()):
+        (repository / "a.txt").write_text(f"{text}\n")
+        table = box.python(SCRIPT, task).stdout
+        asked.append("BLOCKED due" in table)
+        posted = post(f"long-{number}.md", table)
+    cells = [line.split("|")[4].strip() for line in table.splitlines() if line.startswith("| 1 |")]
+    exact = box.python(SCRIPT, replay_probe.write_text(work, "exact.md", BODY.format(command=f"printf {'y' * 160}")), cwd=repository).stdout
+    step("long-differs", asked == [False, False, True] and [len(cell) for cell in cells] == [160] and f"| {'y' * 160} |" in exact,
+         (task, asked, cells, filed.stderr, posted.stderr, table, exact))
     return cases.finish()
 
 

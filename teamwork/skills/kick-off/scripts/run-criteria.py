@@ -16,7 +16,7 @@ given: the check or call running at it is killed the same way, and the run exits
 
 A row is `pass` or `fail` by the output the criterion says it `prints`, or the status it `exits`; `unclear` when the
 script cannot decide it, such as a `<placeholder>`, two commands or an expected text found inside other output, which the
-judge runs; `judged` for a `[score]`. A timeout is a `fail`. Exit 1 on any `fail`. Each row's `sha-256` is the
+judge runs; `judged` for a `[score]`. An output cell over 160 characters is cut and ends with `…` and a hash of the whole output. A timeout is a `fail`. Exit 1 on any `fail`. Each row's `sha-256` is the
 first 16 hex digits of the hash of the criterion's kind, name and details, so a judge sees a criterion reworded after
 its first judged table. A `[check]` that passed on the same files, not counting ignored ones, and the same commit, branch and index (or with `--base` the base's files), and on the same files outside the repository that it names by an absolute or `~/` path (it always runs when it names such a folder), is not run again by any session of the
 repository: its row is its earlier output, and `cached: <n> checks replayed` follows the table. `--fresh` runs every check again; a failed check always runs. A `BLOCKED due: <name>` line follows
@@ -619,7 +619,10 @@ def run(command, cwd, timeout):
 
 def cell(text):
     text = " / ".join(line.strip() for line in text.splitlines() if line.strip()).replace("|", "\\|")
-    return text if len(text) <= CELL else text[:CELL - 1] + "…"
+    if len(text) <= CELL:
+        return text
+    mark = "… " + hashlib.sha256(text.encode(errors="surrogateescape")).hexdigest()[:12]  # so two outputs cut to one prefix stay two
+    return text[:CELL - len(mark)] + mark
 
 
 def row(label, kind, name, detail, cwd, timeout, live, memory=None):
