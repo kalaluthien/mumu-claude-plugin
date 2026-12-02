@@ -15,7 +15,7 @@ usage: replay-local-landing.py [--case <name>]   (no argument: every one in turn
 - rebased: a sha a judge approved still merges once a rebase onto a moved base left its diff the same, and is refused once the rebased branch changed its diff, by its text or by whitespace alone
 - conflict-marker: a change whose file adds a leftover `|||||||` conflict marker line is refused with its file and line, and nothing moves, while one that adds a Markdown `=======` heading underline merges
 - dirty-base: an uncommitted file of the base checkout that the change also edits, its name holding a space, refuses the merge before any push, and nothing moves
-- closed: a `close` with no reason and an unknown verb print the usage, exit 2 and change nothing; another worker's `close` of a change, and its own worker's with a blank reason, exit 1 and leave it open, its own worker's closes it unmerged with its reason, trimmed, the branch's tip and the time, and a second close and a merge of it are then refused, the base as it was
+- closed: `find <task>...` lists each open change citing one of the tasks by its title, else its body's first task url, and none by a later mention, nor an abandoned one; an `abandon` with no reason and an unknown verb print the usage, exit 2 and change nothing; another worker's `abandon` of a change, and its own worker's with a blank reason, exit 1 and leave it open, its own worker's closes it unmerged with its reason, trimmed, the branch's tip and the time, and a second close and a merge of it are then refused, the base as it was
 - strategy: in a worktree whose change is an eight-line `tool.py`, an untracked nested repository and a broken link count no lines, so pick-check-strategy.py prints the code playbook
   at its small-change tier, `mid`, `medium`, under its 10 lines, and an unreadable untracked file counts as too many, so it prints the full tier, `mid`, `high`
 - approved: a merge of a head no judge approved, or one sent back by `fix`, exits 1 and moves nothing, as a `--change` with no number or head exits 2;
@@ -223,22 +223,35 @@ def case_owned_branches(work):
 def case_closed(work):
     sandbox = setup(work)
     tree, head = worker(sandbox)
-    for argv in (("close", "1"), ("reopen", "1", "taken over by another task")):
+    urls = "git+file:///x/refs/teamwork-blackboard/team/"
+    replay_probe.write_text(sandbox.work, "cites.md", f"Task: {urls}8. Gaps go to {urls}7#comment-1.\n")
+    for title in ("Part (task 7)", "Other part"):
+        script(sandbox, LANDING, "change", "probe-worker", title, sandbox.work / "cites.md", cwd=tree, check=True)
+    for tasks, numbers in ((("7",), [2]), (("8",), [3]), (("7", "8"), [2, 3]), (("1",), [])):
+        found = script(sandbox, LANDING, "find", *tasks, cwd=tree)
+        listed = [int(pathlib.Path(line).stem) for line in found.stdout.split()]
+        if found.returncode or listed != numbers:
+            return replay_probe.fail(f"`find {' '.join(tasks)}` exited {found.returncode} and listed {listed}, not {numbers}: {found.stderr}")
+    script(sandbox, LANDING, "abandon", "2", "taken over by another task", cwd=tree, claude=["--name", "probe-worker"], check=True)
+    found = script(sandbox, LANDING, "find", "7", cwd=tree)
+    if found.returncode or found.stdout.split():
+        return replay_probe.fail(f"`find 7` listed an abandoned change: {found.stdout}{found.stderr}")
+    for argv in (("abandon", "1"), ("abandoned", "1", "taken over by another task"), ("find",), ("find", "x")):
         wrong = script(sandbox, LANDING, *argv, cwd=tree, claude=["--name", "probe-worker"])
         if wrong.returncode != 2 or "usage:" not in wrong.stderr or change_state(sandbox) != "OPEN":
             return replay_probe.fail(f"`{' '.join(argv)}` exited {wrong.returncode}: {wrong.stdout}{wrong.stderr}; the change is {change_state(sandbox)}")
-    other = script(sandbox, LANDING, "close", "1", "taken over by another task", cwd=tree, claude=["--name", "other-worker"])
-    if other.returncode != 1 or "other-worker (worker) may not write a close on change 1: only manager, worker on its own branch may" not in other.stderr or change_state(sandbox) != "OPEN":
+    other = script(sandbox, LANDING, "abandon", "1", "taken over by another task", cwd=tree, claude=["--name", "other-worker"])
+    if other.returncode != 1 or "other-worker (worker) may not write an abandon on change 1: only manager, worker on its own branch may" not in other.stderr or change_state(sandbox) != "OPEN":
         return replay_probe.fail(f"another worker's close exited {other.returncode}: {other.stdout}{other.stderr}; the change is {change_state(sandbox)}")
-    blank = script(sandbox, LANDING, "close", "1", "  ", cwd=tree, claude=["--name", "probe-worker"])
-    if blank.returncode != 1 or "a close names its reason" not in blank.stderr or change_state(sandbox) != "OPEN":
+    blank = script(sandbox, LANDING, "abandon", "1", "  ", cwd=tree, claude=["--name", "probe-worker"])
+    if blank.returncode != 1 or "an abandon names its reason" not in blank.stderr or change_state(sandbox) != "OPEN":
         return replay_probe.fail(f"its own worker's close with a blank reason exited {blank.returncode}: {blank.stdout}{blank.stderr}; the change is {change_state(sandbox)}")
-    own = script(sandbox, LANDING, "close", "1", "  taken over by another task ", cwd=tree, claude=["--name", "probe-worker"])
+    own = script(sandbox, LANDING, "abandon", "1", "  taken over by another task ", cwd=tree, claude=["--name", "probe-worker"])
     entry = json.loads((sandbox.repository / ".teamwork" / "changes" / "1.json").read_text())
     if own.returncode or entry["state"] != "CLOSED" or entry.get("mergedAt") or entry.get("reason") != "taken over by another task" \
             or entry.get("headRefOid") != sandbox.git("rev-parse", "probe-worker").strip() or not re.fullmatch(r"\d{4}-\d\d-\d\dT[\d:.]+(Z|[+-]\d\d:?\d\d)", entry.get("closedAt", "")):
         return replay_probe.fail(f"its own worker's close exited {own.returncode}: {own.stdout}{own.stderr}; the change is {entry}")
-    again = script(sandbox, LANDING, "close", "1", "taken over by another task", cwd=tree, claude=["--name", "probe-worker"])
+    again = script(sandbox, LANDING, "abandon", "1", "taken over by another task", cwd=tree, claude=["--name", "probe-worker"])
     if again.returncode != 1 or "change 1 is closed" not in again.stderr:
         return replay_probe.fail(f"a second close of the closed change exited {again.returncode}: {again.stdout}{again.stderr}")
     before = bases(sandbox)

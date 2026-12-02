@@ -1,4 +1,4 @@
-# Board
+# Board git
 
 Each operation is one call of `${CLAUDE_PLUGIN_ROOT}/skills/kick-off/scripts/use-board.py`, each field a named option and the script writing the keyword line itself, with each `--body` or `--text` in a file written first by the Write tool, never a bare `cat >` in a chained call, which waits on stdin until the call times out.
 
@@ -8,6 +8,8 @@ Each operation is one call of `${CLAUDE_PLUGIN_ROOT}/skills/kick-off/scripts/use
 | `comment` | `use-board.py comment <n> --blocked <question> [--text <file>]` to ask, `use-board.py comment <n> --reported <line> [--text <file>]` to inform |
 | `file` | `use-board.py file --title <title> --body <file> [--scope <folder>]` |
 | `edit` | `use-board.py edit <n> --body <file> --reason <what changed and why> --base <body sha>`, the whole new body, made from what `use-board.py read <n> --body` prints, and the `body sha` `read` printed, refused when the body has changed since; the title by `use-board.py title <n> --title <title>` |
+| `hold` | `use-board.py hold <n> --holders <names>`, `""` for none |
+| `depend` | `use-board.py depend <n> --depends <numbers>`, `""` for none |
 | `resolve` | `use-board.py resolve <n> --summary <line> [--text <file>] [--not-planned]` |
 | `reopen` | `use-board.py reopen <n>` |
 | `decide` | `use-board.py decide <n> --decision <sentence> [--text <file>] [--judge-note <file>]` |

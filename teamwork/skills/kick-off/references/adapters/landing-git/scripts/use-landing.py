@@ -8,7 +8,8 @@ usage: use-landing.py <operation> <args> [--repository <folder>]
 
   change <branch> <title> <body-file> [base]   file BRANCH as a change into BASE, by default the main checkout's branch; print its url
   merge <change> <sha>                         squash SHA, a head a judge approved by `pick-verdict.py --change`, onto the base; print the new commit
-  close <change> <reason>                      close an open change unmerged, a worker only its own; print its url"""
+  abandon <change> <reason>                    close an open change unmerged, a worker only its own; print its url
+  find <task>...                               print the url of each open change citing one of the tasks"""
 import pathlib
 import sys
 
@@ -35,8 +36,11 @@ def main(args):
             print(landing_git.change(operands[0], operands[1], pathlib.Path(operands[2]).read_text(), operands[3] if operands[3:] else base))
         elif verb == "merge" and len(operands) == 2:
             print(landing_git.merge(*operands))
-        elif verb == "close" and len(operands) == 2:
-            print(landing_git.close(operands[0], operands[1], board_writers.writer()))
+        elif verb == "abandon" and len(operands) == 2:
+            print(landing_git.abandon(operands[0], operands[1], board_writers.writer()))
+        elif verb == "find" and operands and all(operand.isdigit() for operand in operands):
+            for url in landing_git.find(operands):
+                print(url)
         else:
             print(__doc__, file=sys.stderr)
             return 2

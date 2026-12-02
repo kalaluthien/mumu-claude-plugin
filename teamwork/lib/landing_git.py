@@ -57,20 +57,32 @@ def save(entry, new=False):
     team_signal.touch()
 
 
+def cited(entry):
+    """The task numbers the change ENTRY cites: those of `(#<n>)` or `(task <n>)` in its title, else that of the first task url in its body."""
+    return {int(number) for number in CITES.findall(entry["title"]) or TASK_URL.findall(entry["body"])[:1]}
+
+
+def find(tasks):
+    """The url of each open change citing one of TASKS, numbers, in the changes' order."""
+    wanted = {int(number) for number in tasks}
+    return [f"file://{folder()}/{entry['number']}.json" for entry in sorted(records() or [], key=lambda entry: entry["number"])
+            if entry["state"] == "OPEN" and cited(entry) & wanted]
+
+
 def starts():
     """{task number: the author time of the first commit of the merged change that cites it, the earliest when several do}; {} outside a repository.
-    A change cites its task by `(#<n>)` or `(task <n>)` in its title, else by the first task url in its body; a rebase keeps author times."""
+    A change cites its task as `cited` reads it; a rebase keeps author times."""
     found = {}
     for entry in records() or []:
-        cited = CITES.findall(entry["title"]) or TASK_URL.findall(entry["body"])[:1]
+        numbers = cited(entry)
         # a merge stamps the base and head it took with the merge commit, so a record with no merge commit is open or closed unmerged
-        if not cited or not entry.get("mergeOid"):
+        if not numbers or not entry.get("mergeOid"):
             continue
         commits = git("log", "--reverse", "--format=%at", f"{entry['baseOid']}..{entry['headRefOid']}").stdout.split()
         if not commits:
             continue
         first = iso_time.stamp(int(commits[0]))
-        for number in map(int, cited):
+        for number in numbers:
             found[number] = min(found.get(number, first), first)
     return found
 
@@ -171,12 +183,12 @@ def landed_head(number, entry, base, sha, head):
     raise LookupError(f"change {number}: {sha} is not the tip of {entry['headRefName']} ({head}), and the tip is not it rebased; judge the tip again")
 
 
-def close(number, reason, writer):
+def abandon(number, reason, writer):
     """Closes the open change NUMBER unmerged, its REASON kept, when `board_writers` lets WRITER close it; its url. LookupError, nothing changed, naming why not."""
     entry = record(number)
     if entry["state"] != "OPEN":
         raise LookupError(f"change {number} is closed")
-    refusals = board_writers.check("close", number, entry, writer) + ([] if reason.strip() else ["a close names its reason"])
+    refusals = board_writers.check("abandon", number, entry, writer) + ([] if reason.strip() else ["an abandon names its reason"])
     if refusals:
         raise LookupError(f"change {number} stays open: " + "; ".join(refusals))
     save({**entry, "state": "CLOSED", "headRefOid": tip(f"refs/heads/{entry['headRefName']}"), "reason": reason.strip(), "closedAt": iso_time.stamp()})

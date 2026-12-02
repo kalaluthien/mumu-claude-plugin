@@ -52,7 +52,7 @@ CALLS = {
         ["edit", "1", "--body", "diff", "--reason", "x", "--base", "abc"], ["title", "1", "--title", "Add thing"], ["resolve", "1", "--summary", "done", "--text", "body", "--not-planned"],
         ["reopen", "1"], ["decide", "1", "--decision", "ship it", "--text", "body", "--by", "owner", "--owner-said", "said", "--judge-note", "body", "--supersedes", "url", "--answers", "url", "--holders", "name",
                           "--live-runs", "1"]],
-    "skills/kick-off/references/adapters/landing-git/scripts/use-landing.py": [["change", "branch", "Add thing", "body", "main"], ["merge", "1", "abc"], ["close", "1", "reason"]],
+    "skills/kick-off/references/adapters/landing-git/scripts/use-landing.py": [["change", "branch", "Add thing", "body", "main"], ["merge", "1", "abc"], ["abandon", "1", "reason"]],
 }
 
 

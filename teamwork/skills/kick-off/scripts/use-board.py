@@ -17,7 +17,7 @@ usage: use-board.py reopen <task>
 
 `<task>` is a number or url; `--repository <folder>` on any verb names the checkout whose board it acts on, and a relative file path is read from it. The script writes the keyword line, so `--text` holds what follows it; a bare `--blocked` or `--reported`
 takes that line from the first line of `--text`. `<names>` and `<numbers>` split by spaces, `""` for none. A write prints its url; a refused one posts nothing, exits 2 and names the fix. Meanings:
-references/task-grammar.md; `--scope`: references/adapters/board.md."""
+references/task-grammar.md; `--scope`: references/adapters/board-git.md."""
 import argparse
 import difflib
 import pathlib

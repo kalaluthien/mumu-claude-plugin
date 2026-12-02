@@ -29,6 +29,8 @@ Intent flows owner → manager → root → worker → tasks → judged changes.
 | board | `comment` | appends a comment, its text written to a file first |
 | board | `file` | opens a task with a title and body |
 | board | `edit` | changes a body's sections, or a title |
+| board | `hold` | names the sessions that hold a task, none when empty |
+| board | `depend` | names the tasks a task waits on |
 | board | `resolve` | closes an open task, completed with a `REPORTED: <summary>`, or not planned for work stopped, moving its tree as [task-grammar.md](task-grammar.md#states) says |
 | board | `reopen` | opens a closed task again, moving its tree as [task-grammar.md](task-grammar.md#states) says |
 | board | `decide` | comments a `DECIDED:` |
@@ -43,14 +45,14 @@ Intent flows owner → manager → root → worker → tasks → judged changes.
 | session | `screen` | the text a session's pane shows |
 | session | `answer` | picks a choice of a tool prompt a session waits at, by [answer-prompt.py](../scripts/answer-prompt.py) |
 | session | `reload` | makes a session load the plugins again |
-| session | `compact` | shrinks your context to what you name |
 | landing | `branch` | a worktree and branch `<name>` from the base |
-| landing | `push` | publishes a branch to the remote, the branch named |
 | landing | `change` | proposes a branch for merging into the base, citing its task |
 | landing | `judge` | a fresh subagent by `delegate` at the tier its strategy names, once per change and again only when its diff changed, prompted `Read <this folder>/judge.md, then judge <url or path>. Judge folder: <scratchpad>/judge-<round>/. Strategy: <playbook>.`, the line [pick-check-strategy.py](../scripts/pick-check-strategy.py) prints, then, from the second round, ` Last judged: <sha>.`, the head the judge before it judged, a new round number each `judge`; `tell` it to resume |
 | landing | `merge` | merges a change a judge approved at its head, at a sha whose diff a rebase left the same, or at one `pick-verdict.py --since <that head>` prints `merge` for, and releases it when the repository's rules ask; for a listed gap whose fix it would send to a judge, its worker can merge the approved head and file that fix as a task with the same parent |
+| landing | `abandon` | closes a change unmerged, its reason kept, by its own worker or a manager |
 | landing | `remove` | removes a closed worker's worktree and merged branches |
 | agent | `delegate` | starts a subagent at a tier and effort, with a brief |
+| agent | `compact` | shrinks your context to what you name |
 
 ### Authority
 
