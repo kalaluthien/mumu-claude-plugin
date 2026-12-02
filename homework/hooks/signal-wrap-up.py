@@ -12,19 +12,22 @@ usage: signal-wrap-up.py                        the Stop hook: its payload on st
        signal-wrap-up.py dreamed <home>         start the memory count again, once a dream has ended
 
 A dream rides on a lesson ask, since a dream alone rarely pays.
-The memory count and the lesson threshold are kept once per memory home, in `<home>.wrap-up.json` beside it,
+The memory count is the files of every memory folder modified since the last dream ended, or since the first stop that found no such time, so
+reading one counts nothing and a write by any tool or command counts; a command that keeps an older modification time, such as `cp -p`, counts nothing.
+That time and the lesson threshold are kept once per memory home, in `<home>.wrap-up.json` beside it,
 so every plugin data folder reads the one count of the one memory folder; with no `autoMemoryDirectory` the
 hook neither asks nor writes.
 Enabling the plugin for a project is the opt-in, so no arm step writes anything.
 """
+import glob
 import json
 import os
 import pathlib
 import subprocess
 import sys
+import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "lib"))
-import memory as memory_file  # noqa: E402
 import memory_home  # noqa: E402
 import transcript  # noqa: E402
 
@@ -56,18 +59,23 @@ def toplevel(folder):
 
 
 def counts(entries):
-    failures, calls, memory = 0, 0, set()
+    failures, calls = 0, 0
     for entry in segment(entries):
-        for use in transcript.blocks_of(entry, "tool_use"):
-            calls += 1
-            memory.update(memory_file.PATH.findall(json.dumps(use.get("input") or {})))
+        calls += sum(1 for _ in transcript.blocks_of(entry, "tool_use"))
         for result in transcript.blocks_of(entry, "tool_result"):
             if not result.get("is_error"):
                 continue
             failures += 1
     session = sum(len(transcript.blocks_of(entry, "tool_use")) for entry in entries)
-    return {"failures": failures, "calls": calls, "memory": memory, "session": session,
+    return {"failures": failures, "calls": calls, "session": session,
             "points": round(failures * FAILURE_POINTS + calls / CALLS_PER_POINT, 1)}
+
+
+def changed_memory(since):
+    """How many memory files have a modification time after SINCE, each real file once, since two memory folders may be one folder; an index is left
+    out, since it only lists the others."""
+    files = (path for pool in memory_home.pools() for path in glob.glob(os.path.join(glob.escape(pool), "*.md")))
+    return len({os.path.realpath(path) for path in files if os.path.basename(path) != "MEMORY.md" and os.path.isfile(path) and os.path.getmtime(path) > since})
 
 
 def bounded(threshold):
@@ -80,7 +88,7 @@ def state_file(home):
 
 def load(home):
     """The saved state of a memory home, each key that is missing or of the wrong type taken from the defaults."""
-    state = {"threshold": START, "memory": [], "asked": {}, "pending": {}}
+    state = {"threshold": START, "dreamed": time.time(), "asked": {}, "pending": {}}
     try:
         with open(state_file(home), encoding="utf-8") as handle:
             saved = json.load(handle)
@@ -88,7 +96,7 @@ def load(home):
         saved = {}
     if isinstance(saved, dict):
         state.update((key, saved[key]) for key in state
-                     if isinstance(saved.get(key), (int, float) if key == "threshold" else type(state[key])))
+                     if isinstance(saved.get(key), (int, float) if key in ("threshold", "dreamed") else type(state[key])))
     state["threshold"] = bounded(state["threshold"])
     return state
 
@@ -124,7 +132,6 @@ def hook():
         return 0
     state = load(home)
     found = counts(entries)
-    state["memory"] = sorted(set(state["memory"]) | found["memory"])
     threshold = state["threshold"]
     session, stops = payload.get("session_id", ""), sum(1 for e in entries if transcript.is_stop(e))
     # the stops right after an ask hold the wrap-up's own work and its fallout
@@ -134,7 +141,7 @@ def hook():
     first = first_retro(found, session in state["asked"]) == "due"
     lesson = found["points"] >= threshold
     if not payload.get("stop_hook_active") and not just_asked and (lesson or first) and toplevel(payload.get("cwd")):
-        reason = sentence(dict(found, memory=len(state["memory"]), first=first_retro(found, False)), threshold) + ASK
+        reason = sentence(dict(found, memory=changed_memory(state["dreamed"]), first=first_retro(found, False)), threshold) + ASK
         state["asked"].pop(session, None)
         state["asked"][session] = stops
         # only a lesson ask's outcome tunes the lesson threshold
@@ -158,7 +165,7 @@ def outcome(home, session, result):
 
 def dreamed(home):
     state = load(home)
-    state["memory"] = []
+    state["dreamed"] = time.time()
     save(home, state)
     print("wrap-up dreamed: memory count now 0")
     return 0
@@ -177,10 +184,11 @@ def main(args):
         if entries is None:
             print(f"no transcript: {args[0]}", file=sys.stderr)
             return 1
-        state = load(memory_home.home() or os.devnull)
+        home = memory_home.home()
+        state = load(home or os.devnull)
         found = counts(entries)
         asked = any(transcript.asked_at(entry) for entry in entries)
-        print(sentence(dict(found, memory=len(found["memory"]), first=first_retro(found, asked)), state["threshold"]))
+        print(sentence(dict(found, memory=changed_memory(state["dreamed"]) if home else 0, first=first_retro(found, asked)), state["threshold"]))
         return 0
     print(__doc__, file=sys.stderr)
     return 2

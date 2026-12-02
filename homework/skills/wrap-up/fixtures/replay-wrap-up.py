@@ -24,12 +24,16 @@ def step(name, ok, detail=""):
     print(f"{'pass' if ok else 'FAIL'}: {name}" + ("" if ok else f" ({detail})"))
 
 
-def transcript(folder, session, names):
-    """A session of CALLS tool calls, each of the first ones writing one memory file, then a stop entry."""
+def write(home, *names):
+    for name in names:
+        (home / f"{name}.md").write_text("a lesson\n")
+
+
+def transcript(folder, session):
+    """A session of CALLS tool calls, then a stop entry."""
     entries = [{"entrypoint": "cli"}]
     for number in range(CALLS):
-        path = f"/home/me/.claude/memory/{names[number]}.md" if number < len(names) else "/tmp/x"
-        entries.append({"message": {"content": [{"type": "tool_use", "id": f"t{number}", "input": {"file_path": path}}]}})
+        entries.append({"message": {"content": [{"type": "tool_use", "id": f"t{number}", "input": {}}]}})
     entries.append({"type": "system", "subtype": "stop_hook_summary"})
     path = folder / f"{session}.jsonl"
     path.write_text("".join(json.dumps(entry) + "\n" for entry in entries))
@@ -61,14 +65,18 @@ def main(args):
         second = dict(env, CLAUDE_PLUGIN_DATA=str(root / "data-installed"))
         folder = root / "sessions"
         folder.mkdir()
-        reason = stop(first, "s1", transcript(folder, "s1", ["a", "b"]), repository)
+        stop(first, "s0", transcript(folder, "s0"), repository)
+        write(home, "a", "b")
+        reason = stop(first, "s1", transcript(folder, "s1"), repository)
         step("a session of the first data folder counts its 2 memory files", "2 memory files changed" in reason, reason)
-        reason = stop(second, "s2", transcript(folder, "s2", ["c", "d", "e"]), repository)
+        write(home, "c", "d", "e")
+        reason = stop(second, "s2", transcript(folder, "s2"), repository)
         step("a session of the second data folder reads 5 memory files, not 3", "5 memory files changed" in reason, reason)
         step("the state sits beside the memory home", (root / "memory.wrap-up.json").is_file())
         step("no state sits in a data folder", not list(root.glob("data-*/wrap-up.json")))
         subprocess.run([sys.executable, HOOK, "dreamed", str(home)], check=True, capture_output=True, env=second)
-        reason = stop(first, "s3", transcript(folder, "s3", ["f"]), repository)
+        write(home, "f")
+        reason = stop(first, "s3", transcript(folder, "s3"), repository)
         step("a dream ended by one data folder starts the count again for the other", "1 memory files changed" in reason, reason)
     print(f"probe: {sum(results)} of {len(results)} steps pass")
     return 0 if all(results) else 1
