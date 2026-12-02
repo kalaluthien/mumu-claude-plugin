@@ -31,6 +31,13 @@ def use(*argv, **options):
     return done.stdout.strip()
 
 
+def wrote(verb, name, *argv):
+    """Runs a write verb on task NAME and exits when it does not print that task's url, as every write does."""
+    out = use(verb, number(name), *argv)
+    if not out.endswith(f"/{number(name)}"):
+        sys.exit(f"replay-board-scenario: use-board.py {verb} printed {out!r}, not the url of #{number(name)}")
+
+
 def text(name, body):
     return replay_probe.write_text(box.work, name, body)
 
@@ -89,11 +96,17 @@ def main(args):
         show("answer")
         use("edit", number("task"), "--body", text("edit.md", body_of("task").replace("Do it.", "Do it twice.")), "--reason", "probe the body edit", "--base", sha_of("task"))
         show("edit")
-        use("resolve", number("task"), "--summary", "probe landed")
+        lock = box.repository / ".git" / "refs" / "teamwork-blackboard.lock"
+        lock.write_text("")
+        locked = box.python(USE, "resolve", str(number("task")), "--summary", "probe landed")
+        lock.unlink()
+        if not locked.returncode or locked.stdout.strip():
+            sys.exit(f"replay-board-scenario: a refused resolve exited {locked.returncode} and printed {locked.stdout.strip()!r}")
+        wrote("resolve", "task", "--summary", "probe landed")
         show("resolve-task")
-        use("title", number("root"), "--title", "Probe the board again")
+        wrote("title", "root", "--title", "Probe the board again")
         show("retitle")
-        use("reopen", number("root"))
+        wrote("reopen", "root")
         show("reopen")
         filed("follow-up", "Probe the board follow-up", replay_probe.BODY)
         link("root", f"2. [task] #{number('follow-up')} Probe the board follow-up\n", "a follow-up part")

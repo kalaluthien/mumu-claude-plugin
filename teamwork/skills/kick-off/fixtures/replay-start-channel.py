@@ -32,6 +32,24 @@ def settings_ok(words):
 
 def check(box):
     problems = []
+    for word, model in (("open", "fable"), ("deep", "opus"), ("mid", "sonnet"), ("light", "haiku")):
+        tier = box.run([ROOT / "skills/kick-off/scripts/start-session.py", "b-sentinel", box.repository, "sentinel b-sentinel manager teamwork-manager the duty", "--model", word, "--effort", "low"])
+        if tier.returncode != 2 or f"pass {model}" not in tier.stderr:
+            problems.append(f"the tier word {word} as --model exited {tier.returncode} and said {tier.stderr.strip()[:200]!r}")
+    board = "git+file:///repository/.git/refs/teamwork-blackboard/teamwork"
+    for name, url in (("a-worker", f"{board}/undefined"), ("a-worker", f"{board}/"), ("a-worker", f"{board}/12#x"), ("a-worker", f"{board}/undefined and 12"),
+                      ("a-worker", board.removesuffix("/teamwork")), ("a-sentinel", f"{board}/undefined")):
+        done, words = run(box, name, f"{name[2:]} {name} manager teamwork-manager {url}")
+        if done.returncode != 2 or words or "names no task" not in done.stderr:
+            problems.append(f"{name} given {url} exited {done.returncode}, said {done.stderr.strip()[:200]!r} and ran {words}")
+    for name, kickoff in (("a-worker", f"worker a-worker manager teamwork-manager {board}/12"), ("a-worker", f"worker a-worker manager teamwork-manager {board}/12#comment-1"),
+                          ("a-sentinel", f"sentinel a-sentinel manager teamwork-manager {board}/1, report each change"),
+                          ("a-sentinel", "sentinel a-sentinel manager teamwork-manager refs/teamwork-blackboard/ changes, watch them"),
+                          ("a-sentinel", "sentinel a-sentinel manager teamwork-manager git+file:///repository/notes watch them"),
+                          ("new-manager", f"new look at the {board}")):
+        done, words = run(box, name, kickoff)
+        if done.returncode:
+            problems.append(f"{kickoff!r} exited {done.returncode} and said {done.stderr.strip()[:200]!r}")
     done, words = run(box, "a-sentinel", "sentinel a-sentinel manager teamwork-manager the duty", *CHANNELS)
     if "--channels" not in words or tuple(words[words.index("--channels") + 1:][:2]) != CHANNELS:
         problems.append(f"a sentinel with two channels ran {words}")
@@ -56,6 +74,9 @@ def check(box):
         done, words = run(box, name, kickoff)
         if done.returncode or "--channels" in words or "--disallowedTools" not in words or "," not in words[words.index("--disallowedTools") + 1:][0]:
             problems.append(f"{name} with no channel exited {done.returncode} and ran {words}")
+    unnamed = box.run([ROOT / "skills/kick-off/scripts/start-session.py", "b-sentinel", box.repository, "sentinel b-sentinel manager teamwork-manager the duty", "--model", "opus"])
+    if unnamed.returncode != 2 or not unnamed.stderr.startswith("start-session.py: ") or "--effort" not in unnamed.stderr.splitlines()[0]:
+        problems.append(f"a missing --effort exited {unnamed.returncode} and said {unnamed.stderr.strip()[:200]!r}")
     return problems
 
 

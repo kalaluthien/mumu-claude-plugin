@@ -114,6 +114,15 @@ elif head == ["agent", "start"]:
                         "screen": "Yes, I trust this folder" if "trust" in argv[2] else "", **({"move": "w99:p99"} if "moving" in argv[2] else {})})
     if "busy" in argv[2]:  # a pane that took its kick-off by another way and works, never reading ready
         state["agents"][-1].update(interactive_ready=False, agent_status="working", screen="Run the teamwork:kick-off skill with these arguments: worker " + argv[2])
+    if "heartbeat" in argv[2]:  # a pane a heartbeat event set working before herdr read it ready, which never reads ready and shows no kick-off
+        state["agents"][-1].update(interactive_ready=False, agent_status="working")
+    if "stale" in argv[2]:  # a ready pane that shows its kick-off already and never starts on it
+        state["agents"][-1].update(screen="Run the teamwork:kick-off skill with these arguments: worker " + argv[2])
+    if "asleep" in argv[2]:  # a pane herdr reads neither ready nor with a status yet
+        state["agents"][-1].update(interactive_ready=False)
+        del state["agents"][-1]["agent_status"]
+    if "dialog" in argv[2]:  # a pane that reads ready while a prompt blocks it
+        state["agents"][-1].update(agent_status="blocked")
     if not late:
         ok()
 elif head == ["agent", "read"] and by_pane(argv[2]) or head == ["pane", "read"]:  # a pane reads even with no agent in it, as start-session.py tells a reader
@@ -146,8 +155,12 @@ elif head == ["agent", "prompt"]:
     else:
         if argv[3] == "/exit":
             state["agents"].remove(agent)
-        elif "slow" in agent["name"]:
-            agent["screen"] = argv[3]
+        elif "slow" in agent["name"]:  # a heartbeat one shows its box, as a working session's screen tells it apart from a sent prompt
+            agent["screen"] = "\n".join(["─" * 40, f"❯ {argv[3][:60]}", argv[3][60:], "─" * 40]) if "heartbeat" in agent["name"] else argv[3]
+        if "heartbeat" in agent["name"]:  # the prompts it took, so a replay sees its kick-off typed once
+            agent["prompts"] = agent.get("prompts", []) + [argv[3]]
+        elif "mute" in agent["name"]:  # herdr reads no status after the prompt
+            agent.pop("agent_status", None)
         elif "unseen" not in agent["name"]:
             agent["agent_status"], agent["ticks"] = "working", 2
         ok()
@@ -157,7 +170,7 @@ elif head == ["agent", "send-keys"]:
         agent["interactive_ready"], agent["screen"] = True, ""
     elif "Background work" in agent.get("screen", "") and keys == ["enter"]:
         state["agents"].remove(agent)
-    elif agent.get("screen") and keys == ["enter"]:
+    elif agent.get("screen") and keys == ["enter"] and "stale" not in agent["name"]:
         agent["agent_status"], agent["ticks"], agent["screen"] = "working", 2, ""
     ok()
 elif head == ["agent", "wait"]:

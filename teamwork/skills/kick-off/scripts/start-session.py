@@ -18,6 +18,7 @@ One bot serves one session at a time, so start at most one sentinel per channel.
 `--repository` names the checkout, main or worktree, whose repository the session joins and whose worktrees its `<cwd>` may be."""
 import os
 import pathlib
+import re
 import sys
 import time
 
@@ -31,6 +32,7 @@ import steering_lines  # noqa: E402
 import team_names  # noqa: E402
 import usage_parser  # noqa: E402
 
+TIERS = {"open": "fable", "deep": "opus", "mid": "sonnet", "light": "haiku"}  # agent-claude.md's Tier of a worker table
 FORMS = "`<task>-worker`, `<duty>-sentinel`, `<project>-manager` or `<manager>-next`"
 # kept TEAMWORK_START_SESSION_TIMEOUT as a seam: a replay waits seconds, not the time a live start gets
 TIMEOUT, POLL = float(os.environ.get("TEAMWORK_START_SESSION_TIMEOUT", 120)), 1.0
@@ -114,6 +116,13 @@ def main(args):
         print(f"start-session.py: {options.name} is named a {named_role} but its kick-off arguments start a {role}: "
               f"a worker or sentinel kick-off begins `worker <name> manager <manager>` or `sentinel <name> manager <manager>`.", file=sys.stderr)
         return 2
+    task = (options.args.split()[4:5] or [""])[0]
+    if role != "manager" and task.startswith("git+file:") and "teamwork-blackboard" in task and not re.search(r"/\d+(#comment-\d+)?[,.:;]?$", task):  # an unset variable sent `.../undefined`, and the worker started with no task
+        print(f"start-session.py: {task} names no task: pass the url `use-board.py file` printed, after checking its exit code.", file=sys.stderr)
+        return 2
+    if options.model in TIERS:  # a tier word reaches claude as a model name, and the session stops at "issue with the selected model"
+        print(f"start-session.py: --model {options.model}: a tier, not a model; pass {TIERS[options.model]}.", file=sys.stderr)
+        return 2
     if role == "manager" and (options.model, options.effort) != ("opus", "low"):  # a manager that reads the agent adapter's Tier by work lines would pass high
         print(f"start-session.py: a manager runs at opus, low: using that, not {options.model}, {options.effort}.", file=sys.stderr)
         options.model, options.effort = "opus", "low"
@@ -149,10 +158,16 @@ def main(args):
         pane = place["pane_id"]
         session.start(options.name, pane, agent.KIND, agent.command(options.name, str(ROOT), options.model, options.effort, off, options.channel), TIMEOUT)
         # from here the name is the target, which herdr resolves on each call, since it may move the pane
-        wait(options.name, lambda state: state.get("interactive_ready") and state.get("agent_status") != "blocked",  # trust dialog
+        # a session a heartbeat event set working before herdr read it ready never reads ready, and takes a typed prompt all the same
+        wait(options.name, lambda state: (state.get("interactive_ready") or state.get("agent_status") == "working") and state.get("agent_status") != "blocked",  # trust dialog
              lambda screen: trust in screen and accept_trust(options.name, cwd, text), "not ready")
-        sent = session.prompt(options.name, text) is None  # the one prompt a session is sent: its kick-off
-        wait(options.name, lambda state: state.get("agent_status") not in (None, "idle"),  # typed but unsent: press Enter
+        if text[:40] not in session.screen(options.name):  # the one prompt a session is sent: its kick-off
+            if refusal := session.prompt(options.name, text):  # a working session would read as started with no kick-off
+                raise RuntimeError(f"herdr refused the kick-off of {options.name}: {refusal}")
+            sent = True
+        # a session working before the prompt shows no change of status, so its box must not still hold the kick-off
+        wait(options.name, lambda state: state.get("agent_status") not in (None, "idle")
+             and not (agent.draft(session.screen(options.name, styled=True)) or "").startswith(text[:16]),  # typed but unsent: press Enter
              lambda screen: text[:40] in screen and session.send_keys(options.name, "enter"), "never took its kick-off")
     except RuntimeError as e:
         if not session.agent(options.name):

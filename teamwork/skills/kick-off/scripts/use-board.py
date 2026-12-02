@@ -324,17 +324,20 @@ def resolve_task(options):
     text = composed("resolve", task_state.INFORM, options.summary, "--summary", options.text)
     refuse("resolve", task_state.defects("resolve", text))
     board.resolve(options.task, text, not options.not_planned)
+    print(board.fresh(options.task, comments=False)["url"])  # a write prints its url, so a caller never runs it again to learn it landed
     return 0
 
 
 def retitle_task(options):
     refuse("title", task_state.defects("title", options.title))
     board.retitle(options.task, options.title)
+    print(board.fresh(options.task, comments=False)["url"])
     return 0
 
 
 def reopen_task(options):
     board.reopen(options.task)
+    print(board.fresh(options.task, comments=False)["url"])
     return 0
 
 

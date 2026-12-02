@@ -67,6 +67,30 @@ def case_whole(sandbox):
     beat = sandbox.python(MONITORS / "print-team-gaps.py", "--polls", "1", pane="w1:p1", timeout=60, TEAMWORK_MONITOR_POLL=0)
     if "route #3" not in beat.stdout:
         return replay_probe.fail(f"the heartbeat routed no unrouted task on the git board: exit {beat.returncode}, {(beat.stdout + beat.stderr)[-300:]}")
+    sandbox.git("branch", "spare-worker", "main")
+    spare = use(sandbox, "add-worktree.py", "spare-worker", "main", check=False)
+    if spare.returncode or not pathlib.Path(spare.stdout.strip()).is_dir():
+        return replay_probe.fail(f"add-worktree refused a branch with no commit of its own: exit {spare.returncode}, {spare.stderr.strip()}")
+    sandbox.git("worktree", "remove", spare.stdout.strip())
+    unknown = use(sandbox, "add-worktree.py", "spare-worker", "no-such-base", check=False)
+    if unknown.returncode != 1 or "no-such-base" not in unknown.stderr or "holds commits" in unknown.stderr:
+        return replay_probe.fail(f"add-worktree misread an unknown base: exit {unknown.returncode}, {unknown.stderr.strip()}")
+    sandbox.git("branch", "-f", "spare-worker", sandbox.git("commit-tree", "main^{tree}", "-p", "main", "-m", "unlanded").strip())
+    busy = use(sandbox, "add-worktree.py", "spare-worker", "main", check=False)
+    if busy.returncode != 1 or "holds commits" not in busy.stderr:
+        return replay_probe.fail(f"add-worktree took a branch with an unlanded commit: exit {busy.returncode}, {busy.stderr.strip()}")
+    empty = use(sandbox, "add-worktree.py", "spare-worker", "", check=False)
+    if empty.returncode != 1 or "base '' names no commit" not in empty.stderr:
+        return replay_probe.fail(f"add-worktree misread an empty base: exit {empty.returncode}, {empty.stderr.strip()}")
+    tree_base = use(sandbox, "add-worktree.py", "spare-worker", "main^{tree}", check=False)
+    if tree_base.returncode != 1 or "names no commit" not in tree_base.stderr:
+        return replay_probe.fail(f"add-worktree took a tree as its base: exit {tree_base.returncode}, {tree_base.stderr.strip()}")
+    sandbox.git("tag", "spare-worker", "main")
+    tagged = use(sandbox, "add-worktree.py", "spare-worker", "main", check=False)
+    if tagged.returncode != 1 or "holds commits" not in tagged.stderr:
+        return replay_probe.fail(f"add-worktree read a tag as the branch: exit {tagged.returncode}, {tagged.stderr.strip()}")
+    sandbox.git("tag", "-d", "spare-worker")
+    sandbox.git("branch", "-D", "spare-worker")
     tree = pathlib.Path(use(sandbox, "add-worktree.py", "probe-worker", "main").stdout.strip())
     (tree / "b.txt").write_text("work\n")
     sandbox.git("add", "-A", cwd=tree)
@@ -77,6 +101,58 @@ def case_whole(sandbox):
     merged = use(sandbox, "../references/adapters/landing-git/scripts/use-landing.py", "merge", "1", head, cwd=tree).stdout.strip()
     if sandbox.git("rev-parse", "refs/heads/main", cwd=sandbox.origin).strip() != merged:
         return replay_probe.fail("the merge did not reach origin's main")
+    sandbox.git("worktree", "remove", str(tree))
+    other = "other-sonnet-worker"  # a branch at a head that a change of another name landed
+    sandbox.git("branch", other, head)
+    taken = sandbox.repository / ".claude" / "worktrees" / other
+    taken.mkdir(parents=True)
+    (taken / "kept").write_text("kept\n")
+    blocked = use(sandbox, "add-worktree.py", other, "main", check=False)
+    if blocked.returncode != 1 or sandbox.git("rev-parse", other).strip() != head:
+        return replay_probe.fail(f"add-worktree moved a branch it could not add: exit {blocked.returncode}, {blocked.stderr.strip()}")
+    (taken / "kept").unlink()
+    renamed = use(sandbox, "add-worktree.py", other, "main", check=False)
+    if renamed.returncode:
+        return replay_probe.fail(f"add-worktree refused a branch landed under another name: exit {renamed.returncode}, {renamed.stderr.strip()}")
+    sandbox.git("worktree", "remove", renamed.stdout.strip())
+    sandbox.git("branch", other + "-stacked", sandbox.git("commit-tree", "main^{tree}", "-p", head, "-m", "stacked").strip())
+    stacked = use(sandbox, "add-worktree.py", other + "-stacked", "main", check=False)
+    if stacked.returncode != 1 or "holds commits" not in stacked.stderr:
+        return replay_probe.fail(f"add-worktree dropped a commit stacked on a merged head: exit {stacked.returncode}, {stacked.stderr.strip()}")
+    landed = use(sandbox, "add-worktree.py", "probe-worker", "main", check=False)
+    if landed.returncode:
+        return replay_probe.fail(f"add-worktree refused a squash-landed branch: exit {landed.returncode}, {landed.stderr.strip()}")
+    tree = pathlib.Path(landed.stdout.strip())
+    (tree / "c.txt").write_text("dropped\n")
+    sandbox.git("add", "-A", cwd=tree)
+    sandbox.git("commit", "-q", "-m", "dropped", cwd=tree)
+    use(sandbox, "../references/adapters/landing-git/scripts/use-landing.py", "change", "probe-worker", "Probe dropped change", replay_probe.write_text(sandbox.work, "dropped.md", "Probe dropped change. Closes #1.\n"), cwd=tree)
+    record = sandbox.repository / ".teamwork" / "changes" / "2.json"
+    record.write_text(json.dumps({**json.loads(record.read_text()), "state": "CLOSED"}))  # closed unmerged, as `abandon` leaves it
+    sandbox.git("worktree", "remove", str(tree))
+    dropped = use(sandbox, "add-worktree.py", "probe-worker", "main", check=False)
+    if dropped.returncode != 1 or "holds commits" not in dropped.stderr:
+        return replay_probe.fail(f"add-worktree took a branch whose change was abandoned: exit {dropped.returncode}, {dropped.stderr.strip()}")
+    if sandbox.gh_calls():
+        return replay_probe.fail(f"gh was called: {sandbox.gh_calls()[:300]}")
+    pulled = sandbox.git("commit-tree", "main^{tree}", "-p", "main", "-m", "pulled").strip()
+    sandbox.git("branch", "pulled-worker", pulled)
+    # a pull request merged so long ago that only the search by its branch lists it
+    found = json.dumps([{"number": 9, "headRefName": "pulled-worker", "headRefOid": pulled, "mergedAt": "2026-01-01T00:00:00Z", "updatedAt": "2026-01-01T00:00:00Z"}])
+    replay_probe.write_text(sandbox.bin, "gh", f"#!/bin/sh\ncase \"$*\" in *'--head pulled-worker'*) echo '{found}';; *) echo '[]';; esac\n").chmod(0o755)
+    sandbox.environment["GH_REPO"] = "probe/probe"
+    request = use(sandbox, "add-worktree.py", "other-name-worker", "main", "pulled-worker", check=False)
+    gone = sandbox.git("commit-tree", "main^{tree}", "-p", "main", "-m", "gone").strip()
+    sandbox.git("branch", "gone-worker", gone)
+    replay_probe.write_text(sandbox.bin, "gh", (sandbox.bin / "gh").read_text().replace("pulled-worker", "gone-worker").replace(pulled, gone))
+    removed = use(sandbox, "remove-worktree.py", "gone-worker", check=False)
+    del sandbox.environment["GH_REPO"]
+    sandbox.gh()
+    if removed.returncode or sandbox.git("branch", "--list", "gone-worker").strip():
+        return replay_probe.fail(f"remove-worktree kept a branch landed by a pull request: exit {removed.returncode}, {removed.stdout.strip()} {removed.stderr.strip()}")
+    if request.returncode:
+        return replay_probe.fail(f"add-worktree refused a branch landed by a pull request: exit {request.returncode}, {request.stderr.strip()}")
+    sandbox.git("worktree", "remove", request.stdout.strip())
     use(sandbox, "use-board.py", "resolve", "1", "--summary", "Probe part done.")
     if state(sandbox, "2") != ["state: completed"]:
         return replay_probe.fail(f"the root did not close with its last part: {state(sandbox, '2')}")

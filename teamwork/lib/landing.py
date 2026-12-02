@@ -16,6 +16,12 @@ def pulls(state="open", limit=None, branch=None):
     return sorted([*found, *landing_github.merged(limit, branch)], key=lambda pull: pull["mergedAt"] or "", reverse=True)[:limit]
 
 
+def merged_heads(branches):
+    """The heads of the merged changes: the newest closed ones, and each of BRANCHES by its name too, since the newest alone would forget an old merge of that very branch."""
+    found = [pulls("closed"), *(pulls("closed", branch=branch) for branch in branches)]
+    return {pull["headRefOid"] for changes in found for pull in changes if pull["mergedAt"]}
+
+
 def changed_since(stamp):
     return landing_git.changed_since(stamp) or landing_github.changed_since(stamp)
 

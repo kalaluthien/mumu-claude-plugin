@@ -25,12 +25,6 @@ import team_names  # noqa: E402
 WORKER_BRANCH = re.compile(r"-worker(-[A-Za-z0-9]+)?$")
 
 
-def merged_heads(branches):
-    """The heads of the merged changes: the newest closed ones, and each of BRANCHES by its name too, since the newest alone would forget an old merge of that very branch."""
-    found = [landing.pulls("closed"), *(landing.pulls("closed", branch=branch) for branch in branches)]
-    return {pull["headRefOid"] for pulls in found for pull in pulls or [] if pull["mergedAt"]}
-
-
 def unmerged_tips(name, root, heads):
     """Short shas of NAME's local and remote tips that neither `origin/HEAD` nor a merged change's head in HEADS holds."""
     default = git("symbolic-ref", "--short", "refs/remotes/origin/HEAD", cwd=root).stdout.strip()
@@ -112,7 +106,7 @@ def main(args):
     os.chdir(root)  # a worker removing its own worktree would otherwise read the landing from a deleted folder and keep its merged branch
     git("fetch", "origin", cwd=root)
     branches = {name: owned(name, root) for name in args}
-    heads = merged_heads(sorted({branch for found in branches.values() for branch in found}))
+    heads = landing.merged_heads(sorted({branch for found in branches.values() for branch in found}))
     for name in args:
         print(remove(name, root, branches[name], heads))
     if not git("remote", "get-url", "origin", cwd=root).returncode:  # with no remote, a local merge already moved the checkout
