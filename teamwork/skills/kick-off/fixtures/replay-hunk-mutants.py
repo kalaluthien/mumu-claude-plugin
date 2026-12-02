@@ -11,15 +11,18 @@ checker under `fixtures/` that holds them too. Print `ok <case>` or `fail <case>
   either word among them, which stop the script, and none for the tuple without its last element, which is no Python, a pair that is
   assigned to, a codec no Python knows or its second argument, one that is no text, or a word that names a codec given to another call;
 - `all-killed`: a check that reads what the script prints and writes for a name outside ASCII, an empty one and a refused one names none, fourteen made, exit 0;
-- `old-lines-spared`: neither sweep names a line the change did not add, nor a line of the checker under `fixtures/`.
+- `old-lines-spared`: neither sweep names a line the change did not add, nor a line of the checker under `fixtures/`;
+- `error-handler`: on a change that adds a script naming error handlers by `errors=` and by place, to `decode`, `encode` and `str`, beside one that is a variable, `None` or `True` and a handler's name given to another call, and that adds a handler on its own line to a
+  call of a script that named one already, a check that reads only bytes every handler reads alike makes `--hunks` name each added text handler as a surviving mutant, and one that reads a byte outside UTF-8 names none.
 
-usage: replay-hunk-mutants.py"""
+usage: replay-hunk-mutants.py [--case <name>]..."""
 import pathlib
 import re
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "lib"))
 import replay_probe  # noqa: E402
+import usage_parser  # noqa: E402
 
 SCRIPT = pathlib.Path(__file__).resolve().parents[1] / "scripts" / "run-criteria.py"
 BODY = "## Definition of done\n\n1. [check] **The checker prints ok for the change**: `python3 fixtures/check-tool.py {mode}` prints `ok`; on base nothing.\n"
@@ -90,11 +93,81 @@ def sweep(box, mode):
     return done.returncode, summary and [int(count) for count in summary.groups()], {line for line in text.splitlines() if ": surviving mutant" in line or ": unneeded" in line}, text
 
 
+READER = '''import sys
+
+with open(sys.argv[1], "rb") as file:
+    raw = file.read()
+text = raw.decode(errors="replace")
+short = text.encode("ascii", "ignore").decode()
+second = raw.decode("utf-8", "replace")
+third = str(raw, "utf-8", "replace")
+print(text.encode("ascii", errors="ignore").decode(), short, ascii(text), ascii(second), ascii(third))
+handler = "strict"
+open(__file__, errors=handler).close()
+open(__file__, errors=None).close()
+dict(errors=True)
+len("strict")
+"".count("strict")
+'''
+OLD_READER = '''import sys
+
+TEXT = b"a".decode(errors="replace")
+with open(sys.argv[1], "rb") as file:
+    MORE = file.read().decode(
+    )
+'''
+# the handler and what reads it are one hunk, so the sweep mutates it, while the call starts on a line the change keeps
+NEW_READER = OLD_READER.replace("    )\n", '        errors="replace",\n    ); print(TEXT, ascii(MORE))\n')
+READ = "## Definition of done\n\n1. [check] **The reader prints ok for the change**: `python3 fixtures/check-read.py {mode}` prints `ok`; on base nothing.\n"
+READ_CHECKER = '''import subprocess
+import sys
+
+
+def read(script, name):
+    return subprocess.run([sys.executable, script, name], capture_output=True).stdout
+
+
+passed = read("read.py", "plain.txt") == b"plain plain 'plain' 'plain' 'plain'\\n" and read("old.py", "plain.txt") == b"a 'plain'\\n"
+if sys.argv[1] == "strong":
+    passed = passed and read("read.py", "bytes.txt") == b"ab ab 'a\\\\ufffdb' 'a\\\\ufffdb' 'a\\\\ufffdb'\\n"
+    passed = passed and read("old.py", "bytes.txt") == b"a 'a\\\\ufffdb'\\n"
+print("ok" if passed else "no")
+'''
+
+
+def error_handler(cases):
+    with replay_probe.scratch("hunk-handlers-") as work:
+        box = replay_probe.Sandbox(work, commit=False)
+        for name, data in {"plain.txt": b"plain", "bytes.txt": b"a\xffb", "old.py": OLD_READER.encode()}.items():
+            (box.repository / name).write_bytes(data)
+        box.git("add", "-A")
+        box.git("commit", "-qm", "base")
+        box.git("checkout", "-qb", "change")
+        (box.repository / "fixtures").mkdir()
+        (box.repository / "old.py").write_text(NEW_READER)
+        (box.repository / "read.py").write_text(READER)
+        (box.repository / "fixtures" / "check-read.py").write_text(READ_CHECKER)
+        box.git("add", "-A")
+        box.git("commit", "-qm", "change")
+        said = {}
+        for mode in ("weak", "strong"):
+            done = box.python(SCRIPT, "--hunks", "--ref", "main", replay_probe.write_text(box.work, "body.md", READ.format(mode=mode)), timeout=900)
+            said[mode] = {line for line in (done.stdout + done.stderr).splitlines() if "surviving mutant" in line and "error handler" in line}, done.stdout + done.stderr
+        named = [("read.py", 5, "replace"), ("read.py", 6, "ignore"), ("read.py", 7, "replace"), ("read.py", 8, "replace"), ("read.py", 9, "ignore"), ("old.py", 6, "replace")]
+        other = {"replace": "ignore", "ignore": "replace"}
+        expected = {LINE.replace("tool.py", file).format(line, f'error handler `"{handler}"`', f'`"{other[handler]}"`') for file, line, handler in named}
+        cases.step("error-handler", said["weak"][0] == expected and not said["strong"][0], said["weak"][1] + said["strong"][1])
+
+
 def main(args):
-    if args:
-        print(__doc__, file=sys.stderr)
-        return 2
-    cases = replay_probe.Cases()
+    parser = usage_parser.parser(__doc__)
+    parser.add_argument("--case", action="append")
+    options = parser.parse_args(args)
+    cases = replay_probe.Cases(only=options.case or ())
+    if cases.wanted("error-handler"):
+        error_handler(cases)
+    if not any([cases.wanted(name) for name in ("survivors-named", "all-killed", "old-lines-spared")]):
+        return cases.finish()
     with replay_probe.scratch("hunk-mutants-") as work:
         box = replay_probe.Sandbox(work, commit=False)
         for name, data in {"plain.txt": b"plain\n", "name.txt": b"# note\ncaf\xe9\n", "empty.txt": b"", "refused.txt": b"xyz\n", "old.py": OLD.encode()}.items():
@@ -108,10 +181,13 @@ def main(args):
         box.git("add", "-A")
         box.git("commit", "-qm", "change")
         code, counts, weak, text = sweep(box, "weak")
-        cases.step("survivors-named", (code, counts, weak) == (1, [14, 11], SURVIVORS), text)
+        if cases.wanted("survivors-named"):
+            cases.step("survivors-named", (code, counts, weak) == (1, [14, 11], SURVIVORS), text)
         code, counts, strong, text = sweep(box, "strong")
-        cases.step("all-killed", (code, counts, strong) == (0, [14, 0], set()), text)
-        cases.step("old-lines-spared", not any("old.py" in line or "fixtures/" in line for line in weak | strong) and len(weak | strong) == len(SURVIVORS), sorted(weak | strong))
+        if cases.wanted("all-killed"):
+            cases.step("all-killed", (code, counts, strong) == (0, [14, 0], set()), text)
+        if cases.wanted("old-lines-spared"):
+            cases.step("old-lines-spared", not any("old.py" in line or "fixtures/" in line for line in weak | strong) and len(weak | strong) == len(SURVIVORS), sorted(weak | strong))
     return cases.finish()
 
 

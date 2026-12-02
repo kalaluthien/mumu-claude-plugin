@@ -4,7 +4,7 @@ Build and judge a change to a hook, monitor, live pane, guard, the landing or th
 
 ## Domain
 
-- **Sweep**: [run-criteria.py](../../scripts/run-criteria.py) `--hunks`, which reverts each hunk and tries each condition, comparison, number, codec name, list or tuple element and `and` or `or` operand a Python hunk adds against the criteria.
+- **Sweep**: [run-criteria.py](../../scripts/run-criteria.py) `--hunks`, which reverts each hunk and tries each condition, comparison, number, codec name, error handler, list or tuple element and `and` or `or` operand a Python hunk adds against the criteria.
 - **Probe**: one subagent the judge briefs with every outcome's text and the head tree without the worker's scenario files, asked to combine behaviours as the user would and to reply `PASS` or `FAIL` with its steps per outcome.
 
 ## Steps

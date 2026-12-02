@@ -4,7 +4,7 @@ Build and judge a change to a script, module or fixture.
 
 ## Domain
 
-- **Sweep**: [run-criteria.py](../../scripts/run-criteria.py) `--hunks`, which reverts each hunk and tries each condition, comparison, number, codec name, list or tuple element and `and` or `or` operand a Python hunk adds against the criteria.
+- **Sweep**: [run-criteria.py](../../scripts/run-criteria.py) `--hunks`, which reverts each hunk and tries each condition, comparison, number, codec name, error handler, list or tuple element and `and` or `or` operand a Python hunk adds against the criteria.
 
 ## Steps
 

@@ -50,7 +50,7 @@ printed, and `--each` reverts each hunk alone as every file of 4 hunks or fewer 
 see, such as a `version` bump, a usage line, a docstring or a document, is always named: the judge reads it as needed. In a hunk
 that is needed, the test of each `if` or `elif` statement it adds to a Python file is then made `False` alone, and `<file>:<line>: unneeded condition` is printed
 for each whose branch no criterion reaches; each other comparison it adds is then negated alone, each number made 0, or 1 when it is 0, each codec
-name given to `decode`, `encode` or `encoding=` made `latin-1`, or `utf-8` when it is that, and each element of a list or tuple and each operand of `and` or `or` dropped, each path call swapped for its sibling (`resolve` and `absolute` for each other, `realpath` for `abspath`,
+name given to `decode`, `encode` or `encoding=` made `latin-1`, or `utf-8` when it is that, each error handler given to `decode`, `encode`, `str` or `errors=` made `ignore`, or `replace` when it is `ignore`, and each element of a list or tuple and each operand of `and` or `or` dropped, each path call swapped for its sibling (`resolve` and `absolute` for each other, `realpath` for `abspath`,
 `abspath` and `normpath` for each other, `is_dir` or `is_file` for `exists`, `exists` for `is_dir`) each `<side> == <text>` widened to `<text> in <side>` and each `sorted(<items>, ...)` made `list(<items>)`; once per Python file it sweeps, the file is
 made to raise at its first line, which a criterion that only finds two runs equal lets survive, so make a criterion read what a run prints; and
 `<file>:<line>: surviving mutant` is printed for each that fails no criterion; in a needed hunk that adds two or more lines to a code file (`.py`, `.sh`, `.ts`, `.tsx`, `.js`, `.cjs` or `.mjs`) outside `fixtures/`, each added line that is not blank, a comment alone, a Python text standing alone, such as a docstring, or a later line of a Python text is then removed alone, a Python removal that is no Python left out, and `<file>:<line>: unneeded line` is printed for each whose removal fails no criterion; a hunk of more than 20 such lines prints `<file>:<line>: <n> lines not judged one by one` instead, and `--each` removes each; exit 1 on any of these, since a refusal, a bound, a weight, an argument or a codec no check
@@ -710,7 +710,7 @@ def take_back(text, patches):
 def added_mutants(line, patch, text):
     """(line, start, end, replacement, kind) of each mutant of the lines a Python hunk adds in TEXT, its first added line being LINE, as byte spans:
     each `if` or `elif` test made `False`, each other comparison negated, each number made 0, or 1 when it is 0, each codec name given to
-    `decode`, `encode` or `encoding=` made `latin-1`, or `utf-8` when it is that, and each list or tuple written without one element and each
+    `decode`, `encode` or `encoding=` made `latin-1`, or `utf-8` when it is that, each error handler given to `decode`, `encode`, `str` or `errors=` made `ignore`, or `replace` when it is `ignore`, and each list or tuple written without one element and each
     `and` or `or` without one operand, each path call swapped for its sibling in SIBLINGS, each `<side> == <text>` widened to
     `<text> in <side>` and each `sorted(<items>, ...)` made `list(<items>)`; a mutant that is not valid Python is left out."""
     added = range(line, line + sum(1 for each in patch.split("\n@@", 1)[-1].splitlines()[1:] if each.startswith("+")))
@@ -754,6 +754,15 @@ def added_mutants(line, patch, text):
                     except LookupError:
                         continue
                     found.append((codec.lineno, *span(codec), b'"utf-8"' if latin else b'"latin-1"', "codec"))
+            # `bytes.decode(codec, handler)`, `str.encode(codec, handler)` and `str(data, codec, handler)` take it by place; a codec there is no handler
+            placed = node.args if named or getattr(node.func, "id", None) == "str" else []
+            for handler in [*placed, {keyword.arg: keyword.value for keyword in node.keywords}.get("errors")]:
+                if isinstance(handler, ast.Constant) and isinstance(handler.value, str) and handler.lineno in added:
+                    try:
+                        codecs.lookup_error(handler.value)
+                    except LookupError:
+                        continue
+                    found.append((handler.lineno, *span(handler), {"ignore": b'"replace"'}.get(handler.value, b'"ignore"'), "error handler"))
         parts = []
         if isinstance(node, (ast.List, ast.Tuple)) and isinstance(node.ctx, ast.Load):
             parts, kind = node.elts, type(node).__name__.lower()
