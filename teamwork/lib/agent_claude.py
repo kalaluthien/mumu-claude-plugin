@@ -68,8 +68,9 @@ def own_transcript():
 
 def nearest_claude():
     """The words of the command line of the nearest `claude` process above this one; None when there is none."""
-    listed = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,command="], capture_output=True, text=True, errors="replace").stdout.splitlines()
-    processes = {int(pid): (int(ppid), words) for pid, ppid, *words in (line.split() for line in listed) if words}
+    listed = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,command="], capture_output=True).stdout.decode(errors="replace").split("\n")  # text mode or `splitlines` would cut a command line at a CR or form feed
+    rows = (re.match(r"\s*([0-9]+)\s+([0-9]+)\s+(\S.*)", line, re.S) for line in listed)
+    processes = {int(row[1]): (int(row[2]), row[3].split()) for row in rows if row}  # a line of another shape is the rest of a command line holding a newline
     at = os.getppid()
     while at in processes and at > 1:
         parent, words = processes[at]

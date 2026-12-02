@@ -568,10 +568,10 @@ def run_on_base(root, ref, rows, timeout, live, memory):
 
 def end_strays(folder):
     """Kill every process that runs a file of the temporary copy FOLDER, since a check may start a monitor in a session of its own that outlives it, and a copy with a hunk reverted can miss the call that ends it."""
-    listed = call(["ps", "-A", "-o", "pid=,command="]).stdout.decode(errors="replace").splitlines()
+    listed = call(["ps", "-A", "-o", "pid=,command="]).stdout.decode(errors="replace").split("\n")  # `splitlines` would cut a command line at U+2028 and read its rest as a process
     for line in listed:
         pid, _, command = line.strip().partition(" ")
-        if pid.isdigit() and int(pid) != os.getpid() and str(folder) + os.sep in command:
+        if re.fullmatch("[0-9]+", pid) and int(pid) != os.getpid() and str(folder) + os.sep in command:
             try:
                 os.kill(int(pid), signal.SIGKILL)
             except ProcessLookupError:  # it ended after the listing

@@ -25,6 +25,7 @@ usage: replay-local-landing.py [--case <name>]   (no argument: every one in turn
   not UTF-8, a record or a changes folder that cannot be read, which the polled reads leave out, an argument that is not UTF-8, a deleted
   base branch, a main checkout whose branch cannot be read, a release hook or its refusal that is not UTF-8, which moves nothing, and a merge outside a repository each end in the named cause,
   never a traceback; a file no digit opens is no record, and a process list that is not UTF-8 fails no abandon;
+- multiline-process: a process list whose command lines hold a CR, form feed, U+2028 or newline is read by process, the rest of a command line being none, by the nearest-claude, detached-command, running-tree, heartbeat and stray-killing reads;
 - finder: `find` ends a body's task url at `;` or `,`, lists in the changes' order, and outside a repository exits 1 naming that;
 - closed: `find <task>...` lists each open change citing one of the tasks by its title, else its body's first task url, and none by a later mention, nor an abandoned one; an `abandon` with no reason and an unknown verb print the usage, exit 2 and change nothing; another worker's `abandon` of a change, and its own worker's with a blank reason, exit 1 and leave it open, its own worker's closes it unmerged with its reason, trimmed, the branch's tip and the time, and a second close and a merge of it are then refused, the base as it was
 - strategy: in a worktree whose change is an eight-line `tool.py`, an untracked nested repository and a broken link count no lines, so pick-check-strategy.py prints the code playbook
@@ -806,7 +807,33 @@ def case_release(work):
     return 0
 
 
-CASES = {"keeps-ignored": case_keeps_ignored, "release": case_release, "finder": case_finder, "fix-count": case_fix_count, "pushes": case_pushes, "push-refused": case_push_refused, "no-gh": case_no_gh, "no-origin": case_no_origin, "swap-retired": case_swap_retired, "rebased": case_rebased,
+def case_multiline_process(work):
+    sandbox = setup(work)
+    session = "probe-session"
+    mark = f" CLAUDE_CODE_SESSION_ID={session}"
+    # rows shaped as `ps` pads them, a CR, form feed, U+2028 or byte that is no UTF-8 inside a command line, and rests of a command line holding newlines, each no process
+    parents = f"  500     1 /usr/local/bin/claude --name probe\fformfeed\rrow\udcff\nb\".encode()),' tail\nx 5 y\n5 x y\n\u00b2 \u00b2 tail\nz 500 1 /usr/bin/claude --name middle\n\u0665\u0660\u0660 1 /usr/bin/claude --name arabic\n9\n"
+    timed = f"  600    00:10 python3 probe\fformfeed\rrow{mark}\n601 1:00:10 python3 hour{mark}\n602 00:10 other CLAUDE_CODE_SESSION_ID=probe\udcff-session\nz 603 00:10 middle{mark}\nrest of the line{mark}\n"
+    watched = f"  700     1    00:10   0:00.10 python3 probe\rformfeed{mark}\n\u00b2 \u00b2 00:10 0:00.10 tail{mark}\n702 1 00:10 0:00.10 other CLAUDE_CODE_SESSION_ID=probe\udcff-session\n703 1 00:10 cpu{mark}\n703 1 00:10 none tail{mark}\n704 1 none 0:00.10 tail{mark}\n9\n"
+    beating = (f"800 python3 probe\r\f/x/monitors/print-team-gaps.py \u2028{mark}\n801 python3 other.py CLAUDE_CODE_SESSION_ID=idle-session\n"
+               "900 x\u2028901 /probe-folder/run\n\u00b2 /probe-folder/rest\n9\udcff02 /probe-folder/byte\n"
+               "803 python3 /x/monitors/print-team-gaps.py CLAUDE_CODE_SESSION_ID=other\udcff-session\n")
+    stand_in = sandbox.bin / "ps"
+    stand_in.write_text(f"#!/usr/bin/env python3\nimport os, sys\nform = ' '.join(sys.argv[1:])\nown = f'{{os.getppid()}} /probe-folder/own\\n'\nsys.stdout.buffer.write({{'-A -o pid=,ppid=,command=': {parents!r}, '-E -ww -A -o pid=,etime=,command=': {timed!r}, "
+                        f"'-E -ww -A -o pid=,ppid=,etime=,time=,command=': {watched!r}, '-E -ww -A -o pid=,command=': {beating!r}, '-A -o pid=,command=': {beating!r} + own}}[form].encode(errors='surrogateescape'))\n")
+    stand_in.chmod(0o755)
+    read = (f"import importlib.util, json, os, sys; sys.path.insert(0, {str(SCRIPTS.parents[2] / 'lib')!r}); import agent_claude, background_work; os.getppid = lambda: 500; "
+            f"spec = importlib.util.spec_from_file_location('criteria', {str(SCRIPTS / 'run-criteria.py')!r}); criteria = importlib.util.module_from_spec(spec); spec.loader.exec_module(criteria); criteria.call_limit = criteria.run_limit = 60; "
+            f"killed = []; os.kill = lambda pid, sent: killed.append(pid); criteria.end_strays('/probe-folder'); "
+            f"print(json.dumps([agent_claude.nearest_claude(), background_work.running_commands({session!r}), [root for root, *_ in background_work.runs([{session!r}])[{session!r}]], "
+            f"*map(background_work.heartbeat_running, [{session!r}, 'idle-session', 'other-session']), killed]))")
+    run = sandbox.python("-c", read)
+    expected = [["/usr/local/bin/claude", "--name", "probe", "formfeed", "row\ufffd"], [600, 601], [700], True, False, False, [900]]
+    if run.returncode or json.loads(run.stdout) != expected:
+        return replay_probe.fail(f"a command line holding a break was misread: exit {run.returncode}, {run.stdout}{run.stderr[-300:]}")
+
+
+CASES = {"multiline-process": case_multiline_process, "keeps-ignored": case_keeps_ignored, "release": case_release, "finder": case_finder, "fix-count": case_fix_count, "pushes": case_pushes, "push-refused": case_push_refused, "no-gh": case_no_gh, "no-origin": case_no_origin, "swap-retired": case_swap_retired, "rebased": case_rebased,
          "conflict-marker": case_conflict_marker, "marker-lines": case_marker_lines, "merge-bytes": case_merge_bytes, "dirty-base": case_dirty_base, "owned-branches": case_owned_branches,
          "closed": case_closed, "named-causes": case_named_causes, "since-bytes": case_since_bytes, "strategy": case_strategy, "approved": case_approved}
 
