@@ -68,8 +68,7 @@ def main(args):
         def use(pane, *argv):
             return box.python(SCRIPTS / "use-board.py", *argv, pane=pane).stdout.strip()  # the board's writers are found by pane, the session id being the worker's alone
 
-        number = use("w1:p1", "file", "--title", "Answer a held task", "--body", replay_probe.write_text(work, "body.md", "Answer a held task.\n"),
-                     "--label", "scope:x").rsplit("/", 1)[-1].removesuffix(".json")
+        number = use("w1:p1", "file", "--title", "Answer a held task", "--body", replay_probe.write_text(work, "body.md", "Answer a held task.\n")).rsplit("/", 1)[-1].removesuffix(".json")
         use("w1:p1", "decide", number, "--decision", f"{NAME} holds this.", "--holders", NAME)
         asked = use("w1:p2", "comment", number, "--blocked", "which way")
         use("w1:p1", "decide", number, "--decision", "take the first way.", "--answers", asked)

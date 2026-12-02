@@ -26,7 +26,7 @@ or `FAIL write gate`, and exit 1 on any failure:
 - `one-shot-relays`, `outsider-relays`, `sentinel-relays`: words the owner typed, relayed by a `claude -p` run started as the worker, by a session in no
   team and by a sentinel, exit 2 and post nothing;
 - `manager-holds`: a manager's `hold` names the holders; `sentinel-hold`: a sentinel's exits 2 naming the gate and changes nothing;
-- `sentinel-decides`, `sentinel-<verb>` for `file`, `edit`, `title`, `resolve`, `reopen`, `label` and `depend`: each exits 2 naming the gate and changes nothing;
+- `sentinel-decides`, `sentinel-<verb>` for `file`, `edit`, `title`, `resolve`, `reopen` and `depend`: each exits 2 naming the gate and changes nothing;
 - `raw-as-manager`: a worker's decision by the manager's name written past `use-board.py`, by the board module, is refused and changes nothing;
 - `raw-past-gate`: the board module refuses a write of the git board it does not pass through the gate, and changes nothing;
 - `manager-relays`, `worker-relays`: a manager, then a worker, relaying words the owner typed in its own session, the manager's typed across two lines and its file's words split by a blank line and between blank lines and spaces, each line quoted once and trimmed, records `by: owner` with the words as `>` lines,
@@ -157,7 +157,6 @@ def replay(box, work):
                        ("edit", ("edit", task, "--body", edited, "--reason", "says to do it twice", "--base", base and base.group(1))),
                        ("title", ("title", task, "--title", "Probe the gate again")),
                        ("resolve", ("resolve", spare, "--summary", "The spare task is done.")),
-                       ("label", ("label", task, "--label", "probe")),
                        ("depend", ("depend", task, "--depends", spare))):
         place = "the board" if verb == "file" else f"#{argv[1]}"
         refused(f"sentinel-{verb}", sentinel, f"probe-sentinel (sentinel) may not write {'an' if verb[0] in 'aeiou' else 'a'} {verb} on {place}: only manager, worker, a session in no team may", *argv)

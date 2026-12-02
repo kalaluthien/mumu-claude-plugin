@@ -48,7 +48,7 @@ class Team:
 
     def file(self, title, holder=None, depends=()):
         body = replay_probe.write_text(self.work, "body.md", "Probe the heartbeat.\n")
-        number = self.use("file", "--title", title, "--body", body, "--label", "scope:x", "--depends", " ".join(depends)).rsplit("/", 1)[-1].removesuffix(".json")
+        number = self.use("file", "--title", title, "--body", body, "--depends", " ".join(depends)).rsplit("/", 1)[-1].removesuffix(".json")
         if holder:
             self.use("hold", number, "--holders", holder)
         return number

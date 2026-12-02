@@ -28,7 +28,7 @@ def trial(monitor):
         sandbox = replay_probe.Sandbox(work, [manager, worker])
 
         def file(title):
-            done = sandbox.python(USE_BOARD, "file", "--title", title, "--body", replay_probe.write_text(work, "body.md", f"{title}.\n"), "--label", "scope:x", pane="w1:p1")
+            done = sandbox.python(USE_BOARD, "file", "--title", title, "--body", replay_probe.write_text(work, "body.md", f"{title}.\n"), pane="w1:p1")
             if VERBOSE:
                 print(f"$ use-board.py file {title}\n{done.stdout}{done.stderr}", file=sys.stderr)
             return done.stdout.strip().rsplit("/", 1)[-1].removesuffix(".json")

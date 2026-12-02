@@ -1,4 +1,4 @@
-"""The agent port: the coding agent a session runs, done by the adapter `agent_<TEAMWORK_AGENT>.py` (default `lib/agent_claude.py`).
+"""The agent port: the coding agent a session runs, done by the adapter `lib/agent_claude.py`.
 
 Every adapter has these names:
 - `KIND` the agent's kind for the session port's `start`; `command(name, plugin_folder, model, effort, off, channels=())` its arguments after that, CHANNELS the channel plugins whose messages reach the session
@@ -12,10 +12,7 @@ Every adapter has these names:
 - `typed(transcript)` the prompts a person typed into that session and the answers they picked in its AskUserQuestion dialogs, never one another session
   sent or its kick-off
 - `draft(screen)` the text typed in the prompt box and not sent, from a styled screen: '' when the box is empty, None when the screen shows no box"""
-import importlib
-import os
-
-adapter = importlib.import_module(f"agent_{os.environ.get('TEAMWORK_AGENT', 'claude')}")  # kept TEAMWORK_AGENT until #1573
+import agent_claude as adapter
 
 
 def __getattr__(name):

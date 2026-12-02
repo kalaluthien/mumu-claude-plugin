@@ -4,7 +4,7 @@
 
 usage: replay-task-history.py
 The tasks are filed and resolved by use-board.py, and their `createdAt` and `closedAt`, which the board stamps from the wall clock, are then set to times HOURS apart
-in one commit on the board ref. A sixth task stays open, and a seventh, labelled LABEL, which no closed task has.
+in one commit on the board ref. A sixth task stays open, and a seventh, given in that commit the label LABEL, which no closed task has.
 - durations: `list-task-durations.py` prints a row per closed task, oldest close first, with its start, end and hours from its creation, and `rows: 5 (change 0, created 5)`
 - estimate: `estimate-task-time.py` on the open task's url uses the default levels, since five tasks are too few to fit, prints the p10 and p90 of the five hours over five
   samples of the same first label, and a total between the least and the most hours
@@ -59,7 +59,7 @@ def build(sandbox):
         if filed.returncode or resolved.returncode:
             raise RuntimeError(f"filing or resolving {title!r}: {filed.stdout}{filed.stderr}{resolved.stdout}{resolved.stderr}")
     opened = sandbox.python(BOARD, "file", "--title", "Probe the next step", "--body", body)
-    labelled = sandbox.python(BOARD, "file", "--title", "Probe a new area", "--body", body, "--label", LABEL)
+    labelled = sandbox.python(BOARD, "file", "--title", "Probe a new area", "--body", body)
     if opened.returncode or labelled.returncode:
         raise RuntimeError(f"filing the open tasks: {opened.stderr}{labelled.stderr}")
     environment = {**sandbox.environment, "GIT_INDEX_FILE": str(sandbox.work / "board-index")}
@@ -68,14 +68,18 @@ def build(sandbox):
         return replay_probe.sh("git", *argv, cwd=sandbox.repository, environment=environment).stdout.strip()
 
     git("read-tree", REF)
-    for n in range(1, len(TITLES) + 1):
+    seventh = int(labelled.stdout.strip().rsplit("/", 1)[1])
+    for n in [*range(1, len(TITLES) + 1), seventh]:
         record = json.loads(git("show", f"{REF}:{n}/task.json"))
-        record["createdAt"], record["closedAt"] = times(n)
+        if n == seventh:
+            record["labels"] = [LABEL]
+        else:
+            record["createdAt"], record["closedAt"] = times(n)
         blob = git("hash-object", "-w", replay_probe.write_text(sandbox.work, f"task-{n}.json", json.dumps(record)))
         git("update-index", "--cacheinfo", f"100644,{blob},{n}/task.json")
     old = git("rev-parse", REF)
     sandbox.clock(stamp(START + datetime.timedelta(days=len(TITLES) + 1)))
-    git("update-ref", REF, git("commit-tree", git("write-tree"), "-p", old, "-m", "Set the probe tasks' times"), old)
+    git("update-ref", REF, git("commit-tree", git("write-tree"), "-p", old, "-m", "Set the probe tasks' times and label"), old)
     sandbox.clock(None)
     return opened.stdout.strip(), labelled.stdout.strip()
 

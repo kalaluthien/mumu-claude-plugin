@@ -3,12 +3,11 @@
 each restart cost and, apart,
 its idle gaps over 30 minutes inside a session (a wait for the owner, not a restart).
 
-usage: list-session-gaps.py [--from-folder <projects folder>] [--json] <name>...
+usage: list-session-restarts.py <name>...
 
 A name with no transcript
-prints "no session record". The default folder is the Claude config folder's projects; `--json` prints the rows for the estimator."""
+prints "no session record". It reads the Claude config folder's projects."""
 import argparse
-import json
 import pathlib
 import sys
 
@@ -23,14 +22,9 @@ def main(args):
         print(__doc__)
         return 0
     parser = usage_parser.parser(__doc__, description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--from-folder", type=pathlib.Path, default=claude_config.folder() / "projects")  # kept --from-folder until #1573
-    parser.add_argument("--json", action="store_true")
     parser.add_argument("names", nargs="+")
     options = parser.parse_args(args)
-    rows = session_restarts.summaries(options.from_folder, options.names)
-    if options.json:
-        print(json.dumps(rows))
-        return
+    rows = session_restarts.summaries(claude_config.folder() / "projects", options.names)
     print("worker\tproject\tsessions\trestarts\trestart hours\tidle gaps")
     for name in options.names:
         for row in [row for row in rows if row["worker"] == name] or [None]:

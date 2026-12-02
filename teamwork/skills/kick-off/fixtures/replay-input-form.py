@@ -75,7 +75,7 @@ ACCEPTED = {
     "accept-other-fence": [("comment", "REPORTED: probe findings\n\n```yaml\nholders: a-worker\n```\n\nThe `teamwork` fence is gone.\n"), ("file", BASE + "\n```text\ndecision: none\n```\n")],
     "accept-clean-edit": [("edit", BASE, BASE + "\nMore.\n", "add more")],
     "accept-fixing-edit": [("edit", BASE + TEAMWORK, BASE, "drop the fence"), ("edit", BASE + TEAMWORK, BASE + TEAMWORK + "\nMore.\n", "add more beside the fence")],
-    "accept-every-option": [("file", BASE), ("file", BASE, "--label", "a-label", "--scope", "", "--depends", "1"), ("comment", "BLOCKED: which one?\n", "--asks", "owner", *TWO),
+    "accept-every-option": [("file", BASE), ("file", BASE, "--scope", "", "--depends", "1"), ("comment", "BLOCKED: which one?\n", "--asks", "owner", *TWO),
                             ("decide", "DECIDED: ship the probe today\n", *BY, "--holders", "a-worker b-worker", "--live-runs", "2"),
                             ("decide", 'DECIDED: ship the probe today\n\nThe owner said "ship it".\n', "--by", "owner"),
                             ("hold", None, "a-worker", "b-worker"), ("hold", None), ("depend", None, "1"), ("depend", None, "#1")],
@@ -111,7 +111,7 @@ def replay(sandbox, only):
         text = spec[1] if spec[0] == "edit" else BASE
         if text == BASE:
             return int(use("file", "--title", "A task", "--body", written(BASE)).stdout.strip().rsplit("/", 1)[1])
-        return sandbox.evaluate(f"import board_git; print(board_git.file('A task', {text!r}, []))")
+        return sandbox.evaluate(f"import board_git; print(board_git.file('A task', {text!r}))")
 
     def written(text):
         path = work / f"text-{next(counter)}.md"

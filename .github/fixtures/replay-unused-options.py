@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Plant in a throwaway plugin a verb, a flag, a plugin environment variable and a parameter that only their own file and a fixture
-name, beside one of each a skill document passes, a flag a `# kept` mark keeps and a mark that keeps nothing, and print `ok <case>`
+name and a flag its parser takes that its docstring never offers, beside one of each a skill document passes, a flag a `# kept` mark keeps and a mark that keeps nothing, and print `ok <case>`
 or `FAIL <case>: <detail>` per case, then `PASS` as the last line when all hold, else `FAIL`.
 
 usage: replay-unused-options.py
 
-Each case runs `.github/list-unreached.py`: on the planted plugin it must list the four unpassed names and the idle mark alone, leaving
+Each case runs `.github/list-unreached.py`: on the planted plugin it must list the four unpassed names, the hidden flag and the idle marks alone, leaving
 the parameters of a `_` name, a stub, a function calling `locals`, `self`, `cls`, a dunder and a subclass's method, and print the kept
 flag with its reason; under six hash seeds it must print the same lines; on this repository it must exit 0, printing at least one
 kept line, each with its reason."""
@@ -69,8 +69,13 @@ class Wide(Box):
         return 2
 
 
+def parse(parser):
+    parser.add_argument("--hidden")
+    parser.add_argument("--loud")
+
+
 def main(args):
-    print(remain(args[1], None), hush(1), stub(1), refuse, echo(1), Box().size(), Box().make(), Wide().size(), TONE, LEVEL, "--quiet" in args)
+    print(parse, remain(args[1], None), hush(1), stub(1), refuse, echo(1), Box().size(), Box().make(), Wide().size(), TONE, LEVEL, "--quiet" in args)
     return 0
 
 
@@ -92,6 +97,7 @@ WANTED = {
     "unreached {}scripts/echo-word.py:5 option --quiet".format(SKILL),
     "unreached {}scripts/echo-word.py:11 variable PLANTED_LEVEL".format(SKILL),
     "unreached {}scripts/echo-word.py:14 parameter spare".format(SKILL),
+    "unreached {}scripts/echo-word.py:51 option --hidden".format(SKILL),
     *("unreached {}scripts/echo-word.py kept {}: the scan lists no such option".format(SKILL, name) for name in ("--gone", "--lost", "--old", "--spent")),
 }
 

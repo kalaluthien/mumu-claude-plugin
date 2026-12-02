@@ -280,6 +280,7 @@ def find_unpassed(plugin_name, texts, trees, reached):
         number = lambda at: text.count("\n", 0, at) + 1
         others = [other_text for other, other_text in texts.items() if other != path and not is_fixture(other)]
         callers = [other_text for other_text in others if name in other_text]
+        offered = set(FLAG.findall(ast.get_docstring(trees[path]) or ""))
         for line in USAGE_LINE.finditer(ast.get_docstring(trees[path]) or ""):
             if line.group(1) != name:
                 continue
@@ -293,6 +294,10 @@ def find_unpassed(plugin_name, texts, trees, reached):
                 # a playbook may name a flag every script of a kind takes, `--repository <folder>`, without naming the script
                 if not any(re.search(bare, caller) for caller in callers) and not any(re.search("`" + bare, document) for document in documents):
                     rows.append((path, number(at), "option", flag))
+        # a flag the parser takes but its docstring never offers has no caller that could learn it
+        rows += [(path, call.lineno, "option", word.value) for call in ast.walk(trees[path]) if isinstance(call, ast.Call)
+                 and isinstance(call.func, ast.Attribute) and call.func.attr == "add_argument" for word in call.args
+                 if isinstance(word, ast.Constant) and isinstance(word.value, str) and word.value.startswith("--") and word.value not in offered | {"--help"}]
         variables = {}
         for read in ENVIRONMENT_READ.finditer(text):
             variables.setdefault(read.group(1) or read.group(2), number(read.start()))

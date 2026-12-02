@@ -3,9 +3,9 @@
 best first: each line is `#<n> <kind> <state> <title>`, then the first line of each of its comments
 that is a question, report, decision or event of task-grammar.md.
 
-usage: recall-work.py [<words>...] [--path <file>]... [--before <date>] [--top <n>] [--repository <folder>]
+usage: recall-work.py [<words>...] [--path <file>]... [--repository <folder>]
 
-`--before` sees the repository as it stood at DATE, to replay a past kick-off."""
+It prints the 10 best."""
 import collections
 import math
 import pathlib
@@ -26,6 +26,7 @@ PATH_WEIGHT = 3.0
 # work continues what was filed just before it: an item's score grows up to 9x, halving per 5 items filed since;
 # tuned by replaying 30 past tasks against the earlier tasks each cites
 RECENT_GAIN, RECENT_HALF_LIFE = 8, 5
+TOP = 10  # the tasks printed
 
 
 def run(*argv, tries=3):
@@ -43,15 +44,13 @@ def words(text):
             for word in re.findall(r"[a-z0-9]+", text.lower()) if word not in STOP and len(word) > 1]
 
 
-def load(before):
+def load():
     found = board.tasks("all")
     if found is None:
         sys.exit("recall-work.py: the board read of the tasks failed")
     items = {}
     for item in found:
-        if before and item["createdAt"] >= before:
-            continue
-        comments = [comment for comment in item["comments"] if not before or comment["created"] < before]
+        comments = item["comments"]
         kind = "parent" if task_links.parts(item["body"]) else "task"
         items[item["number"]] = {
             "head": f"#{item['number']} {kind} {item['state']}: {item['title']}",
@@ -76,11 +75,11 @@ def text_scores(items, query):
     return scores
 
 
-def path_scores(items, paths, before):  # kept items until #1573
+def path_scores(paths):
     """The tasks whose commits touched each path, across renames, by the `(#<n>)` each commit's subject cites."""
     scores = collections.Counter()
     for path in paths:
-        log = run("git", "log", *(["--before", before] if before else []), "--follow", "--format=%s", "--", path)
+        log = run("git", "log", "--follow", "--format=%s", "--", path)
         subjects = log.splitlines()
         for rank, subject in enumerate(subjects):
             for number in map(int, re.findall(r"\(#(\d+)\)", subject)):
@@ -95,15 +94,13 @@ def main(args):
     parser = usage_parser.parser(__doc__)
     parser.add_argument("words", nargs="*")
     parser.add_argument("--path", action="append", default=[])
-    parser.add_argument("--before")  # kept --before until #1573
-    parser.add_argument("--top", type=int, default=10)  # kept --top until #1573
     options = parser.parse_args(data_folder.enter(args, __doc__))
-    items = load(options.before)
+    items = load()
     newest = max(items, default=1)
-    scores = text_scores(items, words(" ".join(options.words))) + path_scores(items, options.path, options.before)
+    scores = text_scores(items, words(" ".join(options.words))) + path_scores(options.path)
     for number in scores:
         scores[number] *= 1 + RECENT_GAIN * .5 ** ((newest - number) / RECENT_HALF_LIFE)
-    ranked = [number for number, _ in scores.most_common() if number in items][:options.top]
+    ranked = [number for number, _ in scores.most_common() if number in items][:TOP]
     if not ranked:
         print("No earlier task matches; widen the words or name a path.")
     for number in ranked:

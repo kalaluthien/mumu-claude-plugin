@@ -82,11 +82,8 @@ def derive(nodes, read):
     return [node for node in nodes if node.get("state", "open") == "open"]
 
 
-RETIRED_LABEL = "backlog"  # the label that marked a parent before parts did; no open task keeps it
-
-
 def drift(nodes):
-    """Each link gap among NODES, open tasks as a board's tree gives them: a cycle, a part two bodies name and the retired label;
+    """Each link gap among NODES, open tasks as a board's tree gives them: a cycle and a part two bodies name;
     two concurrent writes can each pass alone."""
     by_number = {node["number"]: node for node in nodes}
     found, seen = [], set()
@@ -100,6 +97,4 @@ def drift(nodes):
         for part in parts(node["body"]):
             owners.setdefault(part, []).append(node["number"])
     found += [f"second parent #{part}: {' and '.join(f'#{n}' for n in claims)} each name it as a part; keep one" for part, claims in owners.items() if len(claims) > 1]
-    found += [f"label #{node['number']}: it keeps the retired `{RETIRED_LABEL}` label; drop it" for node in nodes
-              if RETIRED_LABEL in [label["name"] for label in (node.get("labels") or {}).get("nodes", [])]]
     return found

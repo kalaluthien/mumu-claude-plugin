@@ -67,7 +67,7 @@ def replay(box):
 
     def seed(name, text, cwd=None):
         """The number of a task written straight to the board, as a body filed before its rule was, which `file` would refuse."""
-        code = "import board, sys; print(board.file('Probe a held body', open(sys.argv[1]).read(), []))"
+        code = "import board, sys; print(board.file('Probe a held body', open(sys.argv[1]).read()))"
         return box.evaluate(code, body(name, text), cwd=cwd)
 
     floor(box, max(criteria_check.CUT_OFF, criteria_check.GOAL_CUT_OFF) - 1)

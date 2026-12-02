@@ -4,11 +4,9 @@ from (`change`: the first commit of the merged change that cites it; `created`: 
 the count of rows per start source.
 
 usage: list-task-durations.py [--repository <folder>]
-       list-task-durations.py --from-json <file>
 
-It reads the board of the repository the current folder is in; `--from-json` reads a fixture list of tasks instead."""
+It reads the board of the repository the current folder is in."""
 import collections
-import json
 import pathlib
 import sys
 
@@ -22,13 +20,10 @@ def main(args):
         print(__doc__)
         return 0
     args = data_folder.enter(args, __doc__)
-    if len(args) == 2 and args[0] == "--from-json" and not args[1].startswith("--"):  # kept --from-json until #1573
-        tasks = json.load(open(args[1]))
-    elif not args:
-        tasks = task_history.fetch()
-    else:
+    if args:
         print(__doc__, file=sys.stderr)
         return 2
+    tasks = task_history.fetch()
     table = task_history.rows(tasks)
     print("number\tlabels\tcriteria\tstart\tend\thours\tsource")
     for row in table:

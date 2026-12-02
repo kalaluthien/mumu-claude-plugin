@@ -79,7 +79,7 @@ def tip(ref):
     return git("rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}").stdout.strip() or None
 
 
-def pulls(state="open", repo=None, limit=None, branch=None):  # kept repo until #1573
+def pulls(state="open", limit=None, branch=None):
     """Changes as `number`, `headRefName`, `headRefOid`, `mergedAt`, newest update first; an open one's head is its branch tip now. None outside a repository."""
     found = records()
     if found is None:
@@ -90,7 +90,7 @@ def pulls(state="open", repo=None, limit=None, branch=None):  # kept repo until 
              "mergedAt": entry.get("mergedAt")} for entry in keep[:limit]]
 
 
-def conflicts(number, repo=None):
+def conflicts(number):
     """Whether the change cannot merge cleanly into its base now; None when its branch or base is gone."""
     entry = record(number)
     head, base = tip(f"refs/heads/{entry['headRefName']}"), tip(f"refs/heads/{entry['base']}")

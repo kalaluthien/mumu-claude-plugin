@@ -152,7 +152,7 @@ def record(store, number, comments=True, owners=None):
             "comments": notes}
 
 
-def scoped(store, project):  # kept store until #1573
+def scoped(store, project):  # kept store as a seam: bind hands every port function its store
     """The folder whose tasks are PROJECT's: its own top-level folder, else '' the repository root."""
     return board_scope.folder_of(project)
 
@@ -248,7 +248,7 @@ def comment(store, number, text, fields=None):
     return store.write(change)
 
 
-def file(store, title, body, labels, scope=None, depends=()) -> int:
+def file(store, title, body, scope=None, depends=()) -> int:
     """Opens a task in the folder SCOPE names (the caller's own project folder when None), waiting on the tasks DEPENDS numbers; LookupError for a folder the repository lacks."""
     folder = board_scope.default() if scope is None else board_scope.check(scope)
 
@@ -256,7 +256,7 @@ def file(store, title, body, labels, scope=None, depends=()) -> int:
         check_links(store, None, body, list(depends))
         number = next_number(store)
         store.stage(f"{folder}/{number}/body.md" if folder else f"{number}/body.md", body)  # before task.json, so a reader that lists the task finds its body
-        save(store, number, title=title, labels=list(labels), state="open", createdAt=iso_time.stamp(), closedAt=None, depends=list(depends))
+        save(store, number, title=title, labels=[], state="open", createdAt=iso_time.stamp(), closedAt=None, depends=list(depends))
         return number
     return store.write(change)
 
@@ -306,15 +306,6 @@ def retitle(store, number, title):
     store.write(lambda: save(store, number, title=title))
 
 
-def label(store, number, name, remove=False):
-    def change():
-        labels = [existing for existing in meta(store, number)["labels"] if existing != name]
-        if remove and len(labels) == len(meta(store, number)["labels"]):
-            raise LookupError(f"#{number} has no label {name}")
-        save(store, number, labels=labels if remove else [*labels, name])
-    store.write(change)
-
-
 def command(text):
     """The `use-board.py` write TEXT runs, as the fields route-event reads; None when it runs none."""
     found = USE.search(text)
@@ -325,7 +316,7 @@ def command(text):
 
 
 PORT = ("atomic", "tasks", "fresh", "comments_since", "changed_since", "blockers", "scoped", "tree", "comment", "file", "body", "edit", "resolve", "reopen",
-        "retitle", "label", "depend", "parent_of", "check_links")
+        "retitle", "depend", "parent_of", "check_links")
 
 
 def bind(store):

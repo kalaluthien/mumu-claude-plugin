@@ -21,7 +21,7 @@ MAY = {"comment": {**TEAM, "sentinel": ANY},
        "decision": TEAM,
        "hold": TEAM,  # who holds a task, which `hold` sets with no decider named
        "owner decision": {"manager": ANY, "worker": ANY},  # the typed-words check, not the role, keeps it the owner's
-       **{verb: TEAM for verb in ("file", "edit", "title", "resolve", "reopen", "label", "depend")},
+       **{verb: TEAM for verb in ("file", "edit", "title", "resolve", "reopen", "depend")},
        "close": {"manager": ANY, "worker": OWN}}
 QUOTE = re.compile(r"^>(.*)$", re.M)
 

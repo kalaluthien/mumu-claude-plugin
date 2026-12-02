@@ -62,7 +62,7 @@ def main(args):
 
         before = evaluate(sandbox, "team_signal.stamp()", "team_signal")
         time.sleep(0.01)
-        wrote = use("label", 3, "--label", "probe")
+        wrote = use("title", 3, "--title", "Probe the third")
         cases.step("signal", not wrote.returncode and evaluate(sandbox, "team_signal.stamp()", "team_signal") > before, wrote.stderr)
 
         refused = use("file", "--title", "Nowhere", "--body", body, cwd=outside)

@@ -38,7 +38,7 @@ print(json.dumps([found, getattr(board_git.STORE, "blobs_read", None)]))"""
 PARTS = """import board_git, board_records
 store = board_git.STORE
 for title in ("Parent", "Part", "Leaf"):
-    board.file(title, "A task.", [])
+    board.file(title, "A task.")
 print(board.parent_of(2))
 board.edit(1, "A task.\\n\\n## Definition of done\\n\\n1. [task] #2 Part\\n")
 print(board.parent_of(2))
@@ -115,7 +115,7 @@ def main(args):
         box = replay_probe.Sandbox(work)
         mismatched = []
         for step in range(3):
-            write(box, f"board.file('Task {step}', 'A task.', []); board.comment(1, 'REPORTED: step {step}')")
+            write(box, f"board.file('Task {step}', 'A task.'); board.comment(1, 'REPORTED: step {step}')")
             read(box, PLUGIN)
             tip, files = saved(box.repository)
             if tip != box.git("rev-parse", REF).strip() or files != tree(box):
@@ -151,7 +151,7 @@ def main(args):
         cases.step("parts", found.stdout.split() == ["None", "1", "2"], f"printed {found.stdout.strip()!r} {found.stderr[-300:]}, wanted the parent of #2 None, then 1 after #1's body names it, and 2 inside the change that stages #2's body naming #3")
 
         many = box.init(work / "many")
-        done = write(box, "for k in range(201): board.file(f'Task {k}', 'A task.', [])", cwd=many, timeout=300)
+        done = write(box, "for k in range(201): board.file(f'Task {k}', 'A task.')", cwd=many, timeout=300)
         counted = box.run([sys.executable, "-c", "import sys; sys.path.insert(0, sys.argv[1]); import team_gaps; print(len(team_gaps.tasks()))", str(PLUGIN / "lib")], cwd=many)
         cases.step("many", done.returncode == 0 and counted.stdout.strip() == "201", f"{done.stderr[-200:]} {counted.stdout.strip()} {counted.stderr[-200:]}")
 

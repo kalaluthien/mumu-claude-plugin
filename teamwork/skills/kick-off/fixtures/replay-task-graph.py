@@ -9,7 +9,7 @@ part of is read by the plugin's lib in a process of the scratch repository's own
   derive-drop-closes-parent, derive-follow-up-reopens, derive-link-edit-keeps-ask (neither a `depend` nor a body edit's `DECIDED:` answers a `BLOCKED:`; a
   decision naming it by `--answers` does), derive-stop-closes-parts
 - read-second-parent: a part two bodies name reads the same parent from its record as from the parts list
-- heartbeat-cycle, heartbeat-second-parent, heartbeat-backlog-label: the manager's `links` lines;
+- heartbeat-cycle, heartbeat-second-parent: the manager's `links` lines;
   heartbeat-tree-unread: a failed tree read leaves the manager's read whole, with one `unread` link line, the read made to fail in process, since the git board's never does
 - pane-nesting, pane-wait-line, pane-done-count: list-task-board.py's lines
 
@@ -170,7 +170,6 @@ def heartbeat_cases(lines):
     has = lambda pattern: any(re.search(pattern, line) for line in lines)
     cases.step("heartbeat-cycle", has(r"^links cycle #(\d+) → #(\d+) → #\1"), lines)
     cases.step("heartbeat-second-parent", has(r"^links second parent #\d+: #\d+ and #\d+"), lines)
-    cases.step("heartbeat-backlog-label", has(r"^links label #\d+: .*`backlog`"), lines)
 
 
 def heartbeat():
@@ -189,7 +188,7 @@ print(json.dumps(data and data["links"]))""")
 
 
 def git_drift():
-    """Writes, behind the write path, the drift two concurrent writes can leave: a cycle and a part two parents name; and the retired label."""
+    """Writes, behind the write path, the drift two concurrent writes can leave: a cycle and a part two parents name."""
     first, second, part = file("Probe a drift", body()), file("Probe a drift's pair", body()), file("Probe a doubly claimed part", body())
     one, two = file("Probe one claimant", body(check=False)), file("Probe another claimant", body(check=False))
     parent, owner = evaluate(f"""import board_git, board_records
@@ -199,7 +198,6 @@ store.write(lambda: [board_records.save(store, number, depends=[other]) for numb
 store.refresh()
 print(json.dumps((board_records.record(store, {part}, comments=False)["parent"], board_records.owners(store).get({part}))))""")
     cases.step("read-second-parent", parent == owner is not None, (parent, owner))
-    use("label", first, "--label", "backlog")
 
 
 def node(number, text, labels=(), state="open", depends=None):
@@ -215,7 +213,7 @@ def pane_nodes():
 
 
 def drift_nodes():
-    return [node(1, body(), labels=["backlog"], depends=[2]), node(2, body(), depends=[1]),
+    return [node(1, body(), depends=[2]), node(2, body(), depends=[1]),
             node(3, body()), node(4, body(parts=[3], check=False)), node(5, body(parts=[3], check=False))]
 
 

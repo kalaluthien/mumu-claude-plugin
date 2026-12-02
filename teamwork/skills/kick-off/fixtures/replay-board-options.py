@@ -2,7 +2,7 @@
 """Replay board writes given as named options on a scratch git board, printing `ok <case>` or `fail <case>: <what it saw>` per case,
 then `PASS` or `FAIL`, and exiting 1 on any failure. Cases:
 - `named-writes`: `file`, `comment --reported`, `comment --blocked --asks owner --option`, `decide --decision`, `edit --body --reason --base`,
-  `resolve --summary`, `title --title`, `label --label`, `hold --holders` and `depend --depends` each exit 0, then `read`, `read --as worker`,
+  `resolve --summary`, `title --title`, `hold --holders` and `depend --depends` each exit 0, then `read`, `read --as worker`,
   `read --body` and `reopen` in their old form; `read` shows each keyword line the script built, `read --full` the edit's diff, and each stored `comments/<k>.json`
   keeps only keys board-record-schema.json names;
 - `named-docs`: every `use-board.py` write spelled in a file under teamwork/ outside a `fixtures/` folder parses through the script's own parser;
@@ -33,7 +33,7 @@ import replay_probe  # noqa: E402
 SCRIPTS = HERE.parent / "scripts"
 USE = SCRIPTS / "use-board.py"
 SCHEMA = json.loads((HERE.parent / "assets" / "board-record-schema.json").read_text())
-WRITES = ("comment", "decide", "hold", "depend", "file", "edit", "title", "resolve", "label", "reopen")
+WRITES = ("comment", "decide", "hold", "depend", "file", "edit", "title", "resolve", "reopen")
 SPELLED = re.compile(r"use-board\.py[ \t]+(" + "|".join(WRITES) + r")\b([^`\n]*)")
 
 
@@ -124,7 +124,7 @@ def replay(work):
         return replay_probe.write_text(work, name, text)
 
     body, rest = written("body.md", replay_probe.BODY), written("rest.md", "More on it.\n")
-    first, second = (use("file", "--title", title, "--body", body, "--label", "probe").stdout.strip() for title in ("Seed the board", "Wait for the probe"))
+    first, second = (use("file", "--title", title, "--body", body).stdout.strip() for title in ("Seed the board", "Wait for the probe"))
     number, other = (re.search(r"(\d+)$", url).group(1) if url else "" for url in (first, second))
     sha = re.search(r"body sha: (\w+)", use("read", number).stdout).group(1) if number else ""
     calls = [("comment", number, "--reported", "probe findings", "--text", rest),
@@ -132,7 +132,7 @@ def replay(work):
              ("decide", number, "--decision", "ship the probe today", "--text", rest, "--holders", "a-worker"),
              ("edit", number, "--body", written("new.md", replay_probe.BODY + "2. [check] **The probe works when it runs twice**: `basename PASS` prints `PASS`; on base `FAIL`.\n"),
               "--reason", "add the second run", "--base", sha),
-             ("title", number, "--title", "Seed the probe board"), ("label", number, "--label", "second"), ("hold", number, "--holders", "a-worker b-worker"),
+             ("title", number, "--title", "Seed the probe board"), ("hold", number, "--holders", "a-worker b-worker"),
              ("depend", number, "--depends", other), ("resolve", other, "--summary", "the probe landed", "--text", rest), ("reopen", other),
              ("read", number, "--as", "worker"), ("read", number, "--body")]
     done = [(call, use(*call)) for call in calls]
@@ -143,7 +143,7 @@ def replay(work):
         if name.endswith(".json") and "/comments/" in f"/{name}":
             keys |= set(json.loads(box.git("show", f"refs/teamwork-blackboard:{name}")))
     lines = ["REPORTED: probe findings", "BLOCKED: which probe runs first?", "1. the fast one", "DECIDED: ship the probe today", "DECIDED: add the second run",
-             "#" + number + " Seed the probe board", "labels: probe, second", "holders: a-worker b-worker", f"depends: #{other}"]
+             "#" + number + " Seed the probe board", "holders: a-worker b-worker", f"depends: #{other}"]
     step("named-writes", first and second and all(answer.returncode == 0 for _, answer in done) and all(line in shown for line in lines)
          and keys <= set(SCHEMA["definitions"]["comment"]["properties"]) and "text" in keys and "+2. [check] **The probe works when it runs twice**" in full and "+2. [check]" not in shown,
          [f"{' '.join(map(str, call))}: exit {answer.returncode} {answer.stderr[:200]}" for call, answer in done if answer.returncode]

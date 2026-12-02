@@ -3,8 +3,8 @@
   `changed_since(stamp)`, `blockers(number)` the numbers of the tasks it waits on that are not closed as completed, `scoped(project)` the folder that scopes a project ('' the repository root),
   `tree(project, nodes)` the open tasks' nodes the task pane draws; each None when a read failed
 - writes, each refused by `task_state.Refused`, nothing written, unless `board_writers` lets the session running this process write it, and signed with its name as each comment's `author`:
-  `atomic(change)` runs CHANGE's writes as one, `comment(number, text, fields)`, `file(title, body, labels, scope, depends) -> int` (`scope` the folder), `depend(number, targets)`, `body(number)` and `edit(number, body)`, `resolve(number, summary, completed)`, `reopen(number)`, `retitle(number, title)`,
-  `label(number, name, remove)`; this module's `edit`, `resolve` and `reopen` move the tree as task-grammar.md's States table says
+  `atomic(change)` runs CHANGE's writes as one, `comment(number, text, fields)`, `file(title, body, scope, depends) -> int` (`scope` the folder), `depend(number, targets)`, `body(number)` and `edit(number, body)`, `resolve(number, summary, completed)`, `reopen(number)`, `retitle(number, title)`;
+  this module's `edit`, `resolve` and `reopen` move the tree as task-grammar.md's States table says
 - links: `parent_of(number)` the task whose body names it as a part, `check_links(number, body, depends)` raises LookupError naming why NUMBER cannot have BODY and wait on DEPENDS
 - `command(text)`, the board write a shell command runs
 A record has `number`, `title`, `body`, `labels` (names), `state` (`open`, `completed` or `stopped`), `parent` (a number or None),
@@ -50,9 +50,9 @@ def comment(number, text, fields=None):
     return board_git.comment(number, text, fields)
 
 
-def file(title, body, labels, scope=None, depends=()):
+def file(title, body, scope=None, depends=()):
     gate("file", None)
-    return board_git.file(title, body, labels, scope=scope, depends=depends)
+    return board_git.file(title, body, scope=scope, depends=depends)
 
 
 def depend(number, targets):
@@ -63,11 +63,6 @@ def depend(number, targets):
 def retitle(number, title):
     gate("title", number)
     return board_git.retitle(number, title)
-
-
-def label(number, name, remove=False):
-    gate("label", number)
-    return board_git.label(number, name, remove)
 
 
 def parts_completed(body):

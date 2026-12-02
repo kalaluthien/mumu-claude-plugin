@@ -35,7 +35,7 @@ def main(args):
             began = live.lists()
             return live.until(lambda: live.lists() > began + QUIET_POLLS)
 
-        number = use("w1:p1", "file", "--title", "Change a held task", "--body", replay_probe.write_text(work, "body.md", "Change a held task.\n"), "--label", "scope:x").rsplit("/", 1)[-1].removesuffix(".json")
+        number = use("w1:p1", "file", "--title", "Change a held task", "--body", replay_probe.write_text(work, "body.md", "Change a held task.\n")).rsplit("/", 1)[-1].removesuffix(".json")
         use("w1:p1", "decide", number, "--decision", "c-worker holds this.", "--holders", "c-worker")
         with sandbox.monitor("w1:p2", POLLS, work / "monitor.log") as live:
             cases.step("start", quiet() and changes() == 0, live.text())

@@ -36,7 +36,7 @@ class Team:
         return self.sandbox.python(SCRIPTS / "use-board.py", *argv, pane=pane, **variables).stdout.strip()
 
     def file(self, title, holder=None):
-        number = self.use("file", "--title", title, "--body", replay_probe.write_text(self.work, "body.md", "Probe the route line.\n"), "--label", "scope:x").rsplit("/", 1)[-1].removesuffix(".json")
+        number = self.use("file", "--title", title, "--body", replay_probe.write_text(self.work, "body.md", "Probe the route line.\n")).rsplit("/", 1)[-1].removesuffix(".json")
         if holder:
             self.use("hold", number, "--holders", holder)
         return number

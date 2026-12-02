@@ -40,7 +40,7 @@ def main(args):
         shutil.copy2(replay_probe.MONITOR, monitor)
         module = plugin / "lib" / "team_signal.py"
         original = module.read_text()
-        filed = sandbox.python(USE_BOARD, "file", "--title", "Reload a task", "--body", replay_probe.write_text(work, "body.md", "Reload a task.\n"), "--label", "scope:x", pane="w1:p1")
+        filed = sandbox.python(USE_BOARD, "file", "--title", "Reload a task", "--body", replay_probe.write_text(work, "body.md", "Reload a task.\n"), pane="w1:p1")
         route = f"route #{filed.stdout.strip().rsplit('/', 1)[-1].removesuffix('.json')} "
 
         def monitor_pid():

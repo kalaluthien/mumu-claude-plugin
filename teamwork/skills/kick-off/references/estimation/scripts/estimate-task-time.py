@@ -2,13 +2,12 @@
 """Print a time range per open task, its sample count and a total range at levels fitted on the history, from the hours past tasks of the same first label
 took (all past tasks when fewer than 5 share it).
 
-usage: estimate-task-time.py [--from-json <file>] [--gaps-json <file>] [--expect-restarts <n>] [--wait <name>=<hours>]...
+usage: estimate-task-time.py [--from-json <file>] [--expect-restarts <n>] [--wait <name>=<hours>]...
                              [--seed <n>] [--repository <folder>] [<board url>...]
 
 The total is a bootstrap over those hours, repeatable by `--seed`. A url must name the repository the current folder is in; another's is refused, since the board read is this folder's.
 Past hours already hold the usual restarts and waits, so the script adds only what the history lacks: `--expect-restarts
-<n>` adds n restarts at the median hours of a restart that cost time (from `--gaps-json`, the output of `list-session-gaps.py --json`,
-else the transcripts of every named session), and each `--wait` adds its hours once, as a row of its own.
+<n>` adds n restarts at the median hours of a restart that cost time, from the transcripts of every named session, and each `--wait` adds its hours once, as a row of its own.
 `--from-json` is a fixture {"history": [...], "tasks": [{"number": 1, "labels": [...]}]} in place of the board."""
 import argparse
 import json
@@ -30,9 +29,8 @@ import usage_parser  # noqa: E402
 def parse_options(argv):
     parser = usage_parser.parser(__doc__, description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--from-json")
-    parser.add_argument("--gaps-json")  # kept --gaps-json until #1573
     parser.add_argument("--seed", type=int, default=0)
-    parser.add_argument("--expect-restarts", type=float, default=0.0)  # kept --expect-restarts until #1573
+    parser.add_argument("--expect-restarts", type=float, default=0.0)
     parser.add_argument("--wait", action="append", default=[], type=lambda value: (value.partition("=")[0], float(value.partition("=")[2])))
     parser.add_argument("urls", nargs="*")
     return parser.parse_args(data_folder.enter(argv, __doc__))
@@ -88,7 +86,7 @@ def main(args):
     low, high = task_estimate.total_range(groups, options.seed, total_levels) if groups else (None, None)
     extra = 0.0
     if options.expect_restarts:
-        gaps = json.load(open(options.gaps_json)) if options.gaps_json else session_restarts.summaries(claude_config.folder() / "projects")
+        gaps = session_restarts.summaries(claude_config.folder() / "projects")
         each = task_estimate.restart_hours(gaps)
         if each is None:
             sys.exit("estimate-task-time.py: no restart is recorded, so its hours are unknown; pass --wait instead.")

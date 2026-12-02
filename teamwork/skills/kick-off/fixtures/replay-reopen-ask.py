@@ -30,7 +30,7 @@ def main(args):
         def text(name, body):
             return replay_probe.write_text(work, name, body)
 
-        number = use("file", "--title", "Probe a reopened task", "--body", text("body.md", "Probe.\n"), "--label", "scope:x").rsplit("/", 1)[-1]
+        number = use("file", "--title", "Probe a reopened task", "--body", text("body.md", "Probe.\n")).rsplit("/", 1)[-1]
         use("hold", number, "--holders", "w-worker")
         again = use("comment", number, "--blocked", "which way now?")
         manager_ask = use("comment", number, "--blocked", "which way?")

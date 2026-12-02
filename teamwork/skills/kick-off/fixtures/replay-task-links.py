@@ -4,8 +4,8 @@ its name and whose tasks sit in the scope `My Docs`, and print `ok <case>` or `f
 exit 1 on any failure:
 - `other-board`, `pull-request`: `comment` with the link of a task of another board, and `read` of a GitHub pull request url, each exit 2 naming the board the link belongs to,
   post nothing, and leave the board ref where it was, though the other board holds a task of the same number;
-- `callers`: `list-additions.py`, `check-criteria.py` (a task and `--task`), `run-criteria.py`, `estimate-task-time.py` and `backtest-estimate.py --tasks`
-  each refuse that link naming its board, as `depend --depends` does, and `list-additions.py`, `check-criteria.py --task` and `backtest-estimate.py --tasks`
+- `callers`: `list-additions.py`, `check-criteria.py` (a task and `--task`), `run-criteria.py`, and `estimate-task-time.py`
+  each refuse that link naming its board, as `depend --depends` does, and `list-additions.py` and `check-criteria.py --task`
   read this board's own link, `check-criteria.py --task` refusing a body file that is not there;
 - `moved`: once the board ref is copied to a checkout at another path, a decision a later one supersedes stays superseded, a question a decision answers stays answered,
   and an owner's decision a body edit folded by its url stays folded for `list-additions.py`;
@@ -17,8 +17,7 @@ exit 1 on any failure:
   pointing to the question's own task when a part holds it, a supersede naming no decision, and a supersede of the owner's decision by a manager, and an answer or a supersede given in the first checkout's
   form, naming that board, posting nothing, while the owner supersedes it; `read` there binds the manager's latest;
 - `parent`: `file --parent` files the part in its parent's folder `My Docs` and adds its `[task]` line, the next number after the parent's last criterion, to the
-  end of the parent's Definition of done, in one board commit, its diff fenced past the parent's own backtick fence, with the parent's labels unless `--label`
-  names others, the `--depends` given, held by the session that holds the parent; an owner's decision on the parent is no addition of the part's, and a decision
+  end of the parent's Definition of done, in one board commit, its diff fenced past the parent's own backtick fence, with the `--depends` given, held by the session that holds the parent; an owner's decision on the parent is no addition of the part's, and a decision
   on the part does not bind the parent; a parent
   whose Definition of done ends the body gets a trailing newline; a parent the board does not hold, of another board or given with `--scope` is refused and nothing is filed;
 - `parse`: `TaskRef.parse` reads `7`, `#7`, a task's url in `My Docs` or at the root and a comment's url into their scope, number and comment, and refuses
@@ -39,8 +38,7 @@ import replay_probe  # noqa: E402
 
 USE = SKILL / "scripts" / "use-board.py"
 CALLERS = {"list-additions": SKILL / "references" / "worker" / "scripts" / "list-additions.py", "check-criteria": SKILL / "scripts" / "check-criteria.py",
-           "run-criteria": SKILL / "scripts" / "run-criteria.py", "estimate-task-time": SKILL / "references" / "estimation" / "scripts" / "estimate-task-time.py",
-           "backtest-estimate": SKILL / "references" / "estimation" / "scripts" / "backtest-estimate.py"}
+           "run-criteria": SKILL / "scripts" / "run-criteria.py", "estimate-task-time": SKILL / "references" / "estimation" / "scripts" / "estimate-task-time.py"}
 REF = "refs/teamwork-blackboard"
 SCOPE = "My Docs"
 
@@ -90,19 +88,18 @@ def replay(box, work):
     link, board, before = foreign.stdout.strip(), f"belongs to the board of {other.resolve()}/.git", ref()
     refusals = {"list-additions": call("list-additions", link), "check-criteria": call("check-criteria", link),
                 "check-criteria --task": call("check-criteria", "--task", link, body), "run-criteria": call("run-criteria", link),
-                "estimate-task-time": call("estimate-task-time", link), "backtest-estimate": call("backtest-estimate", "--tasks", link)}
+                "estimate-task-time": call("estimate-task-time", link)}
     refused = {name: done.returncode != 0 and board in done.stderr and "Traceback" not in done.stderr and (link in done.stderr or name != "check-criteria --task")
                and (done.returncode == 2 or name.split()[0] in ("check-criteria", "run-criteria")) for name, done in refusals.items()}
     refusals["depend"] = use("depend", mine, "--depends", link)
     refused["depend"] = refusals["depend"].returncode == 2 and board in refusals["depend"].stderr
     own = task.stdout.strip()
     listed, checked = call("list-additions", own), call("check-criteria", "--task", own, body)
-    missing, scored = call("check-criteria", "--task", own, work / "missing.md"), call("backtest-estimate", "--as-of", "2030-01-01", "--tasks", own)
+    missing = call("check-criteria", "--task", own, work / "missing.md")
     step("callers", all(refused.values()) and ref() == before and listed.returncode == 0 and listed.stdout.startswith(f"#{mine} body sha: ")
-         and checked.returncode == 0 and not checked.stderr and missing.returncode != 0 and "is no file here" in missing.stderr
-         and scored.returncode == 0 and "the 1 scored tasks left out" in scored.stdout,
+         and checked.returncode == 0 and not checked.stderr and missing.returncode != 0 and "is no file here" in missing.stderr,
          [(name, done.returncode, done.stderr[-300:]) for name, done in refusals.items() if not refused[name]]
-         + [listed.stdout, listed.stderr, checked.returncode, checked.stderr, missing.stderr, scored.stdout, scored.stderr])
+         + [listed.stdout, listed.stderr, checked.returncode, checked.stderr, missing.stderr])
 
     parse_case(step, box, repository, mine)
     before = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
@@ -213,7 +210,7 @@ def gaps_case(step, use, mine, right, owned, ref, box, copy):
 def parent_case(step, use, call, ref, number, mine, link, board, work, box, repository):
     fence = "~~~\n## another example\n~~~\n\n```\n## an example\n1. an item\n```\n"
     parent_body = replay_probe.BODY.replace("## Definition of done\n\n", f"## Definition of done\n\n{fence}\n") + "\n## Notes\n\nA tail.\n"
-    parent = number(use("file", "--title", "Probe a parent", "--body", replay_probe.write_text(work, "parent.md", parent_body), "--scope", SCOPE, "--label", "probe").stdout)
+    parent = number(use("file", "--title", "Probe a parent", "--body", replay_probe.write_text(work, "parent.md", parent_body), "--scope", SCOPE).stdout)
     use("hold", parent, "--holders", "probe-worker")
     wish = "The parent keeps its parts small"
     use("decide", parent, "--decision", f"{wish}.", "--text", replay_probe.write_text(work, "wish.md", f"> {wish}.\n"), "--by", "owner")
@@ -233,19 +230,19 @@ def parent_case(step, use, call, ref, number, mine, link, board, work, box, repo
     additions = call("list-additions", part).stdout if part else ""
     use("decide", part, "--decision", "keep the part tiny.", "--by", "probe-manager")
     binding = use("read", parent).stdout.split("binding decisions", 1)[-1].split("open questions", 1)[0]
-    filed = (bool(found) and found[0] == expected and "\n````diff\n" in found[1] and found[6:10] == [SCOPE, ["probe"], [mine], [["probe-worker"]]]
+    filed = (bool(found) and found[0] == expected and "\n````diff\n" in found[1] and found[6:10] == [SCOPE, [], [mine], [["probe-worker"]]]
              and count == before + 2 and "owner additions not in the body: 0" in additions and wish in binding and "keep the part tiny" not in binding)
     last = number(use("file", "--title", "Probe a last parent", "--body", replay_probe.write_text(work, "last.md", replay_probe.BODY.rstrip("\n"))).stdout)
-    labelled = use("file", "--title", "Probe a labelled part", "--body", replay_probe.write_text(work, "labelled.md", replay_probe.BODY), "--parent", last, "--label", "other")
-    tail = record(last) + record(number(labelled.stdout))[3:4] if labelled.returncode == 0 else None
-    ended = bool(tail) and tail[0] == replay_probe.BODY.rstrip("\n") + f"\n2. [task] #{number(labelled.stdout)} Probe a labelled part\n" and tail[6] == ["other"]
+    closing = use("file", "--title", "Probe a closing part", "--body", replay_probe.write_text(work, "closing.md", replay_probe.BODY), "--parent", last)
+    tail = record(last) if closing.returncode == 0 else None
+    ended = bool(tail) and tail[0] == replay_probe.BODY.rstrip("\n") + f"\n2. [task] #{number(closing.stdout)} Probe a closing part\n"
     held = ref()
     lost = replay_probe.write_text(work, "lost.md", replay_probe.BODY)
     missing, foreign, scoped = (use("file", "--title", "Probe a lost part", "--body", lost, "--parent", target, *extra)
                                 for target, extra in ((9999, ()), (link, ()), (parent, ("--scope", SCOPE))))
     step("parent", filed and ended and missing.returncode != 0 and "does not hold" in missing.stderr
          and foreign.returncode == 2 and board in foreign.stderr and scoped.returncode == 2 and "`--scope` goes" in scoped.stderr and ref() == held,
-         [done.returncode, done.stderr, found, expected, additions, labelled.stderr, tail, missing.stderr, foreign.stderr, scoped.stderr])
+         [done.returncode, done.stderr, found, expected, additions, closing.stderr, tail, missing.stderr, foreign.stderr, scoped.stderr])
 
 
 if __name__ == "__main__":

@@ -6,12 +6,11 @@ usage: use-board.py comment <task> (--blocked [<question>] | --reported [<line>]
 usage: use-board.py decide <task> --decision <sentence> [--text <file>] [--by owner --owner-said <file>] [--judge-note <file>] [--supersedes <url>] [--answers <url>] [--holders <names>] [--live-runs <n>]
 usage: use-board.py hold <task> --holders <names>
 usage: use-board.py depend <task> --depends <numbers>
-usage: use-board.py file --title <title> --body <file> [--label <name>]... [--scope <folder>] [--depends <numbers>] [--parent <task>]
+usage: use-board.py file --title <title> --body <file> [--scope <folder>] [--depends <numbers>] [--parent <task>]
 usage: use-board.py edit <task> --body <file> --reason <what changed> --base <body sha>
 usage: use-board.py title <task> --title <title>
 usage: use-board.py resolve <task> --summary <line> [--text <file>] [--not-planned]
 usage: use-board.py reopen <task>
-usage: use-board.py label <task> --label <name> [--remove]
 
 `<task>` is a number or url; `--repository <folder>` on any verb names the checkout whose board it acts on, and a relative file path is read from it. The script writes the keyword line, so `--text` holds what follows it; a bare `--blocked` or `--reported`
 takes that line from the first line of `--text`. `<names>` and `<numbers>` split by spaces, `""` for none. A write prints its url; a refused one posts nothing, exits 2 and names the fix. Meanings:
@@ -206,7 +205,7 @@ def file_task(options):
     if options.parent is not None:
         return file_part(options, title, body)
     scope = {"scope": options.scope} if options.scope is not None else {}
-    print(board.fresh(board.file(title, body, options.label, depends=numbers(options.depends or ""), **scope), comments=False)["url"])
+    print(board.fresh(board.file(title, body, depends=numbers(options.depends or ""), **scope), comments=False)["url"])
     return 0
 
 
@@ -223,7 +222,7 @@ def file_part(options, title, body):
         found = board.fresh(parent, comments=False)
         if found is None:
             raise LookupError(f"`--parent` names #{parent}, which the board does not hold")
-        number = board.file(title, body, options.label or found["labels"], scope=found["scope"], depends=depends)
+        number = board.file(title, body, scope=found["scope"], depends=depends)
         # a fenced block's lines are blanked, so a `## ` or numbered line inside one neither ends the section nor counts as an item
         unfenced = re.sub(r"^(`{3,}|~{3,}).*?^\1", lambda block: re.sub(r"[^\n]", " ", block.group(0)), found["body"], flags=re.M | re.S)
         section = re.search(r"^## Definition of done\n(.*?)(?=^## |\Z)", unfenced, re.M | re.S)
@@ -327,11 +326,6 @@ def reopen_task(options):
     return 0
 
 
-def label_task(options):
-    board.label(options.task, options.label, options.remove)
-    return 0
-
-
 TEXT = ("--text", {"metavar": "FILE"})
 # verb -> (what it does, whether it names a task by place, its options as (flag, argparse keywords)); a flag with no keywords takes one value
 VERBS = {"read": (read_task, True, [("--as", {"dest": "as_role", "choices": ("worker", "judge")}), ("--full", {"action": "store_true"}), ("--body", {"action": "store_true"})]),
@@ -340,13 +334,12 @@ VERBS = {"read": (read_task, True, [("--as", {"dest": "as_role", "choices": ("wo
                                         ("--answers", {}), ("--holders", {}), ("--live-runs", {})]),
          "hold": (hold_task, True, [("--holders", {"required": True})]),
          "depend": (depend_task, True, [("--depends", {"required": True})]),
-         "file": (file_task, False, [("--title", {"required": True}), ("--body", {"required": True}), ("--label", {"action": "append", "default": []}), ("--scope", {}),
+         "file": (file_task, False, [("--title", {"required": True}), ("--body", {"required": True}), ("--scope", {}),
                                      ("--depends", {}), ("--parent", {})]),
          "edit": (edit_body, True, [("--body", {"required": True}), ("--reason", {"required": True}), ("--base", {"required": True})]),
          "title": (retitle_task, True, [("--title", {"required": True})]),
          "resolve": (resolve_task, True, [("--summary", {"required": True}), TEXT, ("--not-planned", {"action": "store_true"})]),
-         "reopen": (reopen_task, True, []),
-         "label": (label_task, True, [("--label", {"required": True}), ("--remove", {"action": "store_true"})])}
+         "reopen": (reopen_task, True, [])}
 
 
 def parser():

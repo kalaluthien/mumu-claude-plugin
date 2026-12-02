@@ -28,7 +28,7 @@ class Team:
 
     def file(self, title, text, holder=None, depends=()):
         body = replay_probe.write_text(self.sandbox.work, "body.md", text)
-        done = self.sandbox.python(USE, "file", "--title", title, "--body", body, "--label", "scope:x", "--depends", " ".join(depends))
+        done = self.sandbox.python(USE, "file", "--title", title, "--body", body, "--depends", " ".join(depends))
         number = done.stdout.strip().rsplit("/", 1)[-1].removesuffix(".json")
         if holder:
             self.sandbox.python(USE, "hold", number, "--holders", holder)

@@ -31,7 +31,7 @@ def main(args):
             done = sandbox.python(MONITOR, "--polls", POLLS, pane="w1:p2", timeout=60, TEAMWORK_MONITOR_POLL="0.1")
             return done.returncode == 0, done.stdout + done.stderr
 
-        number = use("w1:p1", "file", "--title", "Answer a held task", "--body", replay_probe.write_text(work, "body.md", "Answer a held task.\n"), "--label", "scope:x").rsplit("/", 1)[-1].removesuffix(".json")
+        number = use("w1:p1", "file", "--title", "Answer a held task", "--body", replay_probe.write_text(work, "body.md", "Answer a held task.\n")).rsplit("/", 1)[-1].removesuffix(".json")
         use("w1:p1", "decide", number, "--decision", "c-worker holds this.", "--holders", "c-worker")
         asked = use("w1:p2", "comment", number, "--blocked", "which way")
         use("w1:p1", "decide", number, "--decision", "take the first way.", "--answers", asked)

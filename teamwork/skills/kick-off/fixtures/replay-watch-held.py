@@ -47,7 +47,7 @@ def main(args):
             return done.stdout.strip() + done.stderr
 
         def filed(title):
-            return use("w1:p1", "file", "--title", title, "--body", replay_probe.write_text(work, "body.md", BODY), "--label", "scope:x").rsplit("/", 1)[-1].removesuffix(".json")
+            return use("w1:p1", "file", "--title", title, "--body", replay_probe.write_text(work, "body.md", BODY)).rsplit("/", 1)[-1].removesuffix(".json")
 
         def holders(number):
             return use("w1:p1", "read", number).split("holders:")[1].splitlines()[0].strip()

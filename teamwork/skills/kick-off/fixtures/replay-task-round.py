@@ -100,7 +100,7 @@ def replay(sandbox):
     cases.step("prose-lines", bare_lines[0] == 0 and "holders: second-worker" in after_lines and "depends: #2" in after_lines, [bare_lines, after_lines])
     before = git("rev-parse", "refs/teamwork-blackboard")
     needed = {"comment": ("--reported", "x"), "decide": ("--decision", "x"), "hold": ("--holders", "x"), "depend": ("--depends", "2"), "edit": ("--body", "<file>", "--reason", "x", "--base", "abc123"),
-              "title": ("--title", "x"), "resolve": ("--summary", "x"), "reopen": (), "label": ("--label", "x")}
+              "title": ("--title", "x"), "resolve": ("--summary", "x"), "reopen": ()}
     unread = [use("read", "/tmp/1")] + [use(verb, "no-task", *options, text="Body.\n") for verb, options in needed.items()] + [use("read", "no-task")]
     cases.step("unread", all(code == 2 and not out and "usage: use-board.py" in err and "Traceback" not in err for code, out, err in unread), unread)
     fenced = [use("comment", "3", "--reported", "a note.", "--text", "<file>", text="```teamwork\nholders: x-worker\n```\n"),

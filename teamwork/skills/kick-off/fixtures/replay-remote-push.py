@@ -41,7 +41,7 @@ def main(args):
     with replay_probe.scratch("remote-push-") as work:
         sandbox = replay_probe.Sandbox(work, [replay_probe.agent("x-manager", 1, "working", agent_session={"value": "s1"}), replay_probe.agent("r-worker", 2, "working")])
         body = replay_probe.write_text(work, "body.md", "Probe the push.\n")
-        root = sandbox.python(USE_BOARD, "file", "--title", "Probe a root", "--body", body, "--label", "scope:x", pane="w1:p1").stdout.strip().rsplit("/", 1)[-1].removesuffix(".json")
+        root = sandbox.python(USE_BOARD, "file", "--title", "Probe a root", "--body", body, pane="w1:p1").stdout.strip().rsplit("/", 1)[-1].removesuffix(".json")
         sandbox.python(USE_BOARD, "hold", root, "--holders", "r-worker", pane="w1:p1")
         record(sandbox, bridge=True)
         on = feed_lines(sandbox, work, root, "landed-on")

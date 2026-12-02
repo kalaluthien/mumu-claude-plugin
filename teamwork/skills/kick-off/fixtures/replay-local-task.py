@@ -93,7 +93,7 @@ def case_old_setting(sandbox):
 
 
 def case_base_required(sandbox):
-    use(sandbox, "use-board.py", "file", "--title", "Probe the part", "--body", replay_probe.write_text(sandbox.work, "part.md", PART), "--label", "scope:probe")
+    use(sandbox, "use-board.py", "file", "--title", "Probe the part", "--body", replay_probe.write_text(sandbox.work, "part.md", PART))
     (sandbox.work / "edit.md").write_text(PART.replace("Probe the part.", "Probe the part, edited."))
     before = commits(sandbox)
     run = use(sandbox, "use-board.py", "edit", "1", "--body", sandbox.work / "edit.md", "--reason", "probe the edit", check=False)

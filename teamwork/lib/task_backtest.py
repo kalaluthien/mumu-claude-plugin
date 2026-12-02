@@ -88,17 +88,3 @@ def backtest(rows, seed=0):
     return {"tasks": len(rows), "scored": len(held), "levels": levels, "fit_coverage": cover,
             "estimator": _spread(held, False), "baseline": _spread(held, True), "total_levels": total_levels,
             "total_fit_coverage": total_cover, "covered": hit, "runs": runs}
-
-
-def as_of(rows, cutoff, numbers):
-    """(history size, [(number, low, high, actual hours)]): each task in NUMBERS estimated from the tasks closed before
-    CUTOFF with the NUMBERS themselves left out, at the levels fitted on that history as the estimator fits them."""
-    prior = sorted((row for row in rows if row["end"] < cutoff and row["number"] not in numbers), key=lambda row: row["end"])
-    fitted = fit(prior)
-    levels = fitted[0] if fitted else (0.1, 0.9)
-    out = []
-    for row in rows:
-        if row["number"] in numbers:
-            hours, _ = task_estimate.group(prior, row["labels"])
-            out.append((row["number"], *task_estimate.bounds(hours, levels), row["hours"]))
-    return len(prior), out

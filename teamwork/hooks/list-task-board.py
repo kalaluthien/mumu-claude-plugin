@@ -31,7 +31,7 @@ def main(args):
     args = data_folder.enter(args, __doc__)
     width = args[args.index("--width") + 1] if "--width" in args and args.index("--width") + 1 < len(args) else None
     # kept --nodes as a seam: the pane's replays feed task nodes from a file, not the board
-    words = [word for word in args if word not in ("--json", "--pane", "--nodes", "--check", "--width", width)]  # kept --check until #1573
+    words = [word for word in args if word not in ("--json", "--pane", "--nodes", "--check", "--width", width)]
     if len(words) != 1 or words[0].startswith("-") or "--width" in args and not (width or "").isdigit():
         print(__doc__, file=sys.stderr)
         return 2
@@ -43,7 +43,7 @@ def main(args):
         laid = int(width) if width else board_rows.PANE_WIDTH
         rows = [{**row, "lines": board_rows.heading(row, laid)} for row in board_rows.rows(tree, laid)]
         print(json.dumps({"shape": SHAPE, "summary": board_summary.summary(tree, laid), "rows": rows} if "--pane" in args else rows))
-    elif "--check" in args:
+    elif "--check" in args:  # kept --check as a seam: the pane look replay prints it at each width
         print("\n".join(board_rows.check(tree)))
     else:
         print("\n".join(board_rows.lines(tree, width and int(width))))

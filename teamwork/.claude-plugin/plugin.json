@@ -1,8 +1,10 @@
 {
   "name": "teamwork",
-  "version": "0.45.80",
+  "version": "0.45.81",
   "license": "Apache-2.0",
   "description": "A manager routes the owner's intent to workers that define, do and close it.",
-  "author": { "name": "kalaluthien" },
+  "author": {
+    "name": "kalaluthien"
+  },
   "types": "./types/index.d.ts"
 }

@@ -27,12 +27,11 @@ Intent flows owner → manager → root → worker → tasks → judged changes.
 | --- | --- | --- |
 | board | `read` | a task or change with its body, comments, labels and state |
 | board | `comment` | appends a comment, its text written to a file first |
-| board | `file` | opens a task with a title, labels and body |
+| board | `file` | opens a task with a title and body |
 | board | `edit` | changes a body's sections, or a title |
 | board | `resolve` | closes an open task, completed with a `REPORTED: <summary>`, or not planned for work stopped, moving its tree as [task-grammar.md](task-grammar.md#states) says |
 | board | `reopen` | opens a closed task again, moving its tree as [task-grammar.md](task-grammar.md#states) says |
 | board | `decide` | comments a `DECIDED:` |
-| board | `label` | adds a label to a task or removes one |
 | message | `tell` | one message to a session, naming the url that holds what it needs and stating a fact, never a step for the peer to run |
 | message | `ask` | asks the owner in your tab, with choices |
 | message | `notify` | reaches the owner away, naming the task and your tab |
