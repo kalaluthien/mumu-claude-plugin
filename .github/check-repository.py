@@ -2,7 +2,7 @@
 # /// script
 # requires-python = ">=3.14"
 # ///
-"""Check every tracked file: Python compiles, manifests parse, Markdown links resolve, each plugin's manifest names its folder and the marketplace lists it, each hook, monitor and module path a manifest names exists, a command's file executable, each skill or `.github` script answers an unknown flag with exit 2, `usage:` on stderr and nothing on stdout, and `--help` with exit 0, `usage:` on stdout and nothing on stderr, no plugin file, function or import is unreached, no plugin file names another plugin's file or skill or is a symlink resolving outside its plugin, no skill file sits outside the skill folder hierarchy, no plugin file name or environment variable it reads breaks its kind's form, no plugin holds a change its `version` does not cover, no script a plugin replays takes an unknown option as data, and every fixture runner passes: each `replay-*.py` or `replay-*.ts` directly in a `fixtures/` folder, each run with no argument, each `scripts/` script whose usage lists a `fixtures` call, run with it, and each step a skill script lists by a `steps` call in its usage, one per line, run as its own call with that step's word and replayed while its skill's folder and its plugin's `lib/` stay the same, one at a time and more while the machine's 1-minute load is below its CPU count, each start waiting for a fixture job's end on the machine, as LoadGate says, with stand-in `claude` and `herdr` first on PATH so none starts a live session. A `fixtures/replay-option-calls.py` calls each script of its part with `--help` and an unknown option at each word position and must exit 0 and print a summary line.
+"""Check every tracked file: Python compiles, manifests parse, Markdown links resolve, to an anchor where they name one (only an unquoted ATX heading gives one: a quoted heading, a setext heading, one on a list marker's line and an HTML `id` or `name` give none, one in an HTML comment still gives one, and a reference link or a combining mark in a heading is not slugged as GitHub does), each plugin's manifest names its folder and the marketplace lists it, each hook, monitor and module path a manifest names exists, a command's file executable, each skill or `.github` script answers an unknown flag with exit 2, `usage:` on stderr and nothing on stdout, and `--help` with exit 0, `usage:` on stdout and nothing on stderr, no plugin file, function or import is unreached, no plugin file names another plugin's file or skill or is a symlink resolving outside its plugin, no skill file sits outside the skill folder hierarchy, no plugin file name or environment variable it reads breaks its kind's form, no plugin holds a change its `version` does not cover, no script a plugin replays takes an unknown option as data, and every fixture runner passes: each `replay-*.py` or `replay-*.ts` directly in a `fixtures/` folder, each run with no argument, each `scripts/` script whose usage lists a `fixtures` call, run with it, and each step a skill script lists by a `steps` call in its usage, one per line, run as its own call with that step's word and replayed while its skill's folder and its plugin's `lib/` stay the same, one at a time and more while the machine's 1-minute load is below its CPU count, each start waiting for a fixture job's end on the machine, as LoadGate says, with stand-in `claude` and `herdr` first on PATH so none starts a live session. A `fixtures/replay-option-calls.py` calls each script of its part with `--help` and an unknown option at each word position and must exit 0 and print a summary line.
 
 usage: check-repository.py [--skip-fixtures] [--fresh [runner]...] [root]   (--skip-fixtures: no fixture runner, for a runner that checks a copy; --fresh: run each runner named, or every runner when none is named, even when it passed on the same files; a runner is its path from root, or its path and step, as a `fixture` line prints it)
 
@@ -14,6 +14,7 @@ import collections
 import concurrent.futures
 import functools
 import hashlib
+import html
 import json
 import os
 import pathlib
@@ -37,6 +38,12 @@ INLINE_LINK = re.compile(r"!?\[[^\]]*\]\(\s*([^)\s]+)(?:\s+[\"'(][^)]*)?\)")
 REFERENCE_LINK = re.compile(r"^\s{0,3}\[[^\]]+\]:\s*(\S+)")
 COMMAND_PATH = re.compile(r'^"\$\{CLAUDE_PLUGIN_ROOT\}"/(\S+)')
 UNKNOWN_FLAG = "--no-such-flag"
+HEADING = re.compile(r"^ {0,3}#{1,6}\s+(.*?)(?:\s+#+)?\s*$")
+IMAGE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
+LINKED_TEXT = re.compile(r"\[([^\]]*)\]\([^)]*\)")
+TAG = re.compile(r"(?<!\\)</?[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*)?/?>")  # an autolink or an escaped bracket is text, so no tag
+EMPHASIS = re.compile(r"(?<!\w)(_{1,2})(?=\S)(.+?)(?<=\S)\1(?!\w)")
+LINE_ANCHOR = re.compile(r"L\d+(?:-L\d+)?")
 ROOT_PATH = re.compile(r"\$\{CLAUDE_PLUGIN_ROOT\}/([A-Za-z0-9_./-]+)")
 SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
 PLACEHOLDER = set("<*{")
@@ -259,8 +266,8 @@ def plugin_root(root, path):
     return None
 
 
-def markdown_targets(text):
-    """Link targets outside fenced and inline code."""
+def prose_lines(text):
+    """The lines outside fenced code."""
     fence = None
     for line in text.splitlines():
         mark = FENCE.match(line)
@@ -271,6 +278,32 @@ def markdown_targets(text):
         if mark:
             fence = mark.group(1)
             continue
+        yield line
+
+
+def anchors(text):
+    """The anchors GitHub makes of the unquoted ATX headings, a repeat numbered."""
+    found, seen = set(), {}
+    for line in prose_lines(text):
+        heading = HEADING.match(line)
+        title = heading.group(1) if heading else ""
+        if not title:
+            continue
+        # tags, entities and emphasis are markup outside a code span only
+        parts = LINKED_TEXT.sub(r"\1", IMAGE.sub("", title)).split("`")
+        parts[::2] = [EMPHASIS.sub(r"\2", html.unescape(TAG.sub("", part))) for part in parts[::2]]
+        slug = base = "".join(letter for letter in "".join(parts).lower() if letter.isalnum() or letter in " -_").replace(" ", "-")
+        while slug in seen:
+            seen[base] += 1
+            slug = f"{base}-{seen[base]}"
+        seen[slug] = 0
+        found.add(slug)
+    return found
+
+
+def markdown_targets(text):
+    """Link targets outside fenced and inline code."""
+    for line in prose_lines(text):
         line = INLINE_CODE.sub("", line)
         for match in INLINE_LINK.finditer(line):
             yield match.group(1)
@@ -285,15 +318,21 @@ def check_markdown(root, path, text, failures):
     folder = os.path.dirname(os.path.join(root, path))
     for target in markdown_targets(text):
         target = target.strip("<>")
-        if SCHEME.match(target) or target.startswith("#") or PLACEHOLDER & set(target):
+        if SCHEME.match(target) or PLACEHOLDER & set(target):
             continue
-        local = unquote(target.split("#", 1)[0].split("?", 1)[0])
-        if not local:
+        local, _, anchor = target.partition("#")
+        local = unquote(local.split("?")[0])
+        if not local and not anchor:
             continue
         checked += 1
         base = root if local.startswith("/") else folder
-        if not os.path.exists(os.path.join(base, local.lstrip("/"))):
+        named = os.path.join(base, local.lstrip("/")) if local else os.path.join(root, path)
+        if not os.path.exists(named):
             failures.append("link {}: {} does not resolve".format(path, target))
+        elif anchor and named.endswith(".md") and not LINE_ANCHOR.fullmatch(anchor):
+            with open(named, encoding="utf-8", errors="replace") as handle:
+                if unquote(anchor) not in anchors(handle.read()):
+                    failures.append("link {}: {} names no heading".format(path, target))
     # A root path is a command or file the skill runs, usually inside code, so code is not skipped.
     for match in ROOT_PATH.finditer(text):
         relative = match.group(1).rstrip(".")

@@ -54,22 +54,22 @@ The [authority table](teamwork/skills/kick-off/references/protocol.md#authority)
 1. Type `Be this project's teamwork manager: fix the login timeout`, with your own ask after the colon.
 2. Watch the manager file the task and start a worker. The Tasks pane opens beside the chat and lists the task.
 3. Answer the manager when a worker needs you. Reply to a numbered question with the number alone, such as `2`.
-4. Wait for a judge to approve the exact commit. The worker then merges into your main branch, or opens a GitHub pull request if your `AGENTS.md` or `CONTRIBUTING.md` says so. To hold a change back, tell the manager before the judge approves.
+4. Wait for a judge to approve the exact commit. The worker then merges into your main branch and pushes it to `origin`. If your repository's rules ask for pull requests, such as in `AGENTS.md` or its branch protection, the worker opens one on GitHub before the judge and merges it after approval. To hold a change back, tell the manager before the judge approves.
 5. Read the manager's message that the task is done.
 
-One task spends several sessions' worth of usage, since each worker and judge is a session of its own.
+One task spends several sessions' worth of usage, since each worker is a session of its own and each judge a fresh subagent.
 
 ### What runs by itself
 
-You call none of these. The [`kick-off` skill](teamwork/skills/kick-off/SKILL.md) plays every role. Ask the manager for a sentinel, or to hand over to a fresh manager when its context grows long.
+You call none of these. The [`kick-off` skill](teamwork/skills/kick-off/SKILL.md) starts the manager, worker and sentinel roles. Ask the manager for a sentinel, or to hand over to a fresh manager when its context grows long.
 
 | part | when it runs | what it does |
 | --- | --- | --- |
 | [`route-event.py`](teamwork/hooks/route-event.py) hook | a session starts | tells a manager, worker or sentinel its role and what waits on it |
-| `route-event.py` hook | a team session runs a shell command | refuses a write to a GitHub issue and a worker's `cd` into your main checkout |
-| `route-event.py` hook | a worker tries to stop | sends it back once while a task it holds is open |
-| [`print-team-gaps.py`](teamwork/monitors/print-team-gaps.py), the `heartbeat` monitor | a manager has a worker, and in each worker | shows the manager where the board and the team disagree, and wakes a worker when its wait ends |
-| Tasks pane `teamwork-tasks`, [`draw-task-pane.tsx`](teamwork/hooks/draw-task-pane.tsx) | a session becomes a manager | lists what waits on the owner, who holds what, what is blocked and what landed, then open tasks as a tree with a search box |
+| `route-event.py` hook | a session runs a shell command | refuses a call of a teamwork script that does not exist; in a team session, also a write to a GitHub issue and a worker's `cd` into your main checkout |
+| `route-event.py` hook | a worker tries to stop | sends it back once while a task it holds waits on the worker and no subagent or background command of it still runs |
+| [`print-team-gaps.py`](teamwork/monitors/print-team-gaps.py), the `heartbeat` monitor | a manager has a worker, and in each worker | shows the manager new reports and where the board and the team disagree, and tells a worker of an answer, a changed task or an ended wait |
+| Tasks pane `teamwork-tasks`, [`draw-task-pane.tsx`](teamwork/hooks/draw-task-pane.tsx) | a session becomes a manager | shows a search box, then what waits on the owner, who holds what, what is blocked and what landed last, then open tasks as a tree |
 
 ## Paperwork
 
@@ -114,9 +114,9 @@ Homework makes each session keep what it learned, a **lesson**, where the next s
 
 ### Dream: the memory clean-up
 
-A **dream** needs 8 or more changed memory files, and also a repeated mistake or a work preference that is due. It backs memory up and reads recent sessions of every project on your machine. It then tidies every memory folder. Before it hands over a repeat, a preference or a fix that widens a permission or a guard, it asks you with numbered choices. The [dream playbook](homework/skills/wrap-up/references/dream.md) lists each step.
+A **dream** needs 8 or more changed memory files, and a last look for repeated mistakes at least a day old or for your work preferences at least a week old. It backs memory up and reads recent sessions of every project on your machine. It then tidies every memory folder. Before it hands over a repeat, a preference or a fix that widens a permission or a guard, it asks you with numbered choices. The [dream playbook](homework/skills/wrap-up/references/dream.md) lists each step.
 
-A session that cannot run workflows opens a separate Dreamer session in a new herdr tab. Outside herdr, it asks you to type the slash command yourself.
+A session that cannot run workflows opens a separate Dreamer session in a new herdr tab. Outside herdr, it asks you to start that session yourself.
 
 ### What runs by itself
 
@@ -125,7 +125,7 @@ You call none of these.
 | part | when it runs | what it does |
 | --- | --- | --- |
 | [`print-repository-memory.py`](homework/hooks/print-repository-memory.py) hook | a session starts | tells the session where lessons go, and shows the index of lessons true only in this repository |
-| [`signal-wrap-up.py`](homework/hooks/signal-wrap-up.py) hook | a session in a git repository stops | asks for a retro after enough failed or total tool calls, or at the session's 25th call, and counts changed memory files |
+| [`signal-wrap-up.py`](homework/hooks/signal-wrap-up.py) hook | a session in a git repository stops | asks for a retro after enough failed or total tool calls, or at the first stop from the session's 25th call on, and counts changed memory files |
 | [`homework:dreaming-workflow`](homework/workflows/dreaming-workflow.js) | a dream starts | maps recent sessions, digs into the most repeated mistakes and your preferences, and tidies every memory folder |
 
 ### What gets written where
@@ -133,11 +133,11 @@ You call none of these.
 - **A lesson true in every project**: the shared memory folder.
 - **A lesson wrong or harmful outside one repository**: `<memory folder>/<repo>/`, where `<repo>` is the origin's name, else the checkout's folder name.
 - **A lesson about a skill**: memory, marked `skill:`, until a dream asks what to do with it.
-- **A fix to a hook, script or instruction file**: the project's own repository, landed the way that project takes changes. A repository that is not yours gets a patch for you to apply.
+- **A fix to a hook, script or instruction file**: the project's own repository, landed the way that project takes changes. For a repository that is not yours, it works around the fault in what you manage, else writes a patch for you to apply.
 - **History of every retro and dream**: `~/.claude/memory.git`, a bare git directory beside the folder. `git --git-dir ~/.claude/memory.git log -p` shows each change. It keeps a credential once written, so delete it to purge one.
 - **Dream digests**: the plugin's data folder, readable by you alone, with key-like strings of GitHub, Anthropic, OpenAI, Slack and AWS masked.
 
-Move a memory file between the two memory folders with `homework/skills/wrap-up/scripts/move-memory.py <file> <folder>`.
+Move a memory file between the two memory folders, from a clone of this repository, with `homework/skills/wrap-up/scripts/move-memory.py <file> <folder>`.
 
 ### Turn the ask off
 

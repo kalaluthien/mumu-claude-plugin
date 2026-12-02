@@ -9,7 +9,7 @@
 
 ## Local clone install
 
-This is the way the owner of this repository runs the plugins; the marketplace install in the [README](README.md#installation) is the way for everyone else. A clone makes a merged change reach your sessions after a `git pull`, with no reinstall.
+This is the way the owner of this repository runs the plugins; the marketplace install in the [README](README.md#install) is the way for everyone else. A clone makes a merged change reach your sessions after a `git pull`, with no reinstall.
 
 1. Clone the repository:
 
