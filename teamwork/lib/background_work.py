@@ -5,8 +5,24 @@ import subprocess
 
 import claude_config
 
-# what a tool's result says when it starts background work, by tool; a Bash command is read from the record instead, since one moved to the background says so after its own output
+# the key by which a tool's record names the background work it started, by tool; a Bash command moved to the background says so only after its own output
+RECORDED = {"Bash": "backgroundTaskId", "Monitor": "taskId", "Workflow": "taskId"}
+# what a tool's result says when it starts background work, by tool
 STARTED = {"Agent": r"^agentId: (\w+)", "SendMessage": r"\"resumedAgentId\":\s*\"(\w+)\""}
+# the status by which a task notification ends every task it lists, as the one note a resume gives for all its orphaned shells does; it stands before the summary and any output that quotes
+ENDING = r"<status>(?:completed|failed|killed|stopped)</status>"
+# a monitor's end told as an event with no status, by each notice of Claude Code's own that ends one; a socket's error is followed by its close
+CLOSED = r"<task-id>(\w+)</task-id>\s*<summary>(?:(?!</summary>).)*</summary>\s*<event>\[(?:Monitor (?:stopped|timed out|expired)|WebSocket (?:closed|upgrade rejected): |Dropped \d+-byte frame )"
+
+
+def ended(content):
+    """Ids of the tasks the task notifications in CONTENT end."""
+    found = set(re.findall(CLOSED, content, re.S))
+    for note in content.split("<task-notification>"):
+        header = note.split("<summary>")[0]
+        if re.search(ENDING, header):
+            found.update(re.findall(r"<task-id>(\w+)</task-id>", header))
+    return found
 
 
 def text(content):
@@ -14,7 +30,7 @@ def text(content):
 
 
 def running_work(transcript):
-    """Ids of the background agents and commands a transcript started that no task notification has ended yet."""
+    """Ids of the background agents, commands, monitors and workflows a transcript started that no task notification has ended yet."""
     running, tools = set(), {}
     try:
         records = [json.loads(line) for line in open(transcript) if line.strip()]
@@ -24,16 +40,16 @@ def running_work(transcript):
     for record in (record for record in records if record.get("type") in ("user", "assistant", "queue-operation")):
         content = record.get("content") if record.get("type") == "queue-operation" else (record.get("message") or {}).get("content")
         if isinstance(content, str):  # a notification arrives as plain text, never inside a tool result
-            running.difference_update(re.findall(r"<task-id>(\w+)</task-id>.*?<status>(?:completed|failed|killed|stopped)</status>", content, re.S))
+            running.difference_update(ended(content))
             continue
         for block in (block for block in content or [] if isinstance(block, dict)):
             if block.get("type") == "tool_use":
                 tools[block.get("id")] = block.get("name")
                 running.discard((block.get("input") or {}).get("task_id") if block.get("name") == "TaskStop" else None)
-            elif (name := tools.get(block.get("tool_use_id"))) == "Bash":
+            elif (name := tools.get(block.get("tool_use_id"))) in RECORDED:
                 result = record.get("toolUseResult")  # a string for a refused or failed call
-                if isinstance(result, dict) and result.get("backgroundTaskId"):
-                    running.add(result["backgroundTaskId"])
+                if isinstance(result, dict) and result.get(RECORDED[name]):
+                    running.add(result[RECORDED[name]])
             elif name in STARTED and (found := re.search(STARTED[name], text(block.get("content")), re.M)):
                 running.add(found.group(1))
     return running

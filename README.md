@@ -67,7 +67,7 @@ You call none of these. The [`kick-off` skill](teamwork/skills/kick-off/SKILL.md
 | --- | --- | --- |
 | [`route-event.py`](teamwork/hooks/route-event.py) hook | a session starts | tells a manager, worker or sentinel its role and what waits on it |
 | `route-event.py` hook | a session runs a shell command | refuses a call of a teamwork script that does not exist; in a team session, also a write to a GitHub issue and a worker's `cd` into your main checkout |
-| `route-event.py` hook | a worker tries to stop | sends it back once while a task it holds waits on the worker and no subagent or background command of it still runs |
+| `route-event.py` hook | a worker tries to stop | sends it back once while a task it holds waits on the worker and no subagent, background command, monitor or workflow of it still runs |
 | [`print-team-gaps.py`](teamwork/monitors/print-team-gaps.py), the `heartbeat` monitor | a manager has a worker, and in each worker | shows the manager new reports and where the board and the team disagree, and tells a worker of an answer, a changed task or an ended wait |
 | Tasks pane `teamwork-tasks`, [`draw-task-pane.tsx`](teamwork/hooks/draw-task-pane.tsx) | a session becomes a manager | shows a search box, then what waits on the owner, who holds what, what is blocked and what landed last, then open tasks as a tree |
 

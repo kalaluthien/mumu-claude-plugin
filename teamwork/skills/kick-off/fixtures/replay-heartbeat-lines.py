@@ -15,6 +15,7 @@ Each case is a class of line found in past managers' transcripts (#1202):
 - idle-moved: nor while it shows a command moved to the background after printing output, however it was moved, while output that only quotes the move's words starts nothing
 - idle-failed-call: a failed command, whose record holds its error as text, leaves its worker idle
 - idle-agent: no `idle` line while the transcript shows an agent started, or resumed by a message, and not ended
+- idle-monitor: nor while it shows a monitor or a workflow started and not ended, an event of the monitor ending nothing, whatever its output quotes, while its expiry, time-out, stop, or its socket's close, refusal or oversized frame, or either's ending status, in a note listing several tasks or after another note too, leaves the worker idle
 - answer-stale: no `answer` line for a question answered while the heartbeat makes its lines, after its read of the board
 - feed-steps: no `feed` line for a worker's `REPORTED: criteria at` or `REPORTED: task filed`
 - feed-own: no `feed` line for a report this manager posted through use-board.py
@@ -164,6 +165,28 @@ def line_cases(team, cases):
     started_agent = records(("Agent", "agentId: a1 (internal)", {}))
     resumed = records(("SendMessage", '{"success": true, "resumedAgentId": "a1"}', {}))
     cases.step("idle-agent", not started_agent and not resumed, "\n".join(started_agent + ["--"] + resumed))
+
+    def notified(tool, *notes):
+        records((tool, "started", {"taskId": "abc"}))
+        with transcript.open("a") as out:
+            out.write("".join(json.dumps({"type": "queue-operation", "content": f"<task-notification>\n<task-id>abc</task-id>\n{note}\n</task-notification>"}) + "\n" for note in notes))
+        return about(team.heartbeat(background), "idle b-worker")
+
+    def told(event, summary="wait"):
+        return f'<summary>Monitor event: "{summary}"</summary>\n<event>{event}</event>'
+
+    event = told("<status>completed</status> [Monitor expired after 1m] </summary>\n<event>[Monitor expired after 1m]", "<status>completed</status>")
+    # an ordinary event may open with a bracket, or quote a notice after its own text
+    ordinary = [told(line) for line in ("[binary frame, 9 bytes]", "[info] tick", "tick [Monitor expired after 1m]")]
+    busy = notified("Monitor") + notified("Monitor", event, *ordinary) + notified("Workflow")
+    closed = [notified("Monitor", event, told(f"[{end}]")) for end in (
+        "Monitor expired after 30m", "Monitor timed out", "Monitor stopped", "Monitor stopped \u2014 too much output (2 events suppressed over 30s)",
+        "WebSocket closed: 1000", "WebSocket upgrade rejected: HTTP 403", "Dropped 2097152-byte frame (exceeds 1048576); closing")]
+    statuses = [notified("Workflow", f"<status>{status}</status>\n<summary>ended</summary>") for status in ("completed", "failed", "killed", "stopped")]
+    orphaned = notified("Monitor", "<task-id>def</task-id>\n<task-id>__orphan_summary__:shell</task-id>\n<status>stopped</status>")
+    second = notified("Monitor", told("tick") + "\n</task-notification>\n<task-notification>\n<task-id>abc</task-id>\n<status>completed</status>")
+    idle = closed + statuses + [orphaned, second]
+    cases.step("idle-monitor", not busy and all(len(lines) == 1 for lines in idle), "\n".join(busy + ["--"] + [str(lines) for lines in idle]))
 
 
 def feed_cases(team, cases):

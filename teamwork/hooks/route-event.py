@@ -309,7 +309,7 @@ def route(kind, event, role, me, listed):
         gaps = (team_gaps.manager_actions(me, listed) if role == "manager" else team_gaps.worker_goal(me)) or []
         text = "\n".join([f"You are {me['name']}, a teamwork {role}: follow {PLAYBOOKS / (role + '.md')}.", *gaps])
         return {"hookSpecificOutput": {"hookEventName": kind, "additionalContext": text}}
-    # once, so a real wait still stops; never while a subagent or a background command it waits on still runs
+    # once, so a real wait still stops; never while a subagent, background command, monitor or workflow it waits on still runs
     if kind == "Stop" and role == "worker" and not event.get("stop_hook_active") and not background_work.running_work(event.get("transcript_path") or ""):
         goal = [line for line in team_gaps.worker_goal(me) if re.match(r"#\d+ is open ", line)]
         return goal and {"decision": "block", "reason": "\n".join(["Your goal still waits on you:", *goal,
