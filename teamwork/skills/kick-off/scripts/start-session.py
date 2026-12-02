@@ -10,7 +10,8 @@ A manager, a successor included, always runs at model opus, effort low, whatever
 A worker or sentinel started while its manager's heartbeat `print-team-gaps.py` runs under no process of the manager's session gets a warning on stderr naming the command that starts it.
 
 `--steer` puts the steering lines of those keys (print-steering.py lists them) after the kick-off arguments; a key it refuses, exit 2, starts nothing.
-`--channel` starts a sentinel listening on that channel plugin (`plugin:telegram@claude-plugins-official`), so messages sent there reach it; a plugin off Claude Code's channel allowlist starts but registers no channel; a worker or manager refuses it, exit 2.
+`--channel` starts a sentinel listening on that channel plugin (`plugin:telegram@claude-plugins-official`), so messages sent there reach it; a plugin off Claude Code's channel allowlist starts but registers no channel; a worker or manager refuses it, exit 2, and so does an empty plugin; a plugin named twice counts once.
+One bot serves one session at a time, so start at most one sentinel per channel.
 `--repository` names the checkout, main or worktree, whose repository the session joins and whose worktrees its `<cwd>` may be."""
 import os
 import pathlib
@@ -116,6 +117,10 @@ def main(args):
     if options.channel and role != "sentinel":  # a channel delivers messages at any time, which only a sentinel's standing duty waits for
         print(f"start-session.py: --channel: only a sentinel listens on a channel, and {options.name} is a {role}.", file=sys.stderr)
         return 2
+    if "" in options.channel:
+        print("start-session.py: --channel: a plugin name is empty.", file=sys.stderr)
+        return 2
+    options.channel = list(dict.fromkeys(options.channel))  # a plugin named twice would reach `--channels` twice
     role_off = agent.TOOLS_OFF[role].split(",")
     if stray := sorted(set(options.allow) - set(role_off)):
         print(f"start-session.py: --allow {', '.join(stray)}: not a tool this role has off, which is {', '.join(role_off) or 'none'}", file=sys.stderr)

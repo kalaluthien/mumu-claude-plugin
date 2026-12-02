@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Start sessions with `--channel` against a fake herdr and print `PASS` when a sentinel started with two channels runs `--channels` followed by both, a sentinel without one runs no `--channels`,
+"""Start sessions with `--channel` against a fake herdr and print `PASS` when a sentinel started with two channels runs `--channels` followed by both, a channel named twice is passed once, an empty one exits 2, a sentinel without one runs no `--channels`,
 a worker and a manager started with a channel exit 2 saying why with no agent started, and each started with none runs with its tools off, else `FAIL: <what differed>`.
 
 usage: replay-start-channel.py"""
@@ -34,6 +34,15 @@ def check(box):
         problems.append(f"a sentinel with two channels ran {words}")
     if not settings_ok(words) or "--disallowedTools" not in words or "," not in words[words.index("--disallowedTools") + 1:][0]:
         problems.append(f"a sentinel with two channels kept no comma-joined tools off: {words}")
+    done, words = run(box, "a-sentinel", "sentinel a-sentinel manager teamwork-manager the duty", CHANNELS[0], CHANNELS[0])
+    if words.count(CHANNELS[0]) != 1:
+        problems.append(f"a sentinel with one channel twice ran {words}")
+    done, words = run(box, "a-sentinel", "sentinel a-sentinel manager teamwork-manager the duty", *reversed(CHANNELS))
+    if tuple(words[words.index("--channels") + 1:][:2]) != tuple(reversed(CHANNELS)):
+        problems.append(f"a sentinel with two channels in reverse order ran {words}")
+    done, words = run(box, "a-sentinel", "sentinel a-sentinel manager teamwork-manager the duty", "")
+    if done.returncode != 2 or words or "plugin name is empty" not in done.stderr:
+        problems.append(f"a sentinel with an empty channel exited {done.returncode}, said {done.stderr.strip()!r} and ran {words}")
     done, words = run(box, "a-sentinel", "sentinel a-sentinel manager teamwork-manager the duty")
     if "--channels" in words:
         problems.append(f"a sentinel with no channel ran {words}")
