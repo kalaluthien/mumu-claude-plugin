@@ -269,11 +269,11 @@ def push(number, base_name, commit, tags=()):
     return True
 
 
-def same_diff(base, approved, head):
-    """Whether HEAD's tree is APPROVED's change replayed onto where HEAD left BASE, so a rebase that moved only the base keeps the judge's verdict,
+def same_diff(base, judged, head):
+    """Whether HEAD's tree is JUDGED's change replayed onto where HEAD left BASE, so a rebase that moved only the base keeps the judge's verdict,
     while a change that only matches its context, at other lines, does not."""
-    old, new = (git("merge-base", base, ref).stdout.strip() for ref in (approved, head))
-    replayed = git("merge-tree", "--write-tree", f"--merge-base={old}", new, approved).stdout.split()[:1]  # empty when git cannot merge
+    old, new = (git("merge-base", base, ref).stdout.strip() for ref in (judged, head))
+    replayed = git("merge-tree", "--write-tree", f"--merge-base={old}", new, judged).stdout.split()[:1]  # empty when git cannot merge
     return replayed == [git("rev-parse", f"{head}^{{tree}}").stdout.strip()]
 
 

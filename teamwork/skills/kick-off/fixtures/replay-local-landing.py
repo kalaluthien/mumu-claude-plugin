@@ -12,7 +12,7 @@ usage: replay-local-landing.py [--case <name>]   (no argument: every one in turn
 - no-origin: a repository with no remote merges locally and removes the worker's worktree with no gh call, and pushes nothing
 - swap-retired: a swapped-out worker's branch, the ancestor of its successor's merged branch, is removed with its worktree once the successor's change merges, and one branch is left
 - owned-branches: removing a worker removes each merged `<name>-<word>` branch it owns, here and on `origin`, keeps one with unmerged commits and an `origin` one of no worker branch name and says so, and leaves a branch of another name
-- rebased: a sha a judge approved still merges once a rebase onto a moved base left its diff the same, and is refused once the rebased branch changed its diff, by its text or by whitespace alone
+- rebased: a sha a judge approved still merges once a rebase onto a moved base left its diff the same, or onto a base that took one of its edits, and is refused once the rebased branch changed its diff, by its text or by whitespace alone
 - conflict-marker: a change whose file adds a leftover `|||||||` conflict marker line is refused with its file and line, and nothing moves, while one that adds a Markdown `=======` heading underline merges
 - dirty-base: an uncommitted file of the base checkout that the change also edits, its name holding a space, refuses the merge before any push, and nothing moves
 - closed: `find <task>...` lists each open change citing one of the tasks by its title, else its body's first task url, and none by a later mention, nor an abandoned one; an `abandon` with no reason and an unknown verb print the usage, exit 2 and change nothing; another worker's `abandon` of a change, and its own worker's with a blank reason, exit 1 and leave it open, its own worker's closes it unmerged with its reason, trimmed, the branch's tip and the time, and a second close and a merge of it are then refused, the base as it was
@@ -190,7 +190,23 @@ def rebased(work, edit):
     return merged(sandbox, tree, approved), sandbox
 
 
+def partly_taken(work):
+    """A merge of an approved two-commit change, rebased onto a base that had taken the first of its edits."""
+    sandbox = setup(work)
+    tree, _ = worker(sandbox)
+    commit_in(sandbox, tree, "d.txt", "more work\n", "more")
+    approved = rev(sandbox, tree, "HEAD")
+    judge(sandbox, tree, "1", head=approved)
+    commit_in(sandbox, sandbox.repository, "b.txt", "work\n", "the base takes one edit")
+    sandbox.git("push", "-q", "origin", "main")
+    sandbox.git("rebase", "-q", "main", cwd=tree)
+    return merged(sandbox, tree, approved), sandbox
+
+
 def case_rebased(work):
+    run, sandbox = partly_taken(work / "taken")
+    if run.returncode or not (sandbox.repository / "d.txt").exists() or change_state(sandbox) != "CLOSED":
+        return replay_probe.fail(f"a rebase onto a base that took one edit: merge exited {run.returncode}: {run.stderr.strip()}")
     run, sandbox = rebased(work / "same", None)
     if run.returncode or not (sandbox.repository / "b.txt").exists() or change_state(sandbox) != "CLOSED":
         return replay_probe.fail(f"a rebase with the same diff: merge exited {run.returncode}: {run.stderr.strip()}")
