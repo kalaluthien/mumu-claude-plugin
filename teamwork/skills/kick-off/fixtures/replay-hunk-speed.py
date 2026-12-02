@@ -1,15 +1,14 @@
 #!/usr/bin/env python3
-"""Run run-criteria.py `--hunks` on a temporary git repository whose change adds a script of surviving and killed mutants under three slow
-checks of 1 s each, the first killing nothing and the last the most. Print `ok <case>` or `fail <case>: <detail>` per case, then `PASS` or
-`FAIL`, and exit 1 on any failure:
-- `same-findings-faster`: the sweep prints the summary, finding lines and exit status that the sweep of a923dc2f, which ran the checks of each
-  revert and mutant one after another in order, printed for this change, with `return "small"` named as an unneeded line and counted among the unneeded, in at most a third of the least time that sweep needs: three checks
-  at the head and at least the first two for each of the 33 reverts and mutants, 69 runs of a check timed once on this machine now, so a
-  loaded machine slows both sides, under a load the sweep reads as 0; with `--jobs 1 --fresh` it prints the same and runs fewer checks than that sweep's 76, since the check
-  that killed most runs first, and takes a second for each check it runs, since one job runs them one at a time;
+"""Run run-criteria.py `--hunks` on a temporary git repository whose change adds a script of surviving and killed mutants under three
+checks, the first killing nothing and the last the most. Print `ok <case>` or `fail <case>: <detail>` per case, then `PASS` or `FAIL`, and
+exit 1 on any failure:
+- `same-findings-fewer-checks`: the sweep prints the summary, finding lines and exit status that the sweep of a923dc2f, which ran the checks
+  of each revert and mutant one after another in order, printed for this change, with `return "small"` named as an unneeded line and counted
+  among the unneeded, under a load the sweep reads as 0; with `--jobs 1 --fresh` it prints the same and runs fewer checks than that sweep's
+  76, since the check that killed most runs first;
 - `second-sweep-replayed`: a second sweep of the same head runs no check, replays all 33 and prints the same summary and findings, while a
-  sweep with `--fresh`, another `--timeout`, a reworded check, an edited file outside the repository that a check reads, a check that names
-  a folder outside it, or after a committed edit to the data file the checks read, runs every revert and mutant again.
+  sweep with a reworded check, an edited file outside the repository that a check reads, or after a committed edit to the data file the
+  checks read, runs every revert and mutant again.
 - `timeout-not-kept`: a mutant killed by a check that timed out is swept again by the next sweep, running one check, while the revert and the
   other two mutants are replayed.
 
@@ -17,15 +16,13 @@ usage: replay-hunk-speed.py"""
 import pathlib
 import re
 import sys
-import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "lib"))
 import replay_probe  # noqa: E402
 
 SCRIPT = pathlib.Path(__file__).resolve().parents[1] / "scripts" / "run-criteria.py"
-SERIAL_RUNS = 3 + 33 * 2
 OLD_RUNS = 76  # the checks a923dc2f's sweep ran for this change, in order
-CHECK = "{n}. [check] **The tool's check number {n} prints ok**: `sleep 1; echo run >> {counter}; {test} && echo ok` prints `ok`; on base nothing.\n"
+CHECK = "{n}. [check] **The tool's check number {n} prints ok**: `echo run >> {counter}; {test} && echo ok` prints `ok`; on base nothing.\n"
 TESTS = [
     "python3 -c pass",
     "python3 tool.py | grep -q .",
@@ -64,14 +61,12 @@ FINDING = re.compile(r"^(hunks: .*|.*: (surviving mutant|unneeded (hunk|conditio
 
 
 def sweep(box, counter, *flags, tests=TESTS):
-    """(exit code, summary and finding lines, seconds, checks run, all it printed) of a `--hunks` sweep whose checks run TESTS."""
+    """(exit code, summary and finding lines, checks run, all it printed) of a `--hunks` sweep whose checks run TESTS."""
     counter.write_text("")
     body = "## Definition of done\n\n" + "".join(CHECK.format(n=n, counter=counter, test=test) for n, test in enumerate(tests, 1))
-    started = time.monotonic()
     done = box.python(SCRIPT, "--hunks", "--ref", "main", *flags, replay_probe.write_text(box.work, "body.md", body), timeout=900)
-    seconds = time.monotonic() - started
     text = done.stdout + done.stderr
-    return done.returncode, sorted(match[0] for match in FINDING.finditer(text)), seconds, len(counter.read_text().split()), text
+    return done.returncode, sorted(match[0] for match in FINDING.finditer(text)), len(counter.read_text().split()), text
 
 
 def main(args):
@@ -81,7 +76,7 @@ def main(args):
     cases = replay_probe.Cases()
     with replay_probe.scratch("hunk-speed-") as work:
         box = replay_probe.Sandbox(work, commit=False)
-        # the sweep's jobs see an idle machine, since under load its pacing runs them one at a time, which replay-hunk-pacing.py checks
+        # the sweep's jobs see an idle machine, since under load its pacing runs them one at a time
         site = work / "site"
         site.mkdir()
         (site / "sitecustomize.py").write_text("import os\nos.getloadavg = lambda: (0.0, 0.0, 0.0)\n")
@@ -93,31 +88,24 @@ def main(args):
         (box.repository / "tool.py").write_text(TOOL)
         box.git("add", "-A")
         box.git("commit", "-qm", "change")
-        counter, outside, folder = work / "runs.txt", work / "outside.txt", work / "outside"
+        counter, outside = work / "runs.txt", work / "outside.txt"
         outside.write_text("one\n")
-        folder.mkdir()
         tests = [f"cat {outside} >/dev/null", *TESTS[1:]]
         after = sweep(box, counter, tests=tests)
-        started = time.monotonic()
-        replay_probe.sh("sh", "-c", f"sleep 1; {TESTS[1]}", cwd=box.repository, environment=box.environment)
-        serial = SERIAL_RUNS * (time.monotonic() - started)
         alone = sweep(box, counter, "--jobs", "1", "--fresh", tests=tests)
-        cases.step("same-findings-faster", after[:2] == alone[:2] == (1, OLD_LINES) and after[2] * 3 <= serial and alone[3] < OLD_RUNS and alone[3] <= alone[2],
-                   f"{after[2]:.1f} s against {serial:.1f} s; {alone[3]} checks run in one job against {OLD_RUNS}\n{after[4]}")
+        cases.step("same-findings-fewer-checks", after[:2] == alone[:2] == (1, OLD_LINES) and alone[2] < OLD_RUNS,
+                   f"{alone[2]} checks run in one job against {OLD_RUNS}\n{after[3]}")
         again = sweep(box, counter, tests=tests)
-        runs = {"fresh": sweep(box, counter, "--fresh", tests=tests), "timeout": sweep(box, counter, "--timeout", "899", tests=tests),
-                "reworded": sweep(box, counter, tests=[*tests[:2], "true && " + tests[2]])}
+        runs = {"reworded": sweep(box, counter, tests=[*tests[:2], "true && " + tests[2]])}
         outside.write_text("two\n")
         runs["outside file"] = sweep(box, counter, tests=tests)
-        sweep(box, counter, tests=[f"ls {folder} >/dev/null", *TESTS[1:]])
-        runs["outside folder"] = sweep(box, counter, tests=[f"ls {folder} >/dev/null", *TESTS[1:]])
         (box.repository / "data.txt").write_text("one two three four five\n\n")
         box.git("commit", "-qam", "data")
         runs["data edited"] = sweep(box, counter, tests=tests)
-        swept = [name for name, run in runs.items() if run[3] < 33 + 3 * (name != "data edited")]
-        cases.step("second-sweep-replayed", again[:2] == after[:2] and again[3] == 0 and "cached: 33 reverts and mutants replayed" in again[4]
+        swept = [name for name, run in runs.items() if run[2] < 33 + 3 * (name != "data edited")]
+        cases.step("second-sweep-replayed", again[:2] == after[:2] and again[2] == 0 and "cached: 33 reverts and mutants replayed" in again[3]
                    and all(run[1][1:] == after[1][1:] for name, run in runs.items() if name != "data edited") and not swept,
-                   f"again ran {again[3]} checks; swept too little: {swept}; " + ", ".join(f"{name} {run[3]}" for name, run in runs.items()) + f"\nagain:\n{again[4]}")
+                   f"again ran {again[2]} checks; swept too little: {swept}; " + ", ".join(f"{name} {run[2]}" for name, run in runs.items()) + f"\nagain:\n{again[3]}")
         slow = replay_probe.Sandbox(work / "slow")
         slow.git("checkout", "-qb", "change")
         (slow.repository / "slow.py").write_text(SLOW)

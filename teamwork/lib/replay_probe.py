@@ -120,8 +120,10 @@ def as_claude(argv, options, folder):
     session's name from the nearest `claude` above it; the options sit in the shell's own line, which then runs ARGV."""
     stand_in = pathlib.Path(folder) / "claude"
     stand_in.parent.mkdir(parents=True, exist_ok=True)
-    if not stand_in.exists():
+    try:
         stand_in.symlink_to("/bin/sh")
+    except FileExistsError:  # another thread of the same runner made it first
+        pass
     return [str(stand_in), "-c", f': {shlex.join(map(str, options))} ; "$@"', "claude", *map(str, argv)]
 
 

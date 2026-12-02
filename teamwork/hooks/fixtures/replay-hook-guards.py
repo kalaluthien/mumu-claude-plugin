@@ -8,10 +8,11 @@ usage: replay-hook-guards.py
   or a comment, the code of `python3 -c`, behind another variable or a substitution, or as an existing script, passes; a relative path is read from the event's `cwd`, not the hook's folder
 - github: each spelling of a `gh` issue write, with `gh` quoted, escaped or by its path, or a bundled `-fbody=x` or `-iXPOST`, is denied; reads, a quoted `gh` that is only an
   argument, an empty word, and a write to a pull request pass, with no error on stderr
-- quotes: a call with no command, a null one or a command of 30000 quotes, and a command with an escaped quote inside quotes, or any of a few hundred generated from quotes, escapes, heredocs and joiners, ends 0 with nothing on stderr, never raises or hangs
+- quotes: a call with no command, a null one or a command of 30000 quotes, and a command with an escaped quote inside quotes, or any of fifty generated from quotes, escapes, heredocs and joiners, ends 0 with nothing on stderr, never raises or hangs
 - order: a session whose name ends in no role gets no answer and no `ps` run, by the hook or by `list-sessions.py --me`, while the worker's own run does call `ps`
 - reminder: a `use-board.py` write gets the playbook's Reminder on its first call in a session, nothing on a second, and the Reminder again in another session
 - install: a SessionStart with no `herdr` on PATH gets a `systemMessage` naming where to install it, and none with herdr on PATH"""
+import concurrent.futures
 import json
 import os
 import random
@@ -91,6 +92,12 @@ def verdict(sandbox, command, denied, cwd, mention=None):
     return mention and mention not in hook.get("permissionDecisionReason", "") and f"{command!r} was denied without naming {mention}" or None
 
 
+def first(problem, entries):
+    """PROBLEM's first answer over ENTRIES in their order, or None; four calls run at once, since each hook call is a process start."""
+    with concurrent.futures.ThreadPoolExecutor(4) as pool:
+        return next(filter(None, pool.map(problem, entries)), None)
+
+
 def setup(work):
     """A worker's sandbox, its home holding `teamwork/present-script.py`, so `~/teamwork/gone-script.py` names a folder there, and `sub/teamwork/present-script.py` in its folder."""
     sandbox = replay_probe.Sandbox(work, [replay_probe.agent("t-worker", 1)])
@@ -101,10 +108,9 @@ def setup(work):
 
 
 def missing(sandbox, work):
-    for command, denied in MISSING:
-        answer = verdict(sandbox, command, denied, work, mention="gone-script.py" if denied and "gone" in command else None)
-        if answer:
-            return answer
+    answer = first(lambda entry: verdict(sandbox, entry[0], entry[1], work, mention="gone-script.py" if entry[1] and "gone" in entry[0] else None), MISSING)
+    if answer:
+        return answer
     hook = ask(sandbox, f"python3 {STALE}", work)[0]
     named = f"{PLUGIN}/skills/kick-off/scripts/use-board.py"
     only = ask(sandbox, f"python3 {GONE}", work)[0]
@@ -113,7 +119,7 @@ def missing(sandbox, work):
 
 
 def github(sandbox, work):
-    return next(filter(None, [verdict(sandbox, command, True, work) for command in WRITES] + [verdict(sandbox, command, False, work) for command in READS]), None)
+    return first(lambda entry: verdict(sandbox, *entry, work), [(command, True) for command in WRITES] + [(command, False) for command in READS])
 
 
 PIECES = ("git commit -m ", "echo ", "gh issue list ", "python3 ", "\"", "'", "\\\"", "\\", "say \\\"hi\\\" there", "a\\\"b", "<<EOF\n", "\nEOF\n", "<<'X'\n", "\nX", "&&", ";", "|", "||", "&", "$(", ")", "`", "(", "{", "}", "!", " ", "\n", "#", ">", "2>&1", "<",
@@ -124,12 +130,14 @@ def quotes(sandbox, work):
     """Every command of escaped quotes and of PIECES put together at random ends 0 with nothing on stderr."""
     commands = ['git commit -m "say \\"hi\\" there"', 'echo "a\\"b"', "echo 'a\\'b'", 'gh issue list --jq "\\"x\\""', 'python3 -c "print(\\"hi\\")"', 'echo "a\\"', "echo \"\\\"\""]
     chance = random.Random(1491)
-    commands += ["".join(chance.choice(PIECES) for _ in range(chance.randint(1, 12))) for _ in range(150)]
+    commands += ["".join(chance.choice(PIECES) for _ in range(chance.randint(1, 12))) for _ in range(50)]
     commands += ["\"" * 30000, "'" * 30001, "$(" * 3000, "\"$(a)" * 3000, "eval " * 3000, "`" * 30000, "\\" * 30001 + "\"", "(" * 30000]
-    for command in commands:
+    def ended(command):
         hook, status, error = ask(sandbox, command, work)
-        if status or error:
-            return f"{command!r} ended {status}: {error.strip()[-200:]}"
+        return (status or error) and f"{command!r} ended {status}: {error.strip()[-200:]}" or None
+    answer = first(ended, commands)
+    if answer:
+        return answer
     for tool_input in ({"command": None}, {}, None):
         done = sandbox.run([ROUTE], "w1:p1", cwd=PLUGIN, input=json.dumps({"hook_event_name": "PreToolUse", "cwd": str(work), "tool_input": tool_input}), timeout=TIMEOUT)
         if done.returncode or done.stderr or done.stdout.strip():

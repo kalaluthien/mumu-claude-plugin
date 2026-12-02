@@ -36,16 +36,12 @@ or `FAIL write gate`, and exit 1 on any failure:
 - `nameless-files`: a session started with no name and no recorded one files a task, the commit by `teamwork`;
 - `outsider-records`, `record-no-id`: a session in no team records a worker's name as its own, and a session with no id records nothing;
 - `recorded-name`: a worker started as its name, whose session a past rename recorded as another worker's, decides by the name it was started with, its decision trimmed;
-- `renamed-writer`: the same session started with no name decides by the name the rename recorded;
-- `rename-role`: `replay-own-readers.py` passes, among its cases a worker's rename to a manager's name refused as changing its role;
-- `close`: `replay-local-landing.py --case closed` passes: a worker closes its own change unmerged, another worker's close, a close with a blank reason and a
-  second close and a merge of the closed change are refused.
+- `renamed-writer`: the same session started with no name decides by the name the rename recorded.
 
 usage: replay-write-gate.py"""
 import json
 import pathlib
 import re
-import subprocess
 import sys
 
 SKILL = pathlib.Path(__file__).resolve().parents[1]
@@ -53,8 +49,6 @@ sys.path.insert(0, str(SKILL.parents[1] / "lib"))
 import replay_probe  # noqa: E402
 
 USE = SKILL / "scripts" / "use-board.py"
-LANDING = SKILL / "fixtures" / "replay-local-landing.py"
-READERS = SKILL / "fixtures" / "replay-own-readers.py"
 LIB = SKILL.parents[1] / "lib"
 REF = "refs/teamwork-blackboard"
 TYPED = "ship the probe on friday, not before"
@@ -217,11 +211,6 @@ def replay(box, work):
     done = box.run([sys.executable, "-c", "import board_writers; board_writers.record('probe-new-worker')"], PYTHONPATH=str(LIB), **{**outsider, "CLAUDE_CODE_SESSION_ID": ""})
     cases.step("record-no-id", done.returncode == 0 and sorted(path.name for path in names.iterdir()) == kept, f"exit {done.returncode} {done.stderr}; kept {sorted(path.name for path in names.iterdir())}")
     cases.step("outsider-records", done.returncode == 0 and (names / f"{outsider['CLAUDE_CODE_SESSION_ID']}.json").is_file(), f"exit {done.returncode} {done.stderr}")
-
-    readers = subprocess.run([sys.executable, str(READERS)], capture_output=True, text=True)
-    cases.step("rename-role", readers.returncode == 0 and "ok rename-role" in readers.stdout.splitlines(), readers.stdout + readers.stderr)
-    closed = subprocess.run([sys.executable, str(LANDING), "--case", "closed"], capture_output=True, text=True)
-    cases.step("close", closed.returncode == 0 and closed.stdout.strip().endswith("PASS"), closed.stdout + closed.stderr)
     return cases.finish()
 
 

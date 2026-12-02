@@ -143,16 +143,20 @@ def run_cases(base):
     good = missing.returncode == 2 and not missing.stdout and "usage: list-unreached.py" in missing.stderr
     print(("ok" if good else "FAIL") + " a root that is no folder prints its usage on stderr and exits 2")
     holds = holds and good
-    for name, (files, appended, wanted, absent) in CASES.items():
+    # one copy holds every case that lists lines and a second every case that lists none, each planted under names of its own
+    for listing in (True, False):
+        batch = {name: case for name, case in CASES.items() if bool(case[2]) == listing}
         with tempfile.TemporaryDirectory() as work:
             root = pathlib.Path(work)
             shutil.copytree(base, root, dirs_exist_ok=True)
-            plant(root, files, appended)
+            for files, appended, _, _ in batch.values():
+                plant(root, files, appended)
             result = subprocess.run([sys.executable, str(script), str(root)], capture_output=True, text=True)
-            lines = result.stdout.splitlines()
+        lines = result.stdout.splitlines()
+        for name, (_, _, wanted, absent) in batch.items():
             problems = ["missing " + want for want in wanted if want not in lines]
             problems += ["wrongly names " + path for path in absent for line in lines if path in line]
-            problems += [] if result.returncode == (1 if wanted else 0) else ["exit {}".format(result.returncode)]
+            problems += [] if result.returncode == (1 if listing else 0) else ["exit {}".format(result.returncode)]
             problems += ["stderr " + result.stderr.strip()[-120:]] if result.stderr else []
             print("ok " + name if not problems else "FAIL {}: {}".format(name, "; ".join(problems)))
             holds = holds and not problems

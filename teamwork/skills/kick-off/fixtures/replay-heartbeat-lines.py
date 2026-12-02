@@ -139,16 +139,16 @@ def feed_cases(team, cases):
     sandbox = team.sandbox
     root = team.file("Probe a root the worker reports on", holder="r-worker")
     sandbox.herdr([manager, replay_probe.agent("r-worker", 9, "working")])
-    with sandbox.monitor("w1:p1", 20, team.work / "feed.log") as live:
+    with sandbox.monitor("w1:p1", 200, team.work / "feed.log") as live:
         # a first read feeds nothing old, and a manager's poll lists the sessions once, and once more before a line, so a third list opens its second poll at the latest
         live.until(lambda: live.lists() >= 3)
         for line in ("criteria at 0123abc", "task filed", "landed in the probe change"):
             team.use("comment", root, "--reported", line, pane="w1:p9")
         mine = team.use("comment", root, "--reported", "the manager's own note")
-        code = live.end(timeout=120)
+        settled = live.polls(2)  # two whole polls read every comment above; the monitor is ended on leaving
     fed = [line for line in live.text().splitlines() if line.startswith("feed ")]
-    said = " ".join(fed) + ("" if code == 0 else f" exit {code}")
-    cases.step("feed-steps", "landed in the probe change" in said and "criteria at" not in said and "task filed" not in said and code == 0, live.text())
+    said = " ".join(fed) + ("" if settled else " ended before two polls")
+    cases.step("feed-steps", "landed in the probe change" in said and "criteria at" not in said and "task filed" not in said and settled, live.text())
     cases.step("feed-own", fed and all(line.startswith(f"feed #{root} ") for line in fed) and "own note" not in said and mine, live.text())
 
 

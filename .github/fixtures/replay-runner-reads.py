@@ -30,8 +30,8 @@ root, `forked` `sh` by `multiprocessing` with its environment kept, `spawner` `s
 Cases:
 - `first`: the first check runs every runner;
 - `replayed`: a second check on the same files runs only `editor` and `moder`, since the file each read changed, in bytes or in mode, while it ran;
-- `elsewhere`, `github`, `root`: a change to a file of the plugin no traced runner read, under `.github/` or at the root runs the untraced
-  runners alone;
+- `elsewhere`, `github`, `root`: changes to a file of the plugin no traced runner read, under `.github/` and at the root, checked at once,
+  run the untraced runners alone;
 - `read`, `listed`, `statted`, `child-read`, `script-read`, `opened`, `compiled-read`, `dirfd-read`, `import-listed`, `mode`, `asked`, `sized`, `kinded`, `made`, `unwritten`: a change to the file `reader` read, a new file in the
   folder `lister` listed, the path `stat` asked for coming into being, a change to the file `child` or `script` read and a new
   file in the folder `opener` opened, a change to the source of the module `compiled` imported or to the file `dirfd` opened, a new file in the folder the module `compiled` imported listed,
@@ -40,6 +40,7 @@ Cases:
 - `gone-read`, `closed-read`, `replaced-read`, `launched-read`, `walked`, `entered`, `linked`: a change to the file `gone`, `closed`, `replaced` or the child of `launcher` read, a
   new file in the folder `quiet` walked, the folder `changer` entered coming into being and an entry of the folder `lister` listed
   becoming a link to a file of the same bytes each run that runner beside the untraced ones;
+  the changes to a file's bytes or a folder's entries are checked by one check, and the changes of mode, size, kind, link or folder by a second;
 - `compiled-later`: the module `compiled` imported from its source being compiled afterwards replays `compiled`, since bytecode is no read of its own;
 - `kept`: the file `reader` read put back as it was, beside a change elsewhere in the plugin, runs the untraced ones alone, since the record of
   that earlier read is kept beside the newer one;
@@ -193,13 +194,22 @@ def main(args):
         def change(path, text="two\n"):
             (work / path).write_text(text)
 
+        def settle(batch):
+            """One check after a batch of changes, each owned by one runner: the untraced ones and exactly those runners run."""
+            got = check()
+            for name, runner in batch:
+                step(name, runner in got[0] and got[0] == sorted(set(UNTRACED) | {runner for _, runner in batch}), got)
+            batch.clear()
+
+        batch = []
         got = check()
         step("first", got[0] == sorted(RUNNERS), got)
         got = check()
         step("replayed", got[0] == ["editor", "moder"], got)
-        for name, path in (("elsewhere", "alpha/data/other.txt"), ("github", ".github/notes.txt"), ("root", "notes.txt")):
+        for path in ("alpha/data/other.txt", ".github/notes.txt", "notes.txt"):
             change(path)
-            got = check()
+        got = check()
+        for name in ("elsewhere", "github", "root"):
             step(name, got[0] == UNTRACED, got)
         for name, runner, path in (("read", "reader", "alpha/data/read.txt"), ("listed", "lister", "alpha/listed/new.txt"), ("statted", "stat", "alpha/flag"),
                                    ("child-read", "child", "alpha/data/child.txt"),
@@ -207,8 +217,8 @@ def main(args):
                                    ("gone-read", "gone", "alpha/data/gone.txt"), ("closed-read", "closed", "alpha/data/closed.txt"), ("replaced-read", "replaced", "alpha/data/replaced.txt"), ("launched-read", "launcher", "alpha/data/launched.txt"),
                                    ("walked", "quiet", "alpha/walked/new.txt")):
             change(path)
-            got = check()
-            step(name, got[0] == sorted(UNTRACED + [runner]), got)
+            batch.append((name, runner))
+        settle(batch)
         for name, runner, alter in (("mode", "access", lambda: (work / "alpha" / "data" / "mode.sh").chmod(0o644)),
                                     ("asked", "asker", lambda: (work / "alpha" / "data" / "ask.sh").chmod(0o644)),
                                     ("sized", "sizer", lambda: change("alpha/data/size.txt", "three\n")),
@@ -220,8 +230,8 @@ def main(args):
                                                                   change("alpha/data/other.txt", "four\n"))),
                                     ("made", "maker", lambda: ((work / "alpha" / "made").mkdir(), change("alpha/made/x.txt")))):
             alter()
-            got = check()
-            step(name, got[0] == sorted(UNTRACED + [runner]), got)
+            batch.append((name, runner))
+        settle(batch)
         subprocess.run([sys.executable, "-m", "py_compile", "alpha/lib/listing.py"], cwd=work, env=environment, check=True)
         got = check()
         step("compiled-later", "compiled" not in got[0], got)

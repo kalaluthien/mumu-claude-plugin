@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Replay the team in varied scenarios, each in a scratch repository with a git board and the fake herdr, each run under a stand-in `claude` started
+"""Replay the team in varied scenarios, each in a scratch repository with a git board and the fake herdr `fake-herdr/herdr`, each run under a stand-in `claude` started
 as the session its pane holds; print `ok <scenario>` or `fail <scenario>: <the output that failed>` per scenario, then `PASS` or `FAIL`, and exit 1
 on any failure.
 
@@ -244,10 +244,10 @@ def moved_answer(box):
 BOX = "─" * 20 + " teamwork-manager ─\n❯ {draft}\n" + "─" * 40 + "\n  -- INSERT --"
 
 
-def rename(box, session_id, seconds=60, **more):
-    """rename-session.py run by the manager in w9:p1, whose /rename the fake herdr records in the sandbox's transcript, as Claude Code does."""
+def rename(box, session_id, seconds=60, variables=(), **more):
+    """rename-session.py run by the manager in w9:p1, with the environment VARIABLES, whose /rename the fake herdr records in the sandbox's transcript, as Claude Code does."""
     box.herdr([agent("teamwork-manager", 1, "idle", "w9", agent_session={"value": session_id}, **more)])
-    return run(box, [RENAME, "renamed-manager"], "w9:p1", seconds=seconds, CLAUDE_CODE_SESSION_ID=session_id)
+    return run(box, [RENAME, "renamed-manager"], "w9:p1", seconds=seconds, CLAUDE_CODE_SESSION_ID=session_id, **dict(variables))
 
 
 def hinted_rename(box):
@@ -258,7 +258,7 @@ def hinted_rename(box):
 
 def kept_draft(box):
     """A session whose prompt box holds an unsent draft is sent no `/rename`: the script says why it did not rename, and the draft stays."""
-    code, out = rename(box, "draft-id", seconds=90, screen=BOX.format(draft="half a sentence"))
+    code, out = rename(box, "draft-id", variables={"TEAMWORK_RENAME_SESSION_DRAFT_WAIT": "2"}, screen=BOX.format(draft="half a sentence"))
     typed = (box.config / "projects").exists()  # the fake herdr writes a transcript only for a typed `/rename`
     return code == 1 and out.startswith("not renamed to renamed-manager: the prompt box holds an unsent draft") and not typed, out
 

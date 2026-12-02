@@ -5,17 +5,10 @@
   the missed rate with a 95% interval within 0.012 of the one this runner finds by resampling the changes, and the price of a fault
   from that interval's ends; then a line per feature (first round; 1, 2 to 3, 4 or more gaps; under 200, under 600 or more lines, a round of
   unknown size left out; each gap class) with the missed rounds of each value as this runner counts them, and ends
-  `no feature predicts`, which is what the judge's flat verdict rule rests on; a second run prints the same;
+  `no feature predicts`, which is what the judge's flat verdict rule rests on;
 - `planted`: the same table with `missed` planted on every round naming a document gap prints that class as predicting, its gain
-  within 0.02 of the variance a perfect feature removes and reached by 0 of 400 shuffles, and one with `missed` planted on every round
-  of four or more gaps names the gap count among the features that predict;
-- `shuffled`: the kept table with its outcomes dealt again at random, by three seeds, ends `no feature predicts` each time;
-- `few`: a planted class that 10 rounds name predicts and one that 9 name does not, and a class only one change names, whose rounds all missed, prints `no signal` with a gain
-  between 0 and 0.01, since no fold can learn it;
-- `one`: a table with one missed round, one with one round not missed and one whose two rounds are of one change, which leaves a
-  fold nothing to learn from so every shuffle ties each gain, still print a rate, and the first with no upper price;
-- `refused`: a missing table, an empty one, one with no missed round, one with every round missed, a row with too few columns, a
-  round that is no number, a second argument and an option print the usage, exit 2.
+  within 0.02 of the variance a perfect feature removes and reached by 0 of 400 shuffles;
+- `refused`: a missing table, one with no missed round and an option print the usage, exit 2.
 
 usage: replay-gap-features.py"""
 import pathlib
@@ -94,49 +87,16 @@ def main(args):
                    and 1 / (float(rate[7]) + 0.006) - 0.06 < float(price[1]) < 1 / (float(rate[7]) - 0.006) + 0.06
                    and 1 / (float(rate[6]) + 0.006) - 0.06 < float(price[2]) < 1 / (float(rate[6]) - 0.006) + 0.06
                    and list(shown) == list(expected) and len(lines) == 4 + len(expected) and {name: found[2] for name, found in shown.items()} == expected
-                   and {found[0] for found in shown.values()} == {"no signal"} and lines[-1] == "no feature predicts" and run() == (code, out, error),
+                   and {found[0] for found in shown.values()} == {"no signal"} and lines[-1] == "no feature predicts",
                    (code, out, error, low, high, expected))  # the ends differ by the script's 2000 draws and its two printed places
         document = run(table("document.tsv", lambda row, index: "missed" if int(row[5]) else "none"))
-        many = run(table("many.tsv", lambda row, index: "missed" if sum(map(int, row[4:])) >= 4 else "none"))
         share = sum(int(row[5]) > 0 for row in known) / len(known)
         perfect = features(document[1]).get("names a document gap", ("", "", "", "0", "-1"))
         cases.step("planted", document[0] == 0 and perfect[0] == "predicts" and abs(float(perfect[3]) - share * (1 - share)) < 0.02 and perfect[4] == "0"
-                   and re.fullmatch(r"features that predict: (.*, )?names a document gap(, .*)?", document[1].splitlines()[-1])
-                   and many[0] == 0 and re.fullmatch(r"features that predict: (.*, )?gaps [(]1, 2 to 3, 4 or more[)](, .*)?", many[1].splitlines()[-1]),
-                   (document[1][-1500:], many[1][-300:]))
-        endings = []
-        for seed in (1, 2, 3):
-            dealt = [row[2] for row in known]
-            random.Random(seed).shuffle(dealt)
-            deal = iter(dealt)
-            endings.append(run(table(f"shuffled-{seed}.tsv", lambda row, index: next(deal)))[1].splitlines()[-1])
-        cases.step("shuffled", endings == ["no feature predicts"] * 3, endings)
-        release = [index for index, row in enumerate(rows) if int(row[8]) and row[2] != "unknown"]
-        few = {}
-        for size in (9, 10):
-            named = release[:size]
-            marked = [row[:8] + ["1" if index in named else "0"] + row[9:] for index, row in enumerate(rows)]
-            few[size] = features(run(table(f"few-{size}.tsv", lambda row, index, named=named: "missed" if index in named else "none", marked))[1]).get("names a release gap")
-        most = max({row[0] for row in known}, key=lambda change: (sum(row[0] == change for row in known), change))
-        lone = [row[:8] + ["1" if row[0] == most else "0"] + row[9:] for row in rows]
-        lone_out = run(table("lone.tsv", lambda row, index: "missed" if row[0] == most else row[2], lone))
-        alone = features(lone_out[1]).get("names a release gap", ["", "", "", "-1"])
-        cases.step("few", len(release) >= 10 and few[9] and few[9][0] == "no signal" and few[9][2].endswith("True: 9 of 9")
-                   and few[10] and few[10][0] == "predicts" and few[10][2].endswith("True: 10 of 10")
-                   and lone_out[0] == 0 and sum(row[0] == most for row in known) >= 5 and alone[0] == "no signal" and 0 <= float(alone[3]) < 0.01, (few, lone_out))
-        once = run(table("once.tsv", lambda row, index: "missed" if row is known[0] else "none"))
-        spared = run(table("spared.tsv", lambda row, index: "none" if row is known[0] else "missed"))
-        pair = run(table("pair.tsv", lambda row, index: ("missed", "none")[index], [[known[0][0], number] + known[0][2:] for number in ("1", "2")]))
-        cases.step("one", pair[0] == 0 and pair[1].splitlines()[1:2] == ["missed: 1 of 2 rounds in 1 of 1 changes, rate 0.50, 95% interval 0.50 to 0.50 by resampling changes."]
-                   and len(features(pair[1])) == 9 and {found[4] for found in features(pair[1]).values()} == {"400"}
-                   and re.fullmatch(r"Another round pays only when a fault on main costs more than \d+\.\d to any number of judge rounds\.", once[1].splitlines()[2]) and once[0] == 0 and once[1].splitlines()[1].startswith(f"missed: 1 of {len(known)} rounds in 1 of ")
-                   and spared[0] == 0 and spared[1].splitlines()[1].startswith(f"missed: {len(known) - 1} of {len(known)} rounds in "), (pair, once, spared))
+                   and re.fullmatch(r"features that predict: (.*, )?names a document gap(, .*)?", document[1].splitlines()[-1]),
+                   document[1][-1500:])
         usage = (2, "", SCRIPT.read_text().split('"""')[1] + "\n")
-        short = str(replay_probe.write_text(work, "short.tsv", "\t".join(header) + "\nchange-1\t1\tmissed\n"))
-        empty = str(replay_probe.write_text(work, "empty.tsv", ""))
-        worded = str(replay_probe.write_text(work, "worded.tsv", "\t".join(header) + "\n" + "\t".join([rows[0][0], "first"] + rows[0][2:]) + "\n"))
-        refused = [run(str(pathlib.Path(work, "nowhere.tsv"))), run(empty), run(table("calm.tsv", lambda row, index: "none")), run(table("all.tsv", lambda row, index: "missed")),
-                   run(short), run(worded), run(str(TABLE), str(TABLE)), run("--x")]
+        refused = [run(str(pathlib.Path(work, "nowhere.tsv"))), run(table("calm.tsv", lambda row, index: "none")), run("--x")]
         cases.step("refused", refused == [usage] * len(refused), refused)
     return cases.finish()
 

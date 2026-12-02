@@ -27,7 +27,7 @@ PLUGIN = pathlib.Path(__file__).resolve().parents[3]
 LANDING = PLUGIN / "skills" / "kick-off" / "references" / "adapters" / "landing-git" / "scripts" / "use-landing.py"
 MONITOR = PLUGIN / "monitors" / "print-team-gaps.py"
 TEAM = (replay_probe.agent("teamwork-manager", 1, "working"), replay_probe.agent("landing-probe-worker", 2), replay_probe.agent("clash-probe-worker", 3, "working"))
-POLLS, POLL = 40, 0.25  # the heartbeat spans its first read, the second the records carry and the merge
+POLLS, POLL = 400, 0.25  # the heartbeat outlasts its first read, the second the records carry and the merge, and is ended once it prints the merge
 VERBOSE = False
 
 
@@ -115,12 +115,9 @@ def scenario(sandbox, cases):
     now = library(sandbox, "team_signal.stamp()")
     cases.step("signal", now != signal and library(sandbox, f"landing_git.changed_since({before!r})"), f"stamp {signal} -> {now}")
 
-    try:
-        ended = live.wait(POLLS * POLL + 60)
-    except subprocess.TimeoutExpired:
-        live.kill()
-        ended = None
-    cases.step("heartbeat-merged", first and ended == 0 and "merged #1 by landing-probe-worker:" in log.read_text(), f"exit {ended}: {log.read_text()}")
+    merged_line = printed(log, "merged #1 by landing-probe-worker:", POLLS * POLL + 60)
+    live.kill()
+    cases.step("heartbeat-merged", first and merged_line, log.read_text())
     done = sandbox.python(MONITOR, "--polls", "1", pane="w1:p3", timeout=60, TEAMWORK_MONITOR_POLL=0)
     cases.step("heartbeat-rebase", "rebase #2: it conflicts with its base" in done.stdout, f"exit {done.returncode}: {done.stdout}{done.stderr}")
 

@@ -84,11 +84,11 @@ def build_sandbox(root, work):
 
 
 def snapshot(sandbox):
-    """What a call could change: files, the herdr call log among them, refs and worktrees."""
-    work = sandbox.work
-    files = sorted((str(path.relative_to(work)), path.stat().st_size, path.stat().st_mtime_ns) for path in work.rglob("*")
-                   if ".git" not in path.relative_to(work).parts[:2] and path.is_file())
-    return files, sandbox.git("for-each-ref"), sandbox.git("worktree", "list")
+    """What a call could change: files, the herdr call log among them, and the git files that hold refs and worktrees, read without starting git."""
+    work, git = sandbox.work, sandbox.repository / ".git"
+    kept = [git / "HEAD", git / "packed-refs", *git.glob("refs/**/*"), *git.glob("worktrees/**/*")]
+    files = [path for path in work.rglob("*") if ".git" not in path.relative_to(work).parts[:2]] + kept
+    return sorted((str(path.relative_to(work)), path.stat().st_size, path.stat().st_mtime_ns) for path in files if path.is_file())
 
 
 def calls_with_option(words):
@@ -107,21 +107,20 @@ def wrong_answer(call, answered):
     return answered.returncode != 2 or answered.stdout or "usage:" not in answered.stderr
 
 
-def replay_script(root, path):
-    """The calls made on one script and the lines of those not answered, run in a sandbox of its own so scripts replay side by side."""
+def replay_call(root, path, words):
+    """The calls made from one valid call WORDS of a script and the lines of those not answered, run in a sandbox of its own so calls replay side by side."""
     failures, called = [], 0
     with replay_probe.scratch("option-calls-") as work:
         sandbox = build_sandbox(root, work)
-        for words in CALLS[path]:
-            for call in calls_with_option(words):
-                before = snapshot(sandbox)
-                called += 1
-                answered = sandbox.python(root / PLUGIN / path, *call, timeout=30)
-                answer = ("no answer in 30 s" if answered.returncode is None
-                          else f"exit {answered.returncode}, stdout {answered.stdout[:60]!r}" if wrong_answer(call, answered)
-                          else "a change to the folder, refs or herdr calls" if snapshot(sandbox) != before else "")
-                if answer:
-                    failures.append(f"option {PLUGIN}/{path}: {' '.join(call)} gave {answer}")
+        for call in calls_with_option(words):
+            before = snapshot(sandbox)
+            called += 1
+            answered = sandbox.python(root / PLUGIN / path, *call, timeout=30)
+            answer = ("no answer in 30 s" if answered.returncode is None
+                      else f"exit {answered.returncode}, stdout {answered.stdout[:60]!r}" if wrong_answer(call, answered)
+                      else "a change to the folder, refs or herdr calls" if snapshot(sandbox) != before else "")
+            if answer:
+                failures.append(f"option {PLUGIN}/{path}: {' '.join(call)} gave {answer}")
     return called, failures
 
 
@@ -135,13 +134,13 @@ def main(args):
                 for path in scripts if path not in CALLS and takes_words(root / PLUGIN / path)]
     # four at a time, since each call starts a process and the machine is shared
     with concurrent.futures.ThreadPoolExecutor(4) as pool:
-        replayed = list(pool.map(lambda path: replay_script(root, path), [path for path in scripts if path in CALLS]))
+        replayed = list(pool.map(lambda pair: replay_call(root, *pair), [(path, words) for path in scripts if path in CALLS for words in CALLS[path]]))
     called = sum(count for count, _ in replayed)
     for _, lines in replayed:
         failures += lines
     for line in failures:
         print(line)
-    print(f"{len(replayed)} scripts, {called} calls, {len(failures)} not answered")
+    print(f"{len({path for path in scripts if path in CALLS})} scripts, {called} calls, {len(failures)} not answered")
     return 1 if failures else 0
 
 

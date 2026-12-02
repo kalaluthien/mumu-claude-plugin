@@ -6,6 +6,7 @@ writes, which read it, not a later `/rename`. A typed prompt can land garbled, s
 
 usage: rename-session.py <name>"""
 import json
+import os
 import pathlib
 import sys
 import time
@@ -17,7 +18,8 @@ import claude_config  # noqa: E402
 import session  # noqa: E402
 
 TRIES = 3
-DRAFT_WAIT = 30  # seconds the owner gets to send or clear a draft before the rename gives up
+# kept TEAMWORK_RENAME_SESSION_DRAFT_WAIT as a seam: a replay waits a second, not the half minute the owner gets
+DRAFT_WAIT = float(os.environ.get("TEAMWORK_RENAME_SESSION_DRAFT_WAIT", 30))  # seconds the owner gets to send or clear a draft before the rename gives up
 SETTLE = 8  # seconds Claude Code takes to record a name, measured at 1-6
 
 
