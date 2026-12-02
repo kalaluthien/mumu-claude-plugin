@@ -226,11 +226,11 @@
    "purpose": "Hold what the skill ships at paperwork/skills/system: {playbook}, the scripts, {runtime}'s source, {starter} and {replays}.",
    "info": {
     "interface": [
-     "python3 ${CLAUDE_PLUGIN_ROOT}/skills/system/scripts/serve-relay.py `<page.html>` [--port `<n>`] [--quiet `<seconds>`]",
-     "python3 ${CLAUDE_PLUGIN_ROOT}/skills/system/scripts/connect-page.py `<page.html>`",
-     "python3 ${CLAUDE_PLUGIN_ROOT}/skills/system/scripts/check-page.py `<page.html>`",
-     "python3 ${CLAUDE_PLUGIN_ROOT}/skills/system/fixtures/replay-check-page.py",
-     "python3 ${CLAUDE_PLUGIN_ROOT}/skills/system/fixtures/replay-option-calls.py [`<repository root>`]",
+     "${CLAUDE_PLUGIN_ROOT}/skills/system/scripts/serve-relay.py `<page.html>` [--port `<n>`] [--quiet `<seconds>`]",
+     "${CLAUDE_PLUGIN_ROOT}/skills/system/scripts/connect-page.py `<page.html>`",
+     "${CLAUDE_PLUGIN_ROOT}/skills/system/scripts/check-page.py `<page.html>`",
+     "${CLAUDE_PLUGIN_ROOT}/skills/system/fixtures/replay-check-page.py",
+     "${CLAUDE_PLUGIN_ROOT}/skills/system/fixtures/replay-option-calls.py [`<repository root>`]",
      "node ${CLAUDE_PLUGIN_ROOT}/skills/system/scripts/run-relay.cjs [--queue `<folder>` | --verify `<folder>`]"
     ],
     "rules": [
@@ -986,8 +986,8 @@
    "purpose": "Show, after a change to the folder, that the checker, the option handling and the whole loop still behave.",
    "info": {
     "steps": [
-     "run python3 ${CLAUDE_PLUGIN_ROOT}/skills/system/fixtures/replay-check-page.py",
-     "run python3 ${CLAUDE_PLUGIN_ROOT}/skills/system/fixtures/replay-option-calls.py",
+     "run ${CLAUDE_PLUGIN_ROOT}/skills/system/fixtures/replay-check-page.py",
+     "run ${CLAUDE_PLUGIN_ROOT}/skills/system/fixtures/replay-option-calls.py",
      "run node ${CLAUDE_PLUGIN_ROOT}/skills/system/scripts/run-relay.cjs"
     ],
     "outputs": {
@@ -1190,7 +1190,7 @@
    "info": {
     "steps": [
      "a new page starts as a copy of the starter",
-     "a page that lacks {runtime}: run python3 ${CLAUDE_PLUGIN_ROOT}/skills/system/scripts/connect-page.py `<page>`"
+     "a page that lacks {runtime}: run ${CLAUDE_PLUGIN_ROOT}/skills/system/scripts/connect-page.py `<page>`"
     ]
    },
    "evidence": [
@@ -1207,7 +1207,7 @@
    "purpose": "Keep {server} running and give {person} the url.",
    "info": {
     "steps": [
-     "run python3 ${CLAUDE_PLUGIN_ROOT}/skills/system/scripts/serve-relay.py `<page.html>` [--port `<n>`] [--quiet `<seconds>`] as {session}'s Monitor with the longest timeout",
+     "run ${CLAUDE_PLUGIN_ROOT}/skills/system/scripts/serve-relay.py `<page.html>` [--port `<n>`] [--quiet `<seconds>`] as {session}'s Monitor with the longest timeout",
      "hand the url its first line prints to whoever named the page, since {person} opens it",
      "when the Monitor ends, arm it again with the same command: the url stays",
      "then pull once, since changes queued while no server ran are kept and are not announced"
@@ -1305,7 +1305,7 @@
    "purpose": "Show the edit left a page that still works.",
    "info": {
     "steps": [
-     "run python3 ${CLAUDE_PLUGIN_ROOT}/skills/system/scripts/check-page.py `<page>`; it prints `follows`, or one `break <rule>: <detail>` line per break to fix",
+     "run ${CLAUDE_PLUGIN_ROOT}/skills/system/scripts/check-page.py `<page>`; it prints `follows`, or one `break <rule>: <detail>` line per break to fix",
      "then look at the open page as its person does, and fix each console error the edit caused"
     ]
    },
@@ -2400,7 +2400,7 @@
    "area": "server-loops",
    "purpose": "Take the page's path and the options of one run of {server}.",
    "info": {
-    "address": "python3 ${CLAUDE_PLUGIN_ROOT}/skills/system/scripts/serve-relay.py <page.html> [--port <n>] [--quiet <seconds>]",
+    "address": "${CLAUDE_PLUGIN_ROOT}/skills/system/scripts/serve-relay.py <page.html> [--port <n>] [--quiet <seconds>]",
     "request": {
      "columns": [
       "field",
@@ -4641,7 +4641,7 @@
    "label": "connects a page that lacks {runtime} with",
    "tag": "call",
    "info": {
-    "protocol": "python3 ${CLAUDE_PLUGIN_ROOT}/skills/system/scripts/connect-page.py <page>"
+    "protocol": "${CLAUDE_PLUGIN_ROOT}/skills/system/scripts/connect-page.py <page>"
    },
    "evidence": [
     "src-skill:18"
@@ -4681,7 +4681,7 @@
    "label": "checks the edited page with",
    "tag": "call",
    "info": {
-    "protocol": "python3 ${CLAUDE_PLUGIN_ROOT}/skills/system/scripts/check-page.py <page>",
+    "protocol": "${CLAUDE_PLUGIN_ROOT}/skills/system/scripts/check-page.py <page>",
     "response": {
      "columns": [
       "field",
@@ -4749,7 +4749,7 @@
    "label": "replay on fixture pages and the starter",
    "tag": "call",
    "info": {
-    "protocol": "python3 check-page.py <page> per page"
+    "protocol": "check-page.py <page> per page"
    },
    "evidence": [
     "src-replay-check:23"
@@ -4762,7 +4762,7 @@
    "label": "drive end to end, on a scratch copy of the starter,",
    "tag": "call",
    "info": {
-    "protocol": "python3 serve-relay.py <page> --quiet 1.5"
+    "protocol": "serve-relay.py <page> --quiet 1.5"
    },
    "evidence": [
     "src-e2e:49"
@@ -4775,7 +4775,7 @@
    "label": "call with unknown options, and on the starter,",
    "tag": "call",
    "info": {
-    "protocol": "python3 connect-page.py <words>"
+    "protocol": "connect-page.py <words>"
    },
    "evidence": [
     "src-replay-options:18",

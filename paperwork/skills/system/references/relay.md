@@ -15,14 +15,14 @@ A person edits a standalone HTML page in a browser; the page records each edit a
 
 ## Steps
 
-1. **Connect** a page that lacks the runtime: `python3 ${CLAUDE_PLUGIN_ROOT}/skills/system/scripts/connect-page.py <page>`; a new page starts as a copy of the starter.
+1. **Connect** a page that lacks the runtime: `${CLAUDE_PLUGIN_ROOT}/skills/system/scripts/connect-page.py <page>`; a new page starts as a copy of the starter.
 2. **Serve**: run the server as your `Monitor` with the longest timeout, and hand the owner together the two urls its first two lines print: the served url, `relay url: <url>`, which sends the person's changes back, and the page's `file://` url, `relay page: <file url>`, which opens it standalone. When the `Monitor` ends, arm it again with the same command: the served url stays. Then pull once, since changes queued while no server ran are kept.
 3. **Pull** on each `pending` line, or when the person asks to apply the changes: `GET api/changes`.
 4. **Apply** the pulled changes in one edit of the page file:
    - `data`: keep only the latest per `target` and `path`, and write its `value` at that path of page data; touch no code.
    - `comment`: in order, do what its text asks to the anchor `target` and around it, its markup or page data, then add the comment and your reply to that anchor's thread. Skip one that can mean two different edits: reply with the choices and change nothing else.
 5. **Acknowledge** by `POST api/changes/ack` with the ids you applied or answered, an older `data` change the latest one replaced included; a skipped one stays pending.
-6. **Check**: `python3 ${CLAUDE_PLUGIN_ROOT}/skills/system/scripts/check-page.py <page>` prints `follows`, or one `break <rule>: <detail>` line per break to fix. Then look at the open page as its person does, and fix each console error your edit caused.
+6. **Check**: `${CLAUDE_PLUGIN_ROOT}/skills/system/scripts/check-page.py <page>` prints `follows`, or one `break <rule>: <detail>` line per break to fix. Then look at the open page as its person does, and fix each console error your edit caused.
 
 ## Rules
 
