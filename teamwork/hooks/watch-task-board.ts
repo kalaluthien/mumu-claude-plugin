@@ -49,17 +49,32 @@ async function openPane($: any) {
   await $.ui.open({ id: PANE, title: 'Tasks' })
 }
 
+// asked by the manager's raise-task-pane.py: open the pane even if the person closed it, and bring it forward by closing and opening it again,
+// since a plain open leaves it behind and focus may take the prompt's keys
+export async function raisePane($: any) {
+  if (!session.watching) return
+  await update($, dismissed, () => false)
+  if ((await $.ui.panes()).some((pane: { id: string }) => pane.id === PANE)) await $.ui.close({ id: PANE })
+  await $.ui.open({ id: PANE, title: 'Tasks' })
+}
+
 // this session's name, read with its id, since Claude Code sets CLAUDE_CODE_SESSION_ID only in a tool's shell, and without it list-sessions.py finds no session renamed after its start
 export const readName = async ($: any) => $.process.run([`${$.plugin.root}/skills/kick-off/scripts/list-sessions.py`, '--me'], { env: { CLAUDE_CODE_SESSION_ID: await $.session.id() } })
 
 // the session's name decides whether it is a manager; a failed name read lets the next event ask again
+// the read in flight, so a caller that needs its outcome, as the raise does, waits for the one an earlier event started
+let starting: Promise<void> | undefined
+
 export async function begin($: any) {
-  if (session.asked) return
+  if (session.asked) return starting
   session.asked = true
-  session.startFolder ||= (await read($, folder)) || undefined
-  const me = await readName($).catch(() => undefined)
-  if (!me || me.exitCode !== 0) session.asked = false
-  watch($, me?.stdout.trim() ?? '')  // outside a team's host no session is a manager
+  starting = (async () => {
+    session.startFolder ||= (await read($, folder)) || undefined
+    const me = await readName($).catch(() => undefined)
+    if (!me || me.exitCode !== 0) session.asked = false
+    watch($, me?.stdout.trim() ?? '')  // outside a team's host no session is a manager
+  })()
+  return starting
 }
 
 export function watch($: any, name: string) {

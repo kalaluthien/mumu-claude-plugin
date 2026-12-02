@@ -1,0 +1,23 @@
+#!/usr/bin/env python3
+"""Ask this manager session's Tasks pane to open or come forward: the pane module watches its own session's Bash calls for this script's name.
+
+usage: raise-task-pane.py
+
+Prints what the call asks and exits 0; the pane opens, or closes and opens again to come forward, as the call ends. Standard library only, Python 3.9."""
+
+import sys
+
+
+def main(args):
+    if {"-h", "--help"} & set(args):
+        print(__doc__)
+        return 0
+    if args:
+        print(__doc__, file=sys.stderr)
+        return 2
+    print("raise-task-pane: the Tasks pane opens or comes forward as this call ends, in a manager session whose plugins are loaded")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

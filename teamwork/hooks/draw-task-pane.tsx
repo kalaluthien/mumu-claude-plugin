@@ -4,7 +4,7 @@ import type { Register } from 'claude-code'
 import type { BoardTask } from '../types'
 import { STATE_COLOR, drawRow } from './draw-task-row'
 import { matchesIn } from './match-task-text'
-import { begin, dismiss, layout, readBoard, readName, remember, session, STALE, watch } from './watch-task-board'
+import { begin, dismiss, layout, raisePane, readBoard, readName, remember, session, STALE, watch } from './watch-task-board'
 
 // the tasks the manager folded, kept across redraws; every other is open, since the person reads the parts without a press
 const folded = atom({ plugin: 'teamwork', key: 'folded' } as const, [] as number[])
@@ -36,6 +36,17 @@ export const register: Register = on => {
     await begin($).catch(() => { session.asked = false })
     return started
   })
+
+  // the manager runs raise-task-pane.py to open or bring forward its pane, since no event of the person's raises a pane they closed
+  on('tool.call', { tool: 'Bash' }, async ($, event, next) => {
+    const ran = await next(event)
+    // a command that runs the script, alone or under python3, so a grep or git add that names it raises nothing
+    if (/^\s*(?:python3?\s+)?\S*raise-task-pane\.py["']?\s*$/.test(String((event as any).command ?? ''))) {
+      await begin($)
+      await raisePane($)
+    }
+    return ran
+  }).catch(($, event, next) => next(event))  // a failed raise must never fail the call
 
   // a session may take its manager name after it started, as a successor does
   on('command.run', { command: 'rename' }, async ($, event, next) => {
