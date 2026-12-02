@@ -12,7 +12,7 @@ when a herdr session named `*-dreamer` is in any state but idle or done, since i
 waits; a finished one, idle or done, is no bar: its tab is closed first when it holds the name this start needs, since herdr refuses a second agent of the same name
 (`agent_name_taken`) and the Dreamer's own close (close-dreamer.py) may not have run. It prints
 `failed to start` and exits 1, starting none, when herdr is missing, cannot run or replies with no agent list, or
-when the new pane stays busy past HOMEWORK_START_DREAMER_WAIT seconds (default 60) or the start fails, closing the tab it created. <note> goes into the Dreamer's prompt.
+when the new pane stays busy past 60 seconds or the start fails, closing the tab it created. <note> goes into the Dreamer's prompt.
 """
 import json
 import os
@@ -26,10 +26,8 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "lib"))
 import stamp  # noqa: E402
 
 PLUGIN = pathlib.Path(__file__).resolve().parents[3]
-# kept HOMEWORK_START_DREAMER_WAIT as a seam: a replay waits seconds, not the time a live start gets
-START_WAIT = float(os.environ.get("HOMEWORK_START_DREAMER_WAIT", 60))
-# kept HOMEWORK_START_DREAMER_POLL as a seam: a replay polls in fractions of a second
-START_POLL = float(os.environ.get("HOMEWORK_START_DREAMER_POLL", 1))
+START_WAIT = 60
+START_POLL = 1
 CAUSES = (("repeats", "dejavu"), ("habit", "habit"))
 
 

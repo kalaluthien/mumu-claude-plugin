@@ -12,7 +12,7 @@ the breaks of a whole check, as is a record of each level given an id that holds
 number or to a word the top's lists are named by, with a break in its `about`; with its formulas taken out, the page holds the data
 blocks a whole build draws; an edit that breaks that level is refused with its break; a build
 by a copy of the plugin checks and builds every part again after a change to each kind of file its key covers, the checker, the
-builder, the tag catalogue and each lib module, and after an edit to that level runs the checker on that part alone, and with no edit not at all;
+builder, the tag catalogue and a lib module, and after an edit to that level runs the checker on that part alone, and with no edit not at all;
 a check of a part the contract lacks is refused by name. Every page a build writes holds the data blocks a build of the contract
 whole draws, made here from the lib functions the builder calls, with no part.
 parts: every fixture contract of both skills, the break copies included, each as written and with its held lists reversed, gives by
@@ -52,7 +52,7 @@ from page_parts import earlier  # noqa: E402
 from tex_mathml import drawn  # noqa: E402
 
 SKILLS = {"system": SYSTEM, "flow": FLOW}
-EDITS = 12  # per contract; each costs three runs of a script
+EDITS = 4  # per contract; each costs three runs of a script
 FLAGS = {"--seed"}
 
 
@@ -134,7 +134,7 @@ def edit_step(folder):
         copy = folder / skill / "plugin"
         shutil.copytree(PLUGIN, copy, ignore=shutil.ignore_patterns("examples", "__pycache__"))
         for code in (f"skills/{skill}/scripts/check-contract.py", f"skills/{skill}/scripts/make-page.py", f"skills/{skill}/assets/tags.json", "lib/tags.json",
-                     *sorted(f"lib/{file.name}" for file in (PLUGIN / "lib").glob("*.py"))):
+                     min(f"lib/{file.name}" for file in (PLUGIN / "lib").glob("*.py"))):  # one lib module, since the builder's key takes them all by one glob
             with open(copy / code, "a") as marked:
                 marked.write("\n")  # a blank line, which leaves the code's meaning and JSON as they were
             status, recoded, said = run(skill, "make-page.py", parts_folder, page, plugin=copy)

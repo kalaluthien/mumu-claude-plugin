@@ -6,7 +6,8 @@ usage: replay-prose-faults.py words     run the step on a term's other words
 usage: replay-prose-faults.py korean    run the step on English names and Korean descriptions
 
 words: a word a term avoids is written into every text, title and label of a copy of each `../examples/*/contract.json` and of the copy
-`parcel-locker-korean`, and the checker must name the term once at each place. `check-contract.py fixtures` must print PASS, the fastest of
+`parcel-locker-korean`, and the checker must name the term once at each place. `check-contract.py fixtures`, which checks `parcel-locker.json`,
+`bread-orders.json` and the copies `contract-copies.json` makes of them, must print PASS, the fastest of
 three runs of the checker on the larger example must take under 1 second of processor time, and `../references/contract.md` must state no rule by a bold name
 that `../references/writing.md` states.
 
