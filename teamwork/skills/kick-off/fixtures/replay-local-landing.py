@@ -19,6 +19,8 @@ usage: replay-local-landing.py [--case <name>]   (no argument: every one in turn
 - merge-bytes: a change whose lines are no UTF-8, one with trailing whitespace and one ending CRLF, merges with its bytes unchanged
 - dirty-base: an uncommitted file of the base checkout that the change also edits, its name holding a space, refuses the merge before any push, and nothing moves
 - release: a merge in a repository with a release hook commits the file the hook writes and pushes the tag it prints;
+- keeps-ignored: a merge that would write over or remove a file the base's checkout holds and git ignores, at the same path, above it or below it, or in a repository
+  nested there, exits 1 naming it and moves nothing, while an ignored file beside what it adds, the change's own renames, a tracked link it turns into a folder and a submodule it drops, refuse nothing;
 - named-causes: a task number no `int` reads, a body file that is not UTF-8, a record that is no change record in each of its ways and a conflict marker on a line that is
   not UTF-8, a record or a changes folder that cannot be read, which the polled reads leave out, an argument that is not UTF-8, a deleted
   base branch, a main checkout whose branch cannot be read, a release hook or its refusal that is not UTF-8, which moves nothing, and a merge outside a repository each end in the named cause,
@@ -673,6 +675,121 @@ def case_named_causes(work):
     return 0
 
 
+def ignoring(work, added, pattern, kept, source=".git/info/exclude", link=False):
+    """The merge of a change adding the files ADDED, or a submodule entry there when LINK, into a checkout that holds the files KEPT, ignored by PATTERN in SOURCE;
+    its run, its sandbox and whether the base stayed."""
+    sandbox = setup(work)
+    tree, head = worker(sandbox)
+    for name in added:
+        if link:
+            sandbox.git("update-index", "--add", "--cacheinfo", f"160000,{head},{name}", cwd=tree)
+            sandbox.git("commit", "-q", "-m", "link", cwd=tree)
+        else:
+            (tree / name).parent.mkdir(parents=True, exist_ok=True)
+            commit_in(sandbox, tree, name, "branch\n", "add")
+    # a removal in the same move excuses no other file
+    sandbox.git("rm", "-q", "a b.txt", cwd=tree)
+    sandbox.git("commit", "-q", "-m", "remove", cwd=tree)
+    head = rev(sandbox, tree, "HEAD")
+    script(sandbox, VERDICT, "--gaps", "--change", "1", head, cwd=tree, check=True)
+    if source == "global":
+        replay_probe.write_text(sandbox.work, "excludes", f"{pattern}\n")
+        sandbox.git("config", "core.excludesFile", sandbox.work / "excludes")
+    else:
+        with (sandbox.repository / source).open("a") as lines:
+            lines.write(f"{pattern}\n")
+    for name in kept:
+        (sandbox.repository / name).parent.mkdir(parents=True, exist_ok=True)
+        # a name ending in `/.git` makes the folder above it a repository of its own
+        if name.endswith("!"):
+            (sandbox.repository / name[:-1]).mkdir(mode=0)
+        elif name.endswith("@"):
+            (sandbox.repository / name[:-1]).symlink_to(sandbox.work)
+        elif name.endswith("/.git"):
+            sandbox.git("init", "-q", cwd=(sandbox.repository / name).parent)
+        else:
+            replay_probe.write_text(sandbox.repository, name, "mine\n")
+    before = bases(sandbox)
+    run = merged(sandbox, tree, head)
+    for name in kept:
+        if name.endswith("!"):
+            (sandbox.repository / name[:-1]).chmod(0o700)
+    return run, sandbox, bases(sandbox) == before
+
+
+def case_keeps_ignored(work):
+    # what the branch adds, the pattern and its source, the local files git ignores, and the ones the refusal names
+    lost = [
+        (["local.env"], "*.env", ".git/info/exclude", ["local.env"], "local.env"),
+        (["conf/a.env"], "/conf", ".gitignore", ["conf"], "conf"),
+        (["conf"], "/conf", "global", ["conf/a.env"], "conf"),
+        (["b.env", "a.env"], "*.env", ".git/info/exclude", ["b.env", "a.env"], "a.env, b.env"),
+        (["vendor/lib/x.txt"], "/vendor", ".git/info/exclude", ["vendor/lib/.git", "vendor/lib/x.txt"], "vendor/lib/x.txt"),
+        (["vendor/lib"], "/vendor", ".git/info/exclude", ["vendor/lib/.git"], "vendor/lib"),
+        # a repository nested there that nothing ignores
+        (["nested/a.env"], "*.env", ".git/info/exclude", ["nested/.git", "nested/a.env"], "nested/a.env"),
+        # a link to a folder, written `<name>@`, where the move writes a folder
+        (["link/x.env"], "/link", ".git/info/exclude", ["link@"], "link"),
+        # a folder that cannot be listed, written `<name>!`, where the move writes a file over its parent
+        (["conf"], "/conf", ".git/info/exclude", ["conf/sub!"], "conf"),
+    ]
+    # only a filesystem that ignores case makes these one file
+    if (SCRIPTS / "USE-BOARD.PY").exists():
+        lost += [(["local.env"], "*.env", ".git/info/exclude", ["Local.env"], "local.env"),
+                 (["conf/a.env"], "/Conf", ".git/info/exclude", ["Conf"], "conf"),
+                 (["conf"], "/Conf", ".git/info/exclude", ["Conf/a.env"], "conf")]
+    for number, (added, pattern, source, kept, named) in enumerate(lost):
+        run, sandbox, stayed = ignoring(work / str(number), added, pattern, kept, source)
+        held = all((sandbox.repository / name.rstrip("@!")).exists() for name in kept)
+        if run.returncode != 1 or f"ignored files, {named}," not in run.stderr or not stayed or not held:
+            return replay_probe.fail(f"a merge adding {added} over the ignored {kept} exited {run.returncode}: {run.stdout}{run.stderr}; kept {held}, base stayed {stayed}")
+    # an ignored file the merge leaves alone refuses nothing: one beside what it adds, or one in the folder of a submodule entry it adds
+    for name, added, pattern, kept, link in (("beside", "conf/a.txt", "*.env", "conf/mine.env", False), ("link", "build", "/build", "build/x", True)):
+        run, sandbox, _ = ignoring(work / name, [added], pattern, [kept], link=link)
+        if run.returncode or not (sandbox.repository / kept).exists():
+            return replay_probe.fail(f"a merge adding {added} beside the ignored {kept} exited {run.returncode}: {run.stderr}")
+    # the move's own files stand in no way: a rename to another case, and a folder of tracked files replaced by a file
+    sandbox = setup(work / "own")
+    tree, _ = worker(sandbox, "c.txt")
+    commit_in(sandbox, tree, "d.txt", "work\n", "add")
+    sandbox.git("mv", "a.txt", "A.txt", cwd=tree)
+    sandbox.git("commit", "-q", "-m", "case", cwd=tree)
+    (sandbox.repository / "e").mkdir()
+    commit_in(sandbox, sandbox.repository, "e/f.txt", "base\n", "folder")
+    sandbox.git("push", "-q", "origin", "main")
+    sandbox.git("rebase", "-q", "main", cwd=tree)
+    sandbox.git("rm", "-q", "-r", "e", cwd=tree)
+    commit_in(sandbox, tree, "e", "work\n", "file")
+    head = rev(sandbox, tree, "HEAD")
+    script(sandbox, VERDICT, "--gaps", "--change", "1", head, cwd=tree, check=True)
+    run = merged(sandbox, tree, head)
+    if run.returncode:
+        return replay_probe.fail(f"a merge of a case rename and a folder turned file exited {run.returncode}: {run.stderr}")
+    # nor do a tracked link turned into a folder, whose target stays, and a dropped submodule entry, whose folder stays
+    sandbox = setup(work / "dropped")
+    (sandbox.work / "target").mkdir()
+    replay_probe.write_text(sandbox.work / "target", "f", "mine\n")
+    (sandbox.repository / "l").symlink_to(sandbox.work / "target")
+    sandbox.git("add", "l")
+    sandbox.git("update-index", "--add", "--cacheinfo", f"160000,{rev(sandbox, sandbox.repository, 'HEAD')},sub")
+    sandbox.git("commit", "-q", "-m", "link and submodule")
+    sandbox.git("push", "-q", "origin", "main")
+    (sandbox.repository / "sub").mkdir()
+    replay_probe.write_text(sandbox.repository / "sub", "held", "mine\n")
+    tree, _ = worker(sandbox)
+    sandbox.git("rm", "-q", "--cached", "l", "sub", cwd=tree)
+    (tree / "l").unlink()
+    (tree / "l").mkdir()
+    replay_probe.write_text(tree / "l", "f", "branch\n")
+    sandbox.git("add", "l/f", cwd=tree)
+    sandbox.git("commit", "-q", "-m", "drop", cwd=tree)
+    head = rev(sandbox, tree, "HEAD")
+    script(sandbox, VERDICT, "--gaps", "--change", "1", head, cwd=tree, check=True)
+    run = merged(sandbox, tree, head)
+    held = all(path.exists() for path in (sandbox.work / "target" / "f", sandbox.repository / "sub" / "held"))
+    return replay_probe.fail(f"a merge of a link turned folder and a dropped submodule exited {run.returncode}: {run.stderr}") if run.returncode or not held else 0
+
+
 def case_release(work):
     sandbox = setup(work)
     (sandbox.repository / ".github").mkdir()
@@ -689,7 +806,7 @@ def case_release(work):
     return 0
 
 
-CASES = {"release": case_release, "finder": case_finder, "fix-count": case_fix_count, "pushes": case_pushes, "push-refused": case_push_refused, "no-gh": case_no_gh, "no-origin": case_no_origin, "swap-retired": case_swap_retired, "rebased": case_rebased,
+CASES = {"keeps-ignored": case_keeps_ignored, "release": case_release, "finder": case_finder, "fix-count": case_fix_count, "pushes": case_pushes, "push-refused": case_push_refused, "no-gh": case_no_gh, "no-origin": case_no_origin, "swap-retired": case_swap_retired, "rebased": case_rebased,
          "conflict-marker": case_conflict_marker, "marker-lines": case_marker_lines, "merge-bytes": case_merge_bytes, "dirty-base": case_dirty_base, "owned-branches": case_owned_branches,
          "closed": case_closed, "named-causes": case_named_causes, "since-bytes": case_since_bytes, "strategy": case_strategy, "approved": case_approved}
 

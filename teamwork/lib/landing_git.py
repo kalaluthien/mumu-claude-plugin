@@ -258,16 +258,59 @@ def abandon(number, reason, writer):
 
 
 def clobbered(holder, base, commit):
-    """The files of HOLDER's worktree that hold uncommitted changes and that the move from BASE to COMMIT would also change, so the move can be refused before anything is pushed."""
+    """The paths of HOLDER's worktree that the move from BASE to COMMIT would write over or remove and that git cannot give back: a file with uncommitted changes,
+    or whatever sits untracked or ignored where the move adds a path; so the move can be refused before anything is pushed. Raises LookupError when git does not
+    list the move."""
     # NUL-separated, since a path with a space is quoted by the line form and split by whitespace; a renamed file lists its new path, then its old one
-    fields = iter(git("status", "--porcelain", "-z", "--untracked-files=all", cwd=holder).stdout.split("\0"))
+    fields = iter(git("status", "--porcelain", "-z", "--untracked-files=no", cwd=holder).stdout.split("\0"))
     dirty = set()
     for field in fields:
         if field:
             dirty.add(field[3:])
             if field[0] in "RC":
                 dirty.add(next(fields, ""))
-    return sorted(dirty & set(git("diff", "--name-only", "-z", base, commit, cwd=holder).stdout.split("\0")))
+    # plumbing, which no diff setting of the person changes; each path follows its `:<old mode> <new mode> <old oid> <new oid> <status>` field
+    listed = git("diff-tree", "-r", "--no-renames", "-z", base, commit, cwd=holder)
+    if listed.returncode:
+        raise LookupError(f"no list of what the move from {base} to {commit} changes: {listed.stderr.strip()}")
+    fields = listed.stdout.split("\0")
+    moves = [(field.split(), path) for field, path in zip(fields[::2], fields[1::2])]
+
+    # the filesystem, not a name, says what is one file: it may ignore case or the Unicode form, and git lists no file of a repository nested in the worktree
+    def identity(path):
+        try:
+            found = os.lstat(path)
+        except (FileNotFoundError, NotADirectoryError):
+            return None
+        return found.st_dev, found.st_ino
+
+    removed = {identity(os.path.join(holder, path)) for field, path in moves if field[4] == "D"}
+
+    def kept(path):
+        """Whether PATH is there and the move removes no tracked file that it is."""
+        return os.path.lexists(path) and identity(path) not in removed
+
+    def holds(folder):
+        # a folder that cannot be listed counts as holding something
+        unlisted = []
+        return any(kept(os.path.join(parent, name)) for parent, folders, files in os.walk(folder, onerror=unlisted.append)
+                   for name in files + [name for name in folders if os.path.islink(os.path.join(parent, name))]) or bool(unlisted)
+
+    lost = {path for field, path in moves if path in dirty}
+    for field, path in moves:
+        for place in [*reversed(pathlib.PurePosixPath(path).parents[:-1]), path]:
+            there = os.path.join(holder, place)
+            if os.path.isdir(there) and not os.path.islink(there):
+                # a submodule entry, added or dropped (new mode 000000), leaves what its folder holds; a file in that place does not
+                if str(place) == path and field[1] not in ("160000", "000000") and holds(there):
+                    lost.add(path)
+                continue
+            # only an added path can find a stranger's file in its way: any other is tracked, so only its uncommitted changes can be lost
+            if field[4] == "A" and kept(there):
+                lost.add(str(place))
+            # what lies past a link or a file, or past nothing, is no part of this path
+            break
+    return sorted(lost)
 
 
 def release(number, base, commit):
@@ -366,7 +409,7 @@ def merge(number, sha):
     commit, tags = release(number, base, made.stdout.strip())
     holder, tagged = worktree_of(entry["base"]), []
     if holder and (files := clobbered(holder, base, commit)):
-        raise LookupError(f"change {number}: {holder} holds uncommitted changes to {', '.join(files[:5])}, which the merge would overwrite; commit or move them")
+        raise LookupError(f"change {number}: {holder} holds uncommitted or ignored files, {', '.join(files[:5])}, which the merge would overwrite; commit them or move them aside")
     closed = {**entry, "state": "CLOSED", "headRefOid": head, "baseOid": base, "mergeOid": commit, "tags": tags, "mergedAt": iso_time.stamp()}
     try:
         for tag in tags:
