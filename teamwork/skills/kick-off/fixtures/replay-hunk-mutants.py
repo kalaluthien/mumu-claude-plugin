@@ -13,7 +13,8 @@ checker under `fixtures/` that holds them too. Print `ok <case>` or `fail <case>
 - `all-killed`: a check that reads what the script prints and writes for a name outside ASCII, an empty one and a refused one names none, fourteen made, exit 0;
 - `old-lines-spared`: neither sweep names a line the change did not add, nor a line of the checker under `fixtures/`;
 - `error-handler`: on a change that adds a script naming error handlers by `errors=` and by place, to `decode`, `encode` and `str`, beside one that is a variable, `None` or `True` and a handler's name given to another call, and that adds a handler on its own line to a
-  call of a script that named one already, a check that reads only bytes every handler reads alike makes `--hunks` name each added text handler as a surviving mutant, and one that reads a byte outside UTF-8 names none.
+  call of a script that named one already, a check that reads only bytes every handler reads alike makes `--hunks` name each added text handler as a surviving mutant, and one that reads a byte outside UTF-8 names none;
+- `odd-handler`: on a change that adds a script naming as a handler a text holding a NUL, a lone surrogate and a name the registry lacks, and as a codec the first two, and calling `str` on a handler's name alone, `--hunks` ends and names no error handler.
 
 usage: replay-hunk-mutants.py [--case <name>]..."""
 import pathlib
@@ -159,6 +160,29 @@ def error_handler(cases):
         cases.step("error-handler", said["weak"][0] == expected and not said["strong"][0], said["weak"][1] + said["strong"][1])
 
 
+ODD = '''dict(errors="\\0")
+dict(errors="\\udcff")
+dict(errors="coerce")
+dict(encoding="\\0")
+dict(encoding="\\udcff")
+word = str("strict")
+print("strict")
+'''
+PRINTED = "## Definition of done\n\n1. [check] **The script prints its word for the change**: `python3 odd.py` prints `strict`; on base nothing.\n"
+
+
+def odd_handler(cases):
+    with replay_probe.scratch("hunk-odd-") as work:
+        box = replay_probe.Sandbox(work)
+        box.git("checkout", "-qb", "change")
+        (box.repository / "odd.py").write_text(ODD)
+        box.git("add", "-A")
+        box.git("commit", "-qm", "change")
+        done = box.python(SCRIPT, "--hunks", "--ref", "main", replay_probe.write_text(box.work, "body.md", PRINTED), timeout=900)
+        said = done.stdout + done.stderr
+        cases.step("odd-handler", "mutants made" in said and "Traceback" not in said and "error handler" not in said and "the codec" not in said, said)
+
+
 def main(args):
     parser = usage_parser.parser(__doc__)
     parser.add_argument("--case", action="append")
@@ -166,6 +190,8 @@ def main(args):
     cases = replay_probe.Cases(only=options.case or ())
     if cases.wanted("error-handler"):
         error_handler(cases)
+    if cases.wanted("odd-handler"):
+        odd_handler(cases)
     if not any([cases.wanted(name) for name in ("survivors-named", "all-killed", "old-lines-spared")]):
         return cases.finish()
     with replay_probe.scratch("hunk-mutants-") as work:

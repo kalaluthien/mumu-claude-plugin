@@ -751,16 +751,16 @@ def added_mutants(line, patch, text):
                 if isinstance(codec, ast.Constant) and isinstance(codec.value, str) and codec.lineno in added:
                     try:
                         latin = codecs.lookup(codec.value).name == "iso8859-1"
-                    except LookupError:
+                    except (LookupError, ValueError):  # a text holding a NUL or a lone surrogate is refused as a value
                         continue
                     found.append((codec.lineno, *span(codec), b'"utf-8"' if latin else b'"latin-1"', "codec"))
             # `bytes.decode(codec, handler)`, `str.encode(codec, handler)` and `str(data, codec, handler)` take it by place; a codec there is no handler
-            placed = node.args if named or getattr(node.func, "id", None) == "str" else []
+            placed = node.args[1:] if named or getattr(node.func, "id", None) == "str" else []
             for handler in [*placed, {keyword.arg: keyword.value for keyword in node.keywords}.get("errors")]:
                 if isinstance(handler, ast.Constant) and isinstance(handler.value, str) and handler.lineno in added:
                     try:
                         codecs.lookup_error(handler.value)
-                    except LookupError:
+                    except (LookupError, ValueError):
                         continue
                     found.append((handler.lineno, *span(handler), {"ignore": b'"replace"'}.get(handler.value, b'"ignore"'), "error handler"))
         parts = []
