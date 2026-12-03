@@ -1,8 +1,10 @@
 """The background work a session started and has not seen end: what its transcript shows, and what still runs under its session id."""
 import json
+import os
 import re
 import subprocess
 
+import agent_claude
 import claude_config
 
 # the key by which a tool's record names the background work it started, by tool; a Bash command moved to the background says so only after its own output
@@ -91,13 +93,29 @@ def clock_seconds(clock):
         return None
 
 
+def served(processes, children, pid):
+    """Whether PID, in PROCESSES by pid as (parent, ..., command with its environment) with CHILDREN by pid, is or runs under a process Claude Code keeps
+    for a session, such as a stdio MCP server behind any wrapper or a hook: a direct child of a `claude` with no process in its tree that both names that
+    `claude` as its CLAUDE_PID and holds a CLAUDE_CODE_EXECPATH, which outlive a shell that `exec`s. A tool call and a plugin monitor get both, an MCP
+    server neither, a hook no CLAUDE_CODE_EXECPATH of its own, so one in a `claude` that itself inherited it holds both."""
+    while pid in processes:
+        parent = processes[pid][0]
+        if os.path.basename(processes.get(parent, ("",))[-1].split(" ", 1)[0]) == agent_claude.KIND:
+            tree = [pid]
+            for member in tree:
+                tree += children.get(member, [])
+            named = f" CLAUDE_PID={parent} "
+            return not any(named in (line := processes[member][-1] + " ") and " CLAUDE_CODE_EXECPATH=" in line for member in tree)
+        pid = parent
+
+
 SYSTEM_SHELL = re.compile(r"/(?:usr/)?bin/(?:zsh|bash|sh)\b")
 
 
 def runs(session_ids):
     """Per session id, each process tree it still runs, as (root pid, root command, the tree's pids and CPU seconds, its oldest `run-criteria.py` as
     (seconds, command) or None); a root is a process carrying the id whose parent does not, and its tree is every process under it, the system
-    binaries `ps -E` shows no environment for among them. The session's own heartbeat is no run, and a process older than LIMIT_SECONDS with no `run-criteria.py` under it is a left-behind daemon, no run."""
+    binaries `ps -E` shows no environment for among them. The session's own heartbeat is no run, nor is a server, as `served` says, which waits for requests by design, and a process older than LIMIT_SECONDS with no `run-criteria.py` under it is a left-behind daemon, no run."""
     listing = subprocess.run(["ps", "-E", "-ww", "-A", "-o", "pid=,ppid=,etime=,time=,command="], capture_output=True).stdout.decode(errors="replace")
     processes = {}
     for line in listing.split("\n"):
@@ -115,7 +133,7 @@ def runs(session_ids):
             owner[parent] = owner[parent] or owner[pid]
     found = {session_id: [] for session_id in session_ids}
     for pid, (parent, _, _, command) in processes.items():
-        if owner[pid] is None or owner.get(parent) == owner[pid] or "/monitors/print-team-gaps.py " in command:
+        if owner[pid] is None or owner.get(parent) == owner[pid] or "/monitors/print-team-gaps.py " in command or served(processes, children, pid):
             continue
         tree, waiting = [], [pid]
         while waiting:

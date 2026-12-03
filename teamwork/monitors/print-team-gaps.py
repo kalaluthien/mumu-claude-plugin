@@ -6,7 +6,7 @@
 
 usage: print-team-gaps.py [--polls <n>]
 It takes the session's role from herdr and watches only while a worker lives for a manager, always for a worker, never for another session; it reads the board when a team session signals a change or 15 minutes pass, and polls every TEAMWORK_MONITOR_POLL seconds.
-A manager's team run that used no CPU for TEAMWORK_STUCK_SECONDS (900) prints a `stuck` line, and a `run-criteria.py` run past TEAMWORK_SLOW_SECONDS (3600) a `slow` line.
+A manager's team run that used no CPU for TEAMWORK_STUCK_SECONDS (900) prints a `stuck` line, a stdio MCP server or a hook of its `claude` being no run, and a `run-criteria.py` run past TEAMWORK_SLOW_SECONDS (3600) a `slow` line.
 A worker every task of which holds a question to the owner open for TEAMWORK_CLOSE_WAIT_SECONDS (3600) gets a `close` line.
 A manager gets a `rebalance` line for a worker that holds 3 or more tasks each waiting on a task, and for a task that waits on another only for a file both change.
 A failed host or board read changes nothing and prints nothing; an unexpected error prints one `error heartbeat:` line per message and the next poll goes on.
