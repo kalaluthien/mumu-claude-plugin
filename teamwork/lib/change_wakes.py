@@ -24,7 +24,8 @@ def said(record):
 def line(seen, task, me, now):
     """The `changed` line for TASK once a record after the last shown one, by a session other than ME, changed it: at once when such a record is not BATCHED,
     else once the first one has waited BATCH_SECONDS; None otherwise. SEEN, kept by the caller across polls, maps each task to what was last shown of it, and
-    the first sight of a task shows nothing, so a restart wakes no one. NOW is a clock reading in seconds."""
+    the first sight of a task shows nothing, so a restart wakes no one. NOW is a clock reading in seconds. TASK is a board task
+    its worker holds, so it holds at least the record that named its holder, and every record's url ends `#comment-<k>`, as the board writes it."""
     records = task["comments"]
     last = number(records[-1]["url"])  # a held task has at least the record that named its holder
     kept = seen.setdefault(task["number"], {"cursor": last, "since": None})

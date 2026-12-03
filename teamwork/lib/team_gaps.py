@@ -9,6 +9,7 @@ import board
 import board_text
 import change_wakes
 import decisions
+import iso_time
 import record_types
 import task_state
 import landing
@@ -21,6 +22,7 @@ from team_names import crowding, members, owns, project, role
 PULL_LIMIT = 50
 STUCK_SECONDS = float(os.environ.get("TEAMWORK_STUCK_SECONDS", 900))  # a run that waits this long with no CPU waits on what never comes, or on the owner
 SLOW_SECONDS = float(os.environ.get("TEAMWORK_SLOW_SECONDS", 3600))  # a check run this long holds its worker idle, so the manager weighs a narrower one
+CLOSE_WAIT_SECONDS = float(os.environ.get("TEAMWORK_CLOSE_WAIT_SECONDS", 3600))  # a session woken after its prompt cache lapsed, an hour, rereads its whole context, which a fresh one need not
 
 # the reports a worker posts as steps of its own work, which the owner need not follow: [run-criteria.py](../skills/kick-off/scripts/run-criteria.py)'s table and a filed task
 STEP_REPORTS = ("criteria at ", "task filed")
@@ -42,6 +44,12 @@ def holds(task, name):
 
 def asking(task):
     return bool(task_state.open_questions(task))
+
+
+def owner_wait(task):
+    """Since when, in seconds since the epoch, TASK's oldest open question to the owner waits; None when none does."""
+    asked = [question["ask"]["created"] for question in task_state.open_questions(task) if question["fields"].get("asks") == "owner"]
+    return iso_time.seconds(min(asked)) if asked else None
 
 
 def wait_blockers(numbers, open_tasks):
@@ -187,7 +195,8 @@ def routing_lines(found, present, open_tasks, blockers, again, shown=()):
     """Per open task, a route line while no live worker in PRESENT holds it and an answer line while its worker asks.
     AGAIN, a `Reread`, confirms a task that looks unrouted against a read now; a line in SHOWN stays while that read fails."""
     lines = []
-    unrouted = lambda task, names: not waiting(task, open_tasks, blockers) and not any(holds(task, name) for name in names if name)
+    # a task whose question waits on the owner has nothing to route until the answer, which starts a fresh worker as `decide --answers` says
+    unrouted = lambda task, names: not waiting(task, open_tasks, blockers) and owner_wait(task) is None and not any(holds(task, name) for name in names if name)
     for task in found:
         # the kept read may predate the manager's own `decide`, so a candidate is read again before it is called unrouted
         line = board_text.line(f"route #{task['number']} is held by no live worker: route it, or name by `depend` the open task it waits for, or close it as not planned;", title=task["title"])
@@ -369,6 +378,12 @@ def worker_actions(me, waited, read_of, data=None, shown=()):
         elif task["number"] in waited:
             waited.discard(task["number"])
             lines.append(f"start #{task['number']}: every task it waited on is closed")
+    waits = [(owner_wait(task), task["number"]) for task in held]
+    if held and all(since for since, _ in waits) and time.time() - min(waits)[0] >= CLOSE_WAIT_SECONDS:
+        since, number = min(waits)
+        lines.append(f"close {name}: #{number} has waited on the owner since {iso_time.stamp(since)} and every task you hold waits on the owner; "
+                     "commit your work, post `REPORTED:` with where it stands and what the answer decides, then close yourself as worker.md's Long wait says; "
+                     "your manager starts a fresh worker once the owner answers")
     for pull in pulls:
         if owns(name, pull["headRefName"]) and pull.get("mergeable") == "CONFLICTING" and landing.conflicts(pull["number"]):
             lines.append(f"rebase #{pull['number']}: it conflicts with its base")

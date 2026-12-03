@@ -215,7 +215,20 @@ def decide_task(options):
     fields.update({"live_runs": int(options.live_runs)} if options.live_runs is not None else {})
     refuse("decide", decisions.refusals(options.task, fields, decisions.read(options.task, board.fresh)))
     print(board.comment(options.task, said, fields))
+    if options.answers is not None:
+        print_restart(options.task, options.answers)
     return 0
+
+
+def print_restart(number, answered):
+    """A `start` line when the question ANSWERED was asked by a session no longer live, such as a worker closed for a long wait, so its manager starts a fresh one."""
+    task = board.fresh(number)
+    live = session.live_names()
+    # `decide` refuses an `--answers` naming no question of the task, so one question holds the link
+    asked = next(question["ask"] for question in task_state.questions(task) if board_refs.stored(answered) in question["links"])
+    if live is not None and asked["author"] not in live:
+        print(f"start #{number}: its asker {asked['author']} is closed, so `start` a fresh worker named {asked['author']} on {task['url']}, "
+              "whose first read shows this answer and its last report")
 
 
 def hold_task(options):
