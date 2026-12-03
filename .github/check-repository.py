@@ -716,26 +716,68 @@ def claim_slot(turn):
     return None
 
 
+def take_place():
+    """(the descriptor that locks this job's ticket in JOB_SLOTS/queue, its name), the name ordering it after every ticket taken before it.
+    The ticket is locked before it gets its name, so no job finds it unlocked and removes it as a dead holder's."""
+    queue = os.path.join(JOB_SLOTS, "queue")
+    os.makedirs(queue, exist_ok=True)
+    name = f"{time.time_ns():020d}-{os.getpid()}-{threading.get_ident()}"
+    handle = os.open(os.path.join(queue, "." + name), os.O_RDWR | os.O_CREAT, 0o600)
+    fcntl.flock(handle, fcntl.LOCK_EX)
+    os.rename(os.path.join(queue, "." + name), os.path.join(queue, name))
+    return handle, name
+
+
+def first_in_queue(name):
+    """Whether no live ticket in JOB_SLOTS/queue was taken before the ticket NAME; one no process locks is a dead holder's, and goes."""
+    queue = os.path.join(JOB_SLOTS, "queue")
+    for other in sorted(os.listdir(queue)):
+        if other.startswith("."):
+            continue  # a ticket still being made, not yet locked, so no sign of a dead holder
+        if other >= name:
+            return True
+        try:
+            handle = os.open(os.path.join(queue, other), os.O_RDONLY)
+        except FileNotFoundError:
+            continue  # its holder took a slot since the listing
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False
+        else:
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(os.path.join(queue, other))
+        finally:
+            os.close(handle)
+    return True
+
+
+# one job of a check stands in the machine's queue at a time, so a check of many jobs takes one turn in it, not one per job
+QUEUE_PLACE = threading.Lock()
+
+
 @contextlib.contextmanager
 def job_slot():
-    """Hold a slot for the block, once one is free; a run that cannot write JOB_SLOTS holds none. A waiting job keeps the `turn` file until it has
-    a slot, so a run that just freed one cannot take it back ahead of that job."""
-    turn = None
-    try:
-        while True:
-            try:
-                os.makedirs(JOB_SLOTS, exist_ok=True)
-                if turn is None:
-                    turn = lock_slot("turn")[0]
-                free = claim_slot(turn is not None)
-            except OSError:
-                free = lambda: None
-            if free:
-                break
-            time.sleep(SLOT_SECONDS)
-    finally:
-        if turn is not None:
-            os.close(turn)
+    """Hold a slot for the block, once one is free; a run that cannot write JOB_SLOTS holds none. A waiting job keeps a ticket in the
+    queue until it has a slot, and a numbered slot goes to the job of the oldest ticket, so each waiting check gets a slot in the order it asked."""
+    with QUEUE_PLACE:
+        place = None
+        try:
+            while True:
+                try:
+                    if place is None:
+                        place = take_place()
+                    free = claim_slot(first_in_queue(place[1]))
+                except OSError:
+                    free = lambda: None
+                if free:
+                    break
+                time.sleep(SLOT_SECONDS)
+        finally:
+            if place is not None:
+                with contextlib.suppress(OSError):
+                    os.unlink(os.path.join(JOB_SLOTS, "queue", place[1]))
+                os.close(place[0])
     try:
         yield
     finally:

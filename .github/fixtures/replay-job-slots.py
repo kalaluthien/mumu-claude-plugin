@@ -10,12 +10,13 @@ of job slots of its own, and print `ok <case>` or `FAIL <case>: <detail>` per ca
 - `calls`: while another process holds the 1 slot a skill script's `fixtures` call and its step run nothing, and both run once it is killed;
 - `crowded`: with 1 slot, the three runners of one check on an idle machine run one at a time;
 - `deep`: with 1 slot, a runner that checks a root whose runner checks a third root sees that check pass;
-- `queued`: while another process holds the `turn` file, which every run waiting for a slot holds, the check starts no runner though a slot is free;
+- `queued`: while another process holds a ticket in the slot folder's queue older than any a waiting run takes, the check starts no runner though a slot is free, and removes that ticket once its holder is killed;
 - `together`: with 1 slot, the runners of three checks run one at a time;
 - `fresh`: on a machine of two CPUs with no slot folder yet, the runners of two checks run one at a time;
 - `small`: on a machine of one CPU, with no count file, a check runs its runner;
 - `waiting`: a check that waits 6 s for 8 held slots with 40 file descriptors to open starts no runner, locks under 300 times and lists the processes once;
-- `turn`: with 1 slot, a check of one runner started beside a check of eight gets in before that one's fourth runner;
+- `turn`: with 1 slot, a check of one runner started beside a check of eight that reads the machine as idle, so it starts all eight at once, gets in before that one's fourth runner;
+- `ordered`: with the 1 slot held, three checks that take their tickets one after another run their runners in that order once it is freed, and none removes a ticket still being made;
 - `siblings`: with 1 slot, two checks one runner starts at once run their runners one at a time;
 - `stale`: a runner that passed on a file changed while it waited for its slot runs again once the file is changed back;
 - `bytes`: a failing runner that prints a byte that is no UTF-8 is named with that byte replaced;
@@ -123,7 +124,7 @@ class Slots:
         return self.start([sys.executable, str(CHECK), str(root)], env={**os.environ, "CLAUDE_CONFIG_DIR": str(self.config), **environment}, **options)
 
     def hold(self, number):
-        self.folder.mkdir(exist_ok=True)
+        (self.folder / str(number)).parent.mkdir(parents=True, exist_ok=True)
         holder = self.start([sys.executable, "-c", HOLD, str(self.folder / str(number))])
         holder.stdout.readline()
         return holder
@@ -190,7 +191,8 @@ def options(slots):
 
 def queued(slots):
     slots.count("1")
-    return blocked_until_freed_by(slots, "root", [slots.hold("turn")])
+    holds, seen = blocked_until_freed_by(slots, "root", [slots.hold("queue/0")])
+    return holds and not (slots.folder / "queue" / "0").exists(), seen
 
 
 def skipped(slots):
@@ -280,7 +282,8 @@ def waiting(slots):
 def turn(slots):
     slots.count("1")
     long_log, short_log = slots.work / "long.log", slots.work / "short.log"
-    long = slots.check(slots.root("long", [RUNNER % str(long_log)] * 8))
+    (slots.work / "sitecustomize.py").write_text(IDLE)
+    long = slots.check(slots.root("long", [RUNNER % str(long_log)] * 8), {"PYTHONPATH": str(slots.work)})
     if not slots.wait(long_log.exists, 20):
         return False, "the long check never started"
     short = slots.check(slots.root("short", [RUNNER % str(short_log)]))
@@ -288,6 +291,24 @@ def turn(slots):
     moment = float(short_log.read_text().split()[1])
     before = sum(line.startswith("s") and float(line.split()[1]) < moment for line in long_log.read_text().splitlines())
     return "1 fixture runners passed" in said[0] and "8 fixture runners passed" in said[1] and before < 4, (before, said)
+
+
+def ordered(slots):
+    slots.count("1")
+    holder = slots.hold(0)
+    draft = slots.folder / "queue" / ".draft"
+    draft.parent.mkdir(exist_ok=True)
+    draft.write_text("")
+    logs, checks = [], []
+    for name in ("a", "b", "c"):
+        logs.append(slots.work / f"{name}.log")
+        checks.append(slots.check(slots.root(name, [RUNNER % str(logs[-1])])))
+        if not slots.wait(lambda: sum(not ticket.startswith(".") for ticket in os.listdir(draft.parent)) >= len(checks), 10):
+            return False, f"check {name} took no ticket"
+    holder.kill()
+    said = [check.communicate(timeout=40)[0] for check in checks]
+    starts = [float(log.read_text().split()[1]) if log.exists() else float("inf") for log in logs]
+    return all("1 fixture runners passed" in out for out in said) and starts == sorted(starts) and draft.exists(), (starts, draft.exists(), said)
 
 
 def siblings(slots):
@@ -352,7 +373,7 @@ def unwritable(slots):
     return all(holds for holds, _ in seen), seen
 
 
-CASES = {"whole": whole, "together": together, "fresh": fresh, "small": small, "waiting": waiting, "bytes": bytes_replaced, "options": options, "skipped": skipped, "calls": calls, "crowded": crowded, "deep": deep, "queued": queued, "turn": turn, "siblings": siblings, "stale": stale, "default": default, "nested": nested, "unwritable": unwritable}
+CASES = {"whole": whole, "together": together, "fresh": fresh, "small": small, "waiting": waiting, "bytes": bytes_replaced, "options": options, "skipped": skipped, "calls": calls, "crowded": crowded, "deep": deep, "queued": queued, "turn": turn, "ordered": ordered, "siblings": siblings, "stale": stale, "default": default, "nested": nested, "unwritable": unwritable}
 
 
 def main(args):

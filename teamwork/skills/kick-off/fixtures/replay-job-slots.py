@@ -9,13 +9,14 @@ Print `ok <case>` or `fail <case>: <detail>` per case, then `PASS` or `FAIL`, th
 - `default`: with no count file, or one holding no number, half the CPU count of checks run at once, and with `0` one does;
 - `nested`: with 1 slot, a sweep that a check runs finishes, its checks one at a time under the slot its parent holds;
 - `waiting`: a run that waits 6 s for 8 held slots with 40 file descriptors to open starts no check, locks under 300 times and lists the processes once;
-- `turn`: with 1 slot, a run of one check started beside a run of eight gets in before that run's fourth check;
+- `turn`: with 1 slot, a run of one check started beside a sweep of eight changed files with 8 jobs that reads the machine as idle, so it starts its jobs at once, gets in before that sweep's fifth job, the second of its revert jobs;
+- `ordered`: with the 1 slot held, three runs that take their tickets one after another run their checks in that order once it is freed, and none removes a ticket still being made;
 - `siblings`: with 1 slot, three runs one check starts at once run their checks one at a time, and a run below one of those finishes;
 - `stale`: a check that passed on a file changed while it waited for its slot, in the checkout or outside it, runs again once the file is changed back, that pass is replayed for the files it ran on and a failure is not, and no pass is kept for a check naming a folder outside;
 - `patience`: a wait for a slot longer than `--timeout` fails no check, at the head or on a `--pass` sample;
 - `small`: on a machine of one CPU, with no count file, a run runs its check;
 - `limit`: a run that waits for a slot past `--run-timeout` exits 1 naming that limit, starting no check;
-- `queued`: while another process holds the `turn` file, which every run waiting for a slot holds, a run starts no check though a slot is free;
+- `queued`: while another process holds a ticket in the slot folder's queue older than any a waiting run takes, a run starts no check though a slot is free, and removes that ticket once its holder is killed;
 - `sampled`: a `--pass` run waiting for a held slot past `--run-timeout` exits 1 naming that limit;
 - `unwritable`: a run that cannot make the slot folder, or may not write in it, runs its check.
 
@@ -64,6 +65,10 @@ print("held", flush=True)
 time.sleep(120)
 """
 
+# a `sitecustomize` under which a run reads the machine as idle, so its load never holds a check back
+IDLE = """import os
+os.getloadavg = lambda: (0.0, 0.0, 0.0)
+"""
 
 class Slots:
     def __init__(self, work, count):
@@ -83,20 +88,20 @@ class Slots:
         """A task body whose one check is a job recording in `<name>.log`."""
         return self.body(name, f"python3 {self.job} {self.work / (name + '.log')} {seconds}")
 
-    def changed(self, name):
-        """A repository whose branch changes two files from `main`."""
+    def changed(self, name, files=2):
+        """A repository whose branch changes FILES files from `main`."""
         folder = self.box.init(self.work / name)
         for text, branch in (("one\n", ()), ("two\n", ("checkout", "-q", "-b", "change"))):
             if branch:
                 self.box.git(*branch, cwd=folder)
-            for file in ("first.txt", "second.txt"):
+            for file in (f"file-{number}.txt" for number in range(files)):
                 (folder / file).write_text(text)
             self.box.git("add", "-A", cwd=folder)
             self.box.git("commit", "-q", "-m", text.strip(), cwd=folder)
         return folder
 
-    def start(self, *argv, cwd=None, **options):
-        process = replay_probe.Group([sys.executable, str(SCRIPT), *map(str, argv)], cwd=cwd or self.box.repository, env=self.box.environment,
+    def start(self, *argv, cwd=None, environment={}, **options):
+        process = replay_probe.Group([sys.executable, str(SCRIPT), *map(str, argv)], cwd=cwd or self.box.repository, env={**self.box.environment, **environment},
                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, **options)
         self.started.append(process)
         return process
@@ -212,17 +217,34 @@ def waiting(slots):
 
 
 def turn(slots):
-    body = "## Definition of done\n\n" + "".join(f"{number}. [check] **Job {number} prints ok**: `python3 {slots.job} {slots.work / 'long.log'} 0.{number}5` prints `ok`; on base nothing.\n"
-                                                for number in range(1, 9))
-    long = slots.start(replay_probe.write_text(slots.work, "long.md", body))
-    if not slots.wait(lambda: slots.notes("long")):
-        return False, "the long run never started"
+    idle = slots.work / "idle"
+    idle.mkdir()
+    (idle / "sitecustomize.py").write_text(IDLE)
+    long = slots.start("--hunks", "--fresh", "--jobs", "8", "--ref", "main", slots.check("long", 0.5), cwd=slots.changed("crowd", 8), environment={"PYTHONPATH": str(idle)})
+    # the sweep runs its head checks alone, then its revert jobs together, so the short run starts once those are waiting
+    if not slots.wait(lambda: sum(kind == "s" for kind, _, _ in slots.notes("long")) >= 2, 30):
+        return False, "the long sweep's revert jobs never started"
     short = slots.start(slots.check("short", 0))
-    codes = short.wait(timeout=40), long.wait(timeout=40)
-    notes = slots.notes("long", "short")
-    own = {pid for _, _, pid in slots.notes("short")}
-    before = sum(kind == "s" and pid not in own for kind, moment, pid in notes if moment < slots.notes("short")[0][1])
-    return codes == (0, 0) and before < 4, (codes, before)
+    codes = short.wait(timeout=60), long.wait(timeout=60)
+    moment = slots.notes("short")[0][1] if slots.notes("short") else float("inf")
+    before = sum(kind == "s" and when < moment for kind, when, _ in slots.notes("long"))
+    return codes[0] == 0 and codes[1] in (0, 1) and len(slots.notes("long")) >= 2 * 8 and before < 5, (codes, before, len(slots.notes("long")))
+
+
+def ordered(slots):
+    holder = slots.hold(1)
+    draft = slots.folder / "queue" / ".draft"
+    draft.parent.mkdir()
+    draft.write_text("")
+    runs = []
+    for name in ("a", "b", "c"):
+        runs.append(slots.start(slots.check(name, 0)))
+        if not slots.wait(lambda: sum(not ticket.startswith(".") for ticket in os.listdir(draft.parent)) >= len(runs), 10):
+            return False, f"run {name} took no ticket"
+    holder.kill()
+    codes = [run.wait(timeout=40) for run in runs]
+    starts = [notes[0][1] if notes else float("inf") for notes in (slots.notes(name) for name in ("a", "b", "c"))]
+    return codes == [0, 0, 0] and starts == sorted(starts) and draft.exists(), (codes, starts, draft.exists())
 
 
 def siblings(slots):
@@ -292,12 +314,13 @@ def limit(slots):
 
 
 def queued(slots):
-    holder = slots.hold(0, "turn")
+    (slots.folder / "queue").mkdir(parents=True)
+    holder = slots.hold(0, "queue/0")
     run = slots.start(slots.check("queued", 0))
     ran = slots.wait(lambda: slots.notes("queued") or run.poll() is not None, 3)
     holder.kill()
     out = run.communicate(timeout=20)[0]
-    return not ran and run.returncode == 0, (ran, out)
+    return not ran and run.returncode == 0 and not (slots.folder / "queue" / "0").exists(), (ran, out)
 
 
 def sampled(slots):
@@ -324,7 +347,7 @@ def unwritable(slots):
     return all(holds for holds, _ in seen), seen
 
 
-CASES = {"overlap": ("2", overlap), "killed": ("1", killed), "default": (None, default), "nested": ("1", nested), "waiting": ("8", waiting), "small": (None, small), "turn": ("1", turn), "siblings": ("1", siblings), "stale": ("1", stale), "patience": ("1", patience), "limit": ("1", limit), "queued": ("1", queued), "sampled": ("1", sampled), "unwritable": (None, unwritable)}
+CASES = {"overlap": ("2", overlap), "killed": ("1", killed), "default": (None, default), "nested": ("1", nested), "waiting": ("8", waiting), "small": (None, small), "turn": ("1", turn), "ordered": ("1", ordered), "siblings": ("1", siblings), "stale": ("1", stale), "patience": ("1", patience), "limit": ("1", limit), "queued": ("1", queued), "sampled": ("1", sampled), "unwritable": (None, unwritable)}
 
 
 def main(args):
