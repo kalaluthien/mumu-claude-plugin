@@ -28,7 +28,11 @@
   and exits 1.
 
 - `stray-gone`: a check that starts, in a session of its own, a process that exits once `ps` has listed it, as a stray can end between the
-  listing and its kill, makes `--hunks` name none and exit 0, not end by a traceback.
+  listing and its kill, makes `--hunks` name none and exit 0, not end by a traceback;
+- `while-condition`: a change adding a `while` loop whose test no check reaches makes `--hunks` name that test as an unneeded condition, never
+  negating it again as a comparison, and a check that runs through the loop makes it name none;
+- `capped-live`: with three of the four live runs used, a live check watching both files, beside a plain check that needs the second, makes
+  `--hunks` print that the first file was not swept by the live check, and not the second, which the plain check needs, name no hunk unneeded and exit 0.
 
 usage: replay-hunk-revert.py"""
 import pathlib
@@ -165,6 +169,27 @@ def replay(folder):
     code, out, error = call(f"python3 start.py {mark} && grep -q new a.txt && echo ok", "--hunks", "--jobs", "1", "--ref", "strays~1")
     shim.unlink()
     cases.step("stray-gone", code == 0 and "0 unneeded" in out and (mark / "gone").exists() and "Traceback" not in error, (code, out, error))
+    git("checkout", "-q", "-b", "loop", "main")
+    (work / "w.py").write_text("import sys\nwhile len(sys.argv) > 9: sys.exit('many')\nprint('new')\n")
+    git("add", "w.py")
+    git("commit", "-qm", "loop")
+    code, out, error = call("python3 w.py | grep -q new && echo ok", "--hunks", "--ref", "main")
+    unreached = code == 1 and "w.py:2: unneeded condition" in out and "1 conditions made False, 2 mutants made" in out
+    code, out, error = call("python3 w.py | grep -q new && python3 w.py 1 2 3 4 5 6 7 8 9 2>&1 | grep -q many && echo ok", "--hunks", "--ref", "main")
+    cases.step("while-condition", unreached and "w.py:2: unneeded condition" not in out, (code, out, error))
+    git("checkout", "-q", "change")
+    claude = replay_probe.write_text(sandbox.bin, "claude", "#!/bin/sh\ncat a.txt\n")
+    claude.chmod(0o755)
+    counted = work / ".git" / "teamwork-live-runs"
+    counted.write_text("one\ntwo\nthree\n")  # the head's live run is the last the default cap of four allows
+    body = folder / "live.md"
+    body.write_text(BODY.format(command="claude -p probe | grep -q new && echo ok").replace("on base nothing.", "watches: a.txt b.txt; on base nothing.")
+                    + "2. [check] **The probe reads the second file**: `grep -q new b.txt && echo ok` prints `ok`; on base nothing.\n")
+    done = sandbox.python(SCRIPT, "--hunks", "--ref", "main", body, timeout=RUN_SECONDS)
+    claude.unlink()
+    counted.unlink()
+    cases.step("capped-live", done.returncode == 0 and "a.txt: not swept by 1" in done.stdout and "0 unneeded" in done.stdout and "b.txt" not in done.stdout,
+               (done.returncode, done.stdout, done.stderr))
     return cases.finish()
 
 

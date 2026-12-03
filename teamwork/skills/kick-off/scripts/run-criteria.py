@@ -46,11 +46,12 @@ so a task of `[score]`s alone is swept too; a runner that fails at the head is n
 runs the `[check]`s there, prints to stderr one progress line per reverted group and per mutant below, its count and the seconds since the run began, and prints `<file>:<line>: unneeded hunk` for each hunk whose revert turns no row that passes at the
 head into another result: a hunk whose revert fails no criterion is unneeded, or its criterion is vacuous. Exit 1 on any such
 hunk; a check that fails in the clone but passes in the checkout, such as one that reads a file git does not track, never counts:
-`<n>: not swept` is printed for it. A file of more than 4 hunks is reverted whole, then by
+`<n>: not swept` is printed for it. A live check the live-run cap stops cannot judge a revert, so the revert counts as needed when every other check passes, and
+`<file>: not swept by <n>` is printed for each such file. A file of more than 4 hunks is reverted whole, then by
 halves, and a half whose revert fails a criterion is not judged hunk by hunk: `<file>: <n> hunks not judged one by one` is
 printed, and `--each` reverts each hunk alone as every file of 4 hunks or fewer is. A hunk no check can
 see, such as a `version` bump, a usage line, a docstring or a document, is always named: the judge reads it as needed. In a hunk
-that is needed, the test of each `if` or `elif` statement it adds to a Python file is then made `False` alone, and `<file>:<line>: unneeded condition` is printed
+that is needed, the test of each `if`, `elif` or `while` statement it adds to a Python file is then made `False` alone, and `<file>:<line>: unneeded condition` is printed
 for each whose branch no criterion reaches; each other comparison it adds is then negated alone, each number made 0, or 1 when it is 0, each codec
 name given to `decode`, `encode` or `encoding=` made `latin-1`, or `utf-8` when it is that, each error handler given to `decode`, `encode`, `str` or `errors=` made `ignore`, or `replace` when it is `ignore`, and each element of a list or tuple and each operand of `and` or `or` dropped, each path call swapped for its sibling (`resolve` and `absolute` for each other, `realpath` for `abspath`,
 `abspath` and `normpath` for each other, `is_dir` or `is_file` for `exists`, `exists` for `is_dir`) each `<side> == <text>` widened to `<text> in <side>` and each `sorted(<items>, ...)` made `list(<items>)`; once per Python file it sweeps, the file is
@@ -119,6 +120,7 @@ REPORT = "criteria at "  # the line of the report that holds a table
 HEADER = f"{task_state.INFORM}: {REPORT}"
 CELL = 160
 LIVE_RUNS = 4
+CAPPED = "live-run cap of {} reached"
 FEW_HUNKS = 4  # a file with more hunks is reverted whole, then by halves
 FEW_LINES = 20  # a needed hunk adding more judged lines gets a removal of each only under --each, since each costs a run of the checks
 # a code file's suffix and how a line holding only a comment starts in it
@@ -453,7 +455,7 @@ class Live:
             self.replayed += 1
         elif self.used() >= self.cap:
             self.capped = True
-            return None, f"live-run cap of {self.cap} reached"
+            return None, CAPPED.format(self.cap)
         else:
             status, out = run(first, cwd, timeout)
             with self.counted.open("a") as counted:
@@ -529,6 +531,7 @@ class Sweep:
         # a check that names a folder outside the repository reads files no key holds, so its results are never kept
         self.prefix = None if None in outside else json.dumps([git_output("rev-parse", "HEAD^{tree}", cwd=root), options.timeout, held, outside])
         self.replayed = 0
+        self.unswept = set()
 
     def alive(self, copy, file, state, change, undo):
         """True when every held row passes in COPY with FILE made STATE by CHANGE, which UNDO takes back."""
@@ -540,15 +543,21 @@ class Sweep:
         with self.lock:
             order = sorted(self.held, key=lambda held: -self.kills[held[0]])
         change()
-        killer, settled = None, True
+        killer, settled, capped = None, True, None
         try:
             for label, criterion in order:
                 result, settled = self.judged(criterion, copy)
-                if result != "pass":
+                if result == "capped":
+                    capped = label
+                elif result != "pass":
                     killer = label
                     break
         finally:
             undo()
+        if capped and not killer:
+            with self.lock:
+                self.unswept.add((file, capped))
+            return False
         if killer:
             with self.lock:
                 self.kills[killer] += 1
@@ -566,6 +575,8 @@ class Sweep:
         detail = criterion[2]  # a held row passed, so it is a `[check]` with a test
         command, test = criteria_check.expectation(detail)
         status, out = execute(command, detail, copy, self.options.timeout, self.live)
+        if out == CAPPED.format(self.live.cap):
+            return "capped", False
         return criteria_check.verdict(test, status, out), status is not None and not criteria_check.live_stage(detail)
 
     def report(self):
@@ -825,7 +836,7 @@ def take_back(text, patches):
 
 def added_mutants(line, patch, text):
     """(line, start, end, replacement, kind) of each mutant of the lines a Python hunk adds in TEXT, its first added line being LINE, as byte spans:
-    each `if` or `elif` test made `False`, each other comparison negated, each number made 0, or 1 when it is 0, each codec name given to
+    each `if`, `elif` or `while` test made `False`, each other comparison negated, each number made 0, or 1 when it is 0, each codec name given to
     `decode`, `encode` or `encoding=` made `latin-1`, or `utf-8` when it is that, each error handler given to `decode`, `encode`, `str` or `errors=` made `ignore`, or `replace` when it is `ignore`, and each list or tuple written without one element and each
     `and` or `or` without one operand, each path call swapped for its sibling in SIBLINGS, each `<side> == <text>` widened to
     `<text> in <side>` and each `sorted(<items>, ...)` made `list(<items>)`; a mutant that is not valid Python is left out."""
@@ -842,10 +853,10 @@ def added_mutants(line, patch, text):
     def span(node):
         return starts[node.lineno - 1] + node.col_offset, starts[node.end_lineno - 1] + node.end_col_offset
 
-    tests = {id(node.test) for node in ast.walk(tree) if isinstance(node, ast.If)}
+    tests = {id(node.test) for node in ast.walk(tree) if isinstance(node, (ast.If, ast.While))}
     found = []
     for node in ast.walk(tree):
-        if isinstance(node, ast.If) and node.lineno in added:
+        if isinstance(node, (ast.If, ast.While)) and node.lineno in added:
             found.append((node.lineno, *span(node.test), b"False", "condition"))
         elif isinstance(node, ast.Compare) and node.lineno in added and id(node) not in tests:
             start, end = span(node)
@@ -1117,7 +1128,9 @@ def run_per_hunk(options, task, root, live):
           + (f", {len(kept)} unchanged since {options.since}, not swept" if options.since else ""))
     print(*unneeded, sep="\n")
     print(*[f"{file}: {count} hunks not judged one by one, since reverting them together fails a criterion; --each judges each" for file, count in unjudged]
-          + [f"{file}:{line}: {count} lines not judged one by one; --each judges each" for file, line, count in crowded], sep="\n")
+          + [f"{file}:{line}: {count} lines not judged one by one; --each judges each" for file, line, count in crowded]
+          + [f"{file}: not swept by {label}: it reached the live-run cap of {live.cap}, so its reverts count as needed; ask your manager to raise the cap" for file, label in sweep.unswept],
+          sep="\n")
     print(live.report() + memory.report() + sweep.report(), end="")
     return 1 if unneeded else 0
 
