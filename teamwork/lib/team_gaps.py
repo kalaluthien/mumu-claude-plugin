@@ -7,6 +7,7 @@ import time
 import background_work
 import board
 import board_text
+import change_wakes
 import decisions
 import record_types
 import task_state
@@ -299,15 +300,21 @@ def prompt_text(pane):
     return re.sub(r"(?<=\bin )\d{1,2}:\d\d\b", "…", " | ".join(shown))
 
 
+GOAL_STATES = {"asks": "waits on your manager", "waits": "waits on a task", "open": "is open"}  # a held task's state: an open question of its worker, a task it waits on, or neither
+
+
 def worker_goal(me):
-    """Each held task's state from a fresh read, since a list read can lag a comment just posted."""
+    """Each held task with its state, a GOAL_STATES key, from a fresh read, since a list read can lag a comment just posted."""
     every = tasks() or []
     open_tasks = {task["number"]: task for task in every}
     fresh = [board.fresh(task["number"]) or task for task in every if holds(task, me["name"])]
     open_tasks.update((task["number"], task) for task in fresh)
     blockers = wait_blockers([task["number"] for task in fresh], open_tasks) or {}
-    return [board_text.line(f"#{task['number']} " + ("waits on your manager" if asking(task) else "waits on a task" if waiting(task, open_tasks, blockers) else "is open")
-                            + f" ({task['url']}):", title=task["title"]) for task in fresh]
+    return [(task, "asks" if asking(task) else "waits" if waiting(task, open_tasks, blockers) else "open") for task in fresh]
+
+
+def goal_line(task, state):
+    return board_text.line(f"#{task['number']} {GOAL_STATES[state]} ({task['url']}):", title=task["title"])
 
 
 def worker_read(me):
@@ -323,11 +330,6 @@ def worker_read(me):
     return None if blockers is None else {"found": found, "prs": pulls, "blockers": blockers}
 
 
-def changed(task):
-    """What a worker reads of a held task: its body and every comment but a report, since a report is the worker's own step or news for the manager."""
-    return board.body_sha(task["body"]), [comment["url"] for comment in task["comments"] if comment["kind"] != "report"]
-
-
 def acted_on(task, answer):
     """Whether the worker wrote after ANSWER: any later comment that is no decision or event, since only a decider writes those and the worker's own steps are asks, reports and tables."""
     later = task["comments"][task["comments"].index(answer) + 1:]
@@ -338,7 +340,7 @@ def worker_actions(me, waited, read_of, data=None, shown=()):
     """What ended a wait of this worker, each task it held that changed or no longer names it since the last poll, and a worker holding nothing, as the act it needs;
     None when a read failed.
     WAITED, kept by the caller across polls, holds the held tasks last seen waiting on a task, so only the end of that wait prints.
-    READ_OF, kept the same way, maps each held task to what `changed` read, so a restart prints no change that came before it.
+    READ_OF, kept the same way, maps each held task to what `change_wakes.line` last showed of it, so a restart prints no change that came before it.
     DATA is a `worker_read` kept from an earlier poll, else a read now; a holds-nothing line in SHOWN stays while the read again that confirms it fails."""
     data = data or worker_read(me)
     if data is None:
@@ -347,18 +349,18 @@ def worker_actions(me, waited, read_of, data=None, shown=()):
     lines = []
     open_tasks = {task["number"]: task for task in found}
     held = [task for task in found if holds(task, name)]
-    check = "read it, then fix any mismatch between its decisions, its `holders` and your progress"
     for number in set(read_of) - {task["number"] for task in held}:
         del read_of[number]
         if number in open_tasks:  # still open and no longer naming this worker
-            lines.append(f"changed #{number} (record {len(changed(open_tasks[number])[1])}): {check}")
+            dropped = change_wakes.number(open_tasks[number]["comments"][-1]["url"])  # the latest record makes each drop its own line, which the monitor prints once
+            lines.append(f"changed #{number} (`holders` by comment-{dropped}): it no longer names you; read it by `use-board.py read {number}`, {change_wakes.CHECK}")
     nothing = "holds nothing: no open task names you in its `holders`; read your task and name yourself by `hold`, or close yourself when your work is done"
     if not held and confirmed(nothing, shown, lambda: holds_none(Reread(me), name)):  # the kept read may predate the manager's `hold`
         lines.append(nothing)
+    now = time.monotonic()
     for task in held:
-        if read_of.setdefault(task["number"], changed(task)) != changed(task):
-            read_of[task["number"]] = changed(task)
-            lines.append(f"changed #{task['number']} (record {len(changed(task)[1])}): {check}")  # the count makes each change its own line, which the monitor prints once
+        if change := change_wakes.line(read_of, task, name, now):
+            lines.append(change)
         latest = task_state.questions(task)[-1:]
         if latest and latest[0]["answer"] and not acted_on(task, latest[0]["answer"]):
             lines.append(f"answered #{task['number']}: {latest[0]['answer']['url']} answers your {task_state.ASK}:; act on it")

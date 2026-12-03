@@ -307,7 +307,7 @@ def command_of(event):
 def route(kind, event, role, me, listed):
     if kind == "SessionStart":
         try:
-            gaps = team_gaps.manager_actions(me, listed) if role == "manager" else team_gaps.worker_goal(me)
+            gaps = team_gaps.manager_actions(me, listed) if role == "manager" else [team_gaps.goal_line(*held) for held in team_gaps.worker_goal(me)]
         except Exception as e:  # the role line comes whatever the gap read does; an old record, a SystemExit, goes on to the handler below
             gaps = [f"error gaps: {type(e).__name__}: {e}; the heartbeat reads them again"]
         started = role in ("worker", "sentinel") and event.get("source") == "startup"  # its kick-off prompt comes from start-session.py after this line
@@ -317,7 +317,7 @@ def route(kind, event, role, me, listed):
         return {"hookSpecificOutput": {"hookEventName": kind, "additionalContext": text}}
     # once, so a real wait still stops; never while a subagent, background command, monitor or workflow it waits on still runs
     if kind == "Stop" and role == "worker" and not event.get("stop_hook_active") and not background_work.running_work(event.get("transcript_path") or ""):
-        goal = [line for line in team_gaps.worker_goal(me) if re.match(r"#\d+ is open ", line)]
+        goal = [team_gaps.goal_line(task, state) for task, state in team_gaps.worker_goal(me) if state == "open"]  # a task asking or waiting is no step of the worker's
         return goal and {"decision": "block", "reason": "\n".join(["Your goal still waits on you:", *goal,
                          "Take its next step; stop again only while a subagent, a check or your manager has it."])}
     entered = role == "worker" and live_change_directory(command_of(event), event.get("cwd"))

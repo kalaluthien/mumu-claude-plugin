@@ -4,7 +4,7 @@
 # ///
 """Do one board operation through the board port, so a session writes the same way on any board.
 
-usage: use-board.py read <task> [--as worker|judge] [--full] [--body]
+usage: use-board.py read <task> [--as worker|judge] [--full] [--body | --since <k>]
 usage: use-board.py comment <task> (--blocked [<question>] | --reported [<line>]) [--text <file>] [--asks owner] [--option <answer>]... [--again <url>]
 usage: use-board.py decide <task> --decision <sentence> [--text <file>] [--by owner --owner-said <file>] [--judge-note <file>] [--supersedes <url>] [--answers <url>] [--holders <names>] [--live-runs <n>]
 usage: use-board.py hold <task> --holders <names>
@@ -17,7 +17,8 @@ usage: use-board.py reopen <task>
 
 `<task>` is a number or url; `--repository <folder>` on any verb names the checkout whose board it acts on, and a relative file path is read from it. The script writes the keyword line, so `--text` holds what follows it; a bare `--blocked` or `--reported`
 takes that line from the first line of `--text`. `<names>` and `<numbers>` split by spaces, `""` for none. A write prints its url; a refused one posts nothing, exits 2 and names the fix. Meanings:
-references/task-grammar.md; `--scope`: references/adapters/board-git.md."""
+references/task-grammar.md; `--scope`: references/adapters/board-git.md. `read --since <k>` prints only the records after the task's `comment-<k>`, `<k>` a number or that record's url,
+as a heartbeat `changed` line names them."""
 import argparse
 import difflib
 import pathlib
@@ -28,6 +29,7 @@ import sys
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "lib"))
 import board  # noqa: E402
 import board_refs  # noqa: E402
+import change_wakes  # noqa: E402
 import criteria_check  # noqa: E402
 import data_folder  # noqa: E402
 import decisions  # noqa: E402
@@ -94,17 +96,35 @@ def summary(fields):
                      for key, value in fields.items() if key not in ("decision", "options", "judge_note"))
 
 
+def cursor(since):
+    """The record number `--since` names, as `<k>` or a url ending `#comment-<k>`; refused naming the forms otherwise."""
+    found = re.fullmatch(r"(?:.*#comment-)?(\d+)", since.strip())
+    if not found:
+        print(f"use-board: `--since` takes a record's number, as `--since 4`, or its url ending `#comment-4`, not {since!r}", file=sys.stderr)
+        usage_parser.refuse(__doc__)
+    return int(found.group(1))
+
+
 def read_task(options):
     role = options.as_role
     if options.body:
-        if role or options.full:
-            print("use-board: `--body` prints the stored body alone; drop `--as` and `--full`", file=sys.stderr)
+        if role or options.full or options.since is not None:
+            print("use-board: `--body` prints the stored body alone; drop `--as`, `--full` and `--since`", file=sys.stderr)
             usage_parser.refuse(__doc__)
         # the stored body and nothing else, so a file of it is what `edit` compares the new body with
         sys.stdout.write(board.body(options.task))
         return 0
     # a worker's judge runs in the worker's session, so only `--as judge` shows that session the judge notes
     hidden = role == "worker" or role is None and board.writer().role == "worker"
+    if options.since is not None:
+        after = cursor(options.since)
+        task = board.fresh(options.task)
+        if task is None:
+            raise LookupError(f"no task #{options.task} on this board")
+        later = [comment for comment in task["comments"] if change_wakes.number(comment["url"]) > after]
+        print(f"#{task['number']} {task['title']}\nstate: {task['state']}\nrecords after comment-{after}: {len(later)}")
+        print_comments(later, role, hidden, options.full)
+        return 0
     tasks = decisions.read(options.task, board.fresh)
     task = tasks[options.task]
     state = task_state.compose(task, board.blockers(task["number"]), session.live_names())
@@ -112,7 +132,14 @@ def read_task(options):
           f"{'scope: ' + (task['scope'] or '(repository root)') + chr(10) if 'scope' in task else ''}labels: {', '.join(task['labels'])}\nparent: {task['parent']}\n"
           f"depends: {' '.join(f'#{number}' for number in task['depends'])}\nbody sha: {board.body_sha(task['body'])}\n\n{task['body']}\n")
     print("\n".join(decisions.lines(task["number"], tasks, questions=role != "judge")))
-    for comment in task["comments"]:
+    print_comments(task["comments"], role, hidden, options.full)
+    if role == "worker":
+        print("\n".join(related_work.lines(task, {record["number"]: record for record in board.tasks("all")})))
+    return 0
+
+
+def print_comments(comments, role, hidden, full):
+    for comment in comments:
         if role == "judge" and comment["kind"] == "question":
             continue
         note = comment["fields"].get("judge_note")
@@ -120,14 +147,11 @@ def read_task(options):
         if note and not hidden:
             said = text.rstrip("\n")
             text = f"{said}\n\nJudge note: {note}{text[len(said):]}"
-        if not options.full:
+        if not full:
             text = task_state.DIFF.sub(lambda found: f"(a diff of {found.group(2).count(chr(10))} lines, which `read --full` prints)", text)
         said = summary(comment["fields"])
         offered = "".join(f"\n{place}. {option}" for place, option in enumerate(comment["fields"].get("options", []), 1))
         print(f"\n--- {comment['url']}{' (' + said + ')' if said else ''}\n{text}{offered}")
-    if role == "worker":
-        print("\n".join(related_work.lines(task, {record["number"]: record for record in board.tasks("all")})))
-    return 0
 
 
 def post_comment(options):
@@ -343,7 +367,7 @@ def reopen_task(options):
 
 TEXT = ("--text", {"metavar": "FILE"})
 # verb -> (what it does, whether it names a task by place, its options as (flag, argparse keywords)); a flag with no keywords takes one value
-VERBS = {"read": (read_task, True, [("--as", {"dest": "as_role", "choices": ("worker", "judge")}), ("--full", {"action": "store_true"}), ("--body", {"action": "store_true"})]),
+VERBS = {"read": (read_task, True, [("--as", {"dest": "as_role", "choices": ("worker", "judge")}), ("--full", {"action": "store_true"}), ("--body", {"action": "store_true"}), ("--since", {})]),
          "comment": (post_comment, True, [("--blocked", {"group": "line", "nargs": "?", "const": ""}), ("--reported", {"group": "line", "nargs": "?", "const": ""}), TEXT, ("--asks", {}), ("--option", {"action": "append", "default": []}), ("--again", {})]),
          "decide": (decide_task, True, [("--decision", {"required": True}), TEXT, ("--by", {}), ("--owner-said", {}), ("--judge-note", {}), ("--supersedes", {}),
                                         ("--answers", {}), ("--holders", {}), ("--live-runs", {})]),

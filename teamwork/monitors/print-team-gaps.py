@@ -11,6 +11,8 @@ A manager gets a `rebalance` line for a worker that holds 3 or more tasks each w
 A failed host or board read changes nothing and prints nothing; an unexpected error prints one `error heartbeat:` line per message and the next poll goes on.
 A manager's last feed read and the reports it fed are kept in the repository's `.teamwork/heartbeat/`, so a report posted while no heartbeat ran is fed once at the next start.
 A worker or sentinel gets one `manager gone` line once no manager lives in its workspace.
+A worker's `changed` line names the records another session added to a task it holds, with the `use-board.py read <task> --since <k>` that reads only them; a decision, question or note
+prints at once, while a report or event waits up to TEAMWORK_BATCH_SECONDS (300) so the changes inside that time share one line, as `lib/change_wakes.py`'s BATCHED says.
 When a file of its own code changes, such as by a merge pulled into the checkout, it runs the new code in its own process with the same arguments, once that code loads, so its output stays the session's monitor."""
 import json
 import os
