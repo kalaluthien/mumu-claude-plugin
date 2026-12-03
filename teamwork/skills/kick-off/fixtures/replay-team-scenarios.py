@@ -313,6 +313,21 @@ def heartbeat_start(box):
     return code == 0 and "took its kick-off" in out and typed == [True] and shown_code == 0 and again == [], f"{out}\n{shown} typed {again}"
 
 
+def startup_context(box):
+    """The SessionStart context of a worker or sentinel at a fresh start, one whose board read fails included, names the kick-off skill and holds it off every
+    heartbeat line until its prompt arrives; on a resume, a compaction or a clear, with no source, or for a manager, it names the playbook."""
+    box.herdr((*TEAM, agent("fixture-duty-sentinel", 4, "idle")))
+
+    def context(pane, source=None, **options):
+        return hook(box, pane, {"hook_event_name": "SessionStart", "session_id": "", **({"source": source} if source else {})}, **options)
+
+    held = [context("w1:p2", "startup"), context("w1:p4", "startup"), context("w1:p2", "startup", cwd=box.work)]
+    followed = [*(context(pane, source) for pane in ("w1:p2", "w1:p4") for source in ("resume", "compact", "clear", None)), context("w1:p1", "startup", cwd=box.work)]
+    hold = "run the teamwork:kick-off skill with the arguments of your kick-off prompt, and act on no heartbeat line before that prompt arrives."
+    return all(re.fullmatch(rf"You are \S+, a teamwork (worker|sentinel): {re.escape(hold)}", (out.splitlines() or [""])[0]) for out in held) \
+        and all(re.match(r"You are \S+, a teamwork (worker|sentinel|manager): follow \S+/\1\.md\.", out) for out in followed), "\n".join([*held, *followed])
+
+
 SCENARIOS = {
     "git-team": git_team,
     "herdr-idle": lambda box: herdr_receiver(box, "idle", 0, r"^delivered to receiver-codex$"),
@@ -335,6 +350,7 @@ SCENARIOS = {
     "hinted-rename": hinted_rename,
     "moved-start": moved_start,
     "heartbeat-start": heartbeat_start,
+    "startup-context": startup_context,
 }
 
 
