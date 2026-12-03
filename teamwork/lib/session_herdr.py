@@ -33,10 +33,9 @@ def sessions(session_id=None):
 
 
 def remember(out):
-    """The agents of a `herdr agent list` output, its names kept as the latest when herdr gave a list."""
+    """The agents of a `herdr agent list` output, its names kept as the latest, or None when herdr gave no list, so `live_names` tells a failed list from an empty team."""
     listed = (out or {}).get("result", {}).get("agents", [])
-    if out is not None:
-        _latest.update(at=time.monotonic(), names={live["name"] for live in listed if live.get("name")})
+    _latest.update(at=time.monotonic(), names=None if out is None else {live["name"] for live in listed if live.get("name")})
     return listed
 
 

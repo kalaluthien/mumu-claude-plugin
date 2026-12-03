@@ -23,6 +23,8 @@ SLOW_SECONDS = float(os.environ.get("TEAMWORK_SLOW_SECONDS", 3600))  # a check r
 
 # the reports a worker posts as steps of its own work, which the owner need not follow: [run-criteria.py](../skills/kick-off/scripts/run-criteria.py)'s table and a filed task
 STEP_REPORTS = ("criteria at ", "task filed")
+MANAGER_GONE = ("manager gone: no manager lives in your workspace, so no one reads your reports or answers your asks; finish the step at hand, "
+                "then tell the owner in your tab and wait for the next manager, or, as a sentinel, do as your playbook's Manager ends says")
 
 
 def tasks(scope=None, state="open"):
@@ -107,10 +109,17 @@ def manager_read(me, since=None):
     return {"found": found, "everything": everything, "prs": pulls, "feed": feed, "links": links, "blockers": blockers}
 
 
-def manager_actions(me, listed, data=None, fed_urls=None, readings=None):
+def manager_gone(me, listed):
+    """Whether a worker or sentinel has no live manager, `<project>-manager` or its successor `<project>-manager-next`, in its workspace, so its reports and asks reach no one."""
+    return role(me.get("name")) in ("worker", "sentinel") and not any(
+        role((agent.get("name") or "").removesuffix("-next")) == "manager" and agent.get("workspace_id") == me.get("workspace_id") for agent in listed)
+
+
+def manager_actions(me, listed, data=None, fed_urls=None, readings=None, shown=()):
     """A manager's gaps from DATA, a `manager_read` kept from an earlier poll, else from a read now. FED_URLS, kept by the caller
     across polls, holds the urls of the reports already fed, since two reads overlap by the clock skew; READINGS, kept likewise, holds
-    each team run's last CPU reading, and without it no run is called stuck."""
+    each team run's last CPU reading, and without it no run is called stuck. SHOWN, the lines the caller printed last poll, stay while
+    the read again that confirms them fails, since a failed read disproves no line."""
     data = data or manager_read(me)
     if data is None:
         return None
@@ -127,10 +136,10 @@ def manager_actions(me, listed, data=None, fed_urls=None, readings=None):
     blockers = data.get("blockers") or wait_blockers(open_tasks, open_tasks)
     if blockers is None:
         return None
-    lines += routing_lines(found, present, open_tasks, blockers, again)
+    lines += routing_lines(found, present, open_tasks, blockers, again, shown)
     lines += [f"links {gap}" for gap in data.get("links", [])]
     lines += decisions.gaps(found)
-    lines += team_lines(team, listed, data, open_tasks, blockers, again)
+    lines += team_lines(team, listed, data, open_tasks, blockers, again, shown)
     lines += rebalance_lines(team, open_tasks, blockers)
     lines += run_lines(team, listed, readings)
     return lines + feed_lines(me, data, fed_urls)
@@ -161,15 +170,28 @@ class Reread:
         return next((agent.get("agent_status") for agent in self.sessions() if agent.get("name") == name), None)
 
 
-def routing_lines(found, present, open_tasks, blockers, again):
+def confirmed(line, shown, check):
+    """Whether LINE stands by CHECK, a read now that says True or False, or None when it failed, which keeps a line already in SHOWN."""
+    verdict = check()
+    return line in shown if verdict is None else verdict
+
+
+def holds_none(again, name):
+    """Whether a read now finds NAME holding no open task; None when the read failed."""
+    held = again.holding(name)
+    return None if held is None else held == []
+
+
+def routing_lines(found, present, open_tasks, blockers, again, shown=()):
     """Per open task, a route line while no live worker in PRESENT holds it and an answer line while its worker asks.
-    AGAIN, a `Reread`, confirms a task that looks unrouted against a read now."""
+    AGAIN, a `Reread`, confirms a task that looks unrouted against a read now; a line in SHOWN stays while that read fails."""
     lines = []
     unrouted = lambda task, names: not waiting(task, open_tasks, blockers) and not any(holds(task, name) for name in names if name)
     for task in found:
         # the kept read may predate the manager's own `decide`, so a candidate is read again before it is called unrouted
-        if unrouted(task, present) and (names := again.present()) is not None and unrouted(board.fresh(task["number"]) or task, names):
-            lines.append(board_text.line(f"route #{task['number']} is held by no live worker: route it, or name by `depend` the open task it waits for, or close it as not planned;", title=task["title"]))
+        line = board_text.line(f"route #{task['number']} is held by no live worker: route it, or name by `depend` the open task it waits for, or close it as not planned;", title=task["title"])
+        if unrouted(task, present) and confirmed(line, shown, lambda: None if (names := again.present()) is None else unrouted(board.fresh(task["number"]) or task, names)):
+            lines.append(line)
         # the kept read may predate the manager's own `decide`, so a question is read again before it is called open
         if asking(task) and asking(board.fresh(task["number"]) or task):
             ask = task_state.open_questions(task)[-1]["ask"]
@@ -178,8 +200,15 @@ def routing_lines(found, present, open_tasks, blockers, again):
     return lines
 
 
-def team_lines(team, listed, data, open_tasks, blockers, again):
-    """Per worker or sentinel in TEAM, the line for its pane: blocked at a prompt, merged with nothing held, or idle with nothing to do."""
+def team_lines(team, listed, data, open_tasks, blockers, again, shown=()):
+    """Per worker or sentinel in TEAM, the line for its pane: blocked at a prompt, merged with nothing held, or idle with nothing to do;
+    a merged or idle line in SHOWN stays while the read again that confirms it fails."""
+    def still_idle(name, held_tasks):
+        status = again.status(name)
+        if background(by_name[name]) or status is not None and status not in ("idle", "done"):
+            return False
+        return None if status is None else bool(held_tasks) or holds_none(again, name)
+
     status = {agent.get("name"): agent.get("agent_status") for agent in listed}
     panes = {agent.get("name"): agent.get("pane_id") for agent in listed}
     by_name = {agent.get("name"): agent for agent in listed}
@@ -189,16 +218,17 @@ def team_lines(team, listed, data, open_tasks, blockers, again):
         held_tasks = [task for task in data["everything"] if holds(task, name)]
         held = " ".join(f"#{task['number']}" for task in held_tasks) or "nothing open"
         choices = prompt_text(panes[name]) if status[name] == "blocked" and again.status(name) == "blocked" else None  # a blocked pane with no prompt on it is no claim on the worker, so its merged change still shows
+        merged_line = f"merged {' '.join(f'#{number}' for number in merged[name])} by {name}: it holds nothing open; close it and clean its worktree"
+        idle_line = f"idle {name}: holds {held}; give it its next step, answer what it waits on, or close it when it holds nothing open"
         if choices:
             lines.append(f"blocked {name} (pane {panes[name]}): it waits at a tool-use prompt; tell the owner this screen, then answer by the manager's Triage row for a tool prompt once the owner says so: {choices}")
-        elif merged[name] and not held_tasks and again.holding(name) == []:
+        elif merged[name] and not held_tasks and confirmed(merged_line, shown, lambda: holds_none(again, name)):
             # a merged change is news only once its worker has nothing left to do, since until then the worker goes on with its next task
-            lines.append(f"merged {' '.join(f'#{number}' for number in merged[name])} by {name}: it holds nothing open; close it and clean its worktree")
+            lines.append(merged_line)
         elif status[name] in ("idle", "done") and role(name) != "sentinel" and (not held_tasks or any(stalled(task, open_tasks, blockers) for task in held_tasks)) \
-                and not background(by_name[name]) and again.status(name) in ("idle", "done") \
-                and (held_tasks or again.holding(name) == []):
+                and confirmed(idle_line, shown, lambda: still_idle(name, held_tasks)):
             # a sentinel waits idle between the rounds of its duty; a worker whose tasks all wait on a task, the owner or the manager has nothing to do yet
-            lines.append(f"idle {name}: holds {held}; give it its next step, answer what it waits on, or close it when it holds nothing open")
+            lines.append(idle_line)
     return lines
 
 
@@ -304,12 +334,12 @@ def acted_on(task, answer):
     return any(comment["kind"] not in ("decision", "event") for comment in later)
 
 
-def worker_actions(me, waited, read_of, data=None):
+def worker_actions(me, waited, read_of, data=None, shown=()):
     """What ended a wait of this worker, each task it held that changed or no longer names it since the last poll, and a worker holding nothing, as the act it needs;
     None when a read failed.
     WAITED, kept by the caller across polls, holds the held tasks last seen waiting on a task, so only the end of that wait prints.
     READ_OF, kept the same way, maps each held task to what `changed` read, so a restart prints no change that came before it.
-    DATA is a `worker_read` kept from an earlier poll, else a read now."""
+    DATA is a `worker_read` kept from an earlier poll, else a read now; a holds-nothing line in SHOWN stays while the read again that confirms it fails."""
     data = data or worker_read(me)
     if data is None:
         return None
@@ -322,8 +352,9 @@ def worker_actions(me, waited, read_of, data=None):
         del read_of[number]
         if number in open_tasks:  # still open and no longer naming this worker
             lines.append(f"changed #{number} (record {len(changed(open_tasks[number])[1])}): {check}")
-    if not held and Reread(me).holding(name) == []:  # the kept read may predate the manager's `hold`
-        lines.append("holds nothing: no open task names you in its `holders`; read your task and name yourself by `hold`, or close yourself when your work is done")
+    nothing = "holds nothing: no open task names you in its `holders`; read your task and name yourself by `hold`, or close yourself when your work is done"
+    if not held and confirmed(nothing, shown, lambda: holds_none(Reread(me), name)):  # the kept read may predate the manager's `hold`
+        lines.append(nothing)
     for task in held:
         if read_of.setdefault(task["number"], changed(task)) != changed(task):
             read_of[task["number"]] = changed(task)

@@ -306,8 +306,11 @@ def command_of(event):
 
 def route(kind, event, role, me, listed):
     if kind == "SessionStart":
-        gaps = (team_gaps.manager_actions(me, listed) if role == "manager" else team_gaps.worker_goal(me)) or []
-        text = "\n".join([f"You are {me['name']}, a teamwork {role}: follow {PLAYBOOKS / (role + '.md')}.", *gaps])
+        try:
+            gaps = team_gaps.manager_actions(me, listed) if role == "manager" else team_gaps.worker_goal(me)
+        except Exception as e:  # the role line comes whatever the gap read does; an old record, a SystemExit, goes on to the handler below
+            gaps = [f"error gaps: {type(e).__name__}: {e}; the heartbeat reads them again"]
+        text = "\n".join([f"You are {me['name']}, a teamwork {role}: follow {PLAYBOOKS / (role + '.md')}.", *(gaps or [])])
         return {"hookSpecificOutput": {"hookEventName": kind, "additionalContext": text}}
     # once, so a real wait still stops; never while a subagent, background command, monitor or workflow it waits on still runs
     if kind == "Stop" and role == "worker" and not event.get("stop_hook_active") and not background_work.running_work(event.get("transcript_path") or ""):
