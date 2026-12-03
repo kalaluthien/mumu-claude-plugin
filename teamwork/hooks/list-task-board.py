@@ -2,7 +2,7 @@
 # /// script
 # requires-python = ">=3.14"
 # ///
-"""Print the project's open tasks as the task pane draws them: each part under its parent by a guide, a row's title led by its state's mark,
+"""Print the project's open tasks, for the root project every folder's, as the task pane draws them: each part under its parent by a guide, a row's title led by its state's mark,
 its status (`holder wait-or-blocker n/m parts done`), then what the pane folds under it: open questions, decisions, next step, criteria, closed parts.
 
 usage: list-task-board.py <project> [--json [--pane] [--width <n>] | --width <n> | --check] [--repository <folder>]
@@ -38,7 +38,7 @@ def main(args):
     words = [word for word in args if word not in ("--json", "--pane", "--nodes", "--check", "--width", width)]
     if len(words) != 1 or words[0].startswith("-") or "--width" in args and not (width or "").isdigit():
         usage_parser.refuse_call(__doc__, "--width" + ("" if width is None else f" {width or repr(width)}") + ": wants a number" if "--width" in args and not (width or "").isdigit() else "--nodes: missing its file" if "--nodes" in args and not words else usage_parser.misfit(words, "project"))
-    read = board.tree(None, json.loads(pathlib.Path(words[0]).read_text())) if "--nodes" in args else board.tree(words[0])
+    read = board.tree(None, json.loads(pathlib.Path(words[0]).read_text())) if "--nodes" in args else board.tree(words[0] if board.scoped(words[0]) else None)  # the root project's pane shows every folder's tasks
     if read is None:
         sys.exit("list-task-board: the git board read failed, so no board is shown")
     tree = task_board.board(read, None if "--nodes" in args else session.live_names())

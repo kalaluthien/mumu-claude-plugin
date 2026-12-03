@@ -59,8 +59,8 @@ def rows(tasks, width=PANE_WIDTH):
 
 
 def label(row):
-    """A row's title line: its state's mark, its number, its title, and `(in #n)` when it sits too deep for its parent's depth."""
-    return f"{MARKS[row['state']]} #{row['number']} {row['title']}" + (f" (in #{row['home']})" if row["home"] else "")
+    """A row's title line: its state's mark, its number, its title, the folder it names, and `(in #n)` when it sits too deep for its parent's depth."""
+    return f"{MARKS[row['state']]} #{row['number']} {row['title']}" + (f" · {row['scope']}" if row.get("scope") else "") + (f" (in #{row['home']})" if row["home"] else "")
 
 
 def closed_line(part):

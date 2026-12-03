@@ -219,11 +219,11 @@ def check_links(store, number, text, depends=None):
 
 
 def tree(store, project, nodes=None):
-    """The open tasks' nodes in the shape the task pane draws."""
+    """The open tasks' nodes in the shape the task pane draws; with no PROJECT every folder's, each naming its folder."""
     store.view()
     nodes = nodes if nodes is not None else [
         {**{k: task[k] for k in ("number", "title", "url", "body", "depends")}, "labels": {"nodes": [{"name": name} for name in task["labels"]]},
-         "comments": {"nodes": task["comments"]}} for task in reversed(tasks(store, "open", project))]
+         "comments": {"nodes": task["comments"]}, "scope": "" if project else task["scope"]} for task in reversed(tasks(store, "open", project))]
     return task_links.derive(nodes, lambda n: exists(store, n))
 
 

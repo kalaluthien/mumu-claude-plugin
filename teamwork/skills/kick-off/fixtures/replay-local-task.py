@@ -8,7 +8,7 @@ and print `PASS` as the last line when the case holds, else `FAIL: <what differe
 usage: replay-local-task.py [--case <name>]   (no argument: every one in turn)
 - whole: file a part and a root that names it, route the part by `hold`, branch, change, judge-approved merge and push of a worker's change, `resolve` the part so the root closes,
   the task pane and the heartbeat's one poll, writing and reading the real hooks and scripts, and require an empty gh log.
-- layout: `file --scope probe` puts a task at `probe/<n>/` of the one ref `refs/teamwork-blackboard` and a filing with no scope puts it at `<n>/`, each url names its folder, a `--scope` that names no folder of the repository is refused with no commit, `read` finds a task by number alone, and the pane of `probe` reads its folder only while a project with no folder reads the root's own tasks only
+- layout: `file --scope probe` puts a task at `probe/<n>/` of the one ref `refs/teamwork-blackboard` and a filing with no scope puts it at `<n>/`, each url names its folder, a `--scope` that names no folder of the repository is refused with no commit, `read` finds a task by number alone, and the pane of `probe` reads its folder only while the pane of a project with no folder reads every folder's
 - old-setting: a leftover `TEAMWORK_BOARD` or `TEAMWORK_LANDING` in the environment and in the project's settings changes nothing, and the whole path still calls no gh
 - base-required: `use-board.py edit` with no `--base` exits 2 and adds no commit, and with the board's `body sha` it adds one
 - cloud-refused: a comment whose teamwork fence holds a `cloud:` line is refused and adds no commit, and `start-session.py` with `set remote` exits 2
@@ -207,7 +207,7 @@ def case_layout(sandbox):
     read = {number: use(sandbox, "use-board.py", "read", number).stdout for number in ("1", "2")}
     if "scope: probe\n" not in read["1"] or "scope: (repository root)\n" not in read["2"]:
         return replay_probe.fail(f"read gives {read['1'][:80]!r} and {read['2'][:80]!r}")
-    for project, wanted in (("probe", {1}), ("nofolder", {2})):
+    for project, wanted in (("probe", {1}), ("nofolder", {1, 2})):
         pane = sandbox.python(HOOKS / "list-task-board.py", project, "--json")
         shown = {row["number"] for row in json.loads(pane.stdout)} if pane.returncode == 0 else None
         if shown != wanted:
