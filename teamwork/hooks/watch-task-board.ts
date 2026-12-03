@@ -27,10 +27,28 @@ export const session = { startFolder: undefined as string | undefined, asked: fa
 // Kept outside state, since a render may not write state, and read again on a clock tick, an event of its own
 export const layout = { width: 0, relayout: undefined as (() => void) | undefined }
 
+// the last start folder being settled, which a board watch an event starts meanwhile waits for, so its waiter and its reads take one folder
+let remembering: Promise<unknown> = Promise.resolve()
+
 // the session's start folder, for a board read after a reload
 export async function remember($: any, cwd: string) {
+  const kept = keep($, cwd)
+  remembering = kept.catch(() => undefined)
+  return kept
+}
+
+async function keep($: any, cwd: string) {
+  // a session start that a reload brings carries the folder the session moved to, such as a nested repository with no board; keep the folder that has one
+  if (!await holdsBoard($, cwd) && await holdsBoard($, session.startFolder || await read($, folder))) return
   session.startFolder = cwd
   await update($, folder, () => cwd)
+}
+
+// whether the git repository at `cwd` keeps a team board, the refs list-task-board.py reads
+async function holdsBoard($: any, cwd: string | undefined) {
+  if (!cwd) return false
+  const run = await $.process.run(['git', 'for-each-ref', '--count=1', 'refs/teamwork-blackboard'], { cwd, timeoutMs: 10000 }).catch(() => undefined)
+  return run?.exitCode === 0 && run.stdout.trim() !== ''
 }
 
 // the person closed the pane; the next board change opens it again
@@ -71,6 +89,7 @@ export async function begin($: any) {
   if (session.asked) return starting
   session.asked = true
   starting = (async () => {
+    await remembering
     session.startFolder ||= (await read($, folder)) || undefined
     const me = await readName($).catch(() => undefined)
     if (!me || me.exitCode !== 0) session.asked = false

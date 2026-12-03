@@ -134,6 +134,7 @@ const $ = {
   } },
   process: {
     run: async (argv: string[]) => {
+      if (argv[0] === 'git') return { exitCode: 0, stdout: '' }  // the start folder holds no board
       if (argv[0].endsWith('list-sessions.py')) return { exitCode: 0, stdout: 'probe-manager\n' }
       if (argv[0].endsWith('print-task-markdown.py')) {
         const run = Bun.spawnSync([`${import.meta.dir}/../print-task-markdown.py`, '--nodes', nodes, argv[1]], { env })
