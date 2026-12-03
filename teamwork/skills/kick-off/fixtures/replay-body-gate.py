@@ -12,7 +12,10 @@ cut-offs, and print `ok <case>` or `fail <case>: <what it saw>` per case, then `
 - `shown`: the pane's list shows the filed task's criterion sentence on its `☐` line;
 - `shared`: the Goal fix a refused filing prints is the one check-criteria.py prints for the same body, and no script holds a second copy of the rule;
 - `held <row>`: an edit of another line of a body written straight to the board with the row's defect, as a body filed before the rule was, is stored;
-- `other`: a body with no Goal is filed, a decision on a task whose Goal lacks a path is stored, and a task below the Goal cut-off is edited to a Goal with no path.
+- `other`: a body with no Goal is filed, a decision on a task whose Goal lacks a path is stored, and a task below the Goal cut-off is edited to a Goal with no path;
+- `skipped-forms`: a filing of a body holding an indented criterion, with or without a box, an unknown heading, a body with no Goal under a wrong heading,
+  a `## ` line in a fence, or a criterion in a backtick or tilde fence in Definition of done exits 2 naming that line by its number, as check-criteria.py names it, and leaves the board ref where it was, while a filing whose
+  summary and Definition of done show a fenced sample output and whose Goal shows an indented and a fenced criterion as examples is posted.
 
 usage: replay-body-gate.py"""
 import pathlib
@@ -121,6 +124,26 @@ def replay(box):
     floor(box, 0, cwd=old)
     below = seed("old", GOOD, cwd=old)
     reworded = use("edit", below, "--body", body("old-pathless", PATHLESS), "--reason", "drops the path", "--base", sha(below, old), cwd=old)
+    forms = (("indented", GOOD + "  2. [check] **The probe prints PASS twice**: `basename PASS` prints `PASS`; on base `FAIL`.\n", "indented criterion", "  2."),
+             ("heading", GOOD + "\n## Notes\n\nA note.\n", "unknown heading", "## Notes"),
+             ("rootless", "Root intent of the owner.\n\n## Criteria\n\n" + replay_probe.CHECK, "unknown heading", "## Criteria"),
+             ("fenced", GOOD + "\n```\n2. [chek] **An example of a criterion**\n```\n", "fenced criterion", "2. [chek]"),
+             ("tilde", GOOD + "\n~~~\n2. [chek] **An example of a criterion**\n~~~\n", "fenced criterion", "2. [chek]"),
+             ("boxed", GOOD + "  - [ ] [check] **The probe prints PASS twice**: `basename PASS` prints `PASS`; on base `FAIL`.\n", "indented criterion", "  - [ ]"),
+             ("fenced-heading", GOOD + "\n```\n## Example\n```\n\n" + replay_probe.CHECK.replace("1. ", "2. ", 1), "fenced heading", "## Example"))
+    missed = []
+    for name, text, defect, marker in forms:
+        before = ref()
+        done = use("file", "--title", "Probe a skipped form", "--body", body(f"form-{name}", text))
+        linted = box.python(CHECKER, body(f"form-{name}", text))
+        line = next(number for number, held in enumerate(text.splitlines(), 1) if held.startswith(marker))
+        if not (done.returncode == 2 and f"line {line}: {defect}" in linted.stdout and f"line {line}: {defect}:" in done.stderr and ref() == before):
+            missed.append((name, line, done.returncode, done.stderr, linted.stdout))
+    shown = "```\nPASS\n```\n\n" + GOOD.replace("\n## Definition of done", "\n```\n1. [check] **An example**\n```\n\n  - [check] an indented example\n\n## Definition of done") + "\n```\nPASS\n```\n"
+    examples = use("file", "--title", "Probe shown examples", "--body", body("form-examples", shown))
+    if examples.returncode or "## Definition of done" not in shown:
+        missed.append(("examples", examples.returncode, examples.stderr))
+    step("skipped-forms", not missed, missed)
     step("other", no_goal.returncode == 0 and decided.returncode == 0 and below < criteria_check.GOAL_CUT_OFF and reworded.returncode == 0,
          [(done.returncode, done.stderr) for done in (no_goal, decided, reworded)])
     return cases.finish()

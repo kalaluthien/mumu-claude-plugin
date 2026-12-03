@@ -45,6 +45,8 @@ A task's sections, each a `## <section>` heading in the body, which holds their 
 | `Goal` | the owner's intent, in detail, with its purpose and each guess marked `(guess)`, and, from task 1305, a `Path:` line naming the flow of the changed part ([check-criteria.py](../scripts/check-criteria.py) and the board writes `file` and `edit` of [use-board.py](../scripts/use-board.py) refuse a Goal without one); the title sums it up |
 | `Definition of done` | criteria, one per numbered or bulleted line |
 
+A body holds no other `## ` line, not even in a fence, and a criterion starts at its line's start, outside any fence; check-criteria.py and the board writes refuse each other form, naming its line, since the readers would drop or misread it.
+
 ### Criteria
 
 A criterion names the parts it checks by a `covers:` clause of backticked parts, each a path, a folder, or `<path>#<section>`: a Markdown heading's anchor, the lines up to the next heading as high, or an HTML element's `id`, its lines, so a task can name one section of a document. A criterion with no `covers:` covers every part, so any fix re-judges it, and from task 1610 [check-criteria.py](../scripts/check-criteria.py) and the board writes `file` and `edit` warn on one and post it, leaving the writer to judge an exception; a criterion that checks a whole plugin names its folder. [run-criteria.py](../scripts/run-criteria.py) `--since <sha>` names the criteria a fix since the sha touched.

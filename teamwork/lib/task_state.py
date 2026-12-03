@@ -19,6 +19,10 @@ SECTIONS = {"Goal": "goal", "Definition of done": "done"}
 ITEM = re.compile(r"^(?:\d+\.|[-*])\s+(.*)$", re.M)
 # a criterion `[check] **<name>**: <details>`, after a task-list box when one marks it met; one filed before names were asked for is its own name
 CRITERION = re.compile(r"^(?:\[([ xX])\]\s+)?(?:\[(\w+)\]\s+)?(?:\*\*(.+?)\*\*:?\s*)?(.*)$")
+HEADING = re.compile(r"^## (.*)$")
+# a criterion ITEM cannot read, since it starts past the line's start
+INDENTED = re.compile(r"^\s+(?:\d+\.|[-*])\s+(?:\[[ xX]\]\s+)?\[\w+\]")
+CODE_FENCE = re.compile(r"^\s*(?:```|~~~)")
 # a run of n backticks closes only on a run of exactly n, so a ``…`` span may hold single backticks
 SPAN = re.compile(r"(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)")
 EXACT_KEYWORD = re.compile(r"^\s*(" + "|".join(KEYWORDS) + r"):")
@@ -186,6 +190,28 @@ def sections(text):
     """{role: text} of the sections it carries, by the heading the grammar names."""
     found = re.findall(r"^## ([^\n]+)\n(.*?)(?=^## |\Z)", text or "", re.M | re.S)
     return {SECTIONS[heading.strip()]: body for heading, body in found if heading.strip() in SECTIONS}
+
+
+def form_defects(text):
+    """[(line number, line, defect)] of each line of TEXT that sections and ITEM would skip or misread: a `## ` heading the grammar does not name,
+    whose section is dropped, a `## ` line inside a fence, where sections ends a section though the fence holds it, and in Definition of done a criterion
+    indented, which ITEM never reads, or inside a fence, which it reads as one."""
+    found, section, fenced = [], None, False
+    for number, line in enumerate(text.splitlines(), 1):
+        if CODE_FENCE.match(line):
+            fenced = not fenced
+        elif fenced:
+            if HEADING.match(line):
+                found.append((number, line, "fenced heading"))
+            elif section == "done" and ITEM.match(line):
+                found.append((number, line, "fenced criterion"))
+        elif heading := HEADING.match(line):
+            section = SECTIONS.get(heading[1].strip())
+            if section is None:
+                found.append((number, line, "unknown heading"))
+        elif section == "done" and INDENTED.match(line):
+            found.append((number, line, "indented criterion"))
+    return found
 
 
 def fields(comment):
