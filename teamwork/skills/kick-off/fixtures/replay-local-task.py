@@ -101,7 +101,7 @@ def case_whole(sandbox):
     sandbox.git("commit", "-q", "-m", "work", cwd=tree)
     head = sandbox.git("rev-parse", "HEAD", cwd=tree).strip()
     use(sandbox, "../references/adapters/landing-git/scripts/use-landing.py", "change", "probe-worker", "Probe change", replay_probe.write_text(sandbox.work, "change.md", "Probe change. Closes #1.\n"), cwd=tree)
-    use(sandbox, "pick-verdict.py", "--gaps", "--change", "1", head, cwd=tree)
+    use(sandbox, "pick-verdict.py", "--gaps", "--change", "1", head, sandbox.git("rev-parse", "main").strip(), cwd=tree)
     merged = use(sandbox, "../references/adapters/landing-git/scripts/use-landing.py", "merge", "1", head, cwd=tree).stdout.strip()
     if sandbox.git("rev-parse", "refs/heads/main", cwd=sandbox.origin).strip() != merged:
         return replay_probe.fail("the merge did not reach origin's main")

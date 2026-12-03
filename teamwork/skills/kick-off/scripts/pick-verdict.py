@@ -4,7 +4,7 @@
 # ///
 """Print a judge's verdict for the classes of its gaps, or whether a fix made after an approval needs another judge.
 
-usage: pick-verdict.py --gaps [<class>...] [--change <n> <head>]
+usage: pick-verdict.py --gaps [<class>...] [--change <n> <head> <base>]
 usage: pick-verdict.py --since <sha> [--ref <ref>] [--change <n>]
 
 `--gaps` takes the class of each gap the round found: `code-fault` (the code does what its task or callers do not expect),
@@ -17,7 +17,8 @@ file the base gained, rebased onto or merged, is never named, and a file that re
 other, else `main` by default, and names a branch, local or remote; one that holds the head is refused, as is a head or <sha> that left it from more than one commit. It prints `merge` when each is a document (`*.md`), a file under a `fixtures/` folder or a plugin's `plugin.json` that differs in its `version`
 alone, else `judge again` with the other files and the other way: merge <sha> as approved, each such fix going as worker.md's Filing bar says.
 `--change` keeps the verdict on the local landing's change <n>, the one record its merge accepts, refusing a head that is not the branch tip:
-`--gaps` the judge's at <head>, the sha it judged, and `--since` on `merge` the approval of <sha> carried to the checkout's head, unless a `fix` was kept after
+`--gaps` the judge's at <head>, the sha it judged, read against <base>, the sha the change's base was at then, refusing once the
+base no longer holds where <head> left it, and `--since` on `merge` the approval of <sha> carried to the checkout's head, unless a `fix` was kept after
 that approval. Once the changes
 citing a task keep `fix` at three or more heads, a kept `fix` prints `BLOCKED due: a judge returned fix <n> times on #<task>; ask your manager by BLOCKED:`,
 or, when a change record cannot be read, the line naming it.
@@ -115,12 +116,12 @@ def base_of(change):
         sys.exit(f"pick-verdict: {e}")
 
 
-def keep(change, said, read, since=None):
+def keep(change, said, read, base=None, since=None):
     """Keeps SAID on CHANGE at READ, when a change is named, before the verdict is printed, so a verdict never shows unkept; the line saying so."""
     if not change:
         return ""
     try:
-        line = f"\nKept on change {change} at {landing.verdict(change, said, read, since)}."
+        line = f"\nKept on change {change} at {landing.verdict(change, said, read, base, since)}."
     except (OSError, LookupError) as e:
         sys.exit(f"pick-verdict: {e}")
     try:
@@ -154,14 +155,16 @@ def main(args):
         return 0
     named = "--change" in args
     at = args.index("--change") if named else len(args)
-    width = 3 if args[:1] == ["--gaps"] else 2
-    change, judged, args = "".join(args[at + 1:at + 2]), "".join(args[at + 2:at + width]), args[:at] + args[at + width:]
-    if named and not (change.isdigit() and (judged or width == 2)):
-        usage_parser.refuse_call(__doc__, f"--change {change}: wants a change number" if not change.isdigit() else "--change: wants the judged <head> after the number")
+    width = 4 if args[:1] == ["--gaps"] else 2
+    change, judged, base_read = ("".join(args[at + place:at + min(place + 1, width)]) for place in (1, 2, 3))
+    args = args[:at] + args[at + width:]
+    if named and not (change.isdigit() and (width == 2 or base_read)):
+        usage_parser.refuse_call(__doc__, f"--change {change}: wants a change number" if not change.isdigit()
+                                 else "--change: wants the judged <head> and the <base> sha it was read against after the number")
     gaps = args[1:]
     if args[:1] == ["--gaps"] and all(name in BLOCKING + LISTED for name in gaps):
         blocking = sorted({name for name in gaps if name in BLOCKING})
-        kept = keep(change, "fix" if blocking else "approve", judged)
+        kept = keep(change, "fix" if blocking else "approve", judged, base_read)
         if blocking:
             print(f"fix\nA gap of class {', '.join(blocking)} sends the change back.{kept}")
         elif gaps:
@@ -202,7 +205,7 @@ def main(args):
             print(f"judge again\nThe fix changes what no judge read: {named}. Brief the judge with `Last judged: {args[1]}`;"
                   f" or, for a gap the approval listed, merge {args[1]} as approved, each such fix going as the Filing bar of worker.md says.")
         else:
-            kept = keep(change, "approve", git(root, "rev-parse", "HEAD").stdout.strip(), args[1])
+            kept = keep(change, "approve", git(root, "rev-parse", "HEAD").stdout.strip(), since=args[1])
             print(f"merge\nThe fix changes only documents, fixtures and the version, so the approval holds.{kept}")
         return 0
     usage_parser.refuse_call(__doc__, wrong_call(args))

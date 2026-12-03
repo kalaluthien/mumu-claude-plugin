@@ -219,16 +219,20 @@ def head_of(number, entry):
 
 
 def forks(base, head):
-    """The commits where HEAD left the branch BASE, which what a judge reads of HEAD starts from."""
-    return git("merge-base", "--all", f"refs/heads/{base}", head).stdout.split()
+    """The commits where HEAD left the commit or ref BASE, which what a judge reads of HEAD starts from."""
+    return git("merge-base", "--all", base, head).stdout.split()
+
+
+def dropped(entry, commits):
+    """The first of COMMITS the base of ENTRY does not hold; None for none."""
+    return next((commit for commit in commits if git("merge-base", "--is-ancestor", commit, f"refs/heads/{entry['base']}").returncode), None)
 
 
 def moved_back(entry, sha):
     """A commit the newest verdict ENTRY keeps at SHA read the head from and the base no longer holds; None for none. A base moved back leaves what it dropped
     inside the head, which that judge never read as part of the change."""
     kept = [one for one in entry.get("verdicts", []) if one["sha"] == sha][-1:]
-    lost = [fork for one in kept for fork in one.get("forks", []) if git("merge-base", "--is-ancestor", fork, f"refs/heads/{entry['base']}").returncode]
-    return lost[0] if lost else None
+    return dropped(entry, [fork for one in kept for fork in one.get("forks", [])])
 
 
 def check_held(number, entry, sha):
@@ -237,9 +241,10 @@ def check_held(number, entry, sha):
         raise LookupError(f"change {number}: {entry['base']} was moved back or rewritten since the verdict at {sha[:9]}, no longer holding {lost[:9]}, so what lies below the head may be unjudged; judge the tip")
 
 
-def verdict(number, said, read, since=None):
-    """Keeps SAID, `approve` or `fix`, on the change NUMBER at READ, the head whose files were read, which must be its branch tip, or with SINCE, a head a judge
-    approved, the approval carried to the tip by a fix no judge needs to read; the tip's sha. LookupError, nothing kept, naming why not."""
+def verdict(number, said, read, base=None, since=None):
+    """Keeps SAID, `approve` or `fix`, on the change NUMBER at READ, the head whose files were read, which must be its branch tip, against BASE, the sha its base
+    was at when a judge read them, or with SINCE, a head a judge approved, the approval carried to the tip by a fix no judge needs to read; the tip's sha.
+    LookupError, nothing kept, naming why not."""
     entry = record(number)
     if entry["state"] != "OPEN":
         raise LookupError(f"change {number} is closed, so no verdict on it counts")
@@ -249,7 +254,16 @@ def verdict(number, said, read, since=None):
     # with no base there is nothing to record the head left, which would leave a later move back unseen
     if not tip(f"refs/heads/{entry['base']}"):
         raise LookupError(f"change {number}: no branch {entry['base']} in this repository")
-    if since is not None:
+    if since is None:
+        # what the judge read starts where the head left the base it noted, which the base may have dropped during the judging
+        if not (re.fullmatch(r"[0-9a-f]{7,40}", base) and (read_at := tip(base))):
+            raise LookupError(f"change {number}: name the sha {entry['base']} was at when the head was read, since a branch name would follow a move")
+        if not (read_from := forks(read_at, head)):
+            raise LookupError(f"change {number}: the head and {base} share no commit, so it is not the base the head was read against")
+        if lost := dropped(entry, read_from):
+            raise LookupError(f"change {number}: {entry['base']} was moved back or rewritten while the head was judged, no longer holding {lost[:9]}, "
+                              f"where the head left {base}; judge the tip against {entry['base']} as it is")
+    else:
         if not approved(entry, tip(since)):
             raise LookupError(f"change {number}: no judge approved {since}, so no approval carries to the tip")
         # a carry replaces the newest verdict at the head, so it must not lift what that one records
@@ -257,7 +271,8 @@ def verdict(number, said, read, since=None):
             check_held(number, entry, kept)
         if rejected := sent_back_after(entry, tip(since)):
             raise LookupError(f"change {number}: a judge returned fix at {rejected} after approving {since}, and the newest verdict holds; judge the tip")
-    save({**entry, "verdicts": [*entry.get("verdicts", []), {"sha": head, "verdict": said, "at": iso_time.stamp(), "forks": forks(entry["base"], head)}]})
+    # recorded against the base as it is, since a head rebased during the judging leaves it later than the base the judge noted
+    save({**entry, "verdicts": [*entry.get("verdicts", []), {"sha": head, "verdict": said, "at": iso_time.stamp(), "forks": forks(f"refs/heads/{entry['base']}", head)}]})
     return head
 
 
@@ -290,7 +305,7 @@ def landed_head(number, entry, base, sha, head):
     LookupError naming the rule when no judge approved SHA."""
     if not approved(entry, sha):
         raise LookupError(f"change {number}: no judge approved {sha}, and a worker merges only a head a judge approved;"
-                          " the judge keeps its verdict by `pick-verdict.py --gaps <class>... --change <n> <head>`")
+                          " the judge keeps its verdict by `pick-verdict.py --gaps <class>... --change <n> <head> <base>`")
     check_held(number, entry, tip(sha))
     if same_diff(base, sha, head):
         # a rebase of a rejected tip keeps its diff, so a `fix` at any head since the approval holds it back, but never the approved commit itself

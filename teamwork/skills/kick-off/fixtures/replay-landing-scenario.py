@@ -85,7 +85,7 @@ def scenario(sandbox, cases):
     def state():
         return library(sandbox, "landing_git.record(1)")["state"]
 
-    run(sandbox, [sys.executable, PICK_VERDICT, "--gaps", "--change", "1", probe])
+    run(sandbox, [sys.executable, PICK_VERDICT, "--gaps", "--change", "1", probe, git("rev-parse", "main").strip()])
     base = git("rev-parse", "main").strip()
     code, out = run(sandbox, [LANDING, "merge", "1", base])
     named, _ = run(sandbox, [LANDING, "merge", "1", "landing-probe-worker"])  # a branch name follows the tip, so it never stands for an approved head
