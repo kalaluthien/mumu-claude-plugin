@@ -8,7 +8,7 @@ any other manager in a new workspace of its own. `--allow` turns a tool on that 
 
 usage: start-session.py <name> <cwd> <kick-off arguments> --model <model> --effort <effort> [--allow <tool>]... [--steer <key>]... [--channel <plugin>]... [--repository <folder>]
 
-A manager, a successor included, always runs at model opus, effort low, whatever `--model` and `--effort` say, since it only routes and decides; the script says so on stderr when it changes them.
+A manager, a successor included, always runs at model opus, effort low, whatever `--model` and `--effort` say, save a tier word as `--model`, which is refused as for any role, since it only routes and decides; the script says so on stderr when it changes them.
 
 A worker or sentinel started while its manager's heartbeat `print-team-gaps.py` runs under no process of the manager's session gets a warning on stderr naming the command that starts it.
 

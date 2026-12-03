@@ -12,9 +12,12 @@ usage: replay-local-task.py [--case <name>]   (no argument: every one in turn)
 - old-setting: a leftover `TEAMWORK_BOARD` or `TEAMWORK_LANDING` in the environment and in the project's settings changes nothing, and the whole path still calls no gh
 - base-required: `use-board.py edit` with no `--base` exits 2 and adds no commit, and with the board's `body sha` it adds one
 - cloud-refused: a comment whose teamwork fence holds a `cloud:` line is refused and adds no commit, and `start-session.py` with `set remote` exits 2
-- atomic: `use-board.py edit`, `board.edit` that reopens a closed root, `resolve` of a part whose parent then closes and `resolve --not-planned` of a task with an open part each add exactly one commit to the board's ref, and a diff handed over as the new body, or an edit whose `--base` names an older body, adds none"""
+- atomic: `use-board.py edit`, `board.edit` that reopens a closed root, `resolve` of a part whose parent then closes and `resolve --not-planned` of a task with an open part each add exactly one commit to the board's ref, and a diff handed over as the new body, or an edit whose `--base` names an older body, adds none
+- advised-log: with a tag of the branch's name, the `git log` command `add-worktree.py` advises on refusing the branch lists the branch's unlanded commit and none of the base's"""
 import json
 import pathlib
+import re
+import shlex
 import subprocess
 import sys
 
@@ -284,7 +287,20 @@ def case_cloud_refused(sandbox):
     return 0
 
 
-CASES = {"whole": case_whole, "cloud-refused": case_cloud_refused, "layout": case_layout, "old-setting": case_old_setting, "base-required": case_base_required, "atomic": case_atomic}
+def case_advised_log(sandbox):
+    sandbox.git("branch", "spare-worker", sandbox.git("commit-tree", "main^{tree}", "-p", "main", "-m", "unlanded").strip())
+    sandbox.git("tag", "spare-worker", "main")
+    refused = use(sandbox, "add-worktree.py", "spare-worker", "main", check=False)
+    advised = re.search("`(git log [^`]*)`", refused.stderr)
+    if refused.returncode != 1 or not advised:
+        return replay_probe.fail(f"add-worktree advised no log on an unlanded branch: exit {refused.returncode}, {refused.stderr.strip()}")
+    listed = replay_probe.sh(*shlex.split(advised[1]), cwd=sandbox.repository, environment=sandbox.environment, check=False)
+    if listed.returncode or "unlanded" not in listed.stdout or "base" in listed.stdout:
+        return replay_probe.fail(f"`{advised[1]}` did not list the unlanded commit alone: exit {listed.returncode}, {listed.stdout}{listed.stderr[-200:]}")
+    return 0
+
+
+CASES = {"advised-log": case_advised_log, "whole": case_whole, "cloud-refused": case_cloud_refused, "layout": case_layout, "old-setting": case_old_setting, "base-required": case_base_required, "atomic": case_atomic}
 
 
 def main(args):

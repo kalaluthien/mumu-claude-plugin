@@ -37,7 +37,7 @@ def main(args):
     ahead = landing_git.git("rev-list", "--count", f"{base}..{ref}", cwd=main_checkout).stdout.strip() if old else ""
     # its commits may not have landed, unless a merged change's head holds them, since a squash leaves them off the base
     if ahead not in ("", "0") and all(landing_git.git("merge-base", "--is-ancestor", ref, head, cwd=main_checkout).returncode for head in landing.merged_heads([branch])):
-        sys.exit(f"add-worktree.py: branch {branch} holds commits {base} lacks: read `git log --oneline {base}..{branch}`, land or drop them, or pass another branch.")
+        sys.exit(f"add-worktree.py: branch {branch} holds commits {base} lacks: read `git log --oneline {base}..{ref}`, land or drop them, or pass another branch.")
     result = landing_git.git("worktree", "add", "-B" if old else "-b", branch, str(tree), base, cwd=main_checkout)
     if result.returncode:
         if old:  # `-B` moves the branch before git finds the folder taken

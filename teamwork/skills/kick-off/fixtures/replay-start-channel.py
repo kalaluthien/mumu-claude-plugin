@@ -3,6 +3,7 @@
 # requires-python = ">=3.14"
 # ///
 """Start sessions with `--channel` against a fake herdr and print `PASS` when a sentinel started with two channels runs `--channels` followed by both, a channel named twice is passed once, an empty one exits 2, a sentinel without one runs no `--channels`,
+a tier word as `--model` of a sentinel, a manager or a successor exits 2 naming its model,
 a worker and a manager started with a channel exit 2 saying why with no agent started, and each started with none runs with its tools off, else `FAIL: <what differed>`.
 
 usage: replay-start-channel.py"""
@@ -34,9 +35,10 @@ def settings_ok(words):
 def check(box):
     problems = []
     for word, model in (("open", "fable"), ("deep", "opus"), ("mid", "sonnet"), ("light", "haiku")):
-        tier = box.run([ROOT / "skills/kick-off/scripts/start-session.py", "b-sentinel", box.repository, "sentinel b-sentinel manager teamwork-manager the duty", "--model", word, "--effort", "low"])
-        if tier.returncode != 2 or f"pass {model}" not in tier.stderr:
-            problems.append(f"the tier word {word} as --model exited {tier.returncode} and said {tier.stderr.strip()[:200]!r}")
+        for name, kickoff in (("b-sentinel", "sentinel b-sentinel manager teamwork-manager the duty"), ("b-manager", "route the work"), ("b-manager-next", "succeed b-manager")):
+            tier = box.run([ROOT / "skills/kick-off/scripts/start-session.py", name, box.repository, kickoff, "--model", word, "--effort", "low"])
+            if tier.returncode != 2 or f"pass {model}" not in tier.stderr:
+                problems.append(f"the tier word {word} as --model of {name} exited {tier.returncode} and said {tier.stderr.strip()[:200]!r}")
     board = "git+file:///repository/.git/refs/teamwork-blackboard/teamwork"
     for name, url in (("a-worker", f"{board}/undefined"), ("a-worker", f"{board}/"), ("a-worker", f"{board}/12#x"), ("a-worker", f"{board}/undefined and 12"),
                       ("a-worker", board.removesuffix("/teamwork")), ("a-sentinel", f"{board}/undefined")):
