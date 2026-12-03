@@ -20,7 +20,7 @@
 //                after it, its name on it; the pointer on a node's line and on an edge raising that record's card, the
 //                node's area and the edge's step and formula on it; `/` and an edge's name listing that edge first, and
 //                Enter keeping its card; `/` and a question's id listing it as an open question when a claim with a fault
-//                is its every answer; a click on the nested edge's ref mark drawing the level it opens, a badge per
+//                is its every answer; a click on the nested edge's level button drawing the level it opens, a badge per
 //                claim on its edges, with crumbs back, a double-click on the edge doing the same, and the first crumb
 //                drawing the first level again; one anchor per node, edge, task, fragment and milestone; a contract the
 //                checker refuses building no page; arrowheads pointing at the receiver; on a crowded copy, a self-call's
@@ -294,9 +294,9 @@ async function interaction(browser) {
     await page.keyboard.press("Escape");
   }
 
-  // the nested edge opens its level, by its ref mark and by a double-click, with crumbs back
-  await page.click(`#stage .edge-label[data-id="${nested.id}"] .opens-mark`);
-  await page.waitForFunction((level) => document.querySelector(`#crumbs [aria-current][data-level="${level}"]`), nested.opens, { timeout: 5000 }).catch(() => { throw new Error(`a click on ${nested.id}'s ref mark did not draw ${nested.opens}`); });
+  // the nested edge opens its level, by its level button and by a double-click, with crumbs back
+  await page.click(`#stage .edge-label[data-id="${nested.id}"] button.open`);
+  await page.waitForFunction((level) => document.querySelector(`#crumbs [aria-current][data-level="${level}"]`), nested.opens, { timeout: 5000 }).catch(() => { throw new Error(`a click on ${nested.id}'s level button did not draw ${nested.opens}`); });
   const inside = await drawn(page), wanted = contract.levels.find((one) => one.id === nested.opens);
   check(wanted.nodes.every((id) => inside.nodes[id]) && Object.keys(inside.nodes).length === wanted.nodes.length, `${nested.opens} does not draw its own nodes`);
   check(contract.edges.filter((one) => one.level === nested.opens).every((one) => inside.edges[one.id]), `${nested.opens} does not draw its own edges`);
@@ -351,7 +351,7 @@ async function interaction(browser) {
   check(later.y > first.y && later.y < packed.edges[next.id].label.top, "the milestone that waits on a milestone is not between that milestone and the next edge");
   quiet(crowdedPage, "the crowded copy's page");
   await crowdedPage.context().close();
-  console.log(`${level.nodes.length} nodes, ${edges.length} edges, ${fragments.length} fragments and ${milestones.length} milestones read on ${level.id}; ${nested.opens} opened by its ref mark and by a double-click`);
+  console.log(`${level.nodes.length} nodes, ${edges.length} edges, ${fragments.length} fragments and ${milestones.length} milestones read on ${level.id}; ${nested.opens} opened by its level button and by a double-click`);
 }
 
 async function plan(browser) {

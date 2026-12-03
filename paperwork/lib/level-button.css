@@ -1,0 +1,6 @@
+/* The button that opens the level a record leads to, alike on every paperwork page; it sets its own type, since it sits in a node's
+   words on one page and in an edge's monospace name on another. */
+button.open { display: inline-grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--muted-foreground); font: 400 var(--type-02)/1 ui-sans-serif, system-ui, sans-serif; vertical-align: middle; cursor: pointer; transition: background-color .15s var(--ease), color .15s var(--ease); }
+button.open svg { position: static; pointer-events: none; } /* a page that lays its own diagram svg out absolutely must not take the icon with it */
+button.open:hover { background: var(--accent); color: var(--foreground); }
+button.open:focus-visible { outline: none; box-shadow: var(--focus); }

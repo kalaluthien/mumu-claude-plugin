@@ -1,6 +1,7 @@
 """The frame every paperwork page shares and the whole page a skill builds round it. The frame is one block of the page's head, between
-FRAME_START and FRAME_END: the style of the tokens, the frame, a marked record, the record card and the search, then their code, which a page's own script
-calls as `paperworkFrame(options)`; `frame()` writes it, `relay_page.connect` refreshes it in a page that holds it, and `page()` builds a
+FRAME_START and FRAME_END: the style of the tokens, the frame, a marked record, the record card, the search, the level button and the level move, then
+their code and that of the view's address, its keys, the pointer on records and the card's place, which a page's own script calls as
+`paperworkFrame(options)` and the other `paperwork…` functions; `frame()` writes it, `relay_page.connect` refreshes it in a page that holds it, and `page()` builds a
 skill's page with it."""
 import json
 import pathlib
@@ -8,8 +9,8 @@ import re
 
 HERE = pathlib.Path(__file__).resolve().parent
 BLOCK = re.compile(r'<script type="application/json" id="page-([\w-]+)">(.*?)</script>', re.DOTALL)
-STYLES = ("page-tokens", "page-frame", "record-states", "record-card", "record-search")
-SCRIPTS = ("record-card", "record-search", "page-frame")
+STYLES = ("page-tokens", "page-frame", "record-states", "record-card", "record-search", "level-button", "level-move")
+SCRIPTS = ("record-card", "record-search", "page-frame", "level-button", "view-address", "view-keys", "record-pointer", "card-place", "level-move")
 FRAME_START, FRAME_END = "<!-- page frame -->", "<!-- /page frame -->"
 PAGE = """<!doctype html>
 <html lang="en">

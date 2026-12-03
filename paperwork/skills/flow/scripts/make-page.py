@@ -27,7 +27,7 @@ from tex_mathml import drawn, named  # noqa: E402
 HERE = pathlib.Path(__file__).resolve().parent
 ASSETS = HERE.parent / "assets"
 CODE = [HERE / "check-contract.py", HERE / "make-page.py", ASSETS / "tags.json", *(HERE.parents[2] / "lib").glob("*.py"), HERE.parents[2] / "lib" / "tags.json"]
-MARKUP = """<main id="diagram"><div id="stage"></div></main>"""
+MARKUP = """<main id="diagram"><div id="stage" class="stage"></div></main>"""
 
 
 def ordered(contract):

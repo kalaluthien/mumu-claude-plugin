@@ -35,7 +35,7 @@ const named = new Set(); // the skills on one of whose pages a chip named a draw
 function snapshot(marks) { // each drawn element's frame, keyed by its record and order, and which of them a state marks
   const keys = {}, out = {};
   for (const element of document.querySelectorAll("#diagram *")) {
-    if (element.closest(".stage.old, #token")) continue;
+    if (element.closest(".leaving, #token")) continue;
     const owner = element.closest("[data-id], [data-for], [data-edge]"), id = owner ? owner.dataset.id || owner.dataset.for || owner.dataset.edge : "";
     const base = `${element.tagName.toLowerCase()}|${id}|${element.classList[0] || ""}`, n = keys[base] = (keys[base] || 0) + 1;
     const style = getComputedStyle(element);
@@ -57,7 +57,7 @@ function contrast([fill, text]) { // WCAG 2.2 contrast of TEXT on FILL, each lai
 function running([marks, colours]) { // the animations and transitions running now on a marked record that move more than a colour
   return document.getAnimations().filter((animation) => {
     const target = animation.effect && animation.effect.target;
-    if (!target || !target.closest || !target.closest("#diagram") || target.closest("#token, .stage.old")) return false;
+    if (!target || !target.closest || !target.closest("#diagram") || target.closest("#token, .leaving")) return false;
     if (!target.closest(marks)) return false;
     return !(animation.transitionProperty && colours.includes(animation.transitionProperty));
   }).map((animation) => `${animation.transitionProperty || animation.animationName || "animation"} on ${animation.effect.target.className.baseVal ?? animation.effect.target.className}`);

@@ -8,13 +8,11 @@
     for (const [key, value] of Object.entries(attributes)) element.setAttribute(key, value);
     return element;
   };
-  const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   let contract, records, levelOf, openers, entries, shownLevel = null, boxes = {}, curves = {}, blocks = [], faces = {}, plans = {};
-  const view = { level: null, at: null, scenario: null, step: 0 };
   const recordCard = paperworkFrame({ placeholder: "Search nodes, edges, scenarios and claims", tools: [["scenarios", "Scenarios"]], formulas: FORMULAS,
     record: id => records[id], terms: () => contract.terms, sources: () => contract.sources, claims: () => contract.claims, questions: () => contract.questions,
-    rows, place: (id, w, h) => beside(id, w, h), kept: id => view.at === id, light, follow, entries: () => entries, open,
+    rows, place: (id, w, h) => place(id, w, h), kept: id => view.at === id, light, follow, entries: () => entries, open,
     kinds: { node: "Nodes", level: "Levels", area: "Areas", edge: "Edges", scenario: "Scenarios", claim: "Claims", question: "Questions" },
     browse: [["Questions", "question"], ["Scenarios", "scenario"], ["Levels", "level"]],
     shelf: () => `paperwork-system-recent ${contract.title} ${location.pathname}` }); // every file:// page shares one storage
@@ -310,7 +308,6 @@
   };
 
   // ---- drawing a level ----
-  const OPEN = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>';
   const lap = (spot, others) => others.reduce((sum, other) => sum + Math.max(0, Math.min(spot.x + spot.w, other.x + other.w) - Math.max(spot.x, other.x)) * Math.max(0, Math.min(spot.y + spot.h, other.y + other.h) - Math.max(spot.y, other.y)), 0);
   const runs = ids => ids.flatMap(id => curves[id].points.slice(1).map((point, k) => { // the straight runs of some edges' lines, as thin boxes
     const start = curves[id].points[k];
@@ -368,12 +365,7 @@
         make("b", {}, node.label), make("small", {}, tagName(node.tag)));
       const region = (level.areas || []).find(area => area.id === node.area && area.tag === "region");
       if (region && region.info && region.info.initial === node.id) card.classList.add("first");
-      if (node.opens) {
-        const name = `Open ${bare(label(node.opens))}`, open = make("button", { class: "open", type: "button", "aria-label": name, title: name });
-        open.innerHTML = OPEN;
-        open.addEventListener("click", event => { event.stopPropagation(); go({ level: node.opens, at: null }); });
-        card.append(open);
-      }
+      if (node.opens) card.append(paperworkLevelButton(make, bare(label(node.opens)), () => go({ level: node.opens, at: null })));
       const held = badges(node.id);
       if (held) card.append(held);
       stage.append(card);
@@ -417,95 +409,26 @@
   }
   const found = id => document.querySelector(`#stage [data-id="${CSS.escape(id)}"]`);
   const face = id => records[id] && records[id].kind === "edge" ? document.querySelector(`#stage .label[data-edge="${CSS.escape(id)}"]`) : found(id);
-  const lies = id => { // where a record's face rests in the window, whatever move is under way
-    const stage = $("stage"), text = boxes[id] ? null : face(id), head = records[id] && records[id].kind === "area" && found(id) && found(id).firstChild; // an area's face is its header
-    const spot = head ? { x: boxes[id].x, y: boxes[id].y, w: head.offsetWidth, h: head.offsetHeight } : boxes[id] || (text && { x: text.offsetLeft - text.offsetWidth / 2, y: text.offsetTop - text.offsetHeight / 2, w: text.offsetWidth, h: text.offsetHeight });
-    if (!spot) return null;
-    const scale = +stage.dataset.scale, left = +stage.dataset.x + spot.x * scale, top = +stage.dataset.y + spot.y * scale;
-    return { left, top, right: left + spot.w * scale, bottom: top + spot.h * scale, width: spot.w * scale, height: spot.h * scale };
-  };
   const line = id => { // points along an edge's line, in the window
     const stage = $("stage"), scale = +stage.dataset.scale;
     return curves[id] ? Array.from({ length: 17 }, (_, k) => along(curves[id].points, k / 16)).map(point => ({ x: +stage.dataset.x + point.x * scale, y: +stage.dataset.y + point.y * scale })) : [];
   };
   const door = (opened, held) => (openers[opened] || []).find(id => levelOf[id] === held); // the node of one level that opens the other
 
-  // ---- one history for every move ----
-  const address = state => "#" + ["level", "at", "scenario"].filter(key => state[key]).map(key => key + "=" + encodeURIComponent(state[key])).concat(state.scenario ? ["step=" + state.step] : []).join("&");
-  function parse() {
-    const state = { level: contract.levels[0].id, at: null, scenario: null, step: 0 };
-    for (const part of location.hash.slice(1).split("&")) {
-      const [key, value] = part.split("=");
-      if (key in state && value) state[key] = key === "step" ? +value : decodeURIComponent(value);
-    }
-    if (!records[state.level] || records[state.level].kind !== "level") state.level = contract.levels[0].id;
-    if (state.at && !records[state.at]) state.at = null;
-    if (state.scenario && !(records[state.scenario] && records[state.scenario].kind === "scenario")) state.scenario = null;
-    if (!state.scenario || !(state.step >= 0 && state.step <= records[state.scenario].record.steps.length)) state.step = 0; // one past the last step is the scenario's end
-    return state;
+  // ---- the view ----
+  function fix(state) { // the address's view made whole, each part a record the contract holds
+    const level = records[state.level] && records[state.level].kind === "level" ? state.level : contract.levels[0].id;
+    const scenario = state.scenario && records[state.scenario] && records[state.scenario].kind === "scenario" ? state.scenario : null, step = scenario ? +state.step || 0 : 0;
+    return { level, at: state.at && records[state.at] ? state.at : null, scenario, step: scenario && step >= 0 && step <= records[scenario].record.steps.length ? step : 0 }; // one past the last step is the scenario's end
   }
-  function go(change, replace) {
-    const next = { ...view, ...change };
-    if (!next.scenario) next.step = 0;
-    if (address(next) === address(view)) return;
-    history[replace ? "replaceState" : "pushState"](next, "", address(next));
-    show(next);
-  }
-  const LEAVE = "cubic-bezier(.4, 0, .6, 1)", ARRIVE = "cubic-bezier(.3, .6, .2, 1)", MOVE = { leave: 280, wait: 220, arrive: 680 }; // the level left is gone before the level entered shows
-  let late = 0, leftLevel = null; // how long a scenario's mark waits for its level to arrive, and the level a move is leaving
-  const whole = spot => ({ left: spot.x, top: spot.y, width: spot.w * spot.scale, height: spot.h * spot.scale });
-  function outline(source, ends, named, timing, quiet) { // the node the level entered grows from, or shrinks back into, framed while the move is under way, its label shown where the frame ends on it
-    const frame = rect => ({ left: rect.left + "px", top: rect.top + "px", width: rect.width + "px", height: rect.height + "px" });
-    const mark = make("div", { id: "origin", "data-for": source }, ...(named ? [make("span", {}, label(source))] : []));
-    document.body.append(mark);
-    mark.animate(quiet ? [frame(ends[1]), frame(ends[1])] : ends.map(frame), quiet ? { duration: 1, fill: "both" } : { ...timing, fill: "both" });
-    mark.animate([{ opacity: 1 }, { opacity: 1, offset: .8 }, { opacity: 0 }], { duration: quiet ? 600 : MOVE.wait + MOVE.arrive + 200, fill: "both" }).finished.then(() => mark.remove(), () => mark.remove());
-  }
-  function show(next) {
-    Object.assign(view, next);
-    const stage = $("stage"), from = shownLevel, idle = () => { document.body.dataset.busy = ""; };
-    hovered = null;
-    hide();
+  let late = 0; // how long a scenario's mark waits for its level to arrive
+  function show() {
+    const from = shownLevel;
+    pointer.drop();
+    pointer.hide();
     if (from !== view.level) {
-      const down = from && door(view.level, from), up = from && door(from, view.level);
-      const placed = (one = stage) => ({ x: +one.dataset.x, y: +one.dataset.y, scale: +one.dataset.scale, w: +one.dataset.w, h: +one.dataset.h });
-      const at = spot => `translate(${spot.x}px, ${spot.y}px) scale(${spot.scale})`;
-      const within = (spot, rect) => { // a level drawn inside the node that opens it
-        const scale = Math.min(rect.width / spot.w, rect.height / spot.h);
-        return at({ x: rect.left + rect.width / 2 - spot.w * scale / 2, y: rect.top + rect.height / 2 - spot.h * scale / 2, scale });
-      };
-      const about = (spot, rect, by) => { // a level zoomed about that node
-        const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
-        return at({ x: x + (spot.x - x) * by, y: y + (spot.y - y) * by, scale: spot.scale * by });
-      };
-      const drawn = one => { const style = getComputedStyle(one); return { transform: style.transform, opacity: +style.opacity }; };
-      const fading = document.querySelector(".stage.old"), seen = fading && drawn(fading).opacity > drawn(stage).opacity ? fading : stage, held = drawn(seen); // a move turned back mid-way goes on from the level still seen
-      const back = seen === fading && leftLevel === view.level, old = from === null || back ? null : seen.cloneNode(true), before = old && placed(seen), entered = down && lies(down), was = back && placed(stage);
-      if (seen === stage) leftLevel = from;
-      for (const left of document.querySelectorAll(".stage.old, #origin")) left.remove();
-      for (const one of stage.getAnimations()) one.cancel();
       shownLevel = view.level;
-      paint(records[view.level].record);
-      if (old) {
-        const after = placed(), left = up && lies(up), middle = { left: innerWidth / 2, top: innerHeight / 2, width: 0, height: 0 }, quiet = still();
-        old.removeAttribute("id");
-        old.querySelectorAll("[id]").forEach(part => part.removeAttribute("id"));
-        old.classList.add("old");
-        stage.after(old);
-        old.animate(quiet ? [{ opacity: held.opacity }, { opacity: 0 }] : [{ transform: held.transform, opacity: held.opacity }, { transform: entered ? about(before, entered, 2.4) : left ? within(before, left) : about(before, middle, 1.04), opacity: 0 }],
-          { duration: quiet ? 180 : MOVE.leave, easing: quiet ? "ease-out" : LEAVE, fill: "forwards" }).finished.then(() => old.remove(), () => old.remove());
-        stage.animate(quiet ? [{ opacity: 0 }, { opacity: 1 }] : [{ transform: entered ? within(after, entered) : left ? about(after, left, 2.4) : about(after, middle, .96), opacity: 0 }, { transform: at(after), opacity: 1 }],
-          { duration: quiet ? 240 : MOVE.arrive, delay: quiet ? 0 : MOVE.wait, easing: quiet ? "ease-out" : ARRIVE, fill: "backwards" }).finished.then(idle, () => {});
-        late = quiet ? 0 : MOVE.wait + 40;
-        const source = down || up;
-        if (source) outline(source, entered ? [entered, whole(after)] : [whole(before), left], !!entered, entered ? { duration: MOVE.arrive, delay: MOVE.wait, easing: ARRIVE } : { duration: MOVE.leave, easing: LEAVE }, quiet);
-      } else if (back) {
-        const source = down || up;
-        if (source && lies(source)) outline(source, [whole(was), lies(source)], false, { duration: MOVE.arrive, easing: ARRIVE }, still());
-        stage.animate(still() ? [{ opacity: held.opacity }, { opacity: 1 }] : [held, { transform: at(placed()), opacity: 1 }], { duration: still() ? 240 : MOVE.arrive, easing: still() ? "ease-out" : ARRIVE })
-          .finished.then(idle, () => {});
-      }
-      document.body.dataset.busy = old || back ? "1" : "";
+      late = move(from, view.level, { down: from && door(view.level, from), up: from && door(from, view.level) }, () => paint(records[view.level].record));
     }
     Object.assign(document.body.dataset, { level: view.level, step: view.scenario ? view.step : "" });
     crumbs(); mark(); play();
@@ -522,15 +445,6 @@
   }
 
   // ---- hover, pin and the overlay ----
-  let rest = null, leave = null, hovered = null, apart = Infinity, nearing = false;
-  function approach(event) { // a pointer that closes on the open overlay is on its way there, so what it crosses waits
-    const box = $("card");
-    if (!box.classList.contains("show")) { apart = Infinity; nearing = false; return; }
-    const spot = box.getBoundingClientRect();
-    const far = Math.hypot(Math.max(spot.left - event.clientX, 0, event.clientX - spot.right), Math.max(spot.top - event.clientY, 0, event.clientY - spot.bottom));
-    if (far !== apart) nearing = far < apart; // one move reaches here more than once
-    apart = far;
-  }
   function near(id) {
     const kind = records[id] && records[id].kind, level = records[view.level].record, set = new Set([id]);
     if (kind === "node") for (const edge of level.edges || []) if (edge.from === id || edge.to === id) [edge.id, edge.from, edge.to].forEach(one => set.add(one));
@@ -543,7 +457,7 @@
   const TONES = ["ahead", "past", "next", "step"]; // how far a playing scenario's walk has come at a record, the later name winning
   function mark() {
     const stage = $("stage"), scenario = view.scenario ? records[view.scenario].record : null, step = scenario ? scenario.steps[view.step] : null;
-    const focus = hovered || view.at || (step && step.at);
+    const hovered = pointer.hovered(), focus = hovered || view.at || (step && step.at);
     const lit = !focus ? new Set() : focus === (step && step.at) && records[focus].kind === "node" ? new Set([focus, records[focus].record.area]) : near(focus);
     const tone = {}, held = new Set();
     if (scenario) scenario.steps.forEach((one, i) => {
@@ -553,15 +467,14 @@
       if (id && records[id].record.area) held.add(records[id].record.area);
     });
     stage.classList.toggle("playing", !!scenario && !hovered && !view.at);
+    pointer.tint(lit, view.at, id => !!tone[id] || held.has(id), !!(focus || scenario));
     for (const element of stage.querySelectorAll("[data-id], .label")) {
       const id = element.dataset.id || element.dataset.edge;
-      element.classList.toggle("on", lit.has(id));
-      element.classList.toggle("pinned", id === view.at);
       for (const is of TONES) element.classList.toggle(is, tone[id] === is);
-      element.classList.toggle("dim", !!(focus || scenario) && !lit.has(id) && !tone[id] && !held.has(id));
     }
     settle(new Set([...lit, ...Object.keys(tone).filter(id => tone[id] === "step" || tone[id] === "next")]), focus);
-    if (hovered) recordCard.show(hovered); else if (view.at) recordCard.show(view.at); else hide();
+    if (document.body.dataset.busy) recordCard.hide(); // a card waits for its level to arrive, so it is placed by where the level rests
+    else if (hovered) recordCard.show(hovered); else if (view.at) recordCard.show(view.at); else pointer.hide();
   }
   function rows(id) {
     const { kind, record } = records[id], list = [], add = (name, form, data) => data !== undefined && data !== null && data !== "" && list.push([name, form, data]);
@@ -582,42 +495,6 @@
     }));
     return list;
   }
-  function beside(id, w, h, apart = .6, open = false) { // the spot nearest a record that covers neither it nor what the reader follows from it; `apart` is what covering another node costs, and an OPEN spot also leaves every lane header and shown edge label readable
-    const spot = lies(id), tied = near(id), dear = [];
-    if (!spot) return { left: innerWidth / 2 - w / 2, top: 68 };
-    const keep = (rect, by, weight) => dear.push({ left: rect.left - by, top: rect.top - by, right: rect.right + by, bottom: rect.bottom + by, weight });
-    const points = (one, weight) => line(one).forEach(point => keep({ left: point.x, top: point.y, right: point.x, bottom: point.y }, 6, weight));
-    keep(spot, 8, 400);
-    points(id, 400);
-    for (const one of tied) if (one !== id && records[one] && records[one].kind !== "area") { if (lies(one)) keep(lies(one), 4, records[one].kind === "node" ? 400 : 40); points(one, 12); }
-    for (const node of records[view.level].record.nodes) if (!tied.has(node.id)) keep(lies(node.id), 0, apart);
-    for (const [one, face] of Object.entries(faces)) if ((open || one !== id) && (!face.text.classList.contains("tucked") || face.text.matches(".shown, :has(.claims)"))) keep(lies(one), 2, open ? 400 : tied.has(one) || face.text.matches(".past, .next") ? 40 : 4);
-    if (open) for (const area of records[view.level].record.areas || []) if (lies(area.id)) keep(lies(area.id), 2, 400);
-    for (const bar of [$("tools"), $("crumbs"), $("play")]) if (bar.id !== "play" || bar.classList.contains("show")) keep(bar.getBoundingClientRect(), 8, 400);
-    const covers = (x, y, least) => dear.reduce((sum, held) => held.weight < least ? sum : sum + held.weight * Math.max(0, Math.min(x + w, held.right) - Math.max(x, held.left)) * Math.max(0, Math.min(y + h, held.bottom) - Math.max(y, held.top)), 0);
-    const price = (x, y) => { // a spot twice as far costs four times as much, so a far clear spot loses to a near one that covers a little
-      const far = Math.hypot(Math.max(spot.left - x - w, x - spot.right, 0), Math.max(spot.top - y - h, y - spot.bottom, 0));
-      return covers(x, y, 0) + 20 * far + far * far / 4;
-    };
-    let best = null;
-    const weigh = (x, y) => { // a spot clear of what is tied beats any that covers it, however near
-      const left = Math.min(Math.max(8, x), innerWidth - w - 8), top = Math.min(Math.max(8, y), innerHeight - h - 8), cost = price(left, top), tied = covers(left, top, 400);
-      if (!best || (tied > 0) < (best.tied > 0) || (tied > 0) === (best.tied > 0) && cost < best.cost) best = { left, top, cost, tied };
-    };
-    for (let k = 0; k <= 8; k++) {
-      for (const x of [spot.right + 12, spot.left - 12 - w]) weigh(x, spot.top - h + (h + spot.height) * k / 8);
-      for (const y of [spot.bottom + 12, spot.top - 12 - h]) weigh(spot.left - w + (w + spot.width) * k / 8, y);
-    }
-    for (let x = 8; x <= innerWidth - w - 8; x += 40) for (let y = 8; y <= innerHeight - h - 8; y += 40) weigh(x, y);
-    if (best.tied) { // a gap the grid steps over may still hold the card clear, so the spots flush with each edge of what it must not cover are tried
-      const walls = dear.filter(held => held.weight >= 400), xs = [8, ...walls.flatMap(held => [held.right, held.left - w])], ys = [8, ...walls.flatMap(held => [held.bottom, held.top - h])];
-      for (const x of xs) for (const y of ys) weigh(x, y);
-    }
-    const rough = best;
-    for (let x = -32; x <= 32; x += 8) for (let y = -32; y <= 32; y += 8) weigh(rough.left + x, rough.top + y); // the spots between those tried
-    return best; // `tied` is what the spot still covers of the record and of what is tied to it
-  }
-  let parked = null, pointer = null; // where the pointer stood when the card left from under it, which raises no card until it moves; where the pointer last moved
   const toward = id => { // ID when the shown level holds it, else the node of the shown level that opens the levels down to ID's level, or nothing
     if (!records[id] || !["node", "edge", "area", "level"].includes(records[id].kind)) return null;
     let one = id;
@@ -634,31 +511,11 @@
   }
   function follow(id, event) { // a chip or a badge opens its record's card on the level that draws it, which waits for the pointer to move
     if (!records[id] || records[id].kind === "question") return false;
-    parked = [event.clientX, event.clientY];
+    pointer.park(event);
     if (records[id].kind === "level") go({ level: id, at: null, scenario: null });
     else if (records[id].kind === "scenario") start(id);
     else go({ level: home(id), at: id, scenario: null });
     return true;
-  }
-  const halt = () => { clearTimeout(rest); clearTimeout(leave); };
-  function hide() {
-    halt();
-    const box = $("card"), spot = box.getBoundingClientRect();
-    if (pointer && box.classList.contains("show") && pointer[0] >= spot.left && pointer[0] <= spot.right && pointer[1] >= spot.top && pointer[1] <= spot.bottom) parked = pointer; // what the card uncovers is not what the pointer came to
-    recordCard.hide();
-  }
-  function hover(id) {
-    halt();
-    if (hovered === id) return;
-    const rested = () => { // no card rises over a level still on its way
-      if (document.body.dataset.busy) rest = setTimeout(rested, 80);
-      else { hovered = id; mark(); }
-    };
-    rest = setTimeout(rested, hovered ? (nearing ? 420 : 60) : 140);
-  }
-  function unhover() {
-    halt();
-    leave = setTimeout(() => { hovered = null; mark(); }, nearing ? 420 : 220);
   }
   const hit = target => {
     const element = target.closest && target.closest("#stage .node, #stage .edge, #stage .label, #stage .area > header");
@@ -691,23 +548,26 @@
     $("onto").textContent = away ? `Next: ${bare(records[away].record.title)}` : "";
     bar.classList.add("show");
   }
-  function play() {
-    const chip = $("chip"), token = $("token");
-    clearTimeout(timer);
+  function note() { // a step's note, placed by where its level rests, so one on a level still on its way waits for it
+    const chip = $("chip"), step = view.scenario && records[view.scenario].record.steps[view.step];
     chip.classList.remove("show");
+    if (!step || !step.note || document.body.dataset.busy) return;
+    chip.replaceChildren(make("small", {}, `Step ${view.step + 1}`), make("span", {}, ...prose(step.note, true)));
+    chip.style.left = chip.style.top = "0px"; // measured where the window's edge cuts no line short
+    const at = place(step.at, chip.offsetWidth, chip.offsetHeight);
+    chip.style.left = at.left + "px";
+    chip.style.top = at.top + "px";
+    chip.classList.add("show");
+  }
+  function play() {
+    const token = $("token");
+    clearTimeout(timer);
+    note();
     if (!view.scenario) { auto = false; $("play").classList.remove("show"); if (token) { token.classList.remove("run", "carry"); token.dataset.at = ""; } return; }
     const step = records[view.scenario].record.steps[view.step];
     if (!step) auto = false;
     transport();
     if (!step) return;
-    if (step.note) {
-      chip.replaceChildren(make("small", {}, `Step ${view.step + 1}`), make("span", {}, ...prose(step.note, true)));
-      chip.style.left = chip.style.top = "0px"; // measured where the window's edge cuts no line short
-      const at = beside(step.at, chip.offsetWidth, chip.offsetHeight, 12, true); // a note is small enough to keep off every node
-      chip.style.left = at.left + "px";
-      chip.style.top = at.top + "px";
-      chip.classList.add("show");
-    }
     if (auto) timer = setTimeout(() => stride(1), 1300 + late + (step.note || "").length * 20);
     if (!token) return;
     token.classList.remove("run", "carry");
@@ -770,20 +630,14 @@
   }
 
   // ---- wiring ----
+  const opens = id => records[id] && records[id].record.opens || null;
+  const { view, go, start: begin } = paperworkView({ keys: ["level", "at", "scenario", "step"], fix, show, written: (key, state) => key === "step" ? !!state.scenario : !!state[key] });
+  const pointer = paperworkPointer({ view, go, hit, opens, mark, card: recordCard });
+  const move = paperworkMove({ face, label: id => bare(label(id)), settled: () => { mark(); note(); } });
+  const place = paperworkPlace({ face: id => records[id] && records[id].kind === "area" ? found(id) && found(id).firstChild : face(id), // an area's face is its header
+    avoid: id => [...near(id)].flatMap(line).map(point => ({ left: point.x - 6, top: point.y - 6, right: point.x + 6, bottom: point.y + 6 })) }); // the lines the reader follows from the record
+  paperworkKeys({ view, go, hit, opens, escape: () => { if (view.scenario) go({ scenario: null }); else { pointer.drop(); mark(); } } });
   function wire() {
-    const stage = $("stage");
-    addEventListener("pointermove", event => { pointer = [event.clientX, event.clientY]; if (parked && Math.hypot(event.clientX - parked[0], event.clientY - parked[1]) > 2) parked = null; approach(event); });
-    stage.addEventListener("pointerover", event => { if (parked) return; const id = hit(event.target); approach(event); if (id) hover(id); }); // the card a chip opened moved off a pointer that has not moved
-    stage.addEventListener("pointerout", event => { approach(event); if (hit(event.target)) unhover(); });
-    stage.addEventListener("click", event => { const id = hit(event.target); if (id && event.detail < 2) go({ at: view.at === id ? null : id }); }); // a double click's second click would undo its first
-    stage.addEventListener("dblclick", event => { const id = hit(event.target); if (id && records[id].record.opens) go({ level: records[id].record.opens, at: null }, true); }); // in place of the view its first click added
-    stage.addEventListener("keydown", event => {
-      const id = hit(event.target);
-      if (id && event.key === "Enter") go(records[id].record.opens && view.at === id ? { level: records[id].record.opens, at: null } : { at: id });
-    });
-    $("diagram").addEventListener("click", event => { if (event.target === $("diagram") || event.target === stage) go({ at: null }); });
-    $("card").addEventListener("pointerenter", halt);
-    $("card").addEventListener("pointerleave", () => { if (hovered) unhover(); });
     $("scenarios").addEventListener("click", () => search.ask("Scenarios"));
     $("prev").addEventListener("click", () => stride(-1));
     $("next").addEventListener("click", () => stride(1));
@@ -793,25 +647,19 @@
     $("onward").addEventListener("click", () => start(contract.scenarios[(contract.scenarios.indexOf(records[view.scenario].record) + 1) % contract.scenarios.length].id));
     addEventListener("keydown", event => {
       if (event.metaKey || event.ctrlKey || event.altKey) return;
-      if (event.key === "Escape") { if (view.at) go({ at: null }); else if (view.scenario) go({ scenario: null }); else { hovered = null; mark(); } }
-      else if (event.key === " " && view.scenario && !event.target.closest("button, input")) { event.preventDefault(); run(); }
+      if (event.key === " " && view.scenario && !event.target.closest("button, input")) { event.preventDefault(); run(); }
       else if (event.key === "ArrowRight") stride(1);
       else if (event.key === "ArrowLeft") stride(-1);
-      else if (event.key === "[") history.back();
-      else if (event.key === "]") history.forward();
     });
-    addEventListener("popstate", () => show(parse()));
     addEventListener("resize", () => { paint(records[view.level].record); mark(); play(); });
   }
 
   window.pageRender = data => {
     load(data);
     shownLevel = null;
-    const state = parse();
-    history.replaceState(state, "", address(state));
     document.title = contract.title;
     $("scenarios").hidden = !(contract.scenarios || []).length;
-    show(state);
+    begin();
   };
   wire();
   window.pageRender(read("page-data"));

@@ -29,11 +29,23 @@
     if (kind === "node") return records[view.level].record.nodes.includes(id) ? view.level : contract.levels.find(level => level.nodes.includes(id)).id;
     return record.level || view.level;
   };
+  const near = id => { // the record and what the reader follows from it on the shown level: a node's or task's edges and their ends, an edge's ends, what a fragment or claim holds
+    const { kind, record } = records[id], set = new Set([id]), add = one => one && set.add(one);
+    const edges = of("edges", view.level), touching = one => edges.filter(edge => edge.from === one || edge.to === one).forEach(edge => [edge.id, edge.from, edge.to].forEach(add));
+    if (kind === "node") { touching(id); of("tasks", view.level).filter(task => task.node === id).forEach(task => add(task.id)); }
+    if (kind === "task") { touching(id); add(record.node); }
+    if (kind === "edge") [record.from, record.to].forEach(add);
+    if (kind === "fragment") record.operands.flatMap(operand => operand.edges).forEach(one => { add(one); add(records[one].record.from); add(records[one].record.to); });
+    if (kind === "milestone") (record.after || []).forEach(add);
+    if (kind === "area") (contract.nodes || []).filter(node => node.area === id).forEach(node => add(node.id));
+    if (kind === "claim") (record.on || []).forEach(add);
+    for (const one of [...set]) if (records[one] && records[one].kind === "task") add(records[one].record.node); // a task's lane is its node's
+    return set;
+  };
 
   // ---- the frame lib holds: the bars, the card and the search ----
-  let kept = null;
   const recordCard = paperworkFrame({ placeholder: "Search nodes, edges, tasks and claims", formulas: FORMULAS, record: id => records[id], terms: () => contract.terms,
-    sources: () => contract.sources, claims: () => contract.claims, questions: () => contract.questions, rows, place, kept: id => kept === id, light: id => light(id, "named"), follow,
+    sources: () => contract.sources, claims: () => contract.claims, questions: () => contract.questions, rows, place: (id, w, h) => place(id, w, h), kept: id => view.at === id, light, follow,
     entries: () => entries, open,
     kinds: { node: "Nodes", edge: "Edges", task: "Tasks", milestone: "Milestones", fragment: "Fragments", level: "Levels", claim: "Claims", question: "Questions" },
     browse: [["Questions", "question"], ["Levels", "level"]],
@@ -64,21 +76,15 @@
     }));
     return list;
   }
-  const spot = id => { const element = document.querySelector(`#stage [data-id="${id}"]`); return element && element.getBoundingClientRect(); };
-  function place(id, w, h) { // beside the record, on the side with room, clear of the pointer that raised it
-    const at = spot(id) || { left: innerWidth / 2, right: innerWidth / 2, top: 68, bottom: 68 };
-    const right = at.right + 16 + w <= innerWidth - 8, left = right ? at.right + 16 : Math.max(8, at.left - 16 - w);
-    return { left, top: Math.min(Math.max(60, at.top), innerHeight - h - 8), cost: 0, tied: 0 };
+  const face = id => document.querySelector(`#stage [data-id="${CSS.escape(id)}"]`) || document.querySelector(`#stage [data-for="${CSS.escape(id)}"]`);
+  function light(id) { // the record a chip in the card names, marked in the diagram
+    document.querySelectorAll("#stage .named").forEach(element => element.classList.remove("named"));
+    if (id) document.querySelectorAll(`#stage [data-id="${CSS.escape(id)}"], #stage [data-for="${CSS.escape(id)}"]:not(.claims)`).forEach(element => element.classList.add("named"));
   }
-  function light(id, state) { // STATE is on for a hovered record, pinned for a kept one, named for one a chip in the card names
-    document.querySelectorAll(`#stage .${state}`).forEach(element => element.classList.remove(state));
-    if (id) document.querySelectorAll(`#stage [data-id="${id}"], #stage [data-for="${id}"]`).forEach(element => element.classList.add(state));
-  }
-  const keep = id => { kept = id; light(null, "on"); light(id, "pinned"); if (id) recordCard.show(id); else recordCard.hide(); };
-  function follow(id) { // a chip opens its record's card, on the level that draws it
+  function follow(id, event) { // a chip opens its record's card, on the level that draws it, which waits for the pointer to move
     if (!records[id]) return false;
-    if (["claim", "question", "area"].includes(records[id].kind)) { kept = id; recordCard.show(id); return true; }
-    go(home(id), id);
+    pointer.park(event);
+    go(["claim", "question", "area"].includes(records[id].kind) ? { at: id } : { level: home(id), at: id });
     return true;
   }
 
@@ -100,39 +106,32 @@
       const question = records[hit.id].record;
       return open(entries.find(one => one.id === question.answers[0]));
     }
-    if (hit.kind === "claim") { kept = hit.id; return recordCard.show(hit.id); }
-    go(home(hit.id), hit.kind === "level" ? null : hit.id);
+    if (hit.kind === "claim") return go({ at: hit.id });
+    go({ level: home(hit.id), at: hit.kind === "level" ? null : hit.id });
   }
 
   // ---- the view: one level, and the record kept open on it ----
-  const view = { level: contract.levels[0].id, at: null };
-  function go(level, at) {
-    const hash = `#level=${encodeURIComponent(level)}` + (at ? `&at=${encodeURIComponent(at)}` : "");
-    if (location.hash === hash) render(); else location.hash = hash;
-  }
-  function fromAddress() {
-    const held = new URLSearchParams(location.hash.slice(1)), level = held.get("level"), at = held.get("at");
-    view.level = records[level] && records[level].kind === "level" ? level : contract.levels[0].id;
-    view.at = records[at] ? at : null;
-  }
+  const fix = state => ({ level: records[state.level] && records[state.level].kind === "level" ? state.level : contract.levels[0].id, at: state.at && records[state.at] ? state.at : null });
+  const door = (opened, held) => openers[opened] && records[openers[opened]].record.level === held ? openers[opened] : null; // the edge of one level that opens the other
   function crumbs() { // the way down from the first level to the shown one, each step an edge that opens the next
     const trail = [view.level];
     while (openers[trail[0]]) trail.unshift(records[openers[trail[0]]].record.level);
-    recordCard.crumbs(trail.map(level => [level, records[level].record.title]), level => go(level, null));
+    recordCard.crumbs(trail.map(level => [level, records[level].record.title]), level => go({ level, at: null }));
   }
 
   // ---- drawing ----
   const stage = $("stage");
   const measure = element => { stage.append(element); const size = { w: element.offsetWidth, h: element.offsetHeight }; element.remove(); return size; };
   const colour = node => `--area-edge: var(--group-${areaIndex[node.area]}); --area-fill: color-mix(in oklab, var(--group-${areaIndex[node.area]}) 12%, var(--card))`;
-  const nodeBox = (node, level) => make("div", { class: "node", "data-id": node.id, "data-area": node.area, style: colour(node) }, // a lifeline's head, the first of its area on the level carrying the area's badges
+  const nodeBox = (node, level) => make("div", { class: "node", "data-id": node.id, "data-area": node.area, tabindex: 0, style: colour(node) }, // a lifeline's head, the first of its area on the level carrying the area's badges
     make("span", { class: "area" }, records[node.area].record.label, level.nodes.find(id => records[id].record.area === node.area) === node.id ? badges(node.area) : null),
     make("span", { class: "label" }, node.label, badges(node.id)));
   const work = edge => { const table = (edge.info || {}).work; return table && Array.isArray(table.rows) ? table.rows.map(([area, change, says]) => ({ area, change, says })) : []; };
   const edgeWork = edge => work(edge).length ? make("div", { class: "edge-work", "data-for": edge.id },
     work(edge).map(one => make("span", { class: "work-pill", "data-area": one.area, style: colour(one) }, `${one.change} · ${records[one.area].record.label}`))) : null;
   const edgeCodes = edge => codes(edge).length ? make("div", { class: "edge-codes", "data-for": edge.id }, codes(edge).join(" · ")) : null;
-  const edgeLabel = edge => make("div", { class: "edge-label", "data-id": edge.id }, edge.label, ...(edge.opens ? [make("span", { class: "opens-mark", "data-opens": edge.opens, title: `Open ${records[edge.opens].record.title}` }, "ref")] : []), badges(edge.id));
+  const edgeLabel = edge => make("div", { class: "edge-label", "data-id": edge.id, tabindex: 0 }, edge.label,
+    ...(edge.opens ? [paperworkLevelButton(make, records[edge.opens].record.title, () => go({ level: edge.opens, at: null }))] : []), badges(edge.id));
   const head = (x, y, toward) => draw("polygon", { class: "head", points: `${x},${y} ${x - 10 * toward},${y - 5} ${x - 10 * toward},${y + 5}` });
 
   function interaction(level, svg, put) {
@@ -172,7 +171,7 @@
       for (const one of milestones.filter(one => one.after === k).sort((a, b) => a.depth - b.depth)) {
         const lineY = y + 12;
         svg.append(draw("line", { class: "milestone", "data-for": one.milestone.id, x1: lineEnds[0], x2: lineEnds[1], y1: lineY, y2: lineY }));
-        const label = make("div", { class: "milestone-label", "data-id": one.milestone.id }, one.milestone.label, badges(one.milestone.id));
+        const label = make("div", { class: "milestone-label", "data-id": one.milestone.id, tabindex: 0 }, one.milestone.label, badges(one.milestone.id));
         label.style.left = lineEnds[0] + "px"; label.style.top = lineY - 24 + "px";
         put(label);
         y += 40;
@@ -213,7 +212,7 @@
       const x2 = Math.max(Math.max(...ends) + PAD - 8 * one.depth, x1 + room, ...inner.map(other => other.right + 8));
       one.left = x1; one.right = x2;
       svg.append(draw("rect", { class: "fragment", "data-for": one.fragment.id, x: x1, y: one.top, width: x2 - x1, height: one.bottom - one.top, rx: 4 }));
-      const kind = make("div", { class: "fragment-kind", "data-id": one.fragment.id }, one.fragment.kind, badges(one.fragment.id));
+      const kind = make("div", { class: "fragment-kind", "data-id": one.fragment.id, tabindex: 0 }, one.fragment.kind, badges(one.fragment.id));
       kind.style.left = x1 + "px"; kind.style.top = one.top + "px";
       put(kind);
       one.guards.forEach(([guard, at], j) => {
@@ -242,7 +241,7 @@
   }
 
   const taskBar = (task, chain) => { const node = records[task.node].record;
-    return make("div", { class: "task" + (chain.has(task.id) ? " critical" : ""), "data-id": task.id, style: colour(node) }, task.label, badges(task.id)); };
+    return make("div", { class: "task" + (chain.has(task.id) ? " critical" : ""), "data-id": task.id, tabindex: 0, style: colour(node) }, task.label, badges(task.id)); };
   function plan(level, svg, put) { // actors and resources down the left, each task in the column of its place in time
     const { ranks, critical } = ORDER[level.id], chain = new Set(critical), BAR = 28, LANE_ROW = 64, BEND = 8;
     const nodes = level.nodes.map(id => records[id].record), tasks = of("tasks", level.id), edges = of("edges", level.id), milestones = of("milestones", level.id);
@@ -302,7 +301,7 @@
         draw("path", { class: "arrow", d: path, "data-tag": edge.tag }), head(x2, y2, 1), draw("path", { class: "hit", d: path })));
       const held = badges(edge.id);
       if (held) { // a plan's arrow draws no label, but one its claims sit beside
-        const label = make("div", { class: "edge-label plan", "data-id": edge.id }, edge.label, held), straight = path.indexOf("V") < 0;
+        const label = make("div", { class: "edge-label plan", "data-id": edge.id, tabindex: 0 }, edge.label, held), straight = path.indexOf("V") < 0;
         seat(label, straight ? [[x1, x2, y1], [x1, x2, barY(from) - 12]] : [[Math.min(leave, enter), Math.max(leave, enter), runY], [x1, leave, y1], [enter, x2, y2]]);
         put(label);
       }
@@ -310,53 +309,51 @@
     for (const milestone of milestones) {
       const x = starts[ranks[milestone.id]] + widths[ranks[milestone.id]] / 2;
       svg.append(draw("line", { class: "milestone", "data-for": milestone.id, x1: x, x2: x, y1: TOP + 28, y2: bottom }));
-      const label = make("div", { class: "milestone-label at-top", "data-id": milestone.id }, milestone.label, badges(milestone.id));
+      const label = make("div", { class: "milestone-label at-top", "data-id": milestone.id, tabindex: 0 }, milestone.label, badges(milestone.id));
       label.style.left = x + "px"; label.style.top = TOP + "px";
       put(label);
     }
     return { width: right, height: bottom + 48 };
   }
 
-  function render() {
-    fromAddress();
-    recordCard.hide();
-    kept = null;
+  function paint() {
     const level = records[view.level].record, svg = draw("svg", { "aria-hidden": "true" }), parts = [];
     stage.replaceChildren();
     const size = (level.kind === "plan" ? plan : interaction)(level, svg, (...elements) => parts.push(...elements));
     svg.setAttribute("width", size.width); svg.setAttribute("height", size.height);
     stage.style.width = size.width + "px"; stage.style.height = size.height + "px";
     stage.replaceChildren(svg, ...parts);
-    crumbs();
-    document.title = `${contract.title} · ${level.title}`;
-    if (view.at && spot(view.at)) keep(view.at);
+  }
+  let shownLevel = null;
+  function show() {
+    const from = shownLevel;
+    pointer.drop();
+    pointer.hide();
+    if (from !== view.level) {
+      shownLevel = view.level;
+      move(from, view.level, { down: from && door(view.level, from), up: from && door(from, view.level) }, paint);
+      crumbs();
+      document.title = `${contract.title} · ${records[view.level].record.title}`;
+    }
+    mark();
+  }
+  function mark() {
+    const hovered = pointer.hovered(), focus = hovered || view.at;
+    pointer.tint(focus ? near(focus) : new Set(), view.at);
+    if (document.body.dataset.busy) recordCard.hide(); // a card waits for its level to arrive, so it is placed by where the level rests
+    else if (focus) recordCard.show(focus); else pointer.hide();
   }
 
   // ---- the reader's moves ----
-  const target = event => { const element = event.target.closest && event.target.closest("#stage [data-id], #stage [data-for]"); return element && (element.dataset.id || element.dataset.for); };
-  stage.addEventListener("pointerover", event => {
-    const id = target(event);
-    if (!id || kept) return;
-    light(id, "on"); recordCard.show(id);
-  });
-  stage.addEventListener("pointerout", event => {
-    if (kept || target(event) === (event.relatedTarget && event.relatedTarget.closest && target({ target: event.relatedTarget }))) return;
-    light(null, "on"); recordCard.hide();
-  });
-  stage.addEventListener("click", event => {
-    const opener = event.target.closest(".opens-mark"), id = target(event);
-    if (opener) return go(opener.dataset.opens, null);
-    if (!id) return keep(null);
-    if (event.target.closest(".work-row")) $("stage").querySelector(`.edge-label[data-id="${id}"]`).scrollIntoView({ block: "center" }); // a task-list row leads to its arrow
-    keep(id);
-  });
-  stage.addEventListener("dblclick", event => { // an edge that opens a level opens it, as its card's hint says
-    const id = target(event);
-    if (id && records[id].record.opens) go(records[id].record.opens, null);
-  });
-  addEventListener("keydown", event => {
-    if (event.key === "Escape") keep(null);
-  });
-  addEventListener("hashchange", render);
-  render();
+  const hit = element => { const one = element.closest && element.closest("#stage [data-id], #stage [data-for]:not(.claims)"); return one && (one.dataset.id || one.dataset.for); };
+  const opens = id => records[id] && records[id].record.opens || null;
+  stage.addEventListener("click", event => { // a task-list row brings its arrow into view before its card is placed
+    if (event.target.closest(".work-row")) $("stage").querySelector(`.edge-label[data-id="${CSS.escape(hit(event.target))}"]`).scrollIntoView({ block: "center" });
+  }, true);
+  const { view, go, start } = paperworkView({ keys: ["level", "at"], fix, show });
+  const pointer = paperworkPointer({ view, go, hit, opens, mark, card: recordCard });
+  const move = paperworkMove({ face, label: id => records[id].record.label, settled: mark });
+  const place = paperworkPlace({ face });
+  paperworkKeys({ view, go, hit, opens, escape: () => { pointer.drop(); mark(); } });
+  start();
 })();

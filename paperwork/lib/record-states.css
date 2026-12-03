@@ -15,3 +15,11 @@
 .edge.on :is(.line, .arrow) { stroke: var(--foreground); } .edge.on .head { fill: var(--foreground); }
 .edge.past :is(.line, .arrow) { stroke: color-mix(in oklab, var(--mark) 60%, var(--frame)); } .edge.past .head { fill: color-mix(in oklab, var(--mark) 60%, var(--frame)); }
 .edge:is(.pinned, .named, .step, .next) :is(.line, .arrow) { stroke: var(--mark); } .edge:is(.pinned, .named, .step, .next) .head { fill: var(--mark); }
+
+/* What is unrelated to the record the reader follows steps back, dimmed: a node or task fades to the page, an edge's line to half. */
+.stage :is(.node, .task).dim:not(.named) { border-color: color-mix(in oklab, var(--border) 60%, transparent); background: color-mix(in oklab, var(--card) 40%, transparent); box-shadow: none; color: var(--muted-foreground); }
+.stage .edge.dim { opacity: .38; }
+.edge.dim:not(.named) :is(.line, .arrow, .head) { opacity: .5; }
+.stage .dim .claims { opacity: .5; }
+.stage .named { opacity: 1; }
+.edge.named :is(.line, .arrow, .head) { opacity: 1; }

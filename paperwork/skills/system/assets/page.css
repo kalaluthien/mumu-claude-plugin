@@ -1,8 +1,7 @@
 html, body { height: 100%; margin: 0; overflow: hidden; }
 
 #diagram { position: fixed; inset: 0; overflow: hidden; background-image: radial-gradient(circle, color-mix(in oklab, var(--foreground) 9%, transparent) 1px, transparent 1px); background-size: 24px 24px; }
-.stage { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
-.stage.old { pointer-events: none; }
+.stage { position: absolute; left: 0; top: 0; }
 .stage svg { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
 
 .area { position: absolute; border: 1px solid var(--frame); border-radius: var(--radius); background: color-mix(in oklab, var(--background) 55%, transparent); transition: opacity .25s var(--ease), border-color .2s var(--ease), color .25s var(--ease); }
@@ -25,8 +24,7 @@ html, body { height: 100%; margin: 0; overflow: hidden; }
 .stage.dense .node .open { right: var(--spacing-02); top: var(--spacing-02); width: 20px; height: 20px; }
 .stage.dense .area > header { height: calc(var(--leading-01) + 10px); padding: var(--spacing-01) var(--spacing-03) 0; }
 .node:focus-visible { border-color: var(--line); box-shadow: var(--focus); }
-.node .open { position: absolute; right: var(--spacing-03); top: var(--spacing-03); width: 24px; height: 24px; display: grid; place-items: center; padding: 0; border: 0; border-radius: min(6px, var(--corner)); background: transparent; color: var(--muted-foreground); cursor: pointer; transition: background-color .15s var(--ease), color .15s var(--ease); }
-.node .open:hover { background: var(--accent); color: var(--foreground); }
+.node .open { position: absolute; right: var(--spacing-03); top: var(--spacing-03); }
 .node[data-tag="state"] { --corner: 16px; }
 .node[data-tag="dataStore"] { --lid: 8px; border-radius: 50% / var(--lid); padding-top: var(--spacing-05); }
 .node[data-tag="dataStore"]::after { content: ""; position: absolute; inset: calc(-1 * var(--edge)) calc(-1 * var(--edge)) auto; height: calc(2 * var(--lid)); border: inherit; border-radius: 50%; pointer-events: none; }
@@ -48,18 +46,10 @@ html, body { height: 100%; margin: 0; overflow: hidden; }
 .stage.dense .node > .claims { bottom: var(--spacing-02); }
 .stage.dense .node .open ~ .claims { right: calc(var(--spacing-06) + var(--spacing-03)); }
 
-.stage .dim .claims { opacity: .5; }
-
-.stage .edge.dim { opacity: .38; }
 .stage.playing .edge.dim { opacity: .62; }
-.stage .node.dim:not(.named) { border-color: color-mix(in oklab, var(--border) 60%, transparent); background: color-mix(in oklab, var(--card) 40%, transparent); box-shadow: none; color: var(--muted-foreground); }
 .stage .area.dim { color: var(--muted-foreground); }
-.edge.dim:not(.named) :is(path.line, path.head) { opacity: .5; }
-
-
-.stage .named, .stage.playing .named { opacity: 1; }
+.stage.playing .named { opacity: 1; }
 .area.named[data-band] > header { color: color-mix(in oklab, var(--mark), var(--foreground) 20%); }
-.edge.named :is(path.line, path.head) { opacity: 1; }
 
 #play { left: 50%; bottom: var(--spacing-06); gap: var(--spacing-01); transform: translate(-50%, 16px); opacity: 0; pointer-events: none; padding: 0 var(--spacing-02); transition: opacity .2s var(--ease), transform .32s var(--spring); max-width: min(960px, calc(100vw - 32px)); }
 #play.show { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
@@ -67,8 +57,6 @@ html, body { height: 100%; margin: 0; overflow: hidden; }
 #play .count { margin-left: var(--spacing-04); padding: 0 var(--spacing-02) 0 var(--spacing-03); color: var(--muted-foreground); font-variant-numeric: tabular-nums; white-space: nowrap; }
 #play .title { padding: 0 var(--spacing-03); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #play .dots { display: flex; margin-left: var(--spacing-03); padding: 0 var(--spacing-02); }
-#origin { position: fixed; z-index: 5; border-radius: var(--radius); background: color-mix(in oklab, var(--mark) 14%, transparent); pointer-events: none; }
-#origin span { position: absolute; left: var(--spacing-02); bottom: calc(100% + var(--spacing-03)); padding: 0 var(--spacing-03); border-radius: 6px; background: var(--canvas); color: var(--mark); font-size: var(--type-01); line-height: var(--leading-01); font-weight: 500; white-space: nowrap; }
 #onto { flex-shrink: 0; padding: 0 var(--spacing-03); color: var(--muted-foreground); font-size: var(--type-01); white-space: nowrap; }
 #play .dots button { width: 14px; height: 28px; padding: 0; border: 0; background: none; cursor: pointer; display: grid; place-items: center; }
 #play .dots button::before { content: ""; width: 6px; height: 6px; border-radius: 3px; background: var(--border); transition: background-color .2s var(--ease), width .3s var(--spring); }

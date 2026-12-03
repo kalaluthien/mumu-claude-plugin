@@ -103,6 +103,14 @@ code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 
 .edge.on :is(.line, .arrow) { stroke: var(--foreground); } .edge.on .head { fill: var(--foreground); }
 .edge.past :is(.line, .arrow) { stroke: color-mix(in oklab, var(--mark) 60%, var(--frame)); } .edge.past .head { fill: color-mix(in oklab, var(--mark) 60%, var(--frame)); }
 .edge:is(.pinned, .named, .step, .next) :is(.line, .arrow) { stroke: var(--mark); } .edge:is(.pinned, .named, .step, .next) .head { fill: var(--mark); }
+
+/* What is unrelated to the record the reader follows steps back, dimmed: a node or task fades to the page, an edge's line to half. */
+.stage :is(.node, .task).dim:not(.named) { border-color: color-mix(in oklab, var(--border) 60%, transparent); background: color-mix(in oklab, var(--card) 40%, transparent); box-shadow: none; color: var(--muted-foreground); }
+.stage .edge.dim { opacity: .38; }
+.edge.dim:not(.named) :is(.line, .arrow, .head) { opacity: .5; }
+.stage .dim .claims { opacity: .5; }
+.stage .named { opacity: 1; }
+.edge.named :is(.line, .arrow, .head) { opacity: 1; }
 /* The record card, the claims' badges and the note over it; it reads page-tokens.css. */
 .claims { display: inline-flex; gap: var(--spacing-01); margin-left: var(--spacing-02); vertical-align: middle; }
 .claims > .claim { display: inline-flex; align-items: center; justify-content: center; min-width: 22px; height: 16px; padding: 0 var(--spacing-02); border: 0; background: var(--status-holds); color: var(--status-glyph); box-shadow: 0 0 0 2px var(--canvas); font: 600 var(--type-01)/var(--leading-01) ui-sans-serif, system-ui, sans-serif; letter-spacing: .02em; cursor: pointer; transition: transform .15s var(--ease); }
@@ -186,6 +194,18 @@ code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 
 @media (prefers-reduced-motion: reduce) {
   #palette { transform: translate(-50%, 0) !important; }
 }
+/* The button that opens the level a record leads to, alike on every paperwork page; it sets its own type, since it sits in a node's
+   words on one page and in an edge's monospace name on another. */
+button.open { display: inline-grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--muted-foreground); font: 400 var(--type-02)/1 ui-sans-serif, system-ui, sans-serif; vertical-align: middle; cursor: pointer; transition: background-color .15s var(--ease), color .15s var(--ease); }
+button.open svg { position: static; pointer-events: none; } /* a page that lays its own diagram svg out absolutely must not take the icon with it */
+button.open:hover { background: var(--accent); color: var(--foreground); }
+button.open:focus-visible { outline: none; box-shadow: var(--focus); }
+/* A level move on any paperwork page: the level left, fading over the level entered, and the frame of the record the move runs
+   through; it reads page-tokens.css. */
+.stage { transform-origin: 0 0; }
+.leaving { position: fixed; left: 0; top: 0; transform-origin: 0 0; pointer-events: none; }
+#origin { position: fixed; z-index: 5; border-radius: var(--radius); background: color-mix(in oklab, var(--mark) 14%, transparent); pointer-events: none; }
+#origin span { position: absolute; left: var(--spacing-02); bottom: calc(100% + var(--spacing-03)); padding: 0 var(--spacing-03); border-radius: 6px; background: var(--canvas); color: var(--mark); font-size: var(--type-01); line-height: var(--leading-01); font-weight: 500; white-space: nowrap; }
 </style>
 <script>
 // The record card of a paperwork page with its badges: a record's rows drawn as prose with its quotes, formulas, named records, terms and
@@ -725,14 +745,273 @@ window.paperworkFrame = options => {
   }
   return { ...card, make, search, crumbs, entries, rows };
 };
+// The button on a record that opens the level the record leads to, one markup and one icon on every paperwork page; where it sits on
+// the record is the page's. A page calls `paperworkLevelButton(make, name, open)` with the element maker, the name of the level it opens
+// and what a press does; the press is the button's alone, so the record under it takes no click.
+window.paperworkLevelButton = (make, name, open) => {
+  "use strict";
+  const said = `Open ${name}`, button = make("button", { class: "open", type: "button", "aria-label": said, title: said });
+  button.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>';
+  button.addEventListener("click", event => { event.stopPropagation(); open(); });
+  return button;
+};
+// The view a paperwork page shows, held in its address as `#level=…&at=…` and the page's own keys after them, one history entry per
+// move, so back, forward and a link each lead to a view. A page calls `paperworkView(options)` once:
+//   keys                 the address's keys in order, `level` and `at` first
+//   fix(state)           STATE made whole: each key's value as the page reads it, or its default
+//   written(key, state)  whether the address writes KEY; by default when it holds a value
+//   show(view, before)   draw the view; BEFORE is the view drawn until now, or null the first time
+// It returns `view`, the state shown, and go(change, replace), which moves to the view CHANGE makes, and start(), which shows the
+// address's view.
+window.paperworkView = options => {
+  "use strict";
+  const view = {};
+  let before = null;
+  const written = options.written || ((key, state) => state[key] !== null && state[key] !== undefined && state[key] !== "");
+  const address = state => "#" + options.keys.filter(key => written(key, state)).map(key => `${key}=${encodeURIComponent(state[key])}`).join("&");
+  function parse() {
+    const state = {};
+    for (const part of location.hash.slice(1).split("&")) {
+      const [key, value] = part.split("=");
+      if (options.keys.includes(key) && value) state[key] = decodeURIComponent(value);
+    }
+    return options.fix(state);
+  }
+  function show(state) {
+    for (const key of options.keys) view[key] = state[key];
+    const drawn = before;
+    before = { ...view };
+    options.show(view, drawn);
+  }
+  function go(change, replace) {
+    const next = options.fix({ ...view, ...change });
+    if (address(next) === address(view)) return;
+    history[replace ? "replaceState" : "pushState"](next, "", address(next));
+    show(next);
+  }
+  function start() { // a page drawn again from new data starts over from its address
+    const state = parse();
+    before = null;
+    history.replaceState(state, "", address(state));
+    show(state);
+  }
+  addEventListener("popstate", () => show(parse()));
+  return { view, go, start };
+};
+// The keys every paperwork page answers alike: `[` and `]` go back and forward through the views, Enter on a focused record keeps it
+// in the address or, on the kept record that opens a level, opens that level, and Escape lets the kept record go from the address. A
+// page calls `paperworkKeys(options)` once:
+//   view, go       the view and its move, as paperworkView returns them
+//   hit(element)   the record an element draws, or null
+//   opens(id)      the level a record opens, or null
+//   escape()       what Escape does when no record is kept
+window.paperworkKeys = options => {
+  "use strict";
+  const { view, go } = options;
+  addEventListener("keydown", event => {
+    if (event.metaKey || event.ctrlKey || event.altKey || event.defaultPrevented) return;
+    const id = event.key === "Enter" && !event.target.closest("button, input") ? options.hit(event.target) : null; // a button takes its own Enter
+    if (id) go(options.opens(id) && view.at === id ? { level: options.opens(id), at: null } : { at: id });
+    else if (event.key === "Escape") { if (view.at) go({ at: null }); else if (options.escape) options.escape(); }
+    else if (event.key === "[") history.back();
+    else if (event.key === "]") history.forward();
+  });
+};
+// The pointer on the records of any paperwork page: a record the pointer rests on is hovered once it has stayed a moment, and what is
+// unrelated to the record the reader follows is dimmed; a click keeps a record in the address, a second click on it lets it go, a click
+// on no record lets the kept one go, and a double-click on a record that opens a level opens it. A page calls
+// `paperworkPointer(options)` once its `#stage`, `#diagram` and `#card` exist:
+//   view, go        the view and its move, as paperworkView returns them
+//   hit(element)    the record an element draws, or null
+//   opens(id)       the level a record opens, or null
+//   mark()          draw the marks and the card again, since the hovered record changed
+//   card            the record card, whose hide() it calls
+// It returns hovered(), drop(), which forgets the hovered record, hide(), which hides the card, park(event), which holds back the card
+// of the record under a pointer that has not moved, and tint(lit, kept, spared, dimming), which marks LIT records on, KEPT pinned and,
+// while DIMMING, every other record SPARED does not keep dimmed.
+window.paperworkPointer = options => {
+  "use strict";
+  const $ = id => document.getElementById(id);
+  const RECORDS = "[data-id], [data-edge], [data-for]:not(.claims)"; // what draws a record; a claim's badges follow their record
+  const REST = 140, NEXT = 60, LEAVE = 220, NEARING = 420; // a first card waits for the pointer to rest; one more follows sooner; a pointer on its way to the card holds it
+  let rest = null, leave = null, hovered = null, apart = Infinity, nearing = false, parked = null, pointer = null;
+  function approach(event) { // a pointer that closes on the open card is on its way there, so what it crosses waits
+    const box = $("card");
+    if (!box.classList.contains("show")) { apart = Infinity; nearing = false; return; }
+    const spot = box.getBoundingClientRect();
+    const far = Math.hypot(Math.max(spot.left - event.clientX, 0, event.clientX - spot.right), Math.max(spot.top - event.clientY, 0, event.clientY - spot.bottom));
+    if (far !== apart) nearing = far < apart; // one move reaches here more than once
+    apart = far;
+  }
+  const halt = () => { clearTimeout(rest); clearTimeout(leave); };
+  function enter(id) {
+    halt();
+    if (hovered === id) return;
+    const rested = () => { // no card rises over a level still on its way
+      if (document.body.dataset.busy) rest = setTimeout(rested, 80);
+      else { hovered = id; options.mark(); }
+    };
+    rest = setTimeout(rested, hovered ? (nearing ? NEARING : NEXT) : REST);
+  }
+  function exit() {
+    halt();
+    leave = setTimeout(() => { hovered = null; options.mark(); }, nearing ? NEARING : LEAVE);
+  }
+  function hide() {
+    halt();
+    const box = $("card"), spot = box.getBoundingClientRect();
+    if (pointer && box.classList.contains("show") && pointer[0] >= spot.left && pointer[0] <= spot.right && pointer[1] >= spot.top && pointer[1] <= spot.bottom) parked = pointer; // what the card uncovers is not what the pointer came to
+    options.card.hide();
+  }
+  function tint(lit, kept, spared = () => false, dimming = lit.size > 0) {
+    for (const element of $("stage").querySelectorAll(RECORDS)) {
+      const id = element.dataset.id || element.dataset.edge || element.dataset.for;
+      element.classList.toggle("on", lit.has(id));
+      element.classList.toggle("pinned", !!kept && id === kept);
+      element.classList.toggle("dim", dimming && !lit.has(id) && !spared(id));
+    }
+  }
+  const stage = $("stage"), { view, go } = options;
+  addEventListener("pointermove", event => { pointer = [event.clientX, event.clientY]; if (parked && Math.hypot(event.clientX - parked[0], event.clientY - parked[1]) > 2) parked = null; approach(event); });
+  stage.addEventListener("pointerover", event => { if (parked) return; const id = options.hit(event.target); approach(event); if (id) enter(id); }); // the card a chip opened moved off a pointer that has not moved
+  stage.addEventListener("pointerout", event => { approach(event); if (options.hit(event.target)) exit(); });
+  stage.addEventListener("click", event => { const id = options.hit(event.target); if (id && event.detail < 2) go({ at: view.at === id ? null : id }); }); // a double click's second click would undo its first
+  stage.addEventListener("dblclick", event => { const id = options.hit(event.target), opens = id && options.opens(id); if (opens) go({ level: opens, at: null }, true); }); // in place of the view its first click added
+  $("diagram").addEventListener("click", event => { if (!event.target.closest("[data-id], [data-edge], [data-for], button")) go({ at: null }); });
+  $("card").addEventListener("pointerenter", halt);
+  $("card").addEventListener("pointerleave", () => { if (hovered) exit(); });
+  return { hovered: () => hovered, drop: () => { halt(); hovered = null; }, hide, park: event => { parked = [event.clientX, event.clientY]; }, tint };
+};
+// Where a record's card rests on any paperwork page: the spot nearest the record that covers no part of the drawing in sight (a node,
+// an edge's label, a task's bar, a milestone's name, a fragment's kind, an area's header) and no bar of the frame, tried on each side of
+// the record first, then, with none clear there, anywhere in the window, then flush with each part; with no such spot, the one that covers least. A page calls
+// `paperworkPlace(options)`:
+//   face(id)    the element that draws a record in the window, or null for one drawn nowhere
+//   avoid(id)   rects in the window the card keeps off where it can, such as the lines of what ties to the record; optional
+// It returns place(id, w, h): { left, top, cost, tied }, `tied` the area it still covers of the parts, which the card's own paging
+// reads to shed rows until it covers none.
+window.paperworkPlace = options => {
+  "use strict";
+  const PARTS = "#stage :is(.node, .label, .edge-label, .edge-codes, .work-pill, .step-number, .task, .milestone-label, .fragment-kind, .area > header), .bar";
+  const GAP = 12, MARGIN = 8, CLEAR = 2, OWN = 20; // the card's gap from its record, from the window's edge and from each part; how much more covering its own record weighs
+  const shown = element => element.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+  const inside = rect => rect.width > 0 && rect.height > 0 && rect.right > 0 && rect.bottom > 0 && rect.left < innerWidth && rect.top < innerHeight;
+  const grown = (rect, by) => ({ left: rect.left - by, top: rect.top - by, right: rect.right + by, bottom: rect.bottom + by });
+  return (id, w, h) => {
+    const element = id ? options.face(id) : null, anchor = element ? element.getBoundingClientRect() : { left: innerWidth / 2, right: innerWidth / 2, top: 68, bottom: 68, width: 0, height: 0 };
+    const parts = [...document.querySelectorAll(PARTS)].filter(shown).map(one => one.getBoundingClientRect()).filter(inside).map(rect => grown(rect, CLEAR));
+    if (element && inside(anchor)) parts.push({ ...grown(anchor, CLEAR), weight: OWN }); // a card with no clear spot still leaves its own record, and the pointer on it, in sight
+    const soft = options.avoid ? options.avoid(id) : [];
+    const covers = (list, x, y) => list.reduce((sum, rect) => sum + (rect.weight || 1) * Math.max(0, Math.min(x + w, rect.right) - Math.max(x, rect.left)) * Math.max(0, Math.min(y + h, rect.bottom) - Math.max(y, rect.top)), 0);
+    let best = null;
+    const weigh = (x, y) => {
+      const left = Math.min(Math.max(MARGIN, x), innerWidth - w - MARGIN), top = Math.min(Math.max(MARGIN, y), innerHeight - h - MARGIN);
+      const far = Math.hypot(Math.max(anchor.left - left - w, left - anchor.right, 0), Math.max(anchor.top - top - h, top - anchor.bottom, 0));
+      const tied = covers(parts, left, top), cost = covers(soft, left, top) + 20 * far + far * far / 4; // a spot twice as far costs four times as much
+      if (!best || tied < best.tied || tied === best.tied && cost < best.cost) best = { left, top, cost, tied };
+    };
+    for (let k = 0; k <= 8; k++) {
+      for (const x of [anchor.right + GAP, anchor.left - GAP - w]) weigh(x, anchor.top - h + (h + anchor.height) * k / 8);
+      for (const y of [anchor.bottom + GAP, anchor.top - GAP - h]) weigh(anchor.left - w + (w + anchor.width) * k / 8, y);
+    }
+    if (best.tied) for (let x = MARGIN; x <= innerWidth - w - MARGIN; x += 24) for (let y = MARGIN; y <= innerHeight - h - MARGIN; y += 24) weigh(x, y); // a clear spot beside the record is nearer than any the window's grid holds
+    if (best.tied) { // a gap the grid steps over may still hold the card clear, so the spots flush with each part are tried
+      const xs = [MARGIN, innerWidth - w - MARGIN, ...parts.flatMap(rect => [rect.right, rect.left - w])], ys = [MARGIN, innerHeight - h - MARGIN, ...parts.flatMap(rect => [rect.bottom, rect.top - h])];
+      for (const x of xs) for (const y of ys) weigh(x, y);
+    }
+    const rough = best;
+    for (let x = -24; x <= 24; x += 6) for (let y = -24; y <= 24; y += 6) weigh(rough.left + x, rough.top + y); // the spots between those tried
+    return best;
+  };
+};
+// The staged move from one level to another on any paperwork page: the level left zooms toward the record that opens the level
+// entered, or back into the record that opens it, and fades; the level entered then grows out of that record, or settles back from
+// it, the record's place framed while the move runs; under reduced motion both levels only fade. A page calls `paperworkMove(options)`
+// once its `#stage` exists:
+//   face(id)    the element that draws a record on the stage, or null
+//   label(id)   a record's name
+//   settled()   what the page does once a move has ended, such as raising the card it held back
+// It returns move(from, to, doors, paint): PAINT() draws TO, the level entered, on the stage; FROM is the level drawn until now, or
+// null at first; DOORS is { down, up }, the record of the level left that opens the level entered and the record of the level entered that
+// opens the level left, either null. It returns how long the level entered waits before it arrives, in ms. While a move runs, the
+// body's `data-busy` is set.
+window.paperworkMove = options => {
+  "use strict";
+  const $ = id => document.getElementById(id);
+  const LEAVE = "cubic-bezier(.4, 0, .6, 1)", ARRIVE = "cubic-bezier(.3, .6, .2, 1)", MOVE = { leave: 280, wait: 220, arrive: 680 }; // the level left is gone before the level entered shows
+  const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let leftLevel = null; // the level a move is leaving
+  const origin = element => { // where the element's untransformed corner sits in the window, which its transform moves from
+    const parent = element.offsetParent, rect = parent ? parent.getBoundingClientRect() : { left: 0, top: 0 };
+    return parent ? { x: rect.left + parent.clientLeft - parent.scrollLeft + element.offsetLeft, y: rect.top + parent.clientTop - parent.scrollTop + element.offsetTop } : { x: 0, y: 0 };
+  };
+  const placed = element => { const rect = element.getBoundingClientRect(); return { x: rect.left, y: rect.top, scale: rect.width / element.offsetWidth || 1, w: element.offsetWidth, h: element.offsetHeight }; };
+  const lies = id => { const element = id && options.face(id); return element ? element.getBoundingClientRect() : null; };
+  const whole = spot => ({ left: spot.x, top: spot.y, width: spot.w * spot.scale, height: spot.h * spot.scale });
+  const at = (spot, base) => `translate(${spot.x - base.x}px, ${spot.y - base.y}px) scale(${spot.scale})`;
+  const within = (spot, rect, base) => { // a level drawn inside the record that opens it
+    const scale = Math.min(rect.width / spot.w, rect.height / spot.h);
+    return at({ x: rect.left + rect.width / 2 - spot.w * scale / 2, y: rect.top + rect.height / 2 - spot.h * scale / 2, scale }, base);
+  };
+  const about = (spot, rect, by, base) => { // a level zoomed about that record
+    const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+    return at({ x: x + (spot.x - x) * by, y: y + (spot.y - y) * by, scale: spot.scale * by }, base);
+  };
+  const drawn = element => { const style = getComputedStyle(element); return { transform: style.transform === "none" ? "" : style.transform, opacity: +style.opacity }; };
+  function outline(source, ends, named, timing, quiet) { // the record the level entered grows from, or shrinks back into, framed while the move runs, its name shown where the frame ends on it
+    const frame = rect => ({ left: rect.left + "px", top: rect.top + "px", width: rect.width + "px", height: rect.height + "px" });
+    const mark = document.createElement("div");
+    mark.id = "origin";
+    mark.dataset.for = source;
+    if (named) { const name = document.createElement("span"); name.textContent = options.label(source); mark.append(name); }
+    document.body.append(mark);
+    mark.animate(quiet ? [frame(ends[1]), frame(ends[1])] : ends.map(frame), quiet ? { duration: 1, fill: "both" } : { ...timing, fill: "both" });
+    mark.animate([{ opacity: 1 }, { opacity: 1, offset: .8 }, { opacity: 0 }], { duration: quiet ? 600 : MOVE.wait + MOVE.arrive + 200, fill: "both" }).finished.then(() => mark.remove(), () => mark.remove());
+  }
+  return function move(from, to, doors, paint) {
+    const stage = $("stage"), idle = () => { document.body.dataset.busy = ""; options.settled(); };
+    const { down, up } = doors, quiet = still();
+    const fading = document.querySelector(".leaving"), seen = fading && drawn(fading).opacity > drawn(stage).opacity ? fading : stage, held = drawn(seen); // a move turned back mid-way goes on from the level still seen
+    const back = seen === fading && leftLevel === to, base = seen === stage ? origin(stage) : { x: 0, y: 0 };
+    const leaving = from === null || back ? null : { spot: placed(seen), transform: `translate(${base.x}px, ${base.y}px) ${held.transform}`, copy: seen === stage ? stage.cloneNode(true) : seen.firstChild.cloneNode(true) };
+    const entered = lies(down), was = back && placed(stage);
+    if (seen === stage) leftLevel = from;
+    for (const left of document.querySelectorAll(".leaving, #origin")) left.remove();
+    for (const one of stage.getAnimations()) one.cancel();
+    paint();
+    document.body.dataset.busy = "";
+    if (from === null) return 0;
+    const after = placed(stage), home = origin(stage), left = lies(up), middle = { left: innerWidth / 2, top: innerHeight / 2, width: 0, height: 0 }, source = down || up;
+    if (leaving) {
+      const shell = document.createElement("div"), copy = leaving.copy, before = leaving.spot, corner = { x: 0, y: 0 };
+      copy.removeAttribute("id");
+      copy.querySelectorAll("[id]").forEach(part => part.removeAttribute("id"));
+      copy.style.position = "absolute"; copy.style.left = copy.style.top = "0px"; copy.style.margin = "0"; copy.style.transform = "none";
+      shell.className = "leaving";
+      shell.style.width = before.w + "px"; shell.style.height = before.h + "px";
+      shell.append(copy);
+      stage.after(shell);
+      shell.animate(quiet ? [{ opacity: held.opacity }, { opacity: 0 }] : [{ transform: leaving.transform, opacity: held.opacity }, { transform: entered ? about(before, entered, 2.4, corner) : left ? within(before, left, corner) : about(before, middle, 1.04, corner), opacity: 0 }],
+        { duration: quiet ? 180 : MOVE.leave, easing: quiet ? "ease-out" : LEAVE, fill: "forwards" }).finished.then(() => shell.remove(), () => shell.remove());
+      stage.animate(quiet ? [{ opacity: 0 }, { opacity: 1 }] : [{ transform: entered ? within(after, entered, home) : left ? about(after, left, 2.4, home) : about(after, middle, .96, home), opacity: 0 }, { transform: at(after, home), opacity: 1 }],
+        { duration: quiet ? 240 : MOVE.arrive, delay: quiet ? 0 : MOVE.wait, easing: quiet ? "ease-out" : ARRIVE, fill: "backwards" }).finished.then(idle, () => {});
+      if (source) outline(source, entered ? [entered, whole(after)] : [whole(before), left], !!entered, entered ? { duration: MOVE.arrive, delay: MOVE.wait, easing: ARRIVE } : { duration: MOVE.leave, easing: LEAVE }, quiet);
+    } else if (back) {
+      if (source && lies(source)) outline(source, [whole(was), lies(source)], false, { duration: MOVE.arrive, easing: ARRIVE }, quiet);
+      stage.animate(quiet ? [{ opacity: held.opacity }, { opacity: 1 }] : [{ transform: `translate(${-home.x}px, ${-home.y}px) ${held.transform}`, opacity: held.opacity }, { transform: at(after, home), opacity: 1 }], { duration: quiet ? 240 : MOVE.arrive, easing: quiet ? "ease-out" : ARRIVE })
+        .finished.then(idle, () => {});
+    }
+    document.body.dataset.busy = leaving || back ? "1" : "";
+    return leaving && !quiet ? MOVE.wait + 40 : 0;
+  };
+};
 </script>
 <!-- /page frame -->
 <style>
 html, body { height: 100%; margin: 0; overflow: hidden; }
 
 #diagram { position: fixed; inset: 0; overflow: hidden; background-image: radial-gradient(circle, color-mix(in oklab, var(--foreground) 9%, transparent) 1px, transparent 1px); background-size: 24px 24px; }
-.stage { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
-.stage.old { pointer-events: none; }
+.stage { position: absolute; left: 0; top: 0; }
 .stage svg { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
 
 .area { position: absolute; border: 1px solid var(--frame); border-radius: var(--radius); background: color-mix(in oklab, var(--background) 55%, transparent); transition: opacity .25s var(--ease), border-color .2s var(--ease), color .25s var(--ease); }
@@ -755,8 +1034,7 @@ html, body { height: 100%; margin: 0; overflow: hidden; }
 .stage.dense .node .open { right: var(--spacing-02); top: var(--spacing-02); width: 20px; height: 20px; }
 .stage.dense .area > header { height: calc(var(--leading-01) + 10px); padding: var(--spacing-01) var(--spacing-03) 0; }
 .node:focus-visible { border-color: var(--line); box-shadow: var(--focus); }
-.node .open { position: absolute; right: var(--spacing-03); top: var(--spacing-03); width: 24px; height: 24px; display: grid; place-items: center; padding: 0; border: 0; border-radius: min(6px, var(--corner)); background: transparent; color: var(--muted-foreground); cursor: pointer; transition: background-color .15s var(--ease), color .15s var(--ease); }
-.node .open:hover { background: var(--accent); color: var(--foreground); }
+.node .open { position: absolute; right: var(--spacing-03); top: var(--spacing-03); }
 .node[data-tag="state"] { --corner: 16px; }
 .node[data-tag="dataStore"] { --lid: 8px; border-radius: 50% / var(--lid); padding-top: var(--spacing-05); }
 .node[data-tag="dataStore"]::after { content: ""; position: absolute; inset: calc(-1 * var(--edge)) calc(-1 * var(--edge)) auto; height: calc(2 * var(--lid)); border: inherit; border-radius: 50%; pointer-events: none; }
@@ -778,18 +1056,10 @@ html, body { height: 100%; margin: 0; overflow: hidden; }
 .stage.dense .node > .claims { bottom: var(--spacing-02); }
 .stage.dense .node .open ~ .claims { right: calc(var(--spacing-06) + var(--spacing-03)); }
 
-.stage .dim .claims { opacity: .5; }
-
-.stage .edge.dim { opacity: .38; }
 .stage.playing .edge.dim { opacity: .62; }
-.stage .node.dim:not(.named) { border-color: color-mix(in oklab, var(--border) 60%, transparent); background: color-mix(in oklab, var(--card) 40%, transparent); box-shadow: none; color: var(--muted-foreground); }
 .stage .area.dim { color: var(--muted-foreground); }
-.edge.dim:not(.named) :is(path.line, path.head) { opacity: .5; }
-
-
-.stage .named, .stage.playing .named { opacity: 1; }
+.stage.playing .named { opacity: 1; }
 .area.named[data-band] > header { color: color-mix(in oklab, var(--mark), var(--foreground) 20%); }
-.edge.named :is(path.line, path.head) { opacity: 1; }
 
 #play { left: 50%; bottom: var(--spacing-06); gap: var(--spacing-01); transform: translate(-50%, 16px); opacity: 0; pointer-events: none; padding: 0 var(--spacing-02); transition: opacity .2s var(--ease), transform .32s var(--spring); max-width: min(960px, calc(100vw - 32px)); }
 #play.show { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
@@ -797,8 +1067,6 @@ html, body { height: 100%; margin: 0; overflow: hidden; }
 #play .count { margin-left: var(--spacing-04); padding: 0 var(--spacing-02) 0 var(--spacing-03); color: var(--muted-foreground); font-variant-numeric: tabular-nums; white-space: nowrap; }
 #play .title { padding: 0 var(--spacing-03); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #play .dots { display: flex; margin-left: var(--spacing-03); padding: 0 var(--spacing-02); }
-#origin { position: fixed; z-index: 5; border-radius: var(--radius); background: color-mix(in oklab, var(--mark) 14%, transparent); pointer-events: none; }
-#origin span { position: absolute; left: var(--spacing-02); bottom: calc(100% + var(--spacing-03)); padding: 0 var(--spacing-03); border-radius: 6px; background: var(--canvas); color: var(--mark); font-size: var(--type-01); line-height: var(--leading-01); font-weight: 500; white-space: nowrap; }
 #onto { flex-shrink: 0; padding: 0 var(--spacing-03); color: var(--muted-foreground); font-size: var(--type-01); white-space: nowrap; }
 #play .dots button { width: 14px; height: 28px; padding: 0; border: 0; background: none; cursor: pointer; display: grid; place-items: center; }
 #play .dots button::before { content: ""; width: 6px; height: 6px; border-radius: 3px; background: var(--border); transition: background-color .2s var(--ease), width .3s var(--spring); }
@@ -1254,15 +1522,15 @@ html, body { height: 100%; margin: 0; overflow: hidden; }
 <script type="application/json" id="page-tags">{"forms": ["text", "number", "list", "table", "tree", "code"], "common": {"node": [{"name": "signals", "label": "signals", "form": "list", "example": "prints one line per run"}, {"name": "failure", "label": "failure", "form": "table", "example": "case, what happens"}, {"name": "why", "label": "why", "form": "text", "example": "chosen over polling to keep the page static"}], "edge": [{"name": "failure", "label": "failure", "form": "table", "example": "case, what happens"}, {"name": "why", "label": "why", "form": "text", "example": "kept one way so the server never writes"}], "area": [{"name": "why", "label": "why", "form": "text", "example": "split so each part can be removed alone"}]}, "node": {"actor": {"meaning": "a person, role, team or outside party that starts or receives", "items": [{"name": "goal", "label": "goal", "form": "text", "example": "settle a refund within a day"}, {"name": "count", "label": "count", "form": "number", "example": "about 10,000 users a day"}, {"name": "permissions", "label": "permissions", "form": "list", "example": "refund:write"}, {"name": "channels", "label": "channels", "form": "list", "example": "admin web"}, {"name": "trust", "label": "trust", "form": "text", "example": "signed in, staff"}]}, "service": {"meaning": "a long-running part that answers requests or listens", "items": [{"name": "responsibilities", "label": "responsibilities", "form": "list", "example": "issues tokens"}, {"name": "interfaces", "label": "interfaces", "form": "table", "example": "name, protocol, address"}, {"name": "technology", "label": "technology", "form": "text", "example": "Go 1.22"}, {"name": "capacity", "label": "capacity", "form": "number", "example": "3 replicas, 500 requests a second each"}, {"name": "targets", "label": "targets", "form": "table", "example": "measure, target, window"}, {"name": "owner", "label": "owner", "form": "text", "example": "billing team"}]}, "job": {"meaning": "a unit of work that runs to its end: a step, task, function or stage", "items": [{"name": "inputs", "label": "inputs", "form": "table", "example": "name, type, from"}, {"name": "outputs", "label": "outputs", "form": "table", "example": "name, type, to"}, {"name": "steps", "label": "steps", "form": "list", "example": "load, check, write", "key": true}, {"name": "schedule", "label": "schedule", "form": "code", "example": "0 2 * * *"}, {"name": "limits", "label": "limits", "form": "text", "example": "timeout 10 min, 3 retries"}, {"name": "runs-on", "label": "runs on", "form": "text", "example": "the CI runner"}]}, "endpoint": {"meaning": "a named, addressable interface a part offers: a route, port, command, tool or screen", "items": [{"name": "address", "label": "address", "form": "code", "example": "POST /v1/payments", "key": true}, {"name": "request", "label": "request", "form": "table", "example": "field, type, meaning"}, {"name": "response", "label": "response", "form": "table", "example": "field, type, meaning"}, {"name": "auth", "label": "auth", "form": "text", "example": "OAuth2 scope pay:write"}, {"name": "errors", "label": "errors", "form": "table", "example": "code, when"}, {"name": "limits", "label": "limits", "form": "text", "example": "100 requests a second"}, {"name": "stability", "label": "stability", "form": "text", "example": "v1, stable"}]}, "dataStore": {"meaning": "data kept and read back later: a database, table, file, folder, cache or registry", "items": [{"name": "schema", "label": "schema", "form": "table", "example": "field, type, meaning", "key": true}, {"name": "layout", "label": "layout", "form": "tree", "example": "folders and files", "key": true}, {"name": "volume", "label": "volume", "form": "number", "example": "40 GB, 2 GB more a day"}, {"name": "retention", "label": "retention", "form": "text", "example": "kept 90 days"}, {"name": "consistency", "label": "consistency", "form": "text", "example": "3 replicas, quorum"}, {"name": "access", "label": "access", "form": "table", "example": "who, mode, how"}, {"name": "backup", "label": "backup", "form": "text", "example": "every 15 min"}]}, "queue": {"meaning": "an ordered buffer of work or messages in flight", "items": [{"name": "message", "label": "message", "form": "table", "example": "field, type, meaning", "key": true}, {"name": "ordering", "label": "ordering", "form": "text", "example": "per key"}, {"name": "delivery", "label": "delivery", "form": "text", "example": "at least once"}, {"name": "capacity", "label": "capacity", "form": "number", "example": "1 million messages"}, {"name": "retention", "label": "retention", "form": "text", "example": "7 days"}, {"name": "partitioning", "label": "partitioning", "form": "text", "example": "12 partitions by order id"}, {"name": "dead-letters", "label": "dead letters", "form": "text", "example": "after 5 tries"}]}, "host": {"meaning": "where code runs: a machine, container, runner, browser or device", "items": [{"name": "size", "label": "size", "form": "text", "example": "4 CPUs, 16 GB"}, {"name": "count", "label": "count", "form": "number", "example": "3"}, {"name": "location", "label": "location", "form": "text", "example": "Seoul region"}, {"name": "system", "label": "system", "form": "text", "example": "Linux 6"}, {"name": "runs", "label": "runs", "form": "list", "example": "the API server"}, {"name": "network", "label": "network", "form": "text", "example": "10.0.0.0/16, port 443 open"}]}, "artifact": {"meaning": "an unchanging, versioned output: an image, binary, release, model or document", "items": [{"name": "version", "label": "version", "form": "text", "example": "app 1.4.2"}, {"name": "format", "label": "format", "form": "text", "example": "zip", "key": true}, {"name": "layout", "label": "layout", "form": "tree", "example": "folders and files"}, {"name": "made-by", "label": "made by", "form": "text", "example": "the release job"}, {"name": "retention", "label": "retention", "form": "text", "example": "last 10"}, {"name": "used-by", "label": "used by", "form": "list", "example": "the installer"}]}, "trigger": {"meaning": "what starts a job or flow: a schedule, event, timer or a person's call", "items": [{"name": "kind", "label": "kind", "form": "text", "example": "schedule", "key": true}, {"name": "schedule", "label": "schedule", "form": "code", "example": "*/5 * * * *"}, {"name": "filter", "label": "filter", "form": "code", "example": "on: pull_request"}, {"name": "rate", "label": "rate", "form": "number", "example": "20 a second"}, {"name": "timing", "label": "timing", "form": "text", "example": "waits 3 s of quiet"}]}, "policy": {"meaning": "a rule that is enforced: a permission, limit, cache or routing rule", "items": [{"name": "statement", "label": "statement", "form": "text", "example": "only the owner merges", "key": true}, {"name": "scope", "label": "scope", "form": "list", "example": "every push to main"}, {"name": "enforced-by", "label": "enforced by", "form": "text", "example": "the server"}, {"name": "decisions", "label": "decisions", "form": "table", "example": "condition, action"}, {"name": "exceptions", "label": "exceptions", "form": "list", "example": "none"}]}, "router": {"meaning": "a part that chooses where flow goes: a gateway, balancer, proxy or dispatcher", "items": [{"name": "rules", "label": "rules", "form": "table", "example": "match, goes to", "key": true}, {"name": "algorithm", "label": "algorithm", "form": "text", "example": "round robin"}, {"name": "fallback", "label": "fallback", "form": "text", "example": "404"}, {"name": "fan-out", "label": "fan-out", "form": "number", "example": "1 to 3"}, {"name": "latency", "label": "latency", "form": "number", "example": "under 5 ms"}]}, "credential": {"meaning": "a secret or proof of identity: a key, token or certificate", "items": [{"name": "type", "label": "type", "form": "text", "example": "JWT, RS256", "key": true}, {"name": "issuer", "label": "issuer", "form": "text", "example": "the auth service"}, {"name": "claims", "label": "claims", "form": "table", "example": "claim, meaning"}, {"name": "lifetime", "label": "lifetime", "form": "text", "example": "1 hour, renewed for 30 days"}, {"name": "kept-in", "label": "kept in", "form": "text", "example": "the secrets manager"}]}, "state": {"meaning": "one state of a lifecycle, when the lifecycle itself is the subject", "items": [{"name": "meaning", "label": "meaning", "form": "text", "example": "paid, not shipped"}, {"name": "on-entry", "label": "on entry", "form": "list", "example": "reserve stock"}, {"name": "on-exit", "label": "on exit", "form": "list", "example": "release the hold"}, {"name": "timers", "label": "timers", "form": "text", "example": "expires after 30 min"}, {"name": "terminal", "label": "terminal", "form": "text", "example": "no"}, {"name": "holds", "label": "holds", "form": "list", "example": "amount is fixed"}, {"name": "ignores", "label": "ignores", "form": "list", "example": "a second pay request"}, {"name": "refuses", "label": "refuses", "form": "list", "example": "a merge before the review"}]}}, "edge": {"call": {"meaning": "asks and waits for the answer", "items": [{"name": "protocol", "label": "protocol", "form": "code", "example": "HTTPS GET /exam/papers", "key": true}, {"name": "request", "label": "request", "form": "table", "example": "field, type, meaning"}, {"name": "response", "label": "response", "form": "table", "example": "field, type, meaning"}, {"name": "auth", "label": "auth", "form": "text", "example": "bearer token"}, {"name": "timing", "label": "timing", "form": "text", "example": "timeout 2 s, 3 retries"}, {"name": "errors", "label": "errors", "form": "table", "example": "code, when"}, {"name": "rate", "label": "rate", "form": "number", "example": "200 a minute"}]}, "publish": {"meaning": "sends a message or event without waiting", "items": [{"name": "channel", "label": "channel", "form": "text", "example": "topic orders"}, {"name": "message", "label": "message", "form": "table", "example": "field, type, meaning", "key": true}, {"name": "ordering", "label": "ordering", "form": "text", "example": "per key"}, {"name": "delivery", "label": "delivery", "form": "text", "example": "at least once"}, {"name": "rate", "label": "rate", "form": "number", "example": "500 a second"}]}, "access": {"meaning": "reads or writes a data store", "items": [{"name": "mode", "label": "mode", "form": "text", "example": "read", "key": true}, {"name": "query", "label": "query", "form": "code", "example": "by id"}, {"name": "fields", "label": "fields", "form": "list", "example": "id, total"}, {"name": "rate", "label": "rate", "form": "number", "example": "200 a second"}, {"name": "consistency", "label": "consistency", "form": "text", "example": "may be 1 s stale"}]}, "sequence": {"meaning": "comes next in the order of control", "items": [{"name": "condition", "label": "condition", "form": "text", "example": "when the check passes"}, {"name": "order", "label": "order", "form": "number", "example": "2"}, {"name": "branching", "label": "branching", "form": "text", "example": "one of"}]}, "dependsOn": {"meaning": "needs the other to build or run", "items": [{"name": "kind", "label": "kind", "form": "text", "example": "at run time"}, {"name": "version", "label": "version", "form": "text", "example": "3.11 or newer"}, {"name": "on-failure", "label": "on failure", "form": "text", "example": "does not start"}]}, "transition": {"meaning": "moves from one state to another", "items": [{"name": "event", "label": "event", "form": "text", "example": "payment received"}, {"name": "guard", "label": "guard", "form": "text", "example": "amount matches"}, {"name": "action", "label": "action", "form": "text", "example": "send a receipt"}]}, "produces": {"meaning": "makes an artifact or data", "items": [{"name": "output", "label": "output", "form": "text", "example": "report.html"}, {"name": "format", "label": "format", "form": "text", "example": "one HTML file"}, {"name": "frequency", "label": "frequency", "form": "text", "example": "each run"}, {"name": "derivation", "label": "derivation", "form": "text", "example": "joined from two tables"}]}, "triggers": {"meaning": "starts the job or flow", "items": [{"name": "filter", "label": "filter", "form": "text", "example": "only on main"}, {"name": "delay", "label": "delay", "form": "text", "example": "after 3 s of quiet"}, {"name": "dedupe", "label": "dedupe", "form": "text", "example": "one per burst"}]}, "governs": {"meaning": "applies a rule to the target", "items": [{"name": "scope", "label": "scope", "form": "text", "example": "all write requests"}, {"name": "effect", "label": "effect", "form": "text", "example": "deny"}, {"name": "priority", "label": "priority", "form": "number", "example": "1"}]}, "partOf": {"meaning": "is a part the other holds or lists", "items": [{"name": "role", "label": "role", "form": "text", "example": "one folder per plugin"}, {"name": "count", "label": "count", "form": "text", "example": "one or more"}]}}, "area": {"module": {"meaning": "parts grouped by what they do: a system, domain or package", "items": [{"name": "owner", "label": "owner", "form": "text", "example": "billing team"}, {"name": "interface", "label": "interface", "form": "list", "example": "POST /v1/payments"}, {"name": "rules", "label": "rules", "form": "list", "example": "nothing outside reads its tables"}]}, "deployment": {"meaning": "parts grouped by where they run: a region, cluster, network or machine", "items": [{"name": "location", "label": "location", "form": "text", "example": "Seoul region"}, {"name": "capacity", "label": "capacity", "form": "text", "example": "3 machines"}, {"name": "redundancy", "label": "redundancy", "form": "text", "example": "3 zones"}, {"name": "network", "label": "network", "form": "text", "example": "10.0.0.0/16"}]}, "trustZone": {"meaning": "parts inside one security boundary", "items": [{"name": "trust", "label": "trust", "form": "text", "example": "signed-in staff only"}, {"name": "entries", "label": "entries", "form": "list", "example": "the login page"}, {"name": "controls", "label": "controls", "form": "list", "example": "token on every call"}]}, "lane": {"meaning": "parts grouped by who is responsible: a team or role", "items": [{"name": "owner", "label": "owner", "form": "text", "example": "the platform team"}, {"name": "on-call", "label": "on call", "form": "text", "example": "weekdays"}, {"name": "handoffs", "label": "handoffs", "form": "list", "example": "to support after release"}]}, "region": {"meaning": "the states one thing moves through, exactly one of them current; two regions of a level run side by side", "items": [{"name": "of", "label": "of", "form": "text", "example": "a change"}, {"name": "initial", "label": "initial", "form": "text", "example": "the id of its first state"}, {"name": "events", "label": "events", "form": "table", "example": "event, raised by"}]}, "phase": {"meaning": "parts grouped by when they act: a stage, environment or step of a lifecycle", "items": [{"name": "order", "label": "order", "form": "number", "example": "2"}, {"name": "entry", "label": "entry", "form": "text", "example": "build passed"}, {"name": "exit", "label": "exit", "form": "text", "example": "tests passed"}, {"name": "budget", "label": "budget", "form": "text", "example": "10 min"}]}}}</script>
 <script type="application/json" id="page-formulas">{}</script>
 <script type="application/json" id="page-parts">{
-"top": "c3031f30733e4a46",
-"levels/whole": "0073f4e62f1db26d",
-"levels/session-steps": "8323ca4b38aaf00b",
-"levels/page-parts": "fc5a630a437d6730",
-"levels/runtime-parts": "3dfe198d67cbb65b",
-"levels/server-parts": "cbb865134fe38ee7",
-"levels/change-life": "11bafee1cdd4efa3",
-"levels/starter-parts": "662fca2a8a609c4a",
-"levels/replay-parts": "98f3117dde007973"
+"top": "2c815319acbaa171",
+"levels/whole": "abed3de6f7d8f8a9",
+"levels/session-steps": "e345e233435bb6f7",
+"levels/page-parts": "e7f10c14dfab69ce",
+"levels/runtime-parts": "7336201962db8169",
+"levels/server-parts": "780da456bdc0da41",
+"levels/change-life": "37e867d340eee63c",
+"levels/starter-parts": "32fdf9ea17c9e12d",
+"levels/replay-parts": "df9d875d94de598a"
 }</script>
 <script>
 (() => {
@@ -1275,13 +1543,11 @@ html, body { height: 100%; margin: 0; overflow: hidden; }
     for (const [key, value] of Object.entries(attributes)) element.setAttribute(key, value);
     return element;
   };
-  const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   let contract, records, levelOf, openers, entries, shownLevel = null, boxes = {}, curves = {}, blocks = [], faces = {}, plans = {};
-  const view = { level: null, at: null, scenario: null, step: 0 };
   const recordCard = paperworkFrame({ placeholder: "Search nodes, edges, scenarios and claims", tools: [["scenarios", "Scenarios"]], formulas: FORMULAS,
     record: id => records[id], terms: () => contract.terms, sources: () => contract.sources, claims: () => contract.claims, questions: () => contract.questions,
-    rows, place: (id, w, h) => beside(id, w, h), kept: id => view.at === id, light, follow, entries: () => entries, open,
+    rows, place: (id, w, h) => place(id, w, h), kept: id => view.at === id, light, follow, entries: () => entries, open,
     kinds: { node: "Nodes", level: "Levels", area: "Areas", edge: "Edges", scenario: "Scenarios", claim: "Claims", question: "Questions" },
     browse: [["Questions", "question"], ["Scenarios", "scenario"], ["Levels", "level"]],
     shelf: () => `paperwork-system-recent ${contract.title} ${location.pathname}` }); // every file:// page shares one storage
@@ -1577,7 +1843,6 @@ html, body { height: 100%; margin: 0; overflow: hidden; }
   };
 
   // ---- drawing a level ----
-  const OPEN = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>';
   const lap = (spot, others) => others.reduce((sum, other) => sum + Math.max(0, Math.min(spot.x + spot.w, other.x + other.w) - Math.max(spot.x, other.x)) * Math.max(0, Math.min(spot.y + spot.h, other.y + other.h) - Math.max(spot.y, other.y)), 0);
   const runs = ids => ids.flatMap(id => curves[id].points.slice(1).map((point, k) => { // the straight runs of some edges' lines, as thin boxes
     const start = curves[id].points[k];
@@ -1635,12 +1900,7 @@ html, body { height: 100%; margin: 0; overflow: hidden; }
         make("b", {}, node.label), make("small", {}, tagName(node.tag)));
       const region = (level.areas || []).find(area => area.id === node.area && area.tag === "region");
       if (region && region.info && region.info.initial === node.id) card.classList.add("first");
-      if (node.opens) {
-        const name = `Open ${bare(label(node.opens))}`, open = make("button", { class: "open", type: "button", "aria-label": name, title: name });
-        open.innerHTML = OPEN;
-        open.addEventListener("click", event => { event.stopPropagation(); go({ level: node.opens, at: null }); });
-        card.append(open);
-      }
+      if (node.opens) card.append(paperworkLevelButton(make, bare(label(node.opens)), () => go({ level: node.opens, at: null })));
       const held = badges(node.id);
       if (held) card.append(held);
       stage.append(card);
@@ -1684,95 +1944,26 @@ html, body { height: 100%; margin: 0; overflow: hidden; }
   }
   const found = id => document.querySelector(`#stage [data-id="${CSS.escape(id)}"]`);
   const face = id => records[id] && records[id].kind === "edge" ? document.querySelector(`#stage .label[data-edge="${CSS.escape(id)}"]`) : found(id);
-  const lies = id => { // where a record's face rests in the window, whatever move is under way
-    const stage = $("stage"), text = boxes[id] ? null : face(id), head = records[id] && records[id].kind === "area" && found(id) && found(id).firstChild; // an area's face is its header
-    const spot = head ? { x: boxes[id].x, y: boxes[id].y, w: head.offsetWidth, h: head.offsetHeight } : boxes[id] || (text && { x: text.offsetLeft - text.offsetWidth / 2, y: text.offsetTop - text.offsetHeight / 2, w: text.offsetWidth, h: text.offsetHeight });
-    if (!spot) return null;
-    const scale = +stage.dataset.scale, left = +stage.dataset.x + spot.x * scale, top = +stage.dataset.y + spot.y * scale;
-    return { left, top, right: left + spot.w * scale, bottom: top + spot.h * scale, width: spot.w * scale, height: spot.h * scale };
-  };
   const line = id => { // points along an edge's line, in the window
     const stage = $("stage"), scale = +stage.dataset.scale;
     return curves[id] ? Array.from({ length: 17 }, (_, k) => along(curves[id].points, k / 16)).map(point => ({ x: +stage.dataset.x + point.x * scale, y: +stage.dataset.y + point.y * scale })) : [];
   };
   const door = (opened, held) => (openers[opened] || []).find(id => levelOf[id] === held); // the node of one level that opens the other
 
-  // ---- one history for every move ----
-  const address = state => "#" + ["level", "at", "scenario"].filter(key => state[key]).map(key => key + "=" + encodeURIComponent(state[key])).concat(state.scenario ? ["step=" + state.step] : []).join("&");
-  function parse() {
-    const state = { level: contract.levels[0].id, at: null, scenario: null, step: 0 };
-    for (const part of location.hash.slice(1).split("&")) {
-      const [key, value] = part.split("=");
-      if (key in state && value) state[key] = key === "step" ? +value : decodeURIComponent(value);
-    }
-    if (!records[state.level] || records[state.level].kind !== "level") state.level = contract.levels[0].id;
-    if (state.at && !records[state.at]) state.at = null;
-    if (state.scenario && !(records[state.scenario] && records[state.scenario].kind === "scenario")) state.scenario = null;
-    if (!state.scenario || !(state.step >= 0 && state.step <= records[state.scenario].record.steps.length)) state.step = 0; // one past the last step is the scenario's end
-    return state;
+  // ---- the view ----
+  function fix(state) { // the address's view made whole, each part a record the contract holds
+    const level = records[state.level] && records[state.level].kind === "level" ? state.level : contract.levels[0].id;
+    const scenario = state.scenario && records[state.scenario] && records[state.scenario].kind === "scenario" ? state.scenario : null, step = scenario ? +state.step || 0 : 0;
+    return { level, at: state.at && records[state.at] ? state.at : null, scenario, step: scenario && step >= 0 && step <= records[scenario].record.steps.length ? step : 0 }; // one past the last step is the scenario's end
   }
-  function go(change, replace) {
-    const next = { ...view, ...change };
-    if (!next.scenario) next.step = 0;
-    if (address(next) === address(view)) return;
-    history[replace ? "replaceState" : "pushState"](next, "", address(next));
-    show(next);
-  }
-  const LEAVE = "cubic-bezier(.4, 0, .6, 1)", ARRIVE = "cubic-bezier(.3, .6, .2, 1)", MOVE = { leave: 280, wait: 220, arrive: 680 }; // the level left is gone before the level entered shows
-  let late = 0, leftLevel = null; // how long a scenario's mark waits for its level to arrive, and the level a move is leaving
-  const whole = spot => ({ left: spot.x, top: spot.y, width: spot.w * spot.scale, height: spot.h * spot.scale });
-  function outline(source, ends, named, timing, quiet) { // the node the level entered grows from, or shrinks back into, framed while the move is under way, its label shown where the frame ends on it
-    const frame = rect => ({ left: rect.left + "px", top: rect.top + "px", width: rect.width + "px", height: rect.height + "px" });
-    const mark = make("div", { id: "origin", "data-for": source }, ...(named ? [make("span", {}, label(source))] : []));
-    document.body.append(mark);
-    mark.animate(quiet ? [frame(ends[1]), frame(ends[1])] : ends.map(frame), quiet ? { duration: 1, fill: "both" } : { ...timing, fill: "both" });
-    mark.animate([{ opacity: 1 }, { opacity: 1, offset: .8 }, { opacity: 0 }], { duration: quiet ? 600 : MOVE.wait + MOVE.arrive + 200, fill: "both" }).finished.then(() => mark.remove(), () => mark.remove());
-  }
-  function show(next) {
-    Object.assign(view, next);
-    const stage = $("stage"), from = shownLevel, idle = () => { document.body.dataset.busy = ""; };
-    hovered = null;
-    hide();
+  let late = 0; // how long a scenario's mark waits for its level to arrive
+  function show() {
+    const from = shownLevel;
+    pointer.drop();
+    pointer.hide();
     if (from !== view.level) {
-      const down = from && door(view.level, from), up = from && door(from, view.level);
-      const placed = (one = stage) => ({ x: +one.dataset.x, y: +one.dataset.y, scale: +one.dataset.scale, w: +one.dataset.w, h: +one.dataset.h });
-      const at = spot => `translate(${spot.x}px, ${spot.y}px) scale(${spot.scale})`;
-      const within = (spot, rect) => { // a level drawn inside the node that opens it
-        const scale = Math.min(rect.width / spot.w, rect.height / spot.h);
-        return at({ x: rect.left + rect.width / 2 - spot.w * scale / 2, y: rect.top + rect.height / 2 - spot.h * scale / 2, scale });
-      };
-      const about = (spot, rect, by) => { // a level zoomed about that node
-        const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
-        return at({ x: x + (spot.x - x) * by, y: y + (spot.y - y) * by, scale: spot.scale * by });
-      };
-      const drawn = one => { const style = getComputedStyle(one); return { transform: style.transform, opacity: +style.opacity }; };
-      const fading = document.querySelector(".stage.old"), seen = fading && drawn(fading).opacity > drawn(stage).opacity ? fading : stage, held = drawn(seen); // a move turned back mid-way goes on from the level still seen
-      const back = seen === fading && leftLevel === view.level, old = from === null || back ? null : seen.cloneNode(true), before = old && placed(seen), entered = down && lies(down), was = back && placed(stage);
-      if (seen === stage) leftLevel = from;
-      for (const left of document.querySelectorAll(".stage.old, #origin")) left.remove();
-      for (const one of stage.getAnimations()) one.cancel();
       shownLevel = view.level;
-      paint(records[view.level].record);
-      if (old) {
-        const after = placed(), left = up && lies(up), middle = { left: innerWidth / 2, top: innerHeight / 2, width: 0, height: 0 }, quiet = still();
-        old.removeAttribute("id");
-        old.querySelectorAll("[id]").forEach(part => part.removeAttribute("id"));
-        old.classList.add("old");
-        stage.after(old);
-        old.animate(quiet ? [{ opacity: held.opacity }, { opacity: 0 }] : [{ transform: held.transform, opacity: held.opacity }, { transform: entered ? about(before, entered, 2.4) : left ? within(before, left) : about(before, middle, 1.04), opacity: 0 }],
-          { duration: quiet ? 180 : MOVE.leave, easing: quiet ? "ease-out" : LEAVE, fill: "forwards" }).finished.then(() => old.remove(), () => old.remove());
-        stage.animate(quiet ? [{ opacity: 0 }, { opacity: 1 }] : [{ transform: entered ? within(after, entered) : left ? about(after, left, 2.4) : about(after, middle, .96), opacity: 0 }, { transform: at(after), opacity: 1 }],
-          { duration: quiet ? 240 : MOVE.arrive, delay: quiet ? 0 : MOVE.wait, easing: quiet ? "ease-out" : ARRIVE, fill: "backwards" }).finished.then(idle, () => {});
-        late = quiet ? 0 : MOVE.wait + 40;
-        const source = down || up;
-        if (source) outline(source, entered ? [entered, whole(after)] : [whole(before), left], !!entered, entered ? { duration: MOVE.arrive, delay: MOVE.wait, easing: ARRIVE } : { duration: MOVE.leave, easing: LEAVE }, quiet);
-      } else if (back) {
-        const source = down || up;
-        if (source && lies(source)) outline(source, [whole(was), lies(source)], false, { duration: MOVE.arrive, easing: ARRIVE }, still());
-        stage.animate(still() ? [{ opacity: held.opacity }, { opacity: 1 }] : [held, { transform: at(placed()), opacity: 1 }], { duration: still() ? 240 : MOVE.arrive, easing: still() ? "ease-out" : ARRIVE })
-          .finished.then(idle, () => {});
-      }
-      document.body.dataset.busy = old || back ? "1" : "";
+      late = move(from, view.level, { down: from && door(view.level, from), up: from && door(from, view.level) }, () => paint(records[view.level].record));
     }
     Object.assign(document.body.dataset, { level: view.level, step: view.scenario ? view.step : "" });
     crumbs(); mark(); play();
@@ -1789,15 +1980,6 @@ html, body { height: 100%; margin: 0; overflow: hidden; }
   }
 
   // ---- hover, pin and the overlay ----
-  let rest = null, leave = null, hovered = null, apart = Infinity, nearing = false;
-  function approach(event) { // a pointer that closes on the open overlay is on its way there, so what it crosses waits
-    const box = $("card");
-    if (!box.classList.contains("show")) { apart = Infinity; nearing = false; return; }
-    const spot = box.getBoundingClientRect();
-    const far = Math.hypot(Math.max(spot.left - event.clientX, 0, event.clientX - spot.right), Math.max(spot.top - event.clientY, 0, event.clientY - spot.bottom));
-    if (far !== apart) nearing = far < apart; // one move reaches here more than once
-    apart = far;
-  }
   function near(id) {
     const kind = records[id] && records[id].kind, level = records[view.level].record, set = new Set([id]);
     if (kind === "node") for (const edge of level.edges || []) if (edge.from === id || edge.to === id) [edge.id, edge.from, edge.to].forEach(one => set.add(one));
@@ -1810,7 +1992,7 @@ html, body { height: 100%; margin: 0; overflow: hidden; }
   const TONES = ["ahead", "past", "next", "step"]; // how far a playing scenario's walk has come at a record, the later name winning
   function mark() {
     const stage = $("stage"), scenario = view.scenario ? records[view.scenario].record : null, step = scenario ? scenario.steps[view.step] : null;
-    const focus = hovered || view.at || (step && step.at);
+    const hovered = pointer.hovered(), focus = hovered || view.at || (step && step.at);
     const lit = !focus ? new Set() : focus === (step && step.at) && records[focus].kind === "node" ? new Set([focus, records[focus].record.area]) : near(focus);
     const tone = {}, held = new Set();
     if (scenario) scenario.steps.forEach((one, i) => {
@@ -1820,15 +2002,14 @@ html, body { height: 100%; margin: 0; overflow: hidden; }
       if (id && records[id].record.area) held.add(records[id].record.area);
     });
     stage.classList.toggle("playing", !!scenario && !hovered && !view.at);
+    pointer.tint(lit, view.at, id => !!tone[id] || held.has(id), !!(focus || scenario));
     for (const element of stage.querySelectorAll("[data-id], .label")) {
       const id = element.dataset.id || element.dataset.edge;
-      element.classList.toggle("on", lit.has(id));
-      element.classList.toggle("pinned", id === view.at);
       for (const is of TONES) element.classList.toggle(is, tone[id] === is);
-      element.classList.toggle("dim", !!(focus || scenario) && !lit.has(id) && !tone[id] && !held.has(id));
     }
     settle(new Set([...lit, ...Object.keys(tone).filter(id => tone[id] === "step" || tone[id] === "next")]), focus);
-    if (hovered) recordCard.show(hovered); else if (view.at) recordCard.show(view.at); else hide();
+    if (document.body.dataset.busy) recordCard.hide(); // a card waits for its level to arrive, so it is placed by where the level rests
+    else if (hovered) recordCard.show(hovered); else if (view.at) recordCard.show(view.at); else pointer.hide();
   }
   function rows(id) {
     const { kind, record } = records[id], list = [], add = (name, form, data) => data !== undefined && data !== null && data !== "" && list.push([name, form, data]);
@@ -1849,42 +2030,6 @@ html, body { height: 100%; margin: 0; overflow: hidden; }
     }));
     return list;
   }
-  function beside(id, w, h, apart = .6, open = false) { // the spot nearest a record that covers neither it nor what the reader follows from it; `apart` is what covering another node costs, and an OPEN spot also leaves every lane header and shown edge label readable
-    const spot = lies(id), tied = near(id), dear = [];
-    if (!spot) return { left: innerWidth / 2 - w / 2, top: 68 };
-    const keep = (rect, by, weight) => dear.push({ left: rect.left - by, top: rect.top - by, right: rect.right + by, bottom: rect.bottom + by, weight });
-    const points = (one, weight) => line(one).forEach(point => keep({ left: point.x, top: point.y, right: point.x, bottom: point.y }, 6, weight));
-    keep(spot, 8, 400);
-    points(id, 400);
-    for (const one of tied) if (one !== id && records[one] && records[one].kind !== "area") { if (lies(one)) keep(lies(one), 4, records[one].kind === "node" ? 400 : 40); points(one, 12); }
-    for (const node of records[view.level].record.nodes) if (!tied.has(node.id)) keep(lies(node.id), 0, apart);
-    for (const [one, face] of Object.entries(faces)) if ((open || one !== id) && (!face.text.classList.contains("tucked") || face.text.matches(".shown, :has(.claims)"))) keep(lies(one), 2, open ? 400 : tied.has(one) || face.text.matches(".past, .next") ? 40 : 4);
-    if (open) for (const area of records[view.level].record.areas || []) if (lies(area.id)) keep(lies(area.id), 2, 400);
-    for (const bar of [$("tools"), $("crumbs"), $("play")]) if (bar.id !== "play" || bar.classList.contains("show")) keep(bar.getBoundingClientRect(), 8, 400);
-    const covers = (x, y, least) => dear.reduce((sum, held) => held.weight < least ? sum : sum + held.weight * Math.max(0, Math.min(x + w, held.right) - Math.max(x, held.left)) * Math.max(0, Math.min(y + h, held.bottom) - Math.max(y, held.top)), 0);
-    const price = (x, y) => { // a spot twice as far costs four times as much, so a far clear spot loses to a near one that covers a little
-      const far = Math.hypot(Math.max(spot.left - x - w, x - spot.right, 0), Math.max(spot.top - y - h, y - spot.bottom, 0));
-      return covers(x, y, 0) + 20 * far + far * far / 4;
-    };
-    let best = null;
-    const weigh = (x, y) => { // a spot clear of what is tied beats any that covers it, however near
-      const left = Math.min(Math.max(8, x), innerWidth - w - 8), top = Math.min(Math.max(8, y), innerHeight - h - 8), cost = price(left, top), tied = covers(left, top, 400);
-      if (!best || (tied > 0) < (best.tied > 0) || (tied > 0) === (best.tied > 0) && cost < best.cost) best = { left, top, cost, tied };
-    };
-    for (let k = 0; k <= 8; k++) {
-      for (const x of [spot.right + 12, spot.left - 12 - w]) weigh(x, spot.top - h + (h + spot.height) * k / 8);
-      for (const y of [spot.bottom + 12, spot.top - 12 - h]) weigh(spot.left - w + (w + spot.width) * k / 8, y);
-    }
-    for (let x = 8; x <= innerWidth - w - 8; x += 40) for (let y = 8; y <= innerHeight - h - 8; y += 40) weigh(x, y);
-    if (best.tied) { // a gap the grid steps over may still hold the card clear, so the spots flush with each edge of what it must not cover are tried
-      const walls = dear.filter(held => held.weight >= 400), xs = [8, ...walls.flatMap(held => [held.right, held.left - w])], ys = [8, ...walls.flatMap(held => [held.bottom, held.top - h])];
-      for (const x of xs) for (const y of ys) weigh(x, y);
-    }
-    const rough = best;
-    for (let x = -32; x <= 32; x += 8) for (let y = -32; y <= 32; y += 8) weigh(rough.left + x, rough.top + y); // the spots between those tried
-    return best; // `tied` is what the spot still covers of the record and of what is tied to it
-  }
-  let parked = null, pointer = null; // where the pointer stood when the card left from under it, which raises no card until it moves; where the pointer last moved
   const toward = id => { // ID when the shown level holds it, else the node of the shown level that opens the levels down to ID's level, or nothing
     if (!records[id] || !["node", "edge", "area", "level"].includes(records[id].kind)) return null;
     let one = id;
@@ -1901,31 +2046,11 @@ html, body { height: 100%; margin: 0; overflow: hidden; }
   }
   function follow(id, event) { // a chip or a badge opens its record's card on the level that draws it, which waits for the pointer to move
     if (!records[id] || records[id].kind === "question") return false;
-    parked = [event.clientX, event.clientY];
+    pointer.park(event);
     if (records[id].kind === "level") go({ level: id, at: null, scenario: null });
     else if (records[id].kind === "scenario") start(id);
     else go({ level: home(id), at: id, scenario: null });
     return true;
-  }
-  const halt = () => { clearTimeout(rest); clearTimeout(leave); };
-  function hide() {
-    halt();
-    const box = $("card"), spot = box.getBoundingClientRect();
-    if (pointer && box.classList.contains("show") && pointer[0] >= spot.left && pointer[0] <= spot.right && pointer[1] >= spot.top && pointer[1] <= spot.bottom) parked = pointer; // what the card uncovers is not what the pointer came to
-    recordCard.hide();
-  }
-  function hover(id) {
-    halt();
-    if (hovered === id) return;
-    const rested = () => { // no card rises over a level still on its way
-      if (document.body.dataset.busy) rest = setTimeout(rested, 80);
-      else { hovered = id; mark(); }
-    };
-    rest = setTimeout(rested, hovered ? (nearing ? 420 : 60) : 140);
-  }
-  function unhover() {
-    halt();
-    leave = setTimeout(() => { hovered = null; mark(); }, nearing ? 420 : 220);
   }
   const hit = target => {
     const element = target.closest && target.closest("#stage .node, #stage .edge, #stage .label, #stage .area > header");
@@ -1958,23 +2083,26 @@ html, body { height: 100%; margin: 0; overflow: hidden; }
     $("onto").textContent = away ? `Next: ${bare(records[away].record.title)}` : "";
     bar.classList.add("show");
   }
-  function play() {
-    const chip = $("chip"), token = $("token");
-    clearTimeout(timer);
+  function note() { // a step's note, placed by where its level rests, so one on a level still on its way waits for it
+    const chip = $("chip"), step = view.scenario && records[view.scenario].record.steps[view.step];
     chip.classList.remove("show");
+    if (!step || !step.note || document.body.dataset.busy) return;
+    chip.replaceChildren(make("small", {}, `Step ${view.step + 1}`), make("span", {}, ...prose(step.note, true)));
+    chip.style.left = chip.style.top = "0px"; // measured where the window's edge cuts no line short
+    const at = place(step.at, chip.offsetWidth, chip.offsetHeight);
+    chip.style.left = at.left + "px";
+    chip.style.top = at.top + "px";
+    chip.classList.add("show");
+  }
+  function play() {
+    const token = $("token");
+    clearTimeout(timer);
+    note();
     if (!view.scenario) { auto = false; $("play").classList.remove("show"); if (token) { token.classList.remove("run", "carry"); token.dataset.at = ""; } return; }
     const step = records[view.scenario].record.steps[view.step];
     if (!step) auto = false;
     transport();
     if (!step) return;
-    if (step.note) {
-      chip.replaceChildren(make("small", {}, `Step ${view.step + 1}`), make("span", {}, ...prose(step.note, true)));
-      chip.style.left = chip.style.top = "0px"; // measured where the window's edge cuts no line short
-      const at = beside(step.at, chip.offsetWidth, chip.offsetHeight, 12, true); // a note is small enough to keep off every node
-      chip.style.left = at.left + "px";
-      chip.style.top = at.top + "px";
-      chip.classList.add("show");
-    }
     if (auto) timer = setTimeout(() => stride(1), 1300 + late + (step.note || "").length * 20);
     if (!token) return;
     token.classList.remove("run", "carry");
@@ -2037,20 +2165,14 @@ html, body { height: 100%; margin: 0; overflow: hidden; }
   }
 
   // ---- wiring ----
+  const opens = id => records[id] && records[id].record.opens || null;
+  const { view, go, start: begin } = paperworkView({ keys: ["level", "at", "scenario", "step"], fix, show, written: (key, state) => key === "step" ? !!state.scenario : !!state[key] });
+  const pointer = paperworkPointer({ view, go, hit, opens, mark, card: recordCard });
+  const move = paperworkMove({ face, label: id => bare(label(id)), settled: () => { mark(); note(); } });
+  const place = paperworkPlace({ face: id => records[id] && records[id].kind === "area" ? found(id) && found(id).firstChild : face(id), // an area's face is its header
+    avoid: id => [...near(id)].flatMap(line).map(point => ({ left: point.x - 6, top: point.y - 6, right: point.x + 6, bottom: point.y + 6 })) }); // the lines the reader follows from the record
+  paperworkKeys({ view, go, hit, opens, escape: () => { if (view.scenario) go({ scenario: null }); else { pointer.drop(); mark(); } } });
   function wire() {
-    const stage = $("stage");
-    addEventListener("pointermove", event => { pointer = [event.clientX, event.clientY]; if (parked && Math.hypot(event.clientX - parked[0], event.clientY - parked[1]) > 2) parked = null; approach(event); });
-    stage.addEventListener("pointerover", event => { if (parked) return; const id = hit(event.target); approach(event); if (id) hover(id); }); // the card a chip opened moved off a pointer that has not moved
-    stage.addEventListener("pointerout", event => { approach(event); if (hit(event.target)) unhover(); });
-    stage.addEventListener("click", event => { const id = hit(event.target); if (id && event.detail < 2) go({ at: view.at === id ? null : id }); }); // a double click's second click would undo its first
-    stage.addEventListener("dblclick", event => { const id = hit(event.target); if (id && records[id].record.opens) go({ level: records[id].record.opens, at: null }, true); }); // in place of the view its first click added
-    stage.addEventListener("keydown", event => {
-      const id = hit(event.target);
-      if (id && event.key === "Enter") go(records[id].record.opens && view.at === id ? { level: records[id].record.opens, at: null } : { at: id });
-    });
-    $("diagram").addEventListener("click", event => { if (event.target === $("diagram") || event.target === stage) go({ at: null }); });
-    $("card").addEventListener("pointerenter", halt);
-    $("card").addEventListener("pointerleave", () => { if (hovered) unhover(); });
     $("scenarios").addEventListener("click", () => search.ask("Scenarios"));
     $("prev").addEventListener("click", () => stride(-1));
     $("next").addEventListener("click", () => stride(1));
@@ -2060,25 +2182,19 @@ html, body { height: 100%; margin: 0; overflow: hidden; }
     $("onward").addEventListener("click", () => start(contract.scenarios[(contract.scenarios.indexOf(records[view.scenario].record) + 1) % contract.scenarios.length].id));
     addEventListener("keydown", event => {
       if (event.metaKey || event.ctrlKey || event.altKey) return;
-      if (event.key === "Escape") { if (view.at) go({ at: null }); else if (view.scenario) go({ scenario: null }); else { hovered = null; mark(); } }
-      else if (event.key === " " && view.scenario && !event.target.closest("button, input")) { event.preventDefault(); run(); }
+      if (event.key === " " && view.scenario && !event.target.closest("button, input")) { event.preventDefault(); run(); }
       else if (event.key === "ArrowRight") stride(1);
       else if (event.key === "ArrowLeft") stride(-1);
-      else if (event.key === "[") history.back();
-      else if (event.key === "]") history.forward();
     });
-    addEventListener("popstate", () => show(parse()));
     addEventListener("resize", () => { paint(records[view.level].record); mark(); play(); });
   }
 
   window.pageRender = data => {
     load(data);
     shownLevel = null;
-    const state = parse();
-    history.replaceState(state, "", address(state));
     document.title = contract.title;
     $("scenarios").hidden = !(contract.scenarios || []).length;
-    show(state);
+    begin();
   };
   wire();
   window.pageRender(read("page-data"));

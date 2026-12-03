@@ -1,0 +1,6 @@
+/* A level move on any paperwork page: the level left, fading over the level entered, and the frame of the record the move runs
+   through; it reads page-tokens.css. */
+.stage { transform-origin: 0 0; }
+.leaving { position: fixed; left: 0; top: 0; transform-origin: 0 0; pointer-events: none; }
+#origin { position: fixed; z-index: 5; border-radius: var(--radius); background: color-mix(in oklab, var(--mark) 14%, transparent); pointer-events: none; }
+#origin span { position: absolute; left: var(--spacing-02); bottom: calc(100% + var(--spacing-03)); padding: 0 var(--spacing-03); border-radius: 6px; background: var(--canvas); color: var(--mark); font-size: var(--type-01); line-height: var(--leading-01); font-weight: 500; white-space: nowrap; }
