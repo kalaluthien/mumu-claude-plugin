@@ -49,7 +49,7 @@ Cases:
   that earlier read is kept beside the newer one;
 - `failed`: a failing runner runs again on the same files, and the others are replayed;
 - `fresh`: `--fresh` runs every runner;
-- `interpreter`: a check by another interpreter's path runs every traced runner, and the untraced ones as their marker allows;
+- `interpreter`: a check by an interpreter of another real path runs every traced runner, and the untraced ones as their marker allows;
 - `other-check`: a copy of the check whose source differs runs every traced runner, since it reads no record this one wrote;
 - `own-site`: a `sitecustomize` first on `PYTHONPATH` still loads in a runner `--fresh <runner>` names, which alone runs;
 - `relinked`: the path `stat` asked for becoming a link to a file of the same size runs `stat` beside the untraced ones.
@@ -57,6 +57,7 @@ Exits 0 on `PASS`, 1 on `FAIL`, 2 with this text for any argument. Standard libr
 
 import os
 import pathlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -252,10 +253,11 @@ def main(args):
         (work / "alpha" / "fail-reader").unlink()
         got = check("--fresh")
         step("fresh", got[0] == sorted(RUNNERS), got)
+        # a copy has a real path of its own, as another interpreter does, and finds its library by PYTHONHOME
         other = pathlib.Path(scratch, "python3")
-        other.symlink_to(sys.executable)
+        shutil.copy(os.path.realpath(sys.executable), other)
         log.write_text("")
-        done = subprocess.run([str(other), str(CHECK), str(work)], capture_output=True, text=True, env={**environment, "RUNNERS_LOG": str(log)})
+        done = subprocess.run([str(other), str(CHECK), str(work)], capture_output=True, text=True, env={**environment, "RUNNERS_LOG": str(log), "PYTHONHOME": sys.base_prefix})
         got = sorted(log.read_text().split()), done.stdout.strip().splitlines()[-1:]
         step("interpreter", got[0] == sorted(RUNNERS), got)
         copy = pathlib.Path(scratch, "copy", ".github", "check-repository.py")

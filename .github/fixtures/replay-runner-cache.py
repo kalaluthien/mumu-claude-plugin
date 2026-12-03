@@ -13,6 +13,7 @@ or `fail <case>: <detail>` per case, then `PASS` or `FAIL`, and exit 1 on any fa
 - `second-runner-runs`: a failing second runner of a plugin whose first runner passed is not hidden by it;
 - `fresh-runs`: `--fresh` runs every runner on the same files;
 - `fresh-named-runs`: `--fresh <runner>` runs only the runner named on the same files;
+- `uv-header-replays`: a second run of the check started by its `uv` header, each in a new environment, replays a traced runner, one kept by the plugin rule and a skill script's passed step, runs its failed step again, runs both steps after a change to the skill's folder, and runs every runner and step when the same interpreter path reports another version;
 - `no-git-runs`: a folder that is no git checkout runs every runner on every call and keeps no memory;
 - `locked-git-dir-runs`: a git dir the run cannot write still runs every runner and prints a summary with 0 failures;
 - `failure-runs`: a failing runner runs on every call, and its `fixture` line is printed each time;
@@ -32,6 +33,17 @@ CHECK = pathlib.Path(__file__).resolve().parents[1] / "check-repository.py"
 RUNNER = ("import os, pathlib, subprocess, sys\nopen(os.environ['RUNNERS_LOG'], 'a').write('{name}\\n')\n"
           "subprocess.run([sys.executable, '-c', 'pass'], env={{}}, check=True)\n"
           "sys.exit(1 if pathlib.Path('{name}', '{fail}').exists() else 0)\n")
+# a skill script of two steps, the second failing
+STEPPED = ("""\"\"\"Probe.\n\nusage: probe.py steps\"\"\"
+import os, sys
+if sys.argv[1:] == ["steps"]:
+    print("one two")
+elif sys.argv[1:] in (["one"], ["two"]):
+    open(os.environ["RUNNERS_LOG"], "a").write(sys.argv[1] + "\\n")
+    sys.exit(sys.argv[1] == "two")
+""")
+# runs the check named by its first argument as the same interpreter would after an upgrade in place
+UPGRADED = "import runpy, sys; sys.version += ' upgraded'; sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name='__main__')"
 results = {}
 
 
@@ -108,6 +120,28 @@ def main(args):
     out, ran = call()
     subprocess.run(["chmod", "-R", "u+w", str(work / ".git")], check=True)
     step("locked-git-dir-runs", "0 failures" in out and "Traceback" not in out and ran == ["alpha", "alpha-two", "beta", "gamma", "github"], (ran, out))
+    headed = pathlib.Path(tempfile.mkdtemp(prefix="runner-uv-"))
+    (headed / "p" / "fixtures").mkdir(parents=True)
+    (headed / "p" / "fixtures" / "replay-traced.py").write_text("print('PASS')\n")
+    (headed / "p" / "fixtures" / "replay-untraced.py").write_text("import subprocess, sys\nsubprocess.run([sys.executable, '-c', 'pass'], env={}, check=True)\n")
+    (headed / "p" / "skills" / "s" / "scripts").mkdir(parents=True)
+    (headed / "p" / "skills" / "s" / "scripts" / "probe.py").write_text(STEPPED)
+    subprocess.run(["git", "init", "-q", "-b", "main"], cwd=headed, check=True)
+    subprocess.run(["git", "add", "."], cwd=headed, check=True)
+    # this home hides uv's own Pythons, so uv is handed this one, and a cache of its own builds each environment offline
+    uv = {**os.environ, "UV_PYTHON": os.path.realpath(sys.executable), "UV_CACHE_DIR": str(work.parent / f"{work.name}-uv"), "UV_OFFLINE": "1"}
+    done, ran = [], []
+    for note in ("", "", "two\n"):
+        (headed / "p" / "skills" / "s" / "references").mkdir(exist_ok=True)
+        (headed / "p" / "skills" / "s" / "references" / "notes.txt").write_text(note)
+        subprocess.run(["git", "add", "."], cwd=headed, check=True)
+        log.write_text("")
+        done.append(subprocess.run([str(CHECK), str(headed)], env=uv, capture_output=True, text=True).stdout)
+        ran.append(sorted(log.read_text().split()))
+    log.write_text("")
+    upgraded = subprocess.run([os.path.realpath(sys.executable), "-c", UPGRADED, str(CHECK), str(headed)], env=uv, capture_output=True, text=True).stdout
+    step("uv-header-replays", "(3 replayed)" in done[1] and ran[1:] == [["two"], ["one", "two"]] and "(0 replayed)" in upgraded and sorted(log.read_text().split()) == ["one", "two"],
+         (ran, done, upgraded))
     plain = work.parent / f"{work.name}-plain"
     shutil.copytree(work, plain, ignore=shutil.ignore_patterns(".git"))
     log.write_text("")

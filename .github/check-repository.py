@@ -55,6 +55,8 @@ RUNNER = re.compile(r"(?:^|/)fixtures/replay-[^/]+\.(?:py|ts)$")
 FIXTURES_CALL = re.compile(r"^(?:usage:)? *\S+\.py fixtures\b", re.M)  # a skill script that checks the fixtures beside it
 STEPS_CALL = re.compile(r"^(?://|#)? *usage: *\S+ steps\b", re.M)  # a skill script whose steps run one by one, each on its skill's files
 INTERPRETERS = {".py": [sys.executable], ".ts": ["bun"], ".cjs": ["node"]}
+# `uv run --script` starts the check from a new temporary environment each run, so a pass is kept under the interpreter behind it
+INTERPRETER = "{} {}".format(os.path.realpath(sys.executable), sys.version)
 STEPS_SECONDS = 60  # a `steps` call only prints its words
 RUNNER_SECONDS = 1200
 STAND_IN = "#!/bin/sh\necho 'a fixture runner may not start a live session' >&2\nexit 1\n"
@@ -486,16 +488,21 @@ def passes_folder(root):
     return pathlib.Path(common.stdout.strip(), "check-repository-passes") if common.returncode == 0 and common.stdout.strip() else None
 
 
+def pass_key(argv):
+    """ARGV as a pass is kept under it."""
+    return [INTERPRETER if word == sys.executable else word for word in argv]
+
+
 def runner_marker(root, files, folder, path, argv, step=False):
     """The marker file of a pass of runner PATH on its files: those of its plugin's folder, `.github/`, `.claude-plugin/` and the root, or all of them for a runner of `.github/` or one whose source names `.github`, since it reads other plugins; for a STEP of a skill script, those of its skill's folder and its plugin's `lib/`, since a step reads only them, so a change elsewhere in its plugin replays it."""
     if step:
         parts = path.split("/")
         own = ("/".join(parts[:3]) + "/", parts[0] + "/lib/")
-        return folder / hashlib.sha256("\0".join([files_digest(root, files, own, False), *argv]).encode()).hexdigest()[:32]
+        return folder / hashlib.sha256("\0".join([files_digest(root, files, own, False), *pass_key(argv)]).encode()).hexdigest()[:32]
     with open(os.path.join(root, path), encoding="utf-8", errors="replace") as handle:
         wide = path.startswith(".github/") or ".github" in handle.read()
     folders = ("",) if wide else (path.split("/")[0] + "/", ".github/", ".claude-plugin/")
-    digest = hashlib.sha256("\0".join([files_digest(root, files, folders, not wide), *argv]).encode()).hexdigest()[:32]
+    digest = hashlib.sha256("\0".join([files_digest(root, files, folders, not wide), *pass_key(argv)]).encode()).hexdigest()[:32]
     return folder / digest
 
 
@@ -879,9 +886,9 @@ def run_fixtures(root, files, failures, fresh):
             label = path + " " + step if step else path
             marker = runner_marker(root, readable, folder, path, argv, bool(step)) if folder else None
             traced = argv[0] == sys.executable and not step
-            # an interpreter of other version may fail where this one passed, so each argv keeps its own records, and a record another
+            # an interpreter of other version may fail where this one passed, so each keeps its own records, and a record another
             # version of this check wrote may miss a read this one sees
-            records = folder / "read-records" / (hashlib.sha256(json.dumps([OWN_SOURCE, argv]).encode()).hexdigest()[:32] + ".json") if folder and traced else None
+            records = folder / "read-records" / (hashlib.sha256(json.dumps([OWN_SOURCE, pass_key(argv)]).encode()).hexdigest()[:32] + ".json") if folder and traced else None
             try:
                 kept = json.loads(records.read_text()) if records else []
             except (OSError, ValueError):
