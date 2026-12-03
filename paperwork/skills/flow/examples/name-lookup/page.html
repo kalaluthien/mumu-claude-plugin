@@ -86,6 +86,23 @@ code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 
 .tool.icon { width: 28px; padding: 0; justify-content: center; }
 .tool:disabled { opacity: .35; pointer-events: none; }
 #crumbs .claims { margin-left: calc(-1 * var(--spacing-02)); }
+/* How a record on any paperwork page shows the reader's attention: a tint over its own fill, which each page names as --fill, and a line
+   in the tint's colour at its own width; never a border, outline, ring or lift, since a frame that moves pulls the eye off the diagram.
+   States: on, hovered or tied to what is hovered; pinned, kept by a click; named, named by a chip in the card; and a playing scenario's
+   step, past and next. */
+:is(.node, .label, .edge-label, .task) { transition: background-color .2s var(--ease), color .2s var(--ease), opacity .25s var(--ease); }
+:is(.node, .label, .edge-label, .task).on { background-color: color-mix(in oklab, var(--foreground) 6%, var(--fill)); }
+:is(.node, .label, .edge-label, .task).next { background-color: color-mix(in oklab, var(--mark) 9%, var(--fill)); }
+:is(.node, .label, .edge-label, .task).past { background-color: color-mix(in oklab, var(--mark) 5%, var(--fill)); }
+:is(.node, .label, .edge-label, .task):is(.pinned, .named, .step) { background-color: color-mix(in oklab, var(--mark) 14%, var(--fill)); color: var(--foreground); }
+:is(.label, .edge-label):is(.on, .pinned, .named, .step, .next, .past) { z-index: 3; }
+.area.named { background-image: linear-gradient(color-mix(in oklab, var(--mark) 10%, transparent), color-mix(in oklab, var(--mark) 10%, transparent)); }
+
+.edge :is(.line, .arrow) { transition: stroke .2s var(--ease), opacity .25s var(--ease); }
+.edge .head { transition: fill .2s var(--ease), opacity .25s var(--ease); }
+.edge.on :is(.line, .arrow) { stroke: var(--foreground); } .edge.on .head { fill: var(--foreground); }
+.edge.past :is(.line, .arrow) { stroke: color-mix(in oklab, var(--mark) 60%, var(--frame)); } .edge.past .head { fill: color-mix(in oklab, var(--mark) 60%, var(--frame)); }
+.edge:is(.pinned, .named, .step, .next) :is(.line, .arrow) { stroke: var(--mark); } .edge:is(.pinned, .named, .step, .next) .head { fill: var(--mark); }
 /* The record card, the claims' badges and the note over it; it reads page-tokens.css. */
 .claims { display: inline-flex; gap: var(--spacing-01); margin-left: var(--spacing-02); vertical-align: middle; }
 .claims > .claim { display: inline-flex; align-items: center; justify-content: center; min-width: 22px; height: 16px; padding: 0 var(--spacing-02); border: 0; background: var(--status-holds); color: var(--status-glyph); box-shadow: 0 0 0 2px var(--canvas); font: 600 var(--type-01)/var(--leading-01) ui-sans-serif, system-ui, sans-serif; letter-spacing: .02em; cursor: pointer; transition: transform .15s var(--ease); }
@@ -719,20 +736,17 @@ html, body { height: 100%; margin: 0; }
 #stage svg .hit { fill: none; stroke: transparent; stroke-width: 16; pointer-events: stroke; cursor: default; }
 #stage svg .opens .hit { cursor: pointer; }
 
-.node { position: absolute; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 0; min-height: 56px; padding: var(--spacing-02) var(--spacing-05) var(--spacing-03); border: 2px solid var(--area-edge); border-radius: 12px; background: var(--area-fill); text-align: center; transition: box-shadow .15s var(--ease); }
+.node { position: absolute; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 0; min-height: 56px; padding: var(--spacing-02) var(--spacing-05) var(--spacing-03); border: 2px solid var(--area-edge); border-radius: 12px; --fill: var(--area-fill); background: var(--fill); text-align: center; }
 .node .area { font-size: var(--type-01); line-height: var(--leading-01); color: var(--muted-foreground); }
 .node .label { font-weight: 600; line-height: var(--leading-03); white-space: nowrap; }
-.node.lit, .edge-label.lit, .task.lit { box-shadow: 0 0 0 3px color-mix(in oklab, var(--mark) 45%, transparent); }
 .lifeline { stroke: var(--area-edge); stroke-width: 1.5; stroke-dasharray: 6 4; }
-.lit .lifeline { stroke-width: 3; stroke-dasharray: none; }
+:is(.pinned, .named) .lifeline { stroke: var(--mark); }
 .arrow { stroke: var(--line); stroke-width: 1.5; fill: none; }
 .arrow[data-tag="reply"] { stroke-dasharray: 6 4; }
 .opens .arrow { stroke-width: 2.5; }
-.edge.lit .arrow { stroke: var(--mark); stroke-width: 3; }
 .head { fill: var(--line); }
-.edge.lit .head { fill: var(--mark); }
 
-.edge-label { position: absolute; transform: translateX(-50%); padding: 0 var(--spacing-02); border-radius: 4px; white-space: nowrap; font: 500 var(--type-02)/var(--leading-03) ui-monospace, SFMono-Regular, Menlo, monospace; background: color-mix(in oklab, var(--canvas) 85%, transparent); }
+.edge-label { position: absolute; transform: translateX(-50%); padding: 0 var(--spacing-02); border-radius: 4px; white-space: nowrap; font: 500 var(--type-02)/var(--leading-03) ui-monospace, SFMono-Regular, Menlo, monospace; --fill: color-mix(in oklab, var(--canvas) 85%, transparent); background: var(--fill); }
 .opens-mark { margin-left: var(--spacing-02); padding: 0 var(--spacing-02); border: 1px solid var(--line); border-radius: 4px; font: 600 var(--type-01)/var(--leading-01) ui-sans-serif, system-ui, sans-serif; cursor: pointer; }
 .step { fill: var(--foreground); }
 .step-number { fill: var(--background); font: 700 var(--type-01)/1 ui-sans-serif, system-ui, sans-serif; text-anchor: middle; pointer-events: none; }
@@ -744,7 +758,7 @@ html, body { height: 100%; margin: 0; }
 .work-list h2 { margin: 0 0 var(--spacing-02); font: 600 var(--type-02)/var(--leading-03) ui-sans-serif, system-ui, sans-serif; }
 .work-list ol { margin: 0; padding: 0; list-style: none; }
 .work-row { display: grid; grid-template-columns: 20px auto 1fr; gap: var(--spacing-03); padding: var(--spacing-02) var(--spacing-03); border-radius: 6px; font-size: var(--type-02); line-height: var(--leading-03); cursor: pointer; }
-.work-row:hover, .work-row.lit { background: var(--accent); }
+.work-row:hover, .work-row:is(.on, .pinned, .named) { background: var(--accent); }
 .work-step { width: 20px; height: 20px; border-radius: 50%; background: var(--foreground); color: var(--background); font: 700 var(--type-01)/var(--leading-03) ui-sans-serif, system-ui, sans-serif; text-align: center; }
 .work-change { color: var(--muted-foreground); white-space: nowrap; }
 .edge-chips { position: absolute; transform: translateX(-50%); display: flex; align-items: center; gap: var(--spacing-02); white-space: nowrap; }
@@ -758,7 +772,7 @@ html, body { height: 100%; margin: 0; }
 
 .milestone { stroke: var(--foreground); stroke-width: 2; stroke-dasharray: 2 4; }
 .milestone-label.at-top { transform: translateX(-50%); }
-.task { position: absolute; height: 28px; padding: 0 var(--spacing-04); border: 2px solid var(--area-edge); border-radius: 6px; background: var(--area-fill); font-size: var(--type-02); line-height: var(--leading-05); white-space: nowrap; }
+.task { position: absolute; height: 28px; padding: 0 var(--spacing-04); border: 2px solid var(--area-edge); border-radius: 6px; --fill: var(--area-fill); background: var(--fill); font-size: var(--type-02); line-height: var(--leading-05); white-space: nowrap; }
 .task.critical { border: 3px solid var(--foreground); font-weight: 700; line-height: var(--leading-04); }
 .task-chips { position: absolute; display: flex; align-items: center; gap: var(--spacing-02); white-space: nowrap; }
 .arrow[data-tag="wait"] { stroke-dasharray: 2 4; }
@@ -832,9 +846,9 @@ html, body { height: 100%; margin: 0; }
 <script type="application/json" id="page-formulas">{"$t \\le 5": "\u003cmath display=\"inline\">\u003cmrow>\u003cmi>t\u003c/mi>\u003cmo>≤\u003c/mo>\u003cmn>5\u003c/mn>\u003c/mrow>\u003c/math>"}</script>
 <script type="application/json" id="page-order">{}</script>
 <script type="application/json" id="page-parts">{
-"top": "3109c0140b487fe5",
-"levels/lookup": "0c9d42c9dafacd9a",
-"levels/inside-resolve": "dc2d04e314048e91"
+"top": "4a9421bb4cb8a9ef",
+"levels/lookup": "c594a727d71ea98c",
+"levels/inside-resolve": "e0279055bc5d4277"
 }</script>
 <script>
 (() => {
@@ -872,7 +886,7 @@ html, body { height: 100%; margin: 0; }
   // ---- the frame lib holds: the bars, the card and the search ----
   let kept = null;
   const recordCard = paperworkFrame({ placeholder: "Search nodes, edges, tasks and claims", formulas: FORMULAS, record: id => records[id], terms: () => contract.terms,
-    sources: () => contract.sources, claims: () => contract.claims, questions: () => contract.questions, rows, place, kept: id => kept === id, light, follow,
+    sources: () => contract.sources, claims: () => contract.claims, questions: () => contract.questions, rows, place, kept: id => kept === id, light: id => light(id, "named"), follow,
     entries: () => entries, open,
     kinds: { node: "Nodes", edge: "Edges", task: "Tasks", milestone: "Milestones", fragment: "Fragments", level: "Levels", claim: "Claims", question: "Questions" },
     browse: [["Questions", "question"], ["Levels", "level"]],
@@ -909,10 +923,11 @@ html, body { height: 100%; margin: 0; }
     const right = at.right + 16 + w <= innerWidth - 8, left = right ? at.right + 16 : Math.max(8, at.left - 16 - w);
     return { left, top: Math.min(Math.max(60, at.top), innerHeight - h - 8), cost: 0, tied: 0 };
   }
-  function light(id) {
-    document.querySelectorAll("#stage .lit").forEach(element => element.classList.remove("lit"));
-    if (id) document.querySelectorAll(`#stage [data-id="${id}"], #stage [data-for="${id}"]`).forEach(element => element.classList.add("lit"));
+  function light(id, state) { // STATE is on for a hovered record, pinned for a kept one, named for one a chip in the card names
+    document.querySelectorAll(`#stage .${state}`).forEach(element => element.classList.remove(state));
+    if (id) document.querySelectorAll(`#stage [data-id="${id}"], #stage [data-for="${id}"]`).forEach(element => element.classList.add(state));
   }
+  const keep = id => { kept = id; light(null, "on"); light(id, "pinned"); if (id) recordCard.show(id); else recordCard.hide(); };
   function follow(id) { // a chip opens its record's card, on the level that draws it
     if (!records[id]) return false;
     if (["claim", "question", "area"].includes(records[id].kind)) { kept = id; recordCard.show(id); return true; }
@@ -1167,7 +1182,7 @@ html, body { height: 100%; margin: 0; }
     stage.replaceChildren(svg, ...parts);
     crumbs();
     document.title = `${contract.title} · ${level.title}`;
-    if (view.at && spot(view.at)) { kept = view.at; light(view.at); recordCard.show(view.at); }
+    if (view.at && spot(view.at)) keep(view.at);
   }
 
   // ---- the reader's moves ----
@@ -1175,25 +1190,25 @@ html, body { height: 100%; margin: 0; }
   stage.addEventListener("pointerover", event => {
     const id = target(event);
     if (!id || kept) return;
-    light(id); recordCard.show(id);
+    light(id, "on"); recordCard.show(id);
   });
   stage.addEventListener("pointerout", event => {
     if (kept || target(event) === (event.relatedTarget && event.relatedTarget.closest && target({ target: event.relatedTarget }))) return;
-    light(null); recordCard.hide();
+    light(null, "on"); recordCard.hide();
   });
   stage.addEventListener("click", event => {
     const opener = event.target.closest(".opens-mark"), id = target(event);
     if (opener) return go(opener.dataset.opens, null);
-    if (!id) { kept = null; light(null); return recordCard.hide(); }
+    if (!id) return keep(null);
     if (event.target.closest(".work-row")) $("stage").querySelector(`.edge-label[data-id="${id}"]`).scrollIntoView({ block: "center" }); // a task-list row leads to its arrow
-    kept = id; light(id); recordCard.show(id);
+    keep(id);
   });
   stage.addEventListener("dblclick", event => { // an edge that opens a level opens it, as its card's hint says
     const id = target(event);
     if (id && records[id].record.opens) go(records[id].record.opens, null);
   });
   addEventListener("keydown", event => {
-    if (event.key === "Escape") { kept = null; light(null); recordCard.hide(); }
+    if (event.key === "Escape") keep(null);
   });
   addEventListener("hashchange", render);
   render();

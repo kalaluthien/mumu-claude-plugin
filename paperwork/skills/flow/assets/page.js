@@ -33,7 +33,7 @@
   // ---- the frame lib holds: the bars, the card and the search ----
   let kept = null;
   const recordCard = paperworkFrame({ placeholder: "Search nodes, edges, tasks and claims", formulas: FORMULAS, record: id => records[id], terms: () => contract.terms,
-    sources: () => contract.sources, claims: () => contract.claims, questions: () => contract.questions, rows, place, kept: id => kept === id, light, follow,
+    sources: () => contract.sources, claims: () => contract.claims, questions: () => contract.questions, rows, place, kept: id => kept === id, light: id => light(id, "named"), follow,
     entries: () => entries, open,
     kinds: { node: "Nodes", edge: "Edges", task: "Tasks", milestone: "Milestones", fragment: "Fragments", level: "Levels", claim: "Claims", question: "Questions" },
     browse: [["Questions", "question"], ["Levels", "level"]],
@@ -70,10 +70,11 @@
     const right = at.right + 16 + w <= innerWidth - 8, left = right ? at.right + 16 : Math.max(8, at.left - 16 - w);
     return { left, top: Math.min(Math.max(60, at.top), innerHeight - h - 8), cost: 0, tied: 0 };
   }
-  function light(id) {
-    document.querySelectorAll("#stage .lit").forEach(element => element.classList.remove("lit"));
-    if (id) document.querySelectorAll(`#stage [data-id="${id}"], #stage [data-for="${id}"]`).forEach(element => element.classList.add("lit"));
+  function light(id, state) { // STATE is on for a hovered record, pinned for a kept one, named for one a chip in the card names
+    document.querySelectorAll(`#stage .${state}`).forEach(element => element.classList.remove(state));
+    if (id) document.querySelectorAll(`#stage [data-id="${id}"], #stage [data-for="${id}"]`).forEach(element => element.classList.add(state));
   }
+  const keep = id => { kept = id; light(null, "on"); light(id, "pinned"); if (id) recordCard.show(id); else recordCard.hide(); };
   function follow(id) { // a chip opens its record's card, on the level that draws it
     if (!records[id]) return false;
     if (["claim", "question", "area"].includes(records[id].kind)) { kept = id; recordCard.show(id); return true; }
@@ -328,7 +329,7 @@
     stage.replaceChildren(svg, ...parts);
     crumbs();
     document.title = `${contract.title} · ${level.title}`;
-    if (view.at && spot(view.at)) { kept = view.at; light(view.at); recordCard.show(view.at); }
+    if (view.at && spot(view.at)) keep(view.at);
   }
 
   // ---- the reader's moves ----
@@ -336,25 +337,25 @@
   stage.addEventListener("pointerover", event => {
     const id = target(event);
     if (!id || kept) return;
-    light(id); recordCard.show(id);
+    light(id, "on"); recordCard.show(id);
   });
   stage.addEventListener("pointerout", event => {
     if (kept || target(event) === (event.relatedTarget && event.relatedTarget.closest && target({ target: event.relatedTarget }))) return;
-    light(null); recordCard.hide();
+    light(null, "on"); recordCard.hide();
   });
   stage.addEventListener("click", event => {
     const opener = event.target.closest(".opens-mark"), id = target(event);
     if (opener) return go(opener.dataset.opens, null);
-    if (!id) { kept = null; light(null); return recordCard.hide(); }
+    if (!id) return keep(null);
     if (event.target.closest(".work-row")) $("stage").querySelector(`.edge-label[data-id="${id}"]`).scrollIntoView({ block: "center" }); // a task-list row leads to its arrow
-    kept = id; light(id); recordCard.show(id);
+    keep(id);
   });
   stage.addEventListener("dblclick", event => { // an edge that opens a level opens it, as its card's hint says
     const id = target(event);
     if (id && records[id].record.opens) go(records[id].record.opens, null);
   });
   addEventListener("keydown", event => {
-    if (event.key === "Escape") { kept = null; light(null); recordCard.hide(); }
+    if (event.key === "Escape") keep(null);
   });
   addEventListener("hashchange", render);
   render();

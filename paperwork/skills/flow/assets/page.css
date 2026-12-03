@@ -6,20 +6,17 @@ html, body { height: 100%; margin: 0; }
 #stage svg .hit { fill: none; stroke: transparent; stroke-width: 16; pointer-events: stroke; cursor: default; }
 #stage svg .opens .hit { cursor: pointer; }
 
-.node { position: absolute; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 0; min-height: 56px; padding: var(--spacing-02) var(--spacing-05) var(--spacing-03); border: 2px solid var(--area-edge); border-radius: 12px; background: var(--area-fill); text-align: center; transition: box-shadow .15s var(--ease); }
+.node { position: absolute; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 0; min-height: 56px; padding: var(--spacing-02) var(--spacing-05) var(--spacing-03); border: 2px solid var(--area-edge); border-radius: 12px; --fill: var(--area-fill); background: var(--fill); text-align: center; }
 .node .area { font-size: var(--type-01); line-height: var(--leading-01); color: var(--muted-foreground); }
 .node .label { font-weight: 600; line-height: var(--leading-03); white-space: nowrap; }
-.node.lit, .edge-label.lit, .task.lit { box-shadow: 0 0 0 3px color-mix(in oklab, var(--mark) 45%, transparent); }
 .lifeline { stroke: var(--area-edge); stroke-width: 1.5; stroke-dasharray: 6 4; }
-.lit .lifeline { stroke-width: 3; stroke-dasharray: none; }
+:is(.pinned, .named) .lifeline { stroke: var(--mark); }
 .arrow { stroke: var(--line); stroke-width: 1.5; fill: none; }
 .arrow[data-tag="reply"] { stroke-dasharray: 6 4; }
 .opens .arrow { stroke-width: 2.5; }
-.edge.lit .arrow { stroke: var(--mark); stroke-width: 3; }
 .head { fill: var(--line); }
-.edge.lit .head { fill: var(--mark); }
 
-.edge-label { position: absolute; transform: translateX(-50%); padding: 0 var(--spacing-02); border-radius: 4px; white-space: nowrap; font: 500 var(--type-02)/var(--leading-03) ui-monospace, SFMono-Regular, Menlo, monospace; background: color-mix(in oklab, var(--canvas) 85%, transparent); }
+.edge-label { position: absolute; transform: translateX(-50%); padding: 0 var(--spacing-02); border-radius: 4px; white-space: nowrap; font: 500 var(--type-02)/var(--leading-03) ui-monospace, SFMono-Regular, Menlo, monospace; --fill: color-mix(in oklab, var(--canvas) 85%, transparent); background: var(--fill); }
 .opens-mark { margin-left: var(--spacing-02); padding: 0 var(--spacing-02); border: 1px solid var(--line); border-radius: 4px; font: 600 var(--type-01)/var(--leading-01) ui-sans-serif, system-ui, sans-serif; cursor: pointer; }
 .step { fill: var(--foreground); }
 .step-number { fill: var(--background); font: 700 var(--type-01)/1 ui-sans-serif, system-ui, sans-serif; text-anchor: middle; pointer-events: none; }
@@ -31,7 +28,7 @@ html, body { height: 100%; margin: 0; }
 .work-list h2 { margin: 0 0 var(--spacing-02); font: 600 var(--type-02)/var(--leading-03) ui-sans-serif, system-ui, sans-serif; }
 .work-list ol { margin: 0; padding: 0; list-style: none; }
 .work-row { display: grid; grid-template-columns: 20px auto 1fr; gap: var(--spacing-03); padding: var(--spacing-02) var(--spacing-03); border-radius: 6px; font-size: var(--type-02); line-height: var(--leading-03); cursor: pointer; }
-.work-row:hover, .work-row.lit { background: var(--accent); }
+.work-row:hover, .work-row:is(.on, .pinned, .named) { background: var(--accent); }
 .work-step { width: 20px; height: 20px; border-radius: 50%; background: var(--foreground); color: var(--background); font: 700 var(--type-01)/var(--leading-03) ui-sans-serif, system-ui, sans-serif; text-align: center; }
 .work-change { color: var(--muted-foreground); white-space: nowrap; }
 .edge-chips { position: absolute; transform: translateX(-50%); display: flex; align-items: center; gap: var(--spacing-02); white-space: nowrap; }
@@ -45,7 +42,7 @@ html, body { height: 100%; margin: 0; }
 
 .milestone { stroke: var(--foreground); stroke-width: 2; stroke-dasharray: 2 4; }
 .milestone-label.at-top { transform: translateX(-50%); }
-.task { position: absolute; height: 28px; padding: 0 var(--spacing-04); border: 2px solid var(--area-edge); border-radius: 6px; background: var(--area-fill); font-size: var(--type-02); line-height: var(--leading-05); white-space: nowrap; }
+.task { position: absolute; height: 28px; padding: 0 var(--spacing-04); border: 2px solid var(--area-edge); border-radius: 6px; --fill: var(--area-fill); background: var(--fill); font-size: var(--type-02); line-height: var(--leading-05); white-space: nowrap; }
 .task.critical { border: 3px solid var(--foreground); font-weight: 700; line-height: var(--leading-04); }
 .task-chips { position: absolute; display: flex; align-items: center; gap: var(--spacing-02); white-space: nowrap; }
 .arrow[data-tag="wait"] { stroke-dasharray: 2 4; }

@@ -85,6 +85,23 @@ code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 
 .tool.icon { width: 28px; padding: 0; justify-content: center; }
 .tool:disabled { opacity: .35; pointer-events: none; }
 #crumbs .claims { margin-left: calc(-1 * var(--spacing-02)); }
+/* How a record on any paperwork page shows the reader's attention: a tint over its own fill, which each page names as --fill, and a line
+   in the tint's colour at its own width; never a border, outline, ring or lift, since a frame that moves pulls the eye off the diagram.
+   States: on, hovered or tied to what is hovered; pinned, kept by a click; named, named by a chip in the card; and a playing scenario's
+   step, past and next. */
+:is(.node, .label, .edge-label, .task) { transition: background-color .2s var(--ease), color .2s var(--ease), opacity .25s var(--ease); }
+:is(.node, .label, .edge-label, .task).on { background-color: color-mix(in oklab, var(--foreground) 6%, var(--fill)); }
+:is(.node, .label, .edge-label, .task).next { background-color: color-mix(in oklab, var(--mark) 9%, var(--fill)); }
+:is(.node, .label, .edge-label, .task).past { background-color: color-mix(in oklab, var(--mark) 5%, var(--fill)); }
+:is(.node, .label, .edge-label, .task):is(.pinned, .named, .step) { background-color: color-mix(in oklab, var(--mark) 14%, var(--fill)); color: var(--foreground); }
+:is(.label, .edge-label):is(.on, .pinned, .named, .step, .next, .past) { z-index: 3; }
+.area.named { background-image: linear-gradient(color-mix(in oklab, var(--mark) 10%, transparent), color-mix(in oklab, var(--mark) 10%, transparent)); }
+
+.edge :is(.line, .arrow) { transition: stroke .2s var(--ease), opacity .25s var(--ease); }
+.edge .head { transition: fill .2s var(--ease), opacity .25s var(--ease); }
+.edge.on :is(.line, .arrow) { stroke: var(--foreground); } .edge.on .head { fill: var(--foreground); }
+.edge.past :is(.line, .arrow) { stroke: color-mix(in oklab, var(--mark) 60%, var(--frame)); } .edge.past .head { fill: color-mix(in oklab, var(--mark) 60%, var(--frame)); }
+.edge:is(.pinned, .named, .step, .next) :is(.line, .arrow) { stroke: var(--mark); } .edge:is(.pinned, .named, .step, .next) .head { fill: var(--mark); }
 /* The record card, the claims' badges and the note over it; it reads page-tokens.css. */
 .claims { display: inline-flex; gap: var(--spacing-01); margin-left: var(--spacing-02); vertical-align: middle; }
 .claims > .claim { display: inline-flex; align-items: center; justify-content: center; min-width: 22px; height: 16px; padding: 0 var(--spacing-02); border: 0; background: var(--status-holds); color: var(--status-glyph); box-shadow: 0 0 0 2px var(--canvas); font: 600 var(--type-01)/var(--leading-01) ui-sans-serif, system-ui, sans-serif; letter-spacing: .02em; cursor: pointer; transition: transform .15s var(--ease); }

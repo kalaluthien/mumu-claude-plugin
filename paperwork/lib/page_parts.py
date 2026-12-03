@@ -1,5 +1,5 @@
 """The frame every paperwork page shares and the whole page a skill builds round it. The frame is one block of the page's head, between
-FRAME_START and FRAME_END: the style of the tokens, the frame, the record card and the search, then their code, which a page's own script
+FRAME_START and FRAME_END: the style of the tokens, the frame, a marked record, the record card and the search, then their code, which a page's own script
 calls as `paperworkFrame(options)`; `frame()` writes it, `relay_page.connect` refreshes it in a page that holds it, and `page()` builds a
 skill's page with it."""
 import json
@@ -8,7 +8,7 @@ import re
 
 HERE = pathlib.Path(__file__).resolve().parent
 BLOCK = re.compile(r'<script type="application/json" id="page-([\w-]+)">(.*?)</script>', re.DOTALL)
-STYLES = ("page-tokens", "page-frame", "record-card", "record-search")
+STYLES = ("page-tokens", "page-frame", "record-states", "record-card", "record-search")
 SCRIPTS = ("record-card", "record-search", "page-frame")
 FRAME_START, FRAME_END = "<!-- page frame -->", "<!-- /page frame -->"
 PAGE = """<!doctype html>
