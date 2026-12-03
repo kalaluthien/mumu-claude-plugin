@@ -15,7 +15,7 @@ one of the first three, else `approve` and, with a gap, a line telling the judge
 the repository, a moved file under both its names. The head is compared with <sha>'s change since it left `--ref` replayed onto where the head left it, so a
 file the base gained, rebased onto or merged, is never named, and a file that replay conflicts in is. `--ref` is the base of `--change`'s change, and takes no
 other, else `main` by default; one that holds the head is refused, as is a head or <sha> that left it from more than one commit. It prints `merge` when each is a document (`*.md`), a file under a `fixtures/` folder or a plugin's `plugin.json` that differs in its `version`
-alone, else `judge again` with the other files and the other way: merge <sha> as approved and file each such fix as a task.
+alone, else `judge again` with the other files and the other way: merge <sha> as approved, each such fix going as worker.md's Filing bar says.
 `--change` keeps the verdict on the local landing's change <n>, the one record its merge accepts, refusing a head that is not the branch tip:
 `--gaps` the judge's at <head>, the sha it judged, and `--since` on `merge` the approval of <sha> carried to the checkout's head, unless a `fix` was kept after
 that approval. Once the changes
@@ -176,7 +176,7 @@ def main(args):
         if judged:
             named = ", ".join(judged).encode(errors="surrogateescape").decode(errors="backslashreplace")
             print(f"judge again\nThe fix changes what no judge read: {named}. Brief the judge with `Last judged: {args[1]}`;"
-                  f" or, for a gap the approval listed, merge {args[1]} as approved and file each such fix as a task with the same parent.")
+                  f" or, for a gap the approval listed, merge {args[1]} as approved, each such fix going as the Filing bar of worker.md says.")
         else:
             kept = keep(change, "approve", git(root, "rev-parse", "HEAD").stdout.strip(), args[1])
             print(f"merge\nThe fix changes only documents, fixtures and the version, so the approval holds.{kept}")

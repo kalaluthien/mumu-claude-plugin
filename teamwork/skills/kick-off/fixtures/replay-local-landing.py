@@ -1228,7 +1228,7 @@ def case_since_kept(work):
               "typed-manifest": (False, committed(MANIFEST, manifest("1.0.0").replace('"gap0": 0', '"gap0": false').encode()), None, MANIFEST)}
     for name, (rebase, fix, base, expected) in judged.items():
         run, named, kept = since(work / name, rebase, fix, base)
-        if run.returncode or not run.stdout.startswith("judge again") or named != expected.split(", ") or kept:
+        if run.returncode or not run.stdout.startswith("judge again") or "the Filing bar of worker.md" not in run.stdout or named != expected.split(", ") or kept:
             return replay_probe.fail(f"{name}: exit {run.returncode}, kept {kept}, expected {expected} judged again: {run.stdout}{run.stderr[-300:]}")
     sandbox = setup(work / "odd-conflict")
     tree, _ = worker(sandbox)
