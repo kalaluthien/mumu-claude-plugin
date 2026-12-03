@@ -45,9 +45,12 @@ usage: replay-local-landing.py [--case <name>]   (no argument: every one in turn
   nothing; a tip whose hunk is the approved one at other lines is refused
 - approval-base: `--since` on a change of another base, rebased onto `main`, calls `judge again` and refuses `--ref main`, while a document fix on that base keeps
   the approval, named by a short sha; an approval older than a `fix` at the tip or before it is not carried, nor one of a head no judge read, a newer one is; a tag named like the base hides no code, a head with two merge bases is refused, the merge refuses a rebased tip sent back, reworded or not, and takes one approved after that `fix`, an approved head with two merge bases is refused too, and the approved head itself lands under or after a rejected later commit and the merge refuses a rebase that kept a file the base deleted
+- staged-under: a merge adding a path above or beneath a file staged only in the base checkout's index, sparse or not, is refused naming it with nothing moved,
+  and one beneath a staged file listed after a rename the worktree's column marks, while one beside a staged file or beside such a rename merges; a rename the index marks,
+  a status git cannot make, a submodule told to be overlooked, a staged copy, `merge.autoStash` and names of any byte lose nothing staged
 - since-held: `pick-verdict.py --since` refuses a `--ref` that is a commit of the head or a tag and takes a local or remote branch; once a stacked change's base
   is moved back, the merge of the approved head and the carrying of its approval are refused with nothing changed, also of an approved head under a later commit, over a verdict a newer base gave the head and beside a tag
-  named like the base, forks that are no list of names and a verdict with no base are refused, the same head or a later tip judged again lands, and a verdict kept without its forks still merges
+  named like the base, forks that are no list of commit names, a head's either of two forks the base dropped and a verdict with no base are refused, the same head or a later tip judged again lands, and a verdict kept without its forks still merges
 - since-kept: `pick-verdict.py --since` calls `judge again`, keeping nothing, on a rebased branch whose binary file or whose line endings alone changed, whose
   conflict was resolved, or whose manifest changed in more than its `version`, on code or a manifest committed after the approval and reverted in the work
   tree alone, on uncommitted or untracked code, on another JSON file's `version`, on code a `--ref` already holds, and names several files in order; it calls
@@ -1394,7 +1397,7 @@ def case_since_held(work):
     sandbox, tree, approved, _ = stacked("odd-forks")
     record = sandbox.repository / ".teamwork" / "changes" / "1.json"
     entry = json.loads(record.read_text())
-    for forked in (None, "abc", [1]):
+    for forked in (None, "abc", [1], ["a\0"], ["main"], [""]):
         record.write_text(json.dumps({**entry, "verdicts": [{**kept, "forks": forked} for kept in entry["verdicts"]]}))
         run = merged(sandbox, tree, approved)
         if run.returncode != 1 or "wrong verdicts" not in run.stderr or "Traceback" in run.stderr:
@@ -1405,6 +1408,23 @@ def case_since_held(work):
     run = judge(sandbox, tree, "1", check=False)
     if run.returncode != 1 or "no branch side" not in run.stderr or json.loads(record.read_text()) != entry:
         return replay_probe.fail(f"a verdict with no base: exit {run.returncode}: {run.stdout}{run.stderr[-600:]}")
+    # a head with two commits it left the base from, of which the base then keeps either one
+    for held in (0, 1):
+        sandbox, tree, _, _ = stacked(f"two-forks-{held}")
+        sandbox.git("switch", "-q", "side")
+        replay_probe.write_text(sandbox.repository, "s.py", "the base's\n")
+        sandbox.git("add", "s.py")  # not the worktrees beneath the checkout
+        sandbox.git("commit", "-q", "-m", "the base's own")
+        left = rev(sandbox, sandbox.repository, "HEAD"), rev(sandbox, tree, "HEAD")
+        sandbox.git("merge", "-q", "-m", "take the branch", left[1])
+        sandbox.git("switch", "-q", "main")
+        sandbox.git("merge", "-q", "-m", "take the base", left[0], cwd=tree)
+        judge(sandbox, tree, "1")
+        approved = rev(sandbox, tree, "HEAD")
+        sandbox.git("branch", "-f", "side", left[held])
+        record = sandbox.repository / ".teamwork" / "changes" / "1.json"
+        if failed := refused(sandbox, merged(sandbox, tree, approved), record, f"no longer holding {left[1 - held][:9]}"):
+            return replay_probe.fail(f"two forks, keeping {held}: {failed}")
     sandbox, tree, approved, _ = stacked("same-head")
     judge(sandbox, tree, "1")
     run = merged(sandbox, tree, approved)
@@ -1419,6 +1439,132 @@ def case_since_held(work):
     run = merged(sandbox, tree, approved)
     if run.returncode:
         return replay_probe.fail(f"a verdict with no forks: exit {run.returncode}: {run.stderr[-600:]}")
+    return 0
+
+
+def case_staged_under(work):
+    def staged(name, held, added, sparse=False):
+        """The merge of a change adding ADDED, with HELD staged in the base's checkout and gone from its disk; the run, the bases around it and the index's HELD."""
+        sandbox = setup(work / name)
+        tree, _ = worker(sandbox)
+        (tree / added).parent.mkdir(parents=True, exist_ok=True)
+        commit_in(sandbox, tree, added, "added\n", "add")
+        judge(sandbox, tree, "1")
+        if sparse:
+            sandbox.git("sparse-checkout", "set", "--no-cone", "/a.txt")
+        blob = sandbox.git("rev-parse", "HEAD:a.txt").strip()
+        sandbox.git("update-index", "--add", "--cacheinfo", f"100644,{blob},{held}")
+        before = rev(sandbox, sandbox.repository, "main")
+        run = merged(sandbox, tree, rev(sandbox, tree, "HEAD"))
+        return run, (before, rev(sandbox, sandbox.repository, "main")), sandbox.git("ls-files", "--", f":(literal){held}").splitlines()
+
+    for name, held, added, sparse in (("file-above", "x", "x/y", True), ("file-far-above", "x", "x/y/z", False), ("file-beneath", "d/mine", "d", False),
+                                      ("file-far-beneath", "d/e/mine", "d", False)):
+        run, (before, after), kept = staged(name, held, added, sparse)
+        if run.returncode != 1 or f"files, {held}, which the merge would overwrite" not in run.stderr or before != after or kept != [held]:
+            return replay_probe.fail(f"{name}: exit {run.returncode}, main {before[:9]} to {after[:9]}, index {kept}: {run.stdout}{run.stderr[-600:]}")
+    # a rename only the worktree's column marks lists its old name as a field of its own, whatever letters that name starts with
+    for name, old, added, held in (("rename-short", "ab", "b.txt", None), ("rename-tail", "xyzd", "d/new", None), ("rename-before", "README", "x/y", "x")):
+        sandbox = setup(work / name)
+        commit_in(sandbox, sandbox.repository, old, "tracked\n" * 3, "track")
+        sandbox.git("push", "-q", "origin", "main")
+        tree, _ = worker(sandbox)
+        (tree / added).parent.mkdir(parents=True, exist_ok=True)
+        commit_in(sandbox, tree, added, "added\n", "add")
+        judge(sandbox, tree, "1")
+        (sandbox.repository / old).rename(sandbox.repository / "A-moved")
+        sandbox.git("add", "-N", "A-moved")
+        if held:
+            blob = sandbox.git("rev-parse", "HEAD:a.txt").strip()
+            sandbox.git("update-index", "--add", "--cacheinfo", f"100644,{blob},{held}")
+        run = merged(sandbox, tree, rev(sandbox, tree, "HEAD"))
+        wanted = f"files, {held}, which the merge would overwrite" if held else ""
+        if run.returncode != (1 if held else 0) or wanted not in run.stderr:
+            return replay_probe.fail(f"{name}: exit {run.returncode}: {run.stdout}{run.stderr[-600:]}")
+    # a rename the index's column marks lists its old name too, and either name is lost to a move over it
+    for name, changed, lost in (("index-rename-before", "x/y", "x"), ("index-rename-old", "README", "README")):
+        sandbox = setup(work / name)
+        commit_in(sandbox, sandbox.repository, "README", "tracked\n" * 3, "track")
+        sandbox.git("push", "-q", "origin", "main")
+        tree, _ = worker(sandbox)
+        (tree / changed).parent.mkdir(parents=True, exist_ok=True)
+        commit_in(sandbox, tree, changed, "changed\n", "change")
+        judge(sandbox, tree, "1")
+        sandbox.git("mv", "README", "A-moved")
+        blob = sandbox.git("rev-parse", "HEAD:a.txt").strip()
+        sandbox.git("update-index", "--add", "--cacheinfo", f"100644,{blob},x")
+        run = merged(sandbox, tree, rev(sandbox, tree, "HEAD"))
+        if run.returncode != 1 or lost not in run.stderr.partition("files, ")[2].partition(", which the merge")[0].split(", "):
+            return replay_probe.fail(f"{name}: exit {run.returncode}: {run.stdout}{run.stderr[-600:]}")
+    sandbox = setup(work / "no-status")
+    tree, _ = worker(sandbox)
+    (tree / "x").mkdir()
+    commit_in(sandbox, tree, "x/y", "added\n", "add")
+    judge(sandbox, tree, "1")
+    sandbox.git("update-index", "--add", "--cacheinfo", f"100644,{sandbox.git('rev-parse', 'HEAD:a.txt').strip()},x")
+    sandbox.git("config", "status.renames", "bogus")  # a status git cannot make
+    before = rev(sandbox, sandbox.repository, "main")
+    run = merged(sandbox, tree, rev(sandbox, tree, "HEAD"))
+    sandbox.git("config", "--unset", "status.renames")
+    if run.returncode != 1 or "no list of what" not in run.stderr or before != rev(sandbox, sandbox.repository, "main") or sandbox.git("ls-files", "--", "x").split() != ["x"]:
+        return replay_probe.fail(f"no-status: exit {run.returncode}: {run.stdout}{run.stderr[-600:]}")
+    # a submodule told to be overlooked: the change adds one beneath a staged file, or moves one whose other commit is staged
+    for name, moved, held in (("ignored-added", "x/y", "x"), ("ignored-moved", "s", "s")):
+        sandbox = setup(work / name)
+        first = rev(sandbox, sandbox.repository, "HEAD")
+        replay_probe.write_text(sandbox.repository, ".gitmodules",
+                                "".join(f'[submodule "{path}"]\n\tpath = {path}\n\turl = ./none\n\tignore = all\n' for path in ("x/y", "s")))
+        (sandbox.repository / "s").mkdir()
+        sandbox.git("add", ".gitmodules")
+        sandbox.git("update-index", "--add", "--cacheinfo", f"160000,{first},s")
+        sandbox.git("commit", "-q", "-m", "submodules")
+        sandbox.git("push", "-q", "origin", "main")
+        tree, _ = worker(sandbox)
+        (tree / moved).mkdir(parents=True, exist_ok=True)
+        sandbox.git("update-index", "--add", "--cacheinfo", f"160000,{rev(sandbox, tree, 'HEAD')},{moved}", cwd=tree)
+        sandbox.git("commit", "-q", "-m", "move the submodule", cwd=tree)
+        judge(sandbox, tree, "1")
+        staged_as = f"160000,{rev(sandbox, sandbox.repository, 'HEAD')},s" if held == "s" else f"100644,{sandbox.git('rev-parse', 'HEAD:a.txt').strip()},x"
+        sandbox.git("update-index", "--add", "--cacheinfo", staged_as)
+        index, before = sandbox.git("ls-files", "--stage"), rev(sandbox, sandbox.repository, "main")
+        run = merged(sandbox, tree, rev(sandbox, tree, "HEAD"))
+        if run.returncode != 1 or f"files, {held}, which the merge would overwrite" not in run.stderr or before != rev(sandbox, sandbox.origin, "main") or index != sandbox.git("ls-files", "--stage"):
+            return replay_probe.fail(f"{name}: exit {run.returncode}: {run.stdout}{run.stderr[-600:]}")
+    # a staged copy lists its source too, whose letters would read as a rename and take the entry listed after it
+    sandbox = setup(work / "copy")
+    commit_in(sandbox, sandbox.repository, "README", "tracked\n" * 9, "track")
+    sandbox.git("push", "-q", "origin", "main")
+    tree, _ = worker(sandbox)
+    (tree / "x").mkdir()
+    commit_in(sandbox, tree, "x/y", "added\n", "add")
+    judge(sandbox, tree, "1")
+    replay_probe.write_text(sandbox.repository, "w-copy", "tracked\n" * 9)
+    replay_probe.write_text(sandbox.repository, "README", "tracked\n" * 9 + "more\n")
+    sandbox.git("add", "README", "w-copy")
+    sandbox.git("update-index", "--add", "--cacheinfo", f"100644,{sandbox.git('rev-parse', 'HEAD:a.txt').strip()},x")
+    sandbox.git("config", "status.renames", "copies")
+    run = merged(sandbox, tree, rev(sandbox, tree, "HEAD"))
+    if run.returncode != 1 or "files, x, which the merge would overwrite" not in run.stderr:
+        return replay_probe.fail(f"copy: exit {run.returncode}: {run.stdout}{run.stderr[-600:]}")
+    sandbox = setup(work / "autostash")
+    tree, _ = worker(sandbox)
+    for text in ("staged\n", "unstaged\n"):
+        replay_probe.write_text(sandbox.repository, "a.txt", text)
+        if text == "staged\n":
+            sandbox.git("add", "a.txt")
+    sandbox.git("config", "merge.autoStash", "true")
+    run = merged(sandbox, tree, rev(sandbox, tree, "HEAD"))
+    if run.returncode or sandbox.git("show", ":a.txt") != "staged\n" or (sandbox.repository / "a.txt").read_text() != "unstaged\n":
+        return replay_probe.fail(f"autostash: exit {run.returncode}, index {sandbox.git('show', ':a.txt')!r}: {run.stderr[-600:]}")
+    # names holding any byte: a carriage return is no newline, and bytes that are no UTF-8 are a name like any other
+    for name, held, added, lost in (("return-beside", "a\n/x", "a\r", False), ("bytes-beside", "other\udce9", "x/y", False), ("bytes-above", "x/\udce9", "x", True)):
+        run, (before, after), kept = staged(name, held, added)
+        if run.returncode != int(lost) or (before == after) != lost or len(kept) != 1 or lost and "which the merge would overwrite" not in run.stderr:
+            return replay_probe.fail(f"{name}: exit {run.returncode}, index {kept}: {run.stderr[-600:]}")
+    for name, held, added in (("beside", "xy", "x/y"), ("sibling", "d/mine", "d/other"), ("longer-name", "xy", "x"), ("longer-leaf", "x/yz", "x/y")):
+        run, (before, after), kept = staged(name, held, added)
+        if run.returncode or before == after or kept != [held]:
+            return replay_probe.fail(f"{name}: exit {run.returncode}, index {kept}: {run.stderr[-600:]}")
     return 0
 
 
@@ -1573,7 +1719,7 @@ def case_approval_base(work):
     return 0
 
 
-CASES = {"approval-base": case_approval_base, "since-held": case_since_held, "since-kept": case_since_kept, "multiline-process": case_multiline_process, "half-done": case_half_done, "manifest-bytes": case_manifest_bytes, "keeps-ignored": case_keeps_ignored, "release": case_release, "finder": case_finder, "fix-count": case_fix_count, "pushes": case_pushes, "push-refused": case_push_refused, "no-gh": case_no_gh, "no-origin": case_no_origin, "swap-retired": case_swap_retired, "rebased": case_rebased,
+CASES = {"approval-base": case_approval_base, "staged-under": case_staged_under, "since-held": case_since_held, "since-kept": case_since_kept, "multiline-process": case_multiline_process, "half-done": case_half_done, "manifest-bytes": case_manifest_bytes, "keeps-ignored": case_keeps_ignored, "release": case_release, "finder": case_finder, "fix-count": case_fix_count, "pushes": case_pushes, "push-refused": case_push_refused, "no-gh": case_no_gh, "no-origin": case_no_origin, "swap-retired": case_swap_retired, "rebased": case_rebased,
          "conflict-marker": case_conflict_marker, "marker-lines": case_marker_lines, "merge-bytes": case_merge_bytes, "dirty-base": case_dirty_base, "owned-branches": case_owned_branches,
          "closed": case_closed, "named-causes": case_named_causes, "since-bytes": case_since_bytes, "strategy": case_strategy, "approved": case_approved}
 

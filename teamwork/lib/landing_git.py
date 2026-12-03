@@ -46,7 +46,7 @@ def read(path):
         wrong += [name for name in ("mergedAt", "mergeOid", "baseOid", "headRefOid") if not isinstance(entry.get(name), str | None)]
         wrong += [name for name in ("baseOid", "headRefOid") if entry.get("mergeOid") and not entry.get(name)]
         wrong += ["verdicts" for kept in entry.get("verdicts", []) if not (isinstance(kept["sha"], str) and isinstance(kept["verdict"], str)
-                                                                          and isinstance(forked := kept.get("forks", []), list) and all(isinstance(fork, str) for fork in forked))]
+                                                                          and isinstance(forked := kept.get("forks", []), list) and all(isinstance(fork, str) and re.fullmatch("[0-9a-f]+", fork) for fork in forked))]
     except Exception as e:  # whatever a hand-edited file raises, the cause to name is that file
         raise LookupError(f"cannot read {path}: {e!r}") from e
     # no output holds a lone surrogate and git takes no NUL in an argument, while a filed body may hold a NUL
@@ -314,23 +314,29 @@ def abandon(number, reason, writer):
     return f"file://{folder()}/{entry['number']}.json"
 
 
+def fields_listed(holder, listing, *argv):
+    """The NUL-separated fields `git ARGV` lists in HOLDER, read byte for byte, since a path holds any byte and a text read turns a carriage return into a newline;
+    LookupError naming the LISTING when git does not make it, since a list cut short would read as nothing to lose."""
+    done = subprocess.run(["git", *argv], cwd=holder, capture_output=True)
+    if done.returncode:
+        raise LookupError(f"no list of {listing}: {os.fsdecode(done.stderr).strip()}")
+    return os.fsdecode(done.stdout).split("\0")
+
+
 def clobbered(holder, base, commit):
     """The paths of HOLDER's worktree that the move from BASE to COMMIT would write over or remove and that git cannot give back: a file with uncommitted changes,
     or whatever sits untracked or ignored where the move adds a path; so the move can be refused before anything is pushed. Raises LookupError when git does not
-    list the move."""
+    list the worktree's changes or the move."""
     # NUL-separated, since a path with a space is quoted by the line form and split by whitespace; a renamed file lists its new path, then its old one
-    fields = iter(git("status", "--porcelain", "-z", "--untracked-files=no", cwd=holder).stdout.split("\0"))
+    fields = iter(fields_listed(holder, f"what {holder} holds uncommitted", "status", "--porcelain", "-z", "--untracked-files=no"))
     dirty = set()
     for field in fields:
         if field:
             dirty.add(field[3:])
-            if field[0] in "RC":
+            if {"R", "C"} & set(field[:2]):  # the index's column or the worktree's, as for a file renamed and added with `git add -N`
                 dirty.add(next(fields, ""))
-    # plumbing, which no diff setting of the person changes; each path follows its `:<old mode> <new mode> <old oid> <new oid> <status>` field
-    listed = git("diff-tree", "-r", "--no-renames", "-z", base, commit, cwd=holder)
-    if listed.returncode:
-        raise LookupError(f"no list of what the move from {base} to {commit} changes: {listed.stderr.strip()}")
-    fields = listed.stdout.split("\0")
+    # plumbing, told to list every submodule, since it leaves out one marked `ignore = all`; each path follows its `:<old mode> <new mode> <old oid> <new oid> <status>` field
+    fields = fields_listed(holder, f"what the move from {base} to {commit} changes", "diff-tree", "-r", "--no-renames", "--ignore-submodules=none", "-z", base, commit)
     moves = [(field.split(), path) for field, path in zip(fields[::2], fields[1::2])]
 
     # the filesystem, not a name, says what is one file: it may ignore case or the Unicode form, and git lists no file of a repository nested in the worktree
@@ -354,6 +360,10 @@ def clobbered(holder, base, commit):
                    for name in files + [name for name in folders if os.path.islink(os.path.join(parent, name))]) or bool(unlisted)
 
     lost = {path for field, path in moves if path in dirty}
+    # an index holds no file and folder of one name, so a path the move adds drops every entry above or beneath it, such as a file staged and no longer on disk
+    added = {pathlib.PurePosixPath(path) for field, path in moves if field[4] == "A"}
+    above = {parent for path in added for parent in path.parents}
+    lost |= {path for path in dirty if (place := pathlib.PurePosixPath(path)) in above or added.intersection(place.parents)}
     for field, path in moves:
         for place in [*reversed(pathlib.PurePosixPath(path).parents[:-1]), path]:
             there = os.path.join(holder, place)
@@ -486,7 +496,8 @@ def merge(number, sha):
             tagged.append(tag)
         pushed = push(number, entry["base"], commit, tags)
         # the worktree that has the base checked out moves with it, so its files never fall behind the branch
-        result = shown("merge", "--ff-only", "--quiet", commit, cwd=holder) if holder else shown("update-ref", f"refs/heads/{entry['base']}", commit, base)
+        # an autostash would put the person's changes back without what they had staged
+        result = shown("merge", "--ff-only", "--no-autostash", "--quiet", commit, cwd=holder) if holder else shown("update-ref", f"refs/heads/{entry['base']}", commit, base)
         if result.returncode and not pushed:
             raise LookupError(f"change {number}: {holder or entry['base']} did not take the merge, so nothing was merged: {result.stderr.strip()}")
     except LookupError:
