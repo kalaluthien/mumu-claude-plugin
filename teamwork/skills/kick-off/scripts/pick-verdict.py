@@ -14,13 +14,14 @@ one of the first three, else `approve` and, with a gap, a line telling the judge
 `--since` lists the files the head changes against <sha>, the head a judge approved, and those the work tree changes against the head, from any folder of
 the repository, a moved file under both its names. The head is compared with <sha>'s change since it left `--ref` replayed onto where the head left it, so a
 file the base gained, rebased onto or merged, is never named, and a file that replay conflicts in is. `--ref` is the base of `--change`'s change, and takes no
-other, else `main` by default; one that holds the head is refused, as is a head or <sha> that left it from more than one commit. It prints `merge` when each is a document (`*.md`), a file under a `fixtures/` folder or a plugin's `plugin.json` that differs in its `version`
+other, else `main` by default, and names a branch, local or remote; one that holds the head is refused, as is a head or <sha> that left it from more than one commit. It prints `merge` when each is a document (`*.md`), a file under a `fixtures/` folder or a plugin's `plugin.json` that differs in its `version`
 alone, else `judge again` with the other files and the other way: merge <sha> as approved, each such fix going as worker.md's Filing bar says.
 `--change` keeps the verdict on the local landing's change <n>, the one record its merge accepts, refusing a head that is not the branch tip:
 `--gaps` the judge's at <head>, the sha it judged, and `--since` on `merge` the approval of <sha> carried to the checkout's head, unless a `fix` was kept after
 that approval. Once the changes
 citing a task keep `fix` at three or more heads, a kept `fix` prints `BLOCKED due: a judge returned fix <n> times on #<task>; ask your manager by BLOCKED:`,
 or, when a change record cannot be read, the line naming it.
+A kept verdict records where its head left the base, and an approval is not carried once the base was moved back or rewritten past that.
 Exits 0 after a verdict, 1 naming the cause when git cannot read <sha> or <ref> or the change keeps no verdict, 2 with this text for a class it
 does not know or a call it cannot read. Python 3.14, with the plugin's lib."""
 
@@ -177,8 +178,13 @@ def main(args):
         base = base_of(change) if change else None
         if base and ref and ref != base:
             sys.exit(f"pick-verdict: change {change} merges into {base}, so --ref names no other: {ref}")
-        # the base is a branch, which a tag of its name would shadow
-        ref = f"refs/heads/{base}" if base else ref or "main"
+        # the base is a branch, which a tag of its name would shadow; any other commit, such as one of the head's own, would hide what lies below it
+        name = base or ref or "main"
+        branches = [full for full in (f"refs/heads/{name}", f"refs/remotes/{name}", name)
+                    if full.startswith(("refs/heads/", "refs/remotes/")) and not git(root, "show-ref", "--verify", "--quiet", full).returncode]
+        if not branches:
+            sys.exit(f"pick-verdict: git cannot read {name} as a branch, so name the branch the change merges into")
+        ref = branches[0]
         commits = []
         for named_ref in (args[1], ref, "HEAD"):
             read = git(root, "rev-parse", "--verify", f"{named_ref}^{{commit}}")

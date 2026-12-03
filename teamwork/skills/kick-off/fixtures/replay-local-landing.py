@@ -45,6 +45,9 @@ usage: replay-local-landing.py [--case <name>]   (no argument: every one in turn
   nothing; a tip whose hunk is the approved one at other lines is refused
 - approval-base: `--since` on a change of another base, rebased onto `main`, calls `judge again` and refuses `--ref main`, while a document fix on that base keeps
   the approval, named by a short sha; an approval older than a `fix` at the tip or before it is not carried, nor one of a head no judge read, a newer one is; a tag named like the base hides no code, a head with two merge bases is refused, the merge refuses a rebased tip sent back, reworded or not, and takes one approved after that `fix`, an approved head with two merge bases is refused too, and the approved head itself lands under or after a rejected later commit and the merge refuses a rebase that kept a file the base deleted
+- since-held: `pick-verdict.py --since` refuses a `--ref` that is a commit of the head or a tag and takes a local or remote branch; once a stacked change's base
+  is moved back, the merge of the approved head and the carrying of its approval are refused with nothing changed, also of an approved head under a later commit, over a verdict a newer base gave the head and beside a tag
+  named like the base, forks that are no list of names and a verdict with no base are refused, the same head or a later tip judged again lands, and a verdict kept without its forks still merges
 - since-kept: `pick-verdict.py --since` calls `judge again`, keeping nothing, on a rebased branch whose binary file or whose line endings alone changed, whose
   conflict was resolved, or whose manifest changed in more than its `version`, on code or a manifest committed after the approval and reverted in the work
   tree alone, on uncommitted or untracked code, on another JSON file's `version`, on code a `--ref` already holds, and names several files in order; it calls
@@ -1284,11 +1287,138 @@ def case_since_kept(work):
             return replay_probe.fail(f"{name}: exit {run.returncode}, kept {kept}, expected merge: {run.stdout}{run.stderr[-300:]}")
     refused = {"no-head": (False, orphan, "nosuch", [], "cannot read nosuch"), "no-ref": (False, orphan, None, ["nosuch"], "cannot read nosuch"),
                "no-base": (True, orphan, None, ["lone"], "cannot replay"), "no-listing": (False, broken_index, None, [], "cannot list"),
-               "contained": (False, committed("code.py", b"unjudged = 1\n"), None, ["HEAD"], "holds the head")}
+               "contained": (False, committed("code.py", b"unjudged = 1\n"), None, ["probe-worker"], "holds the head")}
     for name, (rebase, fix, of, ref, cause) in refused.items():
         run, _, kept = since(work / name, rebase, fix, ref=ref, of=of, change=name not in ("no-ref", "no-base", "contained"))
         if run.returncode != 1 or cause not in run.stderr or "Traceback" in run.stderr or kept:
             return replay_probe.fail(f"{name}: exit {run.returncode}, kept {kept}, expected {cause!r}: {run.stdout}{run.stderr[-300:]}")
+    return 0
+
+
+def case_since_held(work):
+    def own(sandbox, tree):
+        """A code commit, tagged, and a document commit after it, so `HEAD~1` and `own` each name the code."""
+        committed("code.py", b"unjudged = 1\n")(sandbox, tree)
+        sandbox.git("tag", "own", cwd=tree)
+        sandbox.git("update-ref", "ORIG_HEAD", "HEAD", cwd=tree)
+        committed("z.md", b"a note\n")(sandbox, tree)
+
+    for name, rebase, ref in (("own-commit", False, "HEAD~1"), ("own-commit-rebased", True, "HEAD~1"), ("own-tag", True, "own"), ("own-pseudo-ref", True, "ORIG_HEAD"),
+                              ("own-full-tag", True, "refs/tags/own"),
+                              ("own-below-branch", True, "probe-worker~1")):
+        run, _, kept = since(work / name, rebase, own, ref=[ref], change=False)
+        if run.returncode != 1 or "as a branch" not in run.stderr or run.stdout or kept:
+            return replay_probe.fail(f"{name}: exit {run.returncode}, kept {kept}: {run.stdout}{run.stderr[-300:]}")
+
+    def shadowed(sandbox, tree):
+        own(sandbox, tree)
+        sandbox.git("update-ref", "refs/remotes/main", "HEAD~1", cwd=tree)
+
+    run, _, kept = since(work / "shadowed", False, shadowed, change=False)
+    if run.returncode or not run.stdout.startswith("judge again"):
+        return replay_probe.fail(f"a remote ref named like the base: exit {run.returncode}: {run.stdout}{run.stderr[-300:]}")
+
+    def remote(sandbox, tree):
+        sandbox.git("update-ref", "refs/remotes/origin/main", "main")
+
+    for ref in ("origin/main", "refs/remotes/origin/main", "refs/heads/main"):
+        run, _, _ = since(work / ref.replace("/", "-"), True, remote, ref=[ref], change=False)
+        if run.returncode or not run.stdout.startswith("merge"):
+            return replay_probe.fail(f"--ref {ref}: exit {run.returncode}: {run.stdout}{run.stderr[-300:]}")
+
+    def stacked(name, before=lambda sandbox: None):
+        sandbox = setup(work / name)
+        sandbox.git("switch", "-q", "-c", "side")
+        commit_in(sandbox, sandbox.repository, "under.py", "dropped later\n", "under")
+        sandbox.git("switch", "-q", "main")
+        tree = pathlib.Path(script(sandbox, SCRIPTS / "add-worktree.py", "probe-worker", "side", check=True).stdout.strip())
+        commit_in(sandbox, tree, "b.txt", "work\n", "work")
+        replay_probe.write_text(sandbox.work, "body.md", "Probe change. Closes #1.\n")
+        script(sandbox, LANDING, "change", "probe-worker", "Probe change", sandbox.work / "body.md", "side", cwd=tree, check=True)
+        before(sandbox)
+        judge(sandbox, tree, "1")
+        approved = rev(sandbox, tree, "HEAD")
+        under = rev(sandbox, sandbox.repository, "refs/heads/side")
+        sandbox.git("branch", "-f", "side", f"{under}~1")
+        return sandbox, tree, approved, under
+
+    def refused(sandbox, run, record, cause):
+        before = rev(sandbox, sandbox.repository, "side"), record.read_text()
+        if run.returncode != 1 or cause not in run.stderr or "Traceback" in run.stderr:
+            return f"exit {run.returncode}: {run.stdout}{run.stderr[-600:]}"
+        return "" if (rev(sandbox, sandbox.repository, "side"), record.read_text()) == before else "the base or the record moved"
+
+    sandbox, tree, approved, under = stacked("moved-back")
+    cause = f"side was moved back or rewritten since the verdict at {approved[:9]}, no longer holding {under[:9]}"
+    record = sandbox.repository / ".teamwork" / "changes" / "1.json"
+    if failed := refused(sandbox, merged(sandbox, tree, approved), record, cause):
+        return replay_probe.fail(f"a merge onto a base moved back: {failed}")
+    commit_in(sandbox, tree, "z.md", "a note\n", "a note")
+    if failed := refused(sandbox, script(sandbox, VERDICT, "--since", approved, "--change", "1", cwd=tree), record, cause):
+        return replay_probe.fail(f"an approval carried on a base moved back: {failed}")
+    # a judge who reads the tip against the base as it is now may approve it
+    judge(sandbox, tree, "1")
+    run = merged(sandbox, tree, rev(sandbox, tree, "HEAD"))
+    if run.returncode:
+        return replay_probe.fail(f"a tip judged again: exit {run.returncode}: {run.stderr[-600:]}")
+    # an approved head under a later commit
+    sandbox, tree, approved, under = stacked("under-later")
+    commit_in(sandbox, tree, "late.py", "later\n", "later")
+    record = sandbox.repository / ".teamwork" / "changes" / "1.json"
+    if failed := refused(sandbox, merged(sandbox, tree, approved), record, f"no longer holding {under[:9]}"):
+        return replay_probe.fail(f"a merge of an approved head under a later commit: {failed}")
+    # a carry onto a head that already keeps a verdict from a newer base, which then moves back
+    sandbox, tree, approved, under = stacked("carried-over")
+    sandbox.git("branch", "-f", "side", under)
+    sandbox.git("switch", "-q", "side")
+    (sandbox.repository / "fixtures").mkdir()
+    replay_probe.write_text(sandbox.repository, "fixtures/replay.py", "of the base\n")
+    sandbox.git("add", "fixtures")  # not the worktrees beneath the checkout
+    sandbox.git("commit", "-q", "-m", "a fixture")
+    sandbox.git("switch", "-q", "main")
+    sandbox.git("merge", "-q", "-m", "merge the base", "side", cwd=tree)
+    judge(sandbox, tree, "1")
+    sandbox.git("branch", "-f", "side", under)
+    record = sandbox.repository / ".teamwork" / "changes" / "1.json"
+    if failed := refused(sandbox, script(sandbox, VERDICT, "--since", approved, "--change", "1", cwd=tree), record, "no longer holding"):
+        return replay_probe.fail(f"a carry over a verdict from a newer base: {failed}")
+    # a tag named like the base, at the commit moved back to when judged and at the one dropped afterwards
+    sandbox, tree, approved, under = stacked("tagged", lambda sandbox: sandbox.git("tag", "side", "main"))
+    record = sandbox.repository / ".teamwork" / "changes" / "1.json"
+    if json.loads(record.read_text())["verdicts"][-1]["forks"] != [under]:
+        return replay_probe.fail(f"a tag named like the base at the judge: {record.read_text()}")
+    sandbox.git("tag", "-f", "side", under)
+    run = merged(sandbox, tree, approved)
+    if run.returncode != 1 or f"no longer holding {under[:9]}" not in run.stderr:
+        return replay_probe.fail(f"a tag named like the base at the merge: exit {run.returncode}: {run.stderr[-600:]}")
+    sandbox, tree, approved, _ = stacked("odd-forks")
+    record = sandbox.repository / ".teamwork" / "changes" / "1.json"
+    entry = json.loads(record.read_text())
+    for forked in (None, "abc", [1]):
+        record.write_text(json.dumps({**entry, "verdicts": [{**kept, "forks": forked} for kept in entry["verdicts"]]}))
+        run = merged(sandbox, tree, approved)
+        if run.returncode != 1 or "wrong verdicts" not in run.stderr or "Traceback" in run.stderr:
+            return replay_probe.fail(f"forks {forked!r}: exit {run.returncode}: {run.stderr[-600:]}")
+    record.write_text(json.dumps(entry))
+    sandbox.git("branch", "-D", "side")
+    sandbox.git("tag", "side", "main")  # no branch, whatever else has its name
+    run = judge(sandbox, tree, "1", check=False)
+    if run.returncode != 1 or "no branch side" not in run.stderr or json.loads(record.read_text()) != entry:
+        return replay_probe.fail(f"a verdict with no base: exit {run.returncode}: {run.stdout}{run.stderr[-600:]}")
+    sandbox, tree, approved, _ = stacked("same-head")
+    judge(sandbox, tree, "1")
+    run = merged(sandbox, tree, approved)
+    if run.returncode:
+        return replay_probe.fail(f"the same head judged again: exit {run.returncode}: {run.stderr[-600:]}")
+    # a verdict kept before forks were recorded still merges
+    sandbox, tree, approved, _ = stacked("unrecorded")
+    sandbox.git("branch", "-f", "side", rev(sandbox, tree, "HEAD~1"))
+    record = sandbox.repository / ".teamwork" / "changes" / "1.json"
+    entry = json.loads(record.read_text())
+    record.write_text(json.dumps({**entry, "verdicts": [{name: value for name, value in kept.items() if name != "forks"} for kept in entry["verdicts"]]}))
+    run = merged(sandbox, tree, approved)
+    if run.returncode:
+        return replay_probe.fail(f"a verdict with no forks: exit {run.returncode}: {run.stderr[-600:]}")
     return 0
 
 
@@ -1443,7 +1573,7 @@ def case_approval_base(work):
     return 0
 
 
-CASES = {"approval-base": case_approval_base, "since-kept": case_since_kept, "multiline-process": case_multiline_process, "half-done": case_half_done, "manifest-bytes": case_manifest_bytes, "keeps-ignored": case_keeps_ignored, "release": case_release, "finder": case_finder, "fix-count": case_fix_count, "pushes": case_pushes, "push-refused": case_push_refused, "no-gh": case_no_gh, "no-origin": case_no_origin, "swap-retired": case_swap_retired, "rebased": case_rebased,
+CASES = {"approval-base": case_approval_base, "since-held": case_since_held, "since-kept": case_since_kept, "multiline-process": case_multiline_process, "half-done": case_half_done, "manifest-bytes": case_manifest_bytes, "keeps-ignored": case_keeps_ignored, "release": case_release, "finder": case_finder, "fix-count": case_fix_count, "pushes": case_pushes, "push-refused": case_push_refused, "no-gh": case_no_gh, "no-origin": case_no_origin, "swap-retired": case_swap_retired, "rebased": case_rebased,
          "conflict-marker": case_conflict_marker, "marker-lines": case_marker_lines, "merge-bytes": case_merge_bytes, "dirty-base": case_dirty_base, "owned-branches": case_owned_branches,
          "closed": case_closed, "named-causes": case_named_causes, "since-bytes": case_since_bytes, "strategy": case_strategy, "approved": case_approved}
 
