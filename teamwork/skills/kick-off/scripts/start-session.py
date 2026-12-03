@@ -123,9 +123,6 @@ def main(args):
     if options.model in TIERS:  # a tier word reaches claude as a model name, and the session stops at "issue with the selected model"
         print(f"start-session.py: --model {options.model}: a tier, not a model; pass {TIERS[options.model]}.", file=sys.stderr)
         return 2
-    if role == "manager" and (options.model, options.effort) != ("opus", "low"):  # a manager that reads the agent adapter's Tier by work lines would pass high
-        print(f"start-session.py: a manager runs at opus, low: using that, not {options.model}, {options.effort}.", file=sys.stderr)
-        options.model, options.effort = "opus", "low"
     if options.channel and role != "sentinel":  # a channel delivers messages at any time, which only a sentinel's standing duty waits for
         print(f"start-session.py: --channel: only a sentinel listens on a channel, and {options.name} is a {role}.", file=sys.stderr)
         return 2
@@ -137,6 +134,9 @@ def main(args):
     if stray := sorted(set(options.allow) - set(role_off)):
         print(f"start-session.py: --allow {', '.join(stray)}: not a tool this role has off, which is {', '.join(role_off) or 'none'}", file=sys.stderr)
         return 2
+    if role == "manager" and (options.model, options.effort) != ("opus", "low"):  # a manager that reads the agent adapter's Tier by work lines would pass high
+        print(f"start-session.py: a manager runs at opus, low: using that, not {options.model}, {options.effort}.", file=sys.stderr)
+        options.model, options.effort = "opus", "low"
     off = [tool for tool in role_off if tool not in options.allow]
     listed = session.sessions()[0]
     if any(listed_agent.get("name") == options.name for listed_agent in listed):

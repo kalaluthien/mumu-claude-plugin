@@ -19,6 +19,7 @@ import data_folder  # noqa: E402
 import landing  # noqa: E402
 from landing_git import git  # noqa: E402
 import team_names  # noqa: E402
+import usage_parser  # noqa: E402
 
 
 # Only a branch a worker made is deleted on the remote; any other name may be somebody's live branch.
@@ -87,8 +88,7 @@ def main(args):
     caller = pathlib.Path.cwd()  # before `--repository` moves this process: the shell that called it stands here
     args = data_folder.enter(args, __doc__)
     if not args or any(argument.startswith("-") for argument in args):
-        print(__doc__, file=sys.stderr)
-        return 2
+        usage_parser.refuse_call(__doc__, usage_parser.misfit(args, "name") if len(args) < 2 else usage_parser.misfit([argument for argument in args if argument.startswith("-")]))
     try:
         for name in args:  # every name is read before any worktree goes
             data_folder.worktree(name)

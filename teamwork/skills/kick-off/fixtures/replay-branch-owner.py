@@ -18,6 +18,7 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "lib"))
 import replay_probe  # noqa: E402
+import usage_parser  # noqa: E402
 
 SCRIPTS = pathlib.Path(__file__).resolve().parents[1] / "scripts"
 LANDING = SCRIPTS.parent / "references" / "adapters" / "landing-git" / "scripts" / "use-landing.py"
@@ -72,8 +73,7 @@ def run_case(work, branch, closer, allowed):
 
 def main(args):
     if args:
-        print(__doc__, file=sys.stderr)
-        return 2
+        usage_parser.refuse_call(__doc__, usage_parser.misfit(args))
     failures = []
     for name, (branch, closer, allowed) in CASES.items():
         with replay_probe.scratch("branch-owner-") as work:

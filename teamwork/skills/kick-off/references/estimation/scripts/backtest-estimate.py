@@ -11,7 +11,6 @@ levels, the last 40% only score: held-out coverage of the per-task range, its me
 the estimator and for the baseline (the p10-p90 of all earlier tasks), then how often the bootstrap total covers the
 actual sum over 5 consecutive tasks. `--from-json` is {"<repository>": [tasks]} in place of the board."""
 import argparse
-import json
 import pathlib
 import sys
 
@@ -27,9 +26,11 @@ def main(args):
         print(__doc__)
         return 0
     parser = usage_parser.parser(__doc__, description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--from-json", type=lambda path: json.load(open(path)))
+    parser.add_argument("--from-json", type=usage_parser.json_file)
     options = parser.parse_args(data_folder.enter(args, __doc__))
     fixture = options.from_json
+    if fixture and not isinstance(fixture, dict):
+        sys.exit("backtest-estimate.py: --from-json: the file holds no object of histories by repository")
     repos = list(fixture) if fixture else [task_history.own_repository()]
     pooled = [0, 0]
     for repo in repos:

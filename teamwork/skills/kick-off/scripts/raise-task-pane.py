@@ -8,7 +8,11 @@ usage: raise-task-pane.py
 
 Prints what the call asks and exits 0; the pane opens, or closes and opens again to come forward, as the call ends. Standard library only, Python 3.14."""
 
+import pathlib
 import sys
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "lib"))
+import usage_parser  # noqa: E402
 
 
 def main(args):
@@ -16,8 +20,7 @@ def main(args):
         print(__doc__)
         return 0
     if args:
-        print(__doc__, file=sys.stderr)
-        return 2
+        usage_parser.refuse_call(__doc__, usage_parser.misfit(args))
     print("raise-task-pane: the Tasks pane opens or comes forward as this call ends, in a manager session whose plugins are loaded")
     return 0
 

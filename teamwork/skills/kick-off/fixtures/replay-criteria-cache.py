@@ -33,6 +33,7 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "lib"))
 import replay_probe  # noqa: E402
+import usage_parser  # noqa: E402
 
 SCRIPT = pathlib.Path(__file__).resolve().parents[1] / "scripts" / "run-criteria.py"
 BOARD = SCRIPT.with_name("use-board.py")
@@ -42,8 +43,7 @@ BODY = ("## Goal\n\nThe probe has a flow.\n\nPath: caller: a probe; before: noth
 
 def main(args):
     if args:
-        print(__doc__, file=sys.stderr)
-        return 2
+        usage_parser.refuse_call(__doc__, usage_parser.misfit(args))
     with replay_probe.scratch("criteria-cache-") as work:
         return replay(work)
 

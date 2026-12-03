@@ -15,6 +15,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "lib"))
 import board  # noqa: E402
 import data_folder  # noqa: E402
 import record_types  # noqa: E402
+import usage_parser  # noqa: E402
 
 
 def main(args):
@@ -24,13 +25,11 @@ def main(args):
     args = data_folder.enter(args, __doc__)
     nodes = None
     if any(argument.startswith("--") for argument in args[1:]):
-        print(__doc__, file=sys.stderr)
-        return 2
+        usage_parser.refuse_call(__doc__, usage_parser.misfit(args, "number", known=("--nodes",)))
     if args[:1] == ["--nodes"] and len(args) == 3:  # kept --nodes as a seam: the pane's replays feed task nodes from a file, not the board
         nodes, args = json.loads(pathlib.Path(args[1]).read_text()), args[2:]
     if len(args) != 1 or not args[0].isdigit():
-        print(__doc__, file=sys.stderr)
-        return 2
+        usage_parser.refuse_call(__doc__, "--nodes: takes <file> <number>" if args[:1] == ["--nodes"] else f"<number> {args[0]}: is no number" if len(args) == 1 and not args[0].startswith("-") else usage_parser.misfit(args, "number"))
     if nodes is None:
         task = board.fresh(args[0])
     else:

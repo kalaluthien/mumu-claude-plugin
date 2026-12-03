@@ -30,6 +30,7 @@ import session  # noqa: E402
 import team_gaps  # noqa: E402
 import team_names  # noqa: E402
 import team_signal  # noqa: E402
+import usage_parser  # noqa: E402
 
 POLL = float(os.environ.get("TEAMWORK_MONITOR_POLL", 60))  # the sessions are read each poll, which costs no board read
 REFRESH = 900  # a change made outside the team, such as the owner's comment on the web, sends no signal
@@ -101,8 +102,10 @@ def main(args):
         print(__doc__)
         return 0
     if args and not (args[0] == "--polls" and len(args) == 2 and args[1].isascii() and args[1].isdigit() and int(args[1]) > 0):
-        print(__doc__, file=sys.stderr)
-        return 2
+        flags = [argument for argument in args[1:] if argument.startswith("--")]
+        value = "".join(f" {argument or repr(argument)}" for argument in args[1:])
+        usage_parser.refuse_call(__doc__, usage_parser.misfit(args, known=("--polls",)) if args[0] != "--polls" else usage_parser.misfit(flags) if flags
+                                 else usage_parser.misfit(args[2:]) if len(args) > 2 else f"--polls{value}: wants a number of 1 or more")
     polls = int(args[1]) if args else None  # a replay waits for the exit, where a sleep would only guess when the lines are out
     shown = set()
     waiting = set()  # a worker's tasks waiting on a task, so a restart reports no wait that ended long ago

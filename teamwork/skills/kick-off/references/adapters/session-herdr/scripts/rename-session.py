@@ -19,6 +19,7 @@ import agent  # noqa: E402
 import board_writers  # noqa: E402
 import claude_config  # noqa: E402
 import session  # noqa: E402
+import usage_parser  # noqa: E402
 
 TRIES = 3
 # kept TEAMWORK_RENAME_SESSION_DRAFT_WAIT as a seam: a replay waits a second, not the half minute the owner gets
@@ -55,8 +56,7 @@ def main(args):
         print(__doc__)
         return 0
     if len(args) != 1 or args[0].startswith("-"):
-        print(__doc__, file=sys.stderr)
-        return 2
+        usage_parser.refuse_call(__doc__, usage_parser.misfit(args, "name"))
     name = args[0]
     _, me = session.own_interactive()
     if not me:

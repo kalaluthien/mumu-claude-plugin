@@ -11,7 +11,7 @@
   `no feature predicts`, which is what the judge's flat verdict rule rests on;
 - `planted`: the same table with `missed` planted on every round naming a document gap prints that class as predicting, its gain
   within 0.02 of the variance a perfect feature removes and reached by 0 of 400 shuffles;
-- `refused`: a missing table, one with no missed round and an option print the usage, exit 2.
+- `refused`: a missing table, one with no missed round and an option print what was wrong, then the usage, exit 2.
 
 usage: replay-gap-features.py"""
 import pathlib
@@ -21,6 +21,7 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "lib"))
 import replay_probe  # noqa: E402
+import usage_parser  # noqa: E402
 
 SKILL = pathlib.Path(__file__).resolve().parents[1]
 SCRIPT = SKILL / "references" / "judge" / "scripts" / "test-gap-features.py"
@@ -43,8 +44,7 @@ def band(number, edges):
 
 def main(args):
     if args:
-        print(__doc__, file=sys.stderr)
-        return 2
+        usage_parser.refuse_call(__doc__, usage_parser.misfit(args))
     cases = replay_probe.Cases()
     header, *rows = [line.split("\t") for line in TABLE.read_text().splitlines()]
     with replay_probe.scratch("gap-features-") as work:
@@ -98,9 +98,9 @@ def main(args):
         cases.step("planted", document[0] == 0 and perfect[0] == "predicts" and abs(float(perfect[3]) - share * (1 - share)) < 0.02 and perfect[4] == "0"
                    and re.fullmatch(r"features that predict: (.*, )?names a document gap(, .*)?", document[1].splitlines()[-1]),
                    document[1][-1500:])
-        usage = (2, "", SCRIPT.read_text().split('"""')[1] + "\n")
+        usage = SCRIPT.read_text().split('"""')[1] + "\n"
         refused = [run(str(pathlib.Path(work, "nowhere.tsv"))), run(table("calm.tsv", lambda row, index: "none")), run("--x")]
-        cases.step("refused", refused == [usage] * len(refused), refused)
+        cases.step("refused", all(code == 2 and not out and error.startswith("test-gap-features.py: ") and error.endswith(usage) for code, out, error in refused), refused)
     return cases.finish()
 
 

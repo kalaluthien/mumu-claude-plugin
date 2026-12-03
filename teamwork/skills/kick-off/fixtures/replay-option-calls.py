@@ -4,9 +4,9 @@
 # ///
 """Call every teamwork script that takes words with `--help` and with an unknown `--x` at each word position of a valid call, on a throwaway git board in the fixtures' sandbox, with the fake herdr, and list each call not answered as AGENTS.md's Script form says.
 
-usage: replay-option-calls.py [root]
+usage: replay-option-calls.py [--named] [root]
 
-A help call is answered when the script exits 0, prints `usage:` on stdout and nothing on stderr; an unknown option when it exits 2, prints `usage:` on stderr and nothing on stdout; either leaves the folder, the git refs and worktrees, and the herdr call log as they were. Prints one `option <script>: <call> gave <answer>` line per call not answered, and a script that takes words but has no valid call in CALLS, then a summary line `<n> scripts, <n> calls, <n> not answered`, and exits 0 only when none failed."""
+A help call is answered when the script exits 0, prints `usage:` on stdout and nothing on stderr; an unknown option when it exits 2, prints `usage:` on stderr and nothing on stdout; either leaves the folder, the git refs and worktrees, and the herdr call log as they were. Prints one `option <script>: <call> gave <answer>` line per call not answered, and a script that takes words but has no valid call in CALLS, then a summary line `<n> scripts, <n> calls, <n> not answered`, and exits 0 only when none failed. A refusal's first stderr line must name the unknown option, or the flag before it that the option left without a value; `run-criteria.py --jobs 0` and `--hunks --base`, and `--repository` with no folder and given twice, and each call a script reads itself must name there the argument that is wrong or missing; a `--from-json` input that cannot be used ends in one such line, exit 1; and `run-criteria.py --base`, alone or with `--jobs 2`, and `--from-json` on an empty history are not refused and end in no traceback. `--named` prints `ok named` when every call is answered."""
 import concurrent.futures
 import pathlib
 import re
@@ -15,6 +15,7 @@ import sys
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[2] / "lib"))
 import replay_probe  # noqa: E402
+import usage_parser  # noqa: E402
 
 PLUGIN = "teamwork"
 UNKNOWN = ("--help", "--x")
@@ -24,11 +25,11 @@ CALLS = {
     "hooks/print-task-markdown.py": [["1"], ["--nodes", "body", "1"]],
     "skills/kick-off/scripts/add-worktree.py": [["name", "main", "branch"]],
     "skills/kick-off/scripts/answer-prompt.py": [["name", "1"]],
-    "skills/kick-off/references/estimation/scripts/backtest-estimate.py": [["--from-json", "body"]],
+    "skills/kick-off/references/estimation/scripts/backtest-estimate.py": [["--from-json", "history"]],
     "skills/kick-off/scripts/check-criteria.py": [["--task", "1", "body"], ["--cut-off"]],
     "skills/kick-off/scripts/close-session.py": [["name"]],
     "skills/kick-off/scripts/convert-records.py": [["--repository", "."]],
-    "skills/kick-off/references/estimation/scripts/estimate-task-time.py": [["--from-json", "body", "--expect-restarts", "1", "--wait", "name=1", "--seed", "1", "url"]],
+    "skills/kick-off/references/estimation/scripts/estimate-task-time.py": [["--from-json", "history", "--expect-restarts", "1", "--wait", "name=1", "--seed", "1", "url"]],
     "skills/kick-off/references/worker/scripts/list-additions.py": [["1"]],
     "skills/kick-off/references/estimation/scripts/list-session-restarts.py": [["name"]],
     "skills/kick-off/scripts/list-sessions.py": [["--me"]],
@@ -78,7 +79,7 @@ def takes_words(path):
 def build_sandbox(root, work):
     """The sandbox of WORK, whose repository holds the files the calls name and a board holding task 1."""
     sandbox = replay_probe.Sandbox(work)
-    for name, text in (("body", "A body.\n"), ("diff", "--- a\n+++ b\n@@ -1 +1 @@\n-A\n+B\n"), ("file", "x\n")):
+    for name, text in (("body", "A body.\n"), ("diff", "--- a\n+++ b\n@@ -1 +1 @@\n-A\n+B\n"), ("file", "x\n"), ("history", "{}\n"), ("empty", '{"history": [], "tasks": []}\n'), ("list", "[1]\n"), ("columns", "x\ny\n"), ("nothing", ""), ("nobody", "[]\n"), ("repos", '{"o/r": []}\n')):
         replay_probe.write_text(sandbox.repository, name, text)
     seeded = sandbox.python(root / PLUGIN / "skills/kick-off/scripts/use-board.py", "file", "--title", "Seed the board", "--body", "body", timeout=30)
     if seeded.returncode:
@@ -105,7 +106,185 @@ def wrong_answer(call, answered):
     """Whether ANSWERED is not the answer to CALL: a help call's usage on stdout and exit 0, else a refusal's on stderr and exit 2."""
     if "--help" in call:
         return answered.returncode != 0 or answered.stderr or "usage:" not in answered.stdout
-    return answered.returncode != 2 or answered.stdout or "usage:" not in answered.stderr
+    if answered.returncode != 2 or answered.stdout or "usage:" not in answered.stderr:
+        return True
+    first = answered.stderr.splitlines()[0]
+    at = call.index("--x")
+    return not any(word in first for word in ["--x", *[word for word in call[:at][-1:] if word.startswith("--")]])
+
+
+K, ADAPTERS, ESTIMATION = "skills/kick-off/scripts/", "skills/kick-off/references/adapters/", "skills/kick-off/references/estimation/scripts/"
+LANDING, TELL = ADAPTERS + "landing-git/scripts/use-landing.py", ADAPTERS + "message-herdr/scripts/tell-session.py"
+GAPS, SCOPE = "skills/kick-off/references/judge/scripts/test-gap-features.py", "skills/kick-off/references/manager/scripts/print-scope-folder.py"
+# a refused call and what its first stderr line must hold after the script's name
+NAMED = ((K + "run-criteria.py", ["--jobs", "0", "--hunks", "body"], "--jobs 0"),
+         (K + "run-criteria.py", ["--hunks", "--base", "body"], "--base"),
+         (K + "run-criteria.py", ["--since", "abc", "--base", "body"], "--base"),
+         (K + "use-board.py", ["read", "1", "--repository"], "--repository: names no folder"),
+         (K + "use-board.py", ["--repository", ".", "--repository", ".", "read", "1"], "--repository: given twice"),
+         ("hooks/list-task-board.py", [], "missing <project>"),
+         ("hooks/list-task-board.py", ["a", "b"], "unexpected argument b"),
+         ("hooks/list-task-board.py", ["a", "--width", "abc"], "--width abc: wants a number"),
+         ("hooks/list-task-board.py", ["a", "--width"], "--width: wants a number"),
+         ("hooks/list-task-board.py", ["a", "--width", ""], "--width '': wants a number"),
+         ("hooks/list-task-board.py", ["--nodes"], "--nodes: missing its file"),
+         ("hooks/print-task-markdown.py", ["1", "--x"], "unknown option --x"),
+         ("hooks/print-task-markdown.py", [], "missing <number>"),
+         ("hooks/print-task-markdown.py", ["1x"], "<number> 1x: is no number"),
+         ("hooks/print-task-markdown.py", ["--nodes", "body"], "--nodes: takes <file> <number>"),
+         ("hooks/wait-team-change.py", ["x"], "unexpected argument x"),
+         ("monitors/print-team-gaps.py", ["x"], "unexpected argument x"),
+         ("monitors/print-team-gaps.py", ["--polls"], "--polls: wants a number"),
+         ("monitors/print-team-gaps.py", ["--polls", ""], "--polls '': wants a number"),
+         ("monitors/print-team-gaps.py", ["--polls", "-1"], "--polls -1: wants a number"),
+         ("monitors/print-team-gaps.py", ["x", "--polls"], "unexpected argument x"),
+         ("monitors/print-team-gaps.py", ["--polls", "1", "--polls"], "--polls: out of place"),
+         ("monitors/print-team-gaps.py", ["--polls", "0"], "print-team-gaps.py: --polls 0: wants a number"),
+         ("monitors/print-team-gaps.py", ["--polls", "1", "y"], "unexpected argument y"),
+         (LANDING, ["find", "--x"], "unknown option --x"),
+         (LANDING, [], "missing <operation>"),
+         (LANDING, ["frob"], "unknown operation frob"),
+         (LANDING, ["merge", "1"], "merge: missing <sha>"),
+         (LANDING, ["change", "a", "b"], "change: missing <body-file>"),
+         (LANDING, ["change", "a", "b", "c", "d", "e"], "change: unexpected argument e"),
+         (LANDING, ["abandon", "1", "why", "more"], "abandon: unexpected argument more"),
+         (LANDING, ["find", "1", "1x"], "find: <task> 1x: is no task number"),
+         (ADAPTERS + "message-claude/scripts/print-remote-control.py", ["x"], "unexpected argument x"),
+         (TELL, ["x"], "missing <text-file>"),
+         (TELL, ["probe-codex", "nonexist"], "<text-file> nonexist: cannot read it"),
+         (TELL, ["probe-codex", "line one\nline two"], "line one\\nline two: cannot read it"),
+         (ADAPTERS + "session-herdr/scripts/rename-session.py", [], "missing <name>"),
+         (ESTIMATION + "estimate-task-time.py", ["--seed", "1"], "missing <url> or --from-json"),
+         (ESTIMATION + "estimate-task-time.py", ["1x"], "<url> 1x"),
+         (ESTIMATION + "backtest-estimate.py", ["--from-json", "body"], "cannot read body as JSON"),
+         (ESTIMATION + "list-task-durations.py", ["--repository", ".", "x"], "unexpected argument x"),
+         (GAPS, ["a", "b"], "unexpected argument b"),
+         (GAPS, ["nonexist"], "<table.tsv> nonexist: cannot read it: FileNotFoundError"),
+         (GAPS, ["calm"], "<table.tsv> calm: needs both"),
+         (SCOPE, [], "missing <manager-name>"),
+         (SCOPE, ["--me", "x"], "unexpected argument x"),
+         (SCOPE, ["x"], "x: is no manager name"),
+         (SCOPE, ["--me"], "--me: this session has no manager name"),
+         ("skills/kick-off/references/worker/scripts/list-additions.py", [], "missing <task>"),
+         (K + "add-worktree.py", ["--repository", ".", "name"], "missing <base>"),
+         (K + "answer-prompt.py", ["name"], "missing <choice>"),
+         (K + "check-criteria.py", ["--task", "1"], "--task: takes <task> <body-file>"),
+         (K + "check-criteria.py", ["a", "b"], "unexpected argument b"),
+         (K + "close-session.py", ["--repository", "."], "missing <name>"),
+         (K + "convert-records.py", ["x"], "unexpected argument x"),
+         (K + "list-sessions.py", ["--me", "x"], "unexpected argument x"),
+         (K + "list-sessions.py", ["x"], "unexpected argument x"),
+         (K + "pick-check-strategy.py", ["--ref"], "--ref : wants a base"),
+         (K + "pick-check-strategy.py", ["-y"], "unknown option -y"),
+         (K + "pick-verdict.py", [], "missing --gaps or --since"),
+         (K + "pick-verdict.py", ["--gaps", "document", "bogus"], "--gaps: unknown class bogus"),
+         (K + "pick-verdict.py", ["nonsense"], "unexpected argument nonsense"),
+         (K + "pick-verdict.py", ["--change", "x"], "--change x: wants a change number"),
+         (K + "pick-verdict.py", ["--gaps", "--change", "1"], "--change: wants the judged <head>"),
+         (K + "pick-verdict.py", ["--since"], "--since : wants a sha"),
+         (K + "pick-verdict.py", ["--since", "abc", "more"], "unexpected argument more"),
+         (K + "pick-verdict.py", ["--since", "abc", "--ref"], "--ref : wants a ref"),
+         (K + "pick-verdict.py", ["--since", "abc", "--ref", "main", "more"], "unexpected argument more"),
+         (K + "print-steering.py", ["a", "-y"], "unknown option -y"),
+         (K + "raise-task-pane.py", ["x"], "unexpected argument x"),
+         (K + "remove-worktree.py", [], "missing <name>"),
+         (K + "remove-worktree.py", ["a", "-y"], "unknown option -y"),
+         (K + "run-on-refs.py", ["true", "main"], "missing <ref>"),
+         (K + "run-on-refs.py", ["true", "main", "main", "--y"], "unknown option --y"),
+         (K + "start-session.py", ["x-manager", ".", "hi", "--model", "sonnet", "--effort", "high", "--allow", "Nope"], "--allow Nope"),
+         ("skills/kick-off/fixtures/replay-body-gate.py", ["x", "y", "z"], "unexpected argument"),
+         ("skills/kick-off/fixtures/replay-branch-owner.py", ["x", "y", "z"], "unexpected argument"),
+         ("skills/kick-off/fixtures/replay-case-selection.py", ["x", "y", "z"], "unexpected argument"),
+         ("skills/kick-off/fixtures/replay-criteria-cache.py", ["x", "y", "z"], "unexpected argument"),
+         ("skills/kick-off/fixtures/replay-gap-features.py", ["x", "y", "z"], "unexpected argument"),
+         ("skills/kick-off/fixtures/replay-heartbeat-lines.py", ["x", "y", "z"], "unexpected argument"),
+         ("skills/kick-off/fixtures/replay-hunk-revert.py", ["x", "y", "z"], "unexpected argument"),
+         ("skills/kick-off/fixtures/replay-hunk-speed.py", ["x", "y", "z"], "unexpected argument"),
+         ("skills/kick-off/fixtures/replay-protocol-rows.py", ["x", "y", "z"], "unexpected argument"),
+         ("skills/kick-off/fixtures/replay-remove-from-inside.py", ["x", "y", "z"], "unexpected argument"),
+         ("skills/kick-off/fixtures/replay-start-channel.py", ["x", "y", "z"], "unexpected argument"),
+         ("skills/kick-off/fixtures/replay-write-gate.py", ["x", "y", "z"], "unexpected argument"),
+         ("hooks/fixtures/replay-hook-guards.py", ["x", "y", "z"], "unexpected argument"),
+         ("skills/kick-off/fixtures/replay-option-calls.py", ["a", "b"], "unexpected argument b"),
+         ("hooks/print-task-markdown.py", ["-1"], "unknown option -1"),
+         (K + "check-criteria.py", ["-", "x"], "unexpected argument x"),
+         (K + "list-sessions.py", ["--men"], "unknown option --men"),
+         (K + "pick-check-strategy.py", ["--ref", "-x"], "--ref -x: wants a base"),
+         (K + "pick-verdict.py", ["--gapsx"], "--gapsx"),
+         (K + "pick-verdict.py", ["--since", "-x"], "--since -x: wants a sha"),
+         (K + "pick-verdict.py", ["--since", "abc", "--ref", "-x"], "--ref -x: wants a ref"),
+         (GAPS, ["binary"], "cannot read it: UnicodeDecodeError"),
+         (GAPS, ["columns"], "cannot read it: KeyError"),
+         (GAPS, ["nothing"], "cannot read it: IndexError"),
+         (K + "check-criteria.py", ["--title"], "--title: wants its text"),
+         (K + "check-criteria.py", ["--reason"], "--reason: wants its text"),
+         (K + "check-criteria.py", ["--title", "a", "b"], "unexpected argument b"),
+         (K + "check-criteria.py", ["--cut-off", "x"], "unexpected argument x"),
+         (K + "check-criteria.py", ["--task", "1", "--cut-off"], "check-criteria.py: --cut-off: out of place, given with --task"),
+         ("monitors/fixtures/replay-heartbeat-failures.py", ["x"], "unexpected argument x"),
+         ("skills/kick-off/fixtures/replay-job-slots.py", ["--x"], "unknown option --x"),
+         ("skills/kick-off/fixtures/replay-job-slots.py", ["--case"], "--case: wants its name"),
+         ("skills/kick-off/fixtures/replay-job-slots.py", ["--case", "a", "x", "y"], "unexpected argument x"),
+         (K + "check-criteria.py", ["a", "--title"], "check-criteria.py: --title: out of place"),
+         (K + "pick-verdict.py", ["--ref", "main", "--since", "abc"], "--ref: out of place"),
+         (K + "pick-verdict.py", ["x", "--since", "abc"], "unexpected argument x"),
+         (K + "pick-verdict.py", ["--gaps", "code-fault", "--ref", "main"], "--ref: out of place"),
+         (K + "pick-verdict.py", ["--gaps", ""], "--gaps: unknown class ''"),
+         (K + "pick-check-strategy.py", ["a.py", "--ref", "main"], "--ref: out of place"),
+         (K + "list-sessions.py", ["x", "--me"], "unexpected argument x"),
+         (K + "list-sessions.py", ["--me", "--me"], "--me: out of place"),
+         (SCOPE, [""], "<manager-name> '': is no manager name"),
+         (GAPS, [""], "<table.tsv> '': cannot read it"),
+         (ESTIMATION + "estimate-task-time.py", ["--from-json", ""], "--from-json '': names no file"),
+         ("skills/kick-off/fixtures/replay-local-task.py", ["--case"], "--case: wants a name"),
+         ("skills/kick-off/fixtures/replay-local-task.py", ["--case", "whole", "y"], "unexpected argument y"),
+         ("skills/kick-off/fixtures/replay-local-landing.py", ["x"], "unexpected argument x"),
+         ("skills/kick-off/fixtures/replay-landing-scenario.py", ["--verbose", "y"], "unexpected argument y"))
+# a call whose input cannot be used ends in one line naming it, exit 1
+ENDED = ((ESTIMATION + "backtest-estimate.py", ["--from-json", "nonexist"], "backtest-estimate.py: cannot read nonexist"),
+         (ESTIMATION + "estimate-task-time.py", ["--from-json", "body"], "cannot read body"),
+         (ESTIMATION + "backtest-estimate.py", ["--from-json", ""], "cannot read ''"),
+         (ESTIMATION + "backtest-estimate.py", ["--from-json", "list"], "--from-json: the file holds no object"),
+         (ESTIMATION + "estimate-task-time.py", ["--from-json", "nonexist"], "--from-json: cannot read nonexist"),
+         (ESTIMATION + "estimate-task-time.py", ["--from-json", "history", "1"], "--from-json: history holds no object"),
+         (ESTIMATION + "estimate-task-time.py", ["--from-json", "list"], "--from-json: list holds no object"))
+# a call that is read and what it prints
+READ = ((ESTIMATION + "backtest-estimate.py", [], "too few closed tasks"),
+        (ESTIMATION + "backtest-estimate.py", ["--from-json", "nobody"], "too few closed tasks"),
+        (ESTIMATION + "backtest-estimate.py", ["--from-json", "history"], "too few closed tasks"),
+        (ESTIMATION + "backtest-estimate.py", ["--from-json", "repos"], "o/r\ttoo few closed tasks"))
+# a start, the model and effort it is asked for, and those it launches; only a manager asked for others is told so
+STARTS = (("a-manager", "hi", "sonnet", "low", "opus", "low"), ("b-manager", "hi", "opus", "high", "opus", "low"), ("c-manager", "hi", "opus", "low", "opus", "low"),
+          ("d-worker", "worker d-worker manager a-manager", "sonnet", "high", "sonnet", "high"))
+# calls near a refused one that are read
+TAKEN = ((K + "run-criteria.py", ["--base", "body"]), (K + "run-criteria.py", ["--jobs", "2", "--base", "body"]),
+         (ESTIMATION + "estimate-task-time.py", ["--from-json", "empty"]), (ESTIMATION + "backtest-estimate.py", ["--from-json", "history"]))
+
+
+def replay_named(root):
+    """A line for each call of NAMED or ENDED whose first stderr line does not name its argument, and each call of TAKEN that is refused."""
+    starts = []
+    with replay_probe.scratch("option-calls-") as work:
+        sandbox = build_sandbox(root, work)
+        (sandbox.repository / "binary").write_bytes(b"\xff")
+        sandbox.herdr([replay_probe.agent("probe-codex", 2)])  # a live receiver tell-session.py takes, so it reaches the text file
+        table = (root / PLUGIN / "skills/kick-off/assets/soft-rounds.tsv").read_text().splitlines()
+        replay_probe.write_text(sandbox.repository, "calm", "\n".join(table[:1] + [line.replace("\tmissed\t", "\tnone\t") for line in table[1:]]) + "\n")
+        answers = [(path, words, expected, word, sandbox.python(root / PLUGIN / path, *words, timeout=30)) for expected, calls in ((2, NAMED), (1, ENDED)) for path, words, word in calls]
+        taken = [(path, words, sandbox.python(root / PLUGIN / path, *words, timeout=30)) for path, words in TAKEN]
+        read = [(path, words, word, sandbox.python(root / PLUGIN / path, *words, timeout=30)) for path, words, word in READ]
+        for name, args, model, effort, *launched in STARTS:
+            before = len(sandbox.herdr_calls())
+            started = sandbox.python(root / PLUGIN / "skills/kick-off/scripts/start-session.py", name, ".", args, "--model", model, "--effort", effort, timeout=30)
+            calls = " ".join(str(call) for call in sandbox.herdr_calls()[before:])
+            told = "a manager runs at opus, low" in started.stderr
+            if started.returncode or told != ([model, effort] != launched) or not all(re.search(rf"--{flag}\W+{value}\b", calls) for flag, value in zip(("model", "effort"), launched)):
+                starts.append(f"option {PLUGIN}/start-session.py: {name} at {model}, {effort} gave exit {started.returncode}, {started.stderr[:160]!r}, calls {calls[:600]!r}")
+    refused = [f"option {PLUGIN}/{path}: {' '.join(words)} was refused: {answered.stderr[:80]!r}" for path, words, answered in taken if answered.returncode == 2 or "Traceback" in answered.stderr]
+    refused += starts
+    refused += [f"option {PLUGIN}/{path}: {' '.join(words)} read nothing: exit {answered.returncode}, {answered.stderr[:160]!r}" for path, words, word, answered in read if answered.returncode or word not in answered.stdout + answered.stderr]
+    return refused + [f"option {PLUGIN}/{path}: {' '.join(words)} gave exit {answered.returncode}, {answered.stderr[:160]!r}" for path, words, expected, word, answered in answers
+            if answered.returncode != expected or word not in (answered.stderr.splitlines() or [""])[0]]
 
 
 def replay_call(root, path, words):
@@ -126,9 +305,10 @@ def replay_call(root, path, words):
 
 
 def main(args):
+    named = "--named" in args
+    args = [argument for argument in args if argument != "--named"]
     if len(args) > 1 or (args and args[0].startswith("-")):
-        print(__doc__, file=sys.stderr)
-        return 2
+        usage_parser.refuse_call(__doc__, usage_parser.misfit(args, "root"))
     root = pathlib.Path(args[0] if args else HERE.parents[3]).resolve()
     scripts = scripts_of(root)
     failures = [f"option {PLUGIN}/{path}: takes words but has no valid call in replay-option-calls.py, so no option was tried on it"
@@ -139,9 +319,12 @@ def main(args):
     called = sum(count for count, _ in replayed)
     for _, lines in replayed:
         failures += lines
+    failures += replay_named(root)
     for line in failures:
         print(line)
     print(f"{len({path for path in scripts if path in CALLS})} scripts, {called} calls, {len(failures)} not answered")
+    if named and not failures:
+        print("ok named")
     return 1 if failures else 0
 
 

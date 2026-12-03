@@ -41,17 +41,21 @@ def parse_options(argv):
 
 def load(options, urls):
     if options.from_json:
-        fixture = json.load(open(options.from_json))
+        try:
+            fixture = json.loads(pathlib.Path(options.from_json).read_text())
+        except (OSError, ValueError) as e:
+            sys.exit(f"estimate-task-time.py: --from-json: cannot read {options.from_json} as JSON: {e}")
+        if not isinstance(fixture, dict) or not {"history", "tasks"} <= fixture.keys():
+            sys.exit(f"estimate-task-time.py: --from-json: {options.from_json} holds no object with `history` and `tasks`")
         return task_history.rows(fixture["history"]), fixture["tasks"]
     if not urls:
-        print(__doc__, file=sys.stderr)
-        sys.exit(2)
+        usage_parser.refuse_call(__doc__, "--from-json '': names no file" if options.from_json == "" else "missing <url> or --from-json")
     tasks, history, repo = [], {}, task_history.own_repository()
     for url in urls:
         try:
             number = board_refs.TaskRef.parse(url).number
         except board_refs.Refused as e:
-            print(f"estimate-task-time.py: {e}; run it inside that project's checkout", file=sys.stderr)
+            print(f"estimate-task-time.py: <url> {url}: {e}; run it inside that project's checkout", file=sys.stderr)
             sys.exit(2)
         if repo not in history:
             history[repo] = task_history.rows(task_history.fetch())

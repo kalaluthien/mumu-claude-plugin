@@ -16,6 +16,7 @@ import sys
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[5] / "lib"))
 import data_folder  # noqa: E402
 import task_history  # noqa: E402
+import usage_parser  # noqa: E402
 
 
 def main(args):
@@ -24,8 +25,7 @@ def main(args):
         return 0
     args = data_folder.enter(args, __doc__)
     if args:
-        print(__doc__, file=sys.stderr)
-        return 2
+        usage_parser.refuse_call(__doc__, usage_parser.misfit(args))
     tasks = task_history.fetch()
     table = task_history.rows(tasks)
     print("number\tlabels\tcriteria\tstart\tend\thours\tsource")

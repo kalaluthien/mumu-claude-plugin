@@ -12,6 +12,7 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "lib"))
 import session  # noqa: E402
+import usage_parser  # noqa: E402
 
 
 def main(args):
@@ -19,8 +20,7 @@ def main(args):
         print(__doc__)
         return 0
     if args not in ([], ["--me"]):
-        print(__doc__, file=sys.stderr)
-        return 2
+        usage_parser.refuse_call(__doc__, usage_parser.misfit(args[1:] if args[0] == "--me" else [argument for argument in args if argument != "--me"]))
     listed, me = session.own()
     if args == ["--me"]:
         return print(me.get("name", "")) if me.get("name") else None

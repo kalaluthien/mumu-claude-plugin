@@ -21,6 +21,7 @@ import session  # noqa: E402
 import board_rows  # noqa: E402
 import board_summary  # noqa: E402
 import task_board  # noqa: E402
+import usage_parser  # noqa: E402
 
 # the pane's row shape: raise it with the pane module's SHAPE when a field the pane reads changes, since a session keeps its pane module until
 # /reload-plugins while this script runs fresh from the checkout, and the pane asks for a reload on a shape it does not know
@@ -36,8 +37,7 @@ def main(args):
     # kept --nodes as a seam: the pane's replays feed task nodes from a file, not the board
     words = [word for word in args if word not in ("--json", "--pane", "--nodes", "--check", "--width", width)]
     if len(words) != 1 or words[0].startswith("-") or "--width" in args and not (width or "").isdigit():
-        print(__doc__, file=sys.stderr)
-        return 2
+        usage_parser.refuse_call(__doc__, "--width" + ("" if width is None else f" {width or repr(width)}") + ": wants a number" if "--width" in args and not (width or "").isdigit() else "--nodes: missing its file" if "--nodes" in args and not words else usage_parser.misfit(words, "project"))
     read = board.tree(None, json.loads(pathlib.Path(words[0]).read_text())) if "--nodes" in args else board.tree(words[0])
     if read is None:
         sys.exit("list-task-board: the git board read failed, so no board is shown")

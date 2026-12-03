@@ -20,6 +20,9 @@ import pathlib
 import random
 import sys
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[5] / "lib"))
+import usage_parser  # noqa: E402
+
 TABLE = pathlib.Path(__file__).resolve().parents[3] / "assets" / "soft-rounds.tsv"
 FOLDS, SHUFFLES, RESAMPLES, CHANCE, SMALLEST = 5, 400, 2000, 0.05, 10
 
@@ -76,18 +79,15 @@ def main(args):
         print(__doc__)
         return 0
     if len(args) > 1:
-        print(__doc__, file=sys.stderr)
-        return 2
+        usage_parser.refuse_call(__doc__, usage_parser.misfit(args, "table.tsv"))
     try:
         classes, table = read(args[0] if args else TABLE)
-    except (OSError, ValueError, KeyError, IndexError):
-        print(__doc__, file=sys.stderr)
-        return 2
+    except (OSError, ValueError, KeyError, IndexError) as e:
+        usage_parser.refuse_call(__doc__, f"<table.tsv> {(args[0] or repr(args[0])) if args else TABLE}: cannot read it: {type(e).__name__}: {e}")
     rows = [row for row in table if row["later"] != "unknown"]
     labels = [int(row["later"] == "missed") for row in rows]
     if not 0 < sum(labels) < len(rows):
-        print(__doc__, file=sys.stderr)
-        return 2
+        usage_parser.refuse_call(__doc__, f"<table.tsv> {args[0] if args else TABLE}: needs both a missed round and one that is not")
     events, rate = sum(labels), sum(labels) / len(rows)
     chance, predicting = random.Random(len(table)), []
     low, high = interval(rows, labels, chance)

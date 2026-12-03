@@ -20,6 +20,9 @@ import shutil
 import sys
 import tempfile
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "lib"))
+import usage_parser  # noqa: E402
+
 SKILL = pathlib.Path(__file__).resolve().parents[1]
 ROW = re.compile(r"^\| (\w+) \| `([a-z]+)` \|", re.M)
 ADAPTER = re.compile(r"^\| (\w+) \| \[[^]]+\]\(([^)]+)\) \|", re.M)
@@ -100,8 +103,7 @@ def main(args):
         print(__doc__)
         return 0
     if args:
-        print(__doc__, file=sys.stderr)
-        return 2
+        usage_parser.refuse_call(__doc__, usage_parser.misfit(args))
     holds = check("the protocol, its playbooks, adapters and scripts name the same operations", mismatches(SKILL))
     wanted = {"board `mute`: no playbook names it", "board `phantom`: no playbook names it", "board `ghost`: no playbook names it", "landing-git.md `wander`: no operation of the landing port",
               "use-board.py `drift`: no row of board-git.md calls it", "use-board.py `stray`: no row of board-git.md calls it",

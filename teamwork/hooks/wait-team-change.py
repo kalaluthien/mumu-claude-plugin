@@ -12,6 +12,7 @@ import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "lib"))
 import team_signal  # noqa: E402
+import usage_parser  # noqa: E402
 
 POLL = 1  # seconds between looks at the signal file
 QUIET = 2  # seconds without a mark that end a burst
@@ -22,8 +23,7 @@ def main(args):
         print(__doc__)
         return 0
     if args:
-        print(__doc__, file=sys.stderr)
-        return 2
+        usage_parser.refuse_call(__doc__, usage_parser.misfit(args))
     seen = team_signal.stamp()
     print("changed", flush=True)
     while True:

@@ -22,6 +22,7 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "lib"))
 import replay_probe  # noqa: E402
+import usage_parser  # noqa: E402
 
 SCRIPT = pathlib.Path(__file__).resolve().parents[1] / "scripts" / "run-criteria.py"
 OLD_RUNS = 76  # the checks a923dc2f's sweep ran for this change, in order
@@ -74,8 +75,7 @@ def sweep(box, counter, *flags, tests=TESTS):
 
 def main(args):
     if args:
-        print(__doc__, file=sys.stderr)
-        return 2
+        usage_parser.refuse_call(__doc__, usage_parser.misfit(args))
     cases = replay_probe.Cases()
     with replay_probe.scratch("hunk-speed-") as work:
         box = replay_probe.Sandbox(work, commit=False)

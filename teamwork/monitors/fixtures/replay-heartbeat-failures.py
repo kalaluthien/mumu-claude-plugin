@@ -29,6 +29,7 @@ import time
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "lib"))
 import replay_probe  # noqa: E402
+import usage_parser  # noqa: E402
 
 USE_BOARD = ROOT / "skills" / "kick-off" / "scripts" / "use-board.py"
 POLLS = 400  # far more than the cases take, so the monitor still polls when a case ends
@@ -74,8 +75,7 @@ def main(args):
         print(__doc__)
         return 0
     if args:
-        print(__doc__, file=sys.stderr)
-        return 2
+        usage_parser.refuse_call(__doc__, usage_parser.misfit(args))
     cases = replay_probe.Cases("heartbeat failures")
     with replay_probe.scratch("heartbeat-failures-") as work:
         manager, worker = replay_probe.agent("x-manager", 1, "working"), replay_probe.agent("r-worker", 2, "working")

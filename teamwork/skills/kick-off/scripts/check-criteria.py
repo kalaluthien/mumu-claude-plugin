@@ -45,6 +45,7 @@ import board_refs  # noqa: E402
 import criteria_check  # noqa: E402
 import data_folder  # noqa: E402
 import task_state  # noqa: E402
+import usage_parser  # noqa: E402
 
 def main(args):
     if {"-h", "--help"} & set(args):
@@ -65,9 +66,12 @@ def main(args):
             task, args = board_refs.TaskRef.parse(args[1]).number, args[2:]
         except board_refs.Refused as e:
             sys.exit(f"check-criteria: --task wants a task's number or url, and {args[1]} {e}")
+    if args[:1] == ["--cut-off"]:
+        usage_parser.refuse_call(__doc__, usage_parser.misfit(args[1:]) if len(args) > 1 else "--cut-off: out of place, given with --task")
+    if args[:1] in (["--title"], ["--reason"]):
+        usage_parser.refuse_call(__doc__, f"{args[0]}: wants its text" if len(args) == 1 else usage_parser.misfit(args[2:]))
     if len(args) != 1 or args[0].startswith("-") and args[0] != "-":
-        print(__doc__, file=sys.stderr)
-        return 2
+        usage_parser.refuse_call(__doc__, "--task: takes <task> <body-file>" if args[:1] == ["--task"] and not any(argument.startswith("--") for argument in args[1:]) else usage_parser.misfit(args, "body-file", known=("-", "--task")))
     source = args[0]
     if source == "-":
         body = sys.stdin.read()

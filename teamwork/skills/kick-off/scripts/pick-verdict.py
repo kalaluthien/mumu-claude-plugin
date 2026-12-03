@@ -34,6 +34,7 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "lib"))
 import landing  # noqa: E402
+import usage_parser  # noqa: E402
 
 BLOCKING = ("code-fault", "failed-scenario", "not-run")
 LISTED = ("fixture-gap", "document", "form", "scope", "release", "other")
@@ -128,6 +129,24 @@ def keep(change, said, read, since=None):
     return line + "".join(f"\nBLOCKED due: a judge returned fix {count} times on #{task}; ask your manager by BLOCKED:" for task, count in due.items() if count >= ASKS)
 
 
+def wrong_call(args):
+    """Why ARGS, what is left of a call that fits neither form once `--change` and its values are taken, are refused."""
+    if not args:
+        return "missing --gaps or --since"
+    if args[0] == "--gaps":
+        wrong = next(name for name in args[1:] if name not in BLOCKING + LISTED)
+        return usage_parser.misfit([wrong]) if wrong.startswith("--") else f"--gaps: unknown class {wrong or repr(wrong)}"
+    if args[0] != "--since":
+        return usage_parser.misfit(args[:1])
+    if len(args) < 2 or args[1].startswith("-"):
+        return f"--since {''.join(args[1:2])}: wants a sha"
+    if args[2:3] != ["--ref"]:
+        return usage_parser.misfit(args[2:])
+    if len(args) < 4 or args[3].startswith("-"):
+        return f"--ref {''.join(args[3:4])}: wants a ref"
+    return usage_parser.misfit(args[4:])
+
+
 def main(args):
     if {"-h", "--help"} & set(args):
         print(__doc__)
@@ -137,8 +156,7 @@ def main(args):
     width = 3 if args[:1] == ["--gaps"] else 2
     change, judged, args = "".join(args[at + 1:at + 2]), "".join(args[at + 2:at + width]), args[:at] + args[at + width:]
     if named and not (change.isdigit() and (judged or width == 2)):
-        print(__doc__, file=sys.stderr)
-        return 2
+        usage_parser.refuse_call(__doc__, f"--change {change}: wants a change number" if not change.isdigit() else "--change: wants the judged <head> after the number")
     gaps = args[1:]
     if args[:1] == ["--gaps"] and all(name in BLOCKING + LISTED for name in gaps):
         blocking = sorted({name for name in gaps if name in BLOCKING})
@@ -181,8 +199,7 @@ def main(args):
             kept = keep(change, "approve", git(root, "rev-parse", "HEAD").stdout.strip(), args[1])
             print(f"merge\nThe fix changes only documents, fixtures and the version, so the approval holds.{kept}")
         return 0
-    print(__doc__, file=sys.stderr)
-    return 2
+    usage_parser.refuse_call(__doc__, wrong_call(args))
 
 
 if __name__ == "__main__":

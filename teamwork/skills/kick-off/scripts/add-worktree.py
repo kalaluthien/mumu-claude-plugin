@@ -14,6 +14,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "lib"))
 import data_folder  # noqa: E402
 import landing  # noqa: E402
 import landing_git  # noqa: E402
+import usage_parser  # noqa: E402
 
 
 def main(args):
@@ -22,8 +23,7 @@ def main(args):
         return 0
     args = data_folder.enter(args, __doc__)
     if len(args) not in (2, 3) or any(argument.startswith("-") for argument in args):
-        print(__doc__, file=sys.stderr)
-        return 2
+        usage_parser.refuse_call(__doc__, usage_parser.misfit(args, "name", "base", "branch"))
     name, base, branch = args[0], args[1], args[2] if args[2:] else args[0]
     try:
         tree = data_folder.worktree(name)

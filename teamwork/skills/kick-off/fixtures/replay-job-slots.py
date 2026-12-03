@@ -30,6 +30,7 @@ import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "lib"))
 import replay_probe  # noqa: E402
+import usage_parser  # noqa: E402
 
 SCRIPT = pathlib.Path(__file__).resolve().parents[1] / "scripts" / "run-criteria.py"
 # appends `s <time> <pid>`, waits SECONDS or, given a file, until it exists, then appends `e <time> <pid>`
@@ -330,9 +331,9 @@ def main(args):
     if {"-h", "--help"} & set(args):
         print(__doc__)
         return 0
-    if len(args) % 2 or set(args[::2]) - {"--case"}:
-        print(__doc__, file=sys.stderr)
-        return 2
+    wrong = next((index for index in range(0, len(args), 2) if args[index] != "--case"), None)
+    if wrong is not None or len(args) % 2:
+        usage_parser.refuse_call(__doc__, "--case: wants its name" if wrong is None else usage_parser.misfit(args[wrong:]))
     began = time.monotonic()
     cases = replay_probe.Cases(only=args[1::2])
     for name, (count, case) in CASES.items():

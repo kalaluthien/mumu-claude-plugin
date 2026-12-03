@@ -18,6 +18,20 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[6] / "lib"))
 import board_writers  # noqa: E402
 import data_folder  # noqa: E402
 import landing_git  # noqa: E402
+import usage_parser  # noqa: E402
+
+
+def wrong_operands(verb, operands):
+    """Why the OPERANDS of VERB, a call that fits no operation, are refused."""
+    takes = {"change": ("branch", "title", "body-file", "base"), "merge": ("change", "sha"), "abandon": ("change", "reason"), "find": ("task",)}.get(verb)
+    if takes is None:
+        return f"unknown operation {verb}" if verb else "missing <operation>"
+    needed = takes[:3] if verb == "change" else takes
+    if len(operands) < len(needed):
+        return f"{verb}: missing <{needed[len(operands)]}>"
+    if verb == "find":
+        return f"find: <task> {next(operand for operand in operands if not re.fullmatch(r'[0-9]{1,18}', operand))}: is no task number"
+    return f"{verb}: unexpected argument {operands[len(takes)]}"
 
 
 def main(args):
@@ -27,8 +41,7 @@ def main(args):
     args = data_folder.enter(args, __doc__)
     verb, *operands = args or [""]
     if any(argument.startswith("--") for argument in args):
-        print(__doc__, file=sys.stderr)
-        return 2
+        usage_parser.refuse_call(__doc__, usage_parser.misfit([argument for argument in args if argument.startswith("--")]))
     for argument in args:
         # what is kept on a record or in a commit is UTF-8
         if any("\udc80" <= letter <= "\udcff" for letter in argument):
@@ -55,8 +68,7 @@ def main(args):
             for url in landing_git.find(operands):
                 print(url)
         else:
-            print(__doc__, file=sys.stderr)
-            return 2
+            usage_parser.refuse_call(__doc__, wrong_operands(verb, operands))
     except (OSError, LookupError) as e:
         sys.exit(f"use-landing: {e}")
     except Exception as e:  # an input no check above foresaw still ends in its cause, never a traceback

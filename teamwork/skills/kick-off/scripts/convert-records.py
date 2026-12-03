@@ -28,6 +28,7 @@ import data_folder  # noqa: E402
 import iso_time  # noqa: E402
 import record_types  # noqa: E402
 import task_state  # noqa: E402
+import usage_parser  # noqa: E402
 
 REF, BACKUP = board_refs.REF, "refs/teamwork-blackboard-backup/4"
 # the old form's judge note: a paragraph opening `Judge note:`, bold or after `DECIDED: `, which a worker's read left out
@@ -153,8 +154,7 @@ def main(args):
         return 0
     args = data_folder.enter(args, __doc__)
     if args:
-        print(__doc__, file=sys.stderr)
-        return 2
+        usage_parser.refuse_call(__doc__, usage_parser.misfit(args))
     common = data_folder.common_folder()
     tip = subprocess.run(["git", f"--git-dir={common}", "rev-parse", "--verify", f"{REF}^{{commit}}"], capture_output=True, text=True).stdout.strip()
     if not tip:

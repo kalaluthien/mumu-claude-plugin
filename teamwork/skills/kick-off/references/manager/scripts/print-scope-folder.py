@@ -16,6 +16,7 @@ import board_scope  # noqa: E402
 import data_folder  # noqa: E402
 import session  # noqa: E402
 import team_names  # noqa: E402
+import usage_parser  # noqa: E402
 
 
 def main(args):
@@ -24,13 +25,11 @@ def main(args):
         return 0
     args = data_folder.enter(args, __doc__)
     if len(args) != 1:
-        print(__doc__, file=sys.stderr)
-        return 2
+        usage_parser.refuse_call(__doc__, usage_parser.misfit(args, "manager-name", known=("--me",)))
     name = session.own_name() or "" if args == ["--me"] else args[0]
     project = team_names.project(name)
     if team_names.role(name) != "manager" or not re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", project) or len(project) > 22:
-        print(__doc__, file=sys.stderr)
-        return 2
+        usage_parser.refuse_call(__doc__, "--me: this session has no manager name" if args == ["--me"] else f"<manager-name> {name or repr(name)}: is no manager name")
     try:
         print(board_scope.folder_of(project))
     except LookupError as e:

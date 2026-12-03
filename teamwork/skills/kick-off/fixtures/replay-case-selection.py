@@ -15,6 +15,7 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "lib"))
 import replay_probe  # noqa: E402
+import usage_parser  # noqa: E402
 
 
 def run(**selection):
@@ -31,8 +32,7 @@ def run(**selection):
 
 def main(args):
     if args:
-        print(__doc__, file=sys.stderr)
-        return 2
+        usage_parser.refuse_call(__doc__, usage_parser.misfit(args))
     cases = replay_probe.Cases("case selection")
     missing = run(only=["gone", "lost", "two"])
     cases.step("missing", missing == (1, ["ok two", "fail gone: no case of this name", "fail lost: no case of this name", "FAIL"]), missing)

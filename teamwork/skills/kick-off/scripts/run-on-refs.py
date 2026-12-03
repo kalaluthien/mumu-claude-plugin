@@ -15,6 +15,7 @@ import tempfile
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "lib"))
 import data_folder  # noqa: E402
+import usage_parser  # noqa: E402
 
 
 def main(args):
@@ -23,8 +24,7 @@ def main(args):
         return 0
     args = data_folder.enter(args, __doc__)
     if len(args) < 3 or any(argument.startswith("--") for argument in args):
-        print(__doc__, file=sys.stderr)
-        return 2
+        usage_parser.refuse_call(__doc__, usage_parser.misfit([argument for argument in args if argument.startswith("--")]) if len(args) >= 3 else usage_parser.misfit(args, "command", "base ref", "ref"))
     command, *refs = args
     codes = {}
     for ref in refs:

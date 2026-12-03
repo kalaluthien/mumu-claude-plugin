@@ -21,6 +21,7 @@ import sys
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[2] / "lib"))
 import replay_probe  # noqa: E402
+import usage_parser  # noqa: E402
 
 SCRIPTS = HERE.parent / "scripts"
 HOOKS = HERE.parents[2] / "hooks"
@@ -292,8 +293,7 @@ def main(args):
     if len(args) == 2 and args[0] == "--case" and args[1] not in CASES:
         return replay_probe.fail(f"no case {args[1]!r}; the cases are {', '.join(CASES)}")
     if len(args) != 2 or args[0] != "--case":
-        print(__doc__, file=sys.stderr)
-        return 2
+        usage_parser.refuse_call(__doc__, usage_parser.misfit(args) if args[0] != "--case" else usage_parser.misfit(args[2:]) if len(args) > 2 else "--case: wants a name")
     with replay_probe.scratch("local-task-") as work:
         try:
             if CASES[args[1]](setup(work)):

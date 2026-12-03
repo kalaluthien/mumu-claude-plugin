@@ -21,6 +21,7 @@ import board  # noqa: E402
 import data_folder  # noqa: E402
 import session  # noqa: E402
 import task_state  # noqa: E402
+import usage_parser  # noqa: E402
 
 # kept TEAMWORK_CLOSE_SESSION_TIMEOUT as a seam: a replay waits seconds, not the hour a live session gets
 TIMEOUT, POLL = float(os.environ.get("TEAMWORK_CLOSE_SESSION_TIMEOUT", 3600)), 1.0
@@ -70,8 +71,7 @@ def main(args):
     force = "--force" in args
     args = [arg for arg in args if arg != "--force"]
     if len(args) != 1 or args[0].startswith("-"):
-        print(__doc__, file=sys.stderr)
-        return 2
+        usage_parser.refuse_call(__doc__, usage_parser.misfit(args, "name"))
     name = args[0]
     own = session.own_name() == name
     if not own and not force and (asked := waiting(name)):

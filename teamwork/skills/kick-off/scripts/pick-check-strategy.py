@@ -21,6 +21,9 @@ import re
 import subprocess
 import sys
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "lib"))
+import usage_parser  # noqa: E402
+
 REFERENCES = pathlib.Path(__file__).resolve().parents[1] / "references"
 ROW = re.compile(r"^\| [^|]+ \| (?P<patterns>[^|]+) \| \[[^]]+\]\((?P<playbook>[^)]+)\) \|$")
 TIER = re.compile(r"\*\*Judge tier\*\*: (?P<tier>[^;\n]+?)(?:; under (?P<lines>\d+) changed lines, (?P<small>[^\n]+?))?\.?$", re.M)
@@ -72,8 +75,7 @@ def main(args):
         base = "".join(words[1:2]) or "-"
         words = words[2:]
     if any(word.startswith("-") for word in [base, *words]):
-        print(__doc__, file=sys.stderr)
-        return 2
+        usage_parser.refuse_call(__doc__, f"--ref {''.join(args[args.index('--ref') + 1:][:1])}: wants a base" if base.startswith("-") else f"unknown option {next(word for word in words if word.startswith('-'))}")
     files, lines = changed(base)
     playbook = pick(files + words, refactor)
     path = REFERENCES / playbook

@@ -12,6 +12,7 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "lib"))
 import session  # noqa: E402
+import usage_parser  # noqa: E402
 
 # A prompt's question starts with one of these: a Bash command, an edit, a file creation
 LISTED = ("Do you want to proceed?", "Do you want to make this edit", "Do you want to create")
@@ -42,8 +43,7 @@ def main(args):
         print(__doc__)
         return 0
     if len(args) != 2 or any(argument.startswith("--") for argument in args):
-        print(__doc__, file=sys.stderr)
-        return 2
+        usage_parser.refuse_call(__doc__, usage_parser.misfit(args, "name", "choice"))
     name, choice = args[0], args[1].strip()
     live = session.agent(name)
     if not live:

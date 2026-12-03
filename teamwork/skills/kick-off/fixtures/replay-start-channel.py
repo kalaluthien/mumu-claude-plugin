@@ -12,6 +12,7 @@ import pathlib
 ROOT = pathlib.Path(__file__).resolve().parents[3]  # the plugin
 sys.path.insert(0, str(ROOT / "lib"))
 import replay_probe  # noqa: E402
+import usage_parser  # noqa: E402
 
 CHANNELS = ("plugin:fakechat@claude-plugins-official", "plugin:telegram@claude-plugins-official")
 
@@ -82,8 +83,7 @@ def check(box):
 
 def main(args):
     if args:
-        print(__doc__, file=sys.stderr)
-        return 2
+        usage_parser.refuse_call(__doc__, usage_parser.misfit(args))
     with replay_probe.scratch("start-channel-") as work:
         problems = check(replay_probe.Sandbox(work))
     return replay_probe.fail("; ".join(problems)) if problems else replay_probe.Cases().finish()

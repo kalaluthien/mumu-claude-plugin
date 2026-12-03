@@ -24,6 +24,7 @@ LIB = SKILL.parents[1] / "lib"
 sys.path.insert(0, str(LIB))
 import criteria_check  # noqa: E402
 import replay_probe  # noqa: E402
+import usage_parser  # noqa: E402
 
 USE = SKILL / "scripts" / "use-board.py"
 CHECKER = SKILL / "scripts" / "check-criteria.py"
@@ -47,8 +48,7 @@ def floor(box, below, cwd=None):
 
 def main(args):
     if args:
-        print(__doc__, file=sys.stderr)
-        return 2
+        usage_parser.refuse_call(__doc__, usage_parser.misfit(args))
     with replay_probe.scratch("body-gate-") as work:
         return replay(replay_probe.Sandbox(work, [replay_probe.agent("probe-worker", 1)]))
 

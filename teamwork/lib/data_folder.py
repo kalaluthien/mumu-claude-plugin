@@ -6,6 +6,8 @@ import re
 import subprocess
 import sys
 
+import usage_parser
+
 FLAG = "--repository"
 WORKTREE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*")
 WORKTREES = pathlib.PurePath(".claude") / "worktrees"
@@ -65,9 +67,10 @@ def enter(args, doc):
         return args
     joined = "=" in args[at[0]]
     folder = args[at[0]].partition("=")[2] if joined else "".join(args[at[0] + 1:at[0] + 2])
-    if len(at) > 1 or not folder or folder.startswith("-"):
-        print(doc, file=sys.stderr)
-        sys.exit(2)
+    if len(at) > 1:
+        usage_parser.refuse(doc, f"{FLAG}: given twice")
+    if not folder or folder.startswith("-"):
+        usage_parser.refuse(doc, f"{FLAG}: names no folder{f', but {folder}' if folder else ''}")
     try:
         os.chdir(folder)
     except OSError as e:

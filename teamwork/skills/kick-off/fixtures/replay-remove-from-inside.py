@@ -19,6 +19,7 @@ import sys
 SKILL = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SKILL.parents[1] / "lib"))
 import replay_probe  # noqa: E402
+import usage_parser  # noqa: E402
 
 SCRIPTS = SKILL / "scripts"
 
@@ -29,8 +30,7 @@ def worktree(box, name="probe-worker"):
 
 def main(args):
     if args:
-        print(__doc__, file=sys.stderr)
-        return 2
+        usage_parser.refuse_call(__doc__, usage_parser.misfit(args))
     cases = replay_probe.Cases("remove from inside")
     with replay_probe.scratch("remove-from-inside-") as work:
         box = replay_probe.Sandbox(work)

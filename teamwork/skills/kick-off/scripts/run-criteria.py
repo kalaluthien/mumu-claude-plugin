@@ -1338,8 +1338,10 @@ def main(args):
     root = git_output("rev-parse", "--show-toplevel") or "."
     if options.samples:
         return run_with_samples(options, task, root)
-    if options.hunks and options.base or options.since and options.base or options.jobs is not None and options.jobs < 1:
-        usage_parser.refuse(__doc__)
+    if options.base and (options.hunks or options.since):
+        usage_parser.refuse(__doc__, "run-criteria.py: --base goes with neither --hunks nor --since")
+    if options.jobs is not None and options.jobs < 1:
+        usage_parser.refuse(__doc__, f"run-criteria.py: --jobs {options.jobs}: pass 1 or more")
     if options.since and not options.hunks:
         return run_since(options, task, root)
     if options.hunks:

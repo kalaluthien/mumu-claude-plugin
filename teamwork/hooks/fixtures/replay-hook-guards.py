@@ -26,6 +26,7 @@ import sys
 TIMEOUT = 20  # seconds a hook call may take, since a hook that loops must fail the runner, not hang it
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "lib"))
 import replay_probe  # noqa: E402
+import usage_parser  # noqa: E402
 
 PLUGIN = pathlib.Path(__file__).resolve().parents[2]
 ROUTE = PLUGIN / "hooks" / "route-event.py"
@@ -186,8 +187,7 @@ def install(sandbox, work):
 
 def main(args):
     if args:
-        print(__doc__, file=sys.stderr)
-        return 2
+        usage_parser.refuse_call(__doc__, usage_parser.misfit(args))
     cases = replay_probe.Cases("hook guards")
     with replay_probe.scratch("hook-guards-") as work:
         sandbox = setup(work)

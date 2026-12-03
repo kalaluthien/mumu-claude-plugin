@@ -11,6 +11,7 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[6] / "lib"))
 import remote_control  # noqa: E402
+import usage_parser  # noqa: E402
 
 
 def main(args):
@@ -18,8 +19,7 @@ def main(args):
         print(__doc__)
         return 0
     if args:
-        print(__doc__, file=sys.stderr)
-        return 2
+        usage_parser.refuse_call(__doc__, usage_parser.misfit(args))
     if remote_control.active(os.environ.get("CLAUDE_CODE_SESSION_ID")):
         print("active: Remote Control is on in this session; send a `notify` push where a step says to.")
     else:

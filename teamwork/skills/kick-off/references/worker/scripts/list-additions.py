@@ -16,6 +16,7 @@ import board_refs  # noqa: E402
 import data_folder  # noqa: E402
 import decisions  # noqa: E402
 import record_types  # noqa: E402
+import usage_parser  # noqa: E402
 
 
 def main(args):
@@ -24,8 +25,7 @@ def main(args):
         return 0
     args = data_folder.enter(args, __doc__)
     if len(args) != 1:
-        print(__doc__, file=sys.stderr)
-        return 2
+        usage_parser.refuse_call(__doc__, usage_parser.misfit(args, "task"))
     try:
         number = board_refs.TaskRef.parse(args[0]).number
     except board_refs.Refused as e:

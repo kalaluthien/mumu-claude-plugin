@@ -25,6 +25,7 @@ import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "lib"))
 import replay_probe  # noqa: E402
+import usage_parser  # noqa: E402
 
 PLUGIN = pathlib.Path(__file__).resolve().parents[3]
 LANDING = PLUGIN / "skills" / "kick-off" / "references" / "adapters" / "landing-git" / "scripts" / "use-landing.py"
@@ -138,8 +139,7 @@ def scenario(sandbox, cases):
 def main(args):
     global VERBOSE
     if any(argument != "--verbose" for argument in args):
-        print(__doc__, file=sys.stderr)
-        return 2
+        usage_parser.refuse_call(__doc__, usage_parser.misfit([argument for argument in args if argument != "--verbose"]))
     VERBOSE = "--verbose" in args
     cases = replay_probe.Cases()
     with replay_probe.scratch("landing-scenario-") as work:
