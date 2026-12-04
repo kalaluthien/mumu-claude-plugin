@@ -240,7 +240,7 @@ async function interaction(browser) {
     check(one.text === milestone.label && one.label.bottom <= one.y + 2 && one.label.bottom >= one.y - 12, `${milestone.id}'s name is not on its line`);
   }
 
-  // one anchor per drawn record, for the relay to take a comment on
+  // one anchor per drawn record, for the checks and a pointer to name it by
   const records = [...level.nodes, ...edges.map((edge) => edge.id), ...fragments.map((one) => one.id), ...milestones.map((one) => one.id)];
   for (const id of records) check(seen.anchors.filter((one) => one === id).length === 1, `${id} has ${seen.anchors.filter((one) => one === id).length} anchors, not one`);
 

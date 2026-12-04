@@ -1,17 +1,16 @@
 #!/usr/bin/env node
-// Check every space and type size each example page of system and flow and the relay's starter page set, and print `PASS <step>`
+// Check every space and type size each example page of system and flow set, and print `PASS <step>`
 // or `FAIL <step>: <reasons>` per step, then PASS or FAIL.
 //   tokens   each space and type token of ../page-tokens.css stands under a comment citing a source its header lists.
 //   literals no page's style sets a margin, padding, gap, inset, font size or line height by a length of its own, in any unit, and
 //            no page script writes one of these but an inset, which a script sets as the drawing's own geometry, from a literal
-//            or from a number it joins to a unit; the tokens' own text and the relay's own overlay, which runs on any page and so
-//            sets its own, are left out.
+//            or from a number it joins to a unit; the tokens' own text is left out.
 //   <page> <width>  in a headless Chromium at 390 by 844 and 1200 by 800, with each space and type token set to a planted length,
 //            as loaded, with the search open on a query, and with the card of its first node, found by search, open: every margin, padding and gap of each
 //            element shown is 0 or a planted space, negated or not, every font size a planted type size times the page's own zoom
 //            (`--grow`), and every line height set in px a planted line height, so none comes from elsewhere, the browser's own
 //            defaults included. A keyword (`auto`, `normal`), a percentage and a line height with no unit are not lengths of
-//            their own, and the relay's overlay is not measured.
+//            their own.
 //
 // usage: drive-page-sizes.cjs
 const fs = require("fs");
@@ -31,7 +30,7 @@ const KINDS = { spacing: "space", type: "type", leading: "leading" }; // each to
 const pages = ["system", "flow"].flatMap((skill) => {
   const folder = path.join(PLUGIN, "skills", skill, "examples");
   return fs.existsSync(folder) ? fs.readdirSync(folder).sort().map((name) => path.join(folder, name, "page.html")).filter((file) => fs.existsSync(file)) : [];
-}).concat(path.join(PLUGIN, "skills", "system", "assets", "diagram-page.html"));
+});
 
 // The space and type tokens, each [name, its family, the comment above it], and the source tags the header lists.
 function tokens() {
@@ -60,7 +59,7 @@ function tokenSources({ sources, list }) {
 function literals(text) {
   const found = [];
   for (const page of pages) {
-    const own = fs.readFileSync(page, "utf8").split(text.trim()).join("").replace(/<!-- relay runtime -->[\s\S]*?<!-- \/relay runtime -->/g, ""), name = path.relative(PLUGIN, page);
+    const own = fs.readFileSync(page, "utf8").split(text.trim()).join(""), name = path.relative(PLUGIN, page);
     const styled = [...own.matchAll(/<style[^>]*>([\s\S]*?)<\/style>|\sstyle="([^"]*)"/g)].map((match) => match[1] || match[2] || "").join("\n");
     const seen = [...styled.matchAll(/(?<![-\w])((?:margin|padding|inset)(?:-[a-z]+)*|top|right|bottom|left|(?:row-|column-)?gap|font-size|font|line-height)\s*:\s*([^;{}"]*)/g)]
       .filter((match) => LENGTH.test(match[2].replace(/var\(--[a-z0-9-]+\)/g, ""))).map((match) => `${match[1]}: ${match[2].trim()}`);
@@ -79,7 +78,7 @@ function measure(planted) {
   const found = [];
   const name = (element) => element.tagName.toLowerCase() + (element.id ? "#" + element.id : "") + (typeof element.className === "string" && element.className ? "." + element.className.trim().split(/\s+/).join(".") : "");
   for (const element of [document.body, ...document.body.querySelectorAll("*")]) {
-    if (element.closest("#relay-ui, script, style, template") || !element.checkVisibility({ visibilityProperty: true })) continue;
+    if (element.closest("script, style, template") || !element.checkVisibility({ visibilityProperty: true })) continue;
     const map = element.computedStyleMap(), length = (property) => { const value = map.get(property); return value && value.unit === "px" ? value.value : null; };
     for (const side of sides) {
       const value = length(side);
@@ -93,13 +92,8 @@ function measure(planted) {
   return found;
 }
 
-// The label of the page's first node: its contract's, beside it, or its own data's.
-function firstLabel(page) {
-  const contract = path.join(path.dirname(page), "contract.json");
-  if (fs.existsSync(contract)) return JSON.parse(fs.readFileSync(contract, "utf8")).nodes[0].label;
-  const data = fs.readFileSync(page, "utf8").match(/<script type="application\/json" id="page-data">([\s\S]*?)<\/script>/);
-  return data ? JSON.parse(data[1])["diagram-main"].nodes[0].label : "";
-}
+// The label of the first node of the page's contract, beside it.
+const firstLabel = (page) => JSON.parse(fs.readFileSync(path.join(path.dirname(page), "contract.json"), "utf8")).nodes[0].label;
 
 async function drive(browser, page, [width, height], overrides, planted) {
   const tab = await browser.newPage({ viewport: { width, height } }), faults = [], found = [];

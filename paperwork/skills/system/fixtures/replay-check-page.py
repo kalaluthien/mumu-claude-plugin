@@ -2,12 +2,12 @@
 # /// script
 # requires-python = ">=3.14"
 # ///
-"""Replay check-page.py on each page in this folder and on the starter diagram page, comparing each with the verdict its name expects.
+"""Replay check-page.py on each page in this folder, comparing each with the verdict its name expects.
 
 usage: replay-check-page.py
 
-A `follows-*.html` page, and `../assets/diagram-page.html`, must print `follows` and exit 0; a `break-<rule>.html` page
-must print only `break <rule>:` lines and exit 1. It prints one PASS or FAIL line per page, then PASS or FAIL."""
+A `follows-*.html` page must print `follows` and exit 0; a `break-<rule>.html` page
+or `break-<rule>.<case>.html` page must print only `break <rule>:` lines and exit 1. It prints one PASS or FAIL line per page, then PASS or FAIL."""
 import pathlib
 import subprocess
 import sys
@@ -20,13 +20,13 @@ def main(args):
     if args:
         print(__doc__, file=sys.stderr)
         return 2
-    pages = sorted(HERE.glob("*.html")) + [HERE.parent / "assets" / "diagram-page.html"]
+    pages = sorted(HERE.glob("*.html"))
     failed = 0
     for page in pages:
         run = subprocess.run([sys.executable, str(CHECK), str(page)], capture_output=True, text=True)
         lines = run.stdout.splitlines()
         if page.name.startswith("break-"):
-            rule = page.stem.removeprefix("break-")
+            rule = page.stem.removeprefix("break-").split(".")[0]
             right = run.returncode == 1 and lines and all(line.startswith(f"break {rule}: ") for line in lines)
         else:
             right = run.returncode == 0 and lines == ["follows"]

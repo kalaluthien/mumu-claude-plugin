@@ -1,7 +1,7 @@
 """The frame every paperwork page shares and the whole page a skill builds round it. The frame is one block of the page's head, between
 FRAME_START and FRAME_END: the style of the tokens, the frame, a marked record, the record card, the search, the level button and the level move, then
 their code and that of the view's address, its keys, the pointer on records and the card's place, which a page's own script calls as
-`paperworkFrame(options)` and the other `paperwork…` functions; `frame()` writes it, `relay_page.connect` refreshes it in a page that holds it, and `page()` builds a
+`paperworkFrame(options)` and the other `paperwork…` functions; `frame()` writes it and `page()` builds a
 skill's page with it."""
 import json
 import pathlib
@@ -101,9 +101,7 @@ def report(keyed, made):
 
 def page(assets, title, markup, blocks):
     """The standalone page of a skill whose style, code and tag catalogue sit in ASSETS: the frame, then MARKUP, then a `page-<name>`
-    data block per entry of BLOCKS, the threads block after the first."""
-    named = list(blocks.items())
-    named[1:1] = [("threads", {"threads": {}})]
+    data block per entry of BLOCKS."""
     return PAGE.format(title=title.replace("&", "&amp;").replace("<", "&lt;"), frame=frame(), style=(assets / "page.css").read_text().strip(),
                        markup=markup, code=(assets / "page.js").read_text().strip(),
-                       blocks="\n".join(f'<script type="application/json" id="page-{name}">{block(value, name in ("data", "parts"))}</script>' for name, value in named))
+                       blocks="\n".join(f'<script type="application/json" id="page-{name}">{block(value, name in ("data", "parts"))}</script>' for name, value in blocks.items()))

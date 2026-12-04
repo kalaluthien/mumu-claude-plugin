@@ -654,13 +654,9 @@
     addEventListener("resize", () => { paint(records[view.level].record); mark(); play(); });
   }
 
-  window.pageRender = data => {
-    load(data);
-    shownLevel = null;
-    document.title = contract.title;
-    $("scenarios").hidden = !(contract.scenarios || []).length;
-    begin();
-  };
   wire();
-  window.pageRender(read("page-data"));
+  load(read("page-data"));
+  document.title = contract.title;
+  $("scenarios").hidden = !(contract.scenarios || []).length;
+  begin();
 })();

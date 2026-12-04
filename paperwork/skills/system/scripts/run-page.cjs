@@ -9,13 +9,13 @@
 // step's seconds, then `PASS in <seconds> s` or `FAIL in <seconds> s` for the whole run, and exits 1 on a failure
 // and 2 on a word it does not know.
 //   diagram  make-page.py builds each example's page and it equals the built page kept beside the contract; a
-//            contract the checker refuses builds none; the relay page checker prints `follows`; each level fills the
+//            contract the checker refuses builds none; the page checker prints `follows`; each level fills the
 //            window, draws each node as a rectangle with its label and tag, none over another, nothing outside the
 //            window, each state inside its region, one anchor per node, edge and area; no console error, no request;
 //            no edge label shows a brace or a backtick and no card's address an unresolved `{record-id}` or a
 //            backtick, printed as `<n> edge labels and <m> card addresses read, none with a brace or a backtick`; every
 //            card row of a record whose contract text holds a backtick shows none, printed as `<k> card rows with a code
-//            span read, none with a backtick`, the card's heading counted as a row; on a copy of the second example
+//            span read, none with a backtick`, the card's heading counted as a row; on a copy of the first example
 //            whose every node label holds a code span, no crumb, scenario title, next-level
 //            hint, step or open button tooltip or card heading shows a backtick, printed as `<j> titles, tooltips and
 //            card headings read on a copy whose every label holds a code span, none with a backtick`.
@@ -133,7 +133,7 @@ async function diagram(browser) {
     check(fs.existsSync(example.kept), `${example.name} keeps no built page`);
     check(fs.readFileSync(example.kept, "utf8") === fs.readFileSync(example.built, "utf8"), `${example.name}'s kept page differs from the one make-page.py builds`);
     const followed = python(path.join(ROOT, "scripts", "check-page.py"), example.built);
-    check(followed.status === 0 && followed.stdout.trim() === "follows", `the relay page checker says of ${example.name}: ${followed.stdout.trim().split("\n")[0]}`);
+    check(followed.status === 0 && followed.stdout.trim() === "follows", `the page checker says of ${example.name}: ${followed.stdout.trim().split("\n")[0]}`);
   }
   const refused = path.join(scratch, "refused.json"), unbuilt = path.join(scratch, "refused.html");
   const broken = JSON.parse(fs.readFileSync(examples[0].source, "utf8"));
@@ -183,8 +183,8 @@ async function diagram(browser) {
   console.log(`${read.rows} card rows with a code span read, none with a backtick`);
   console.log(`${read.titles} titles, tooltips and card headings read on a copy whose every label holds a code span, none with a backtick`);
 }
-async function spans(browser) { // a copy of the second example whose every node label holds a code span, walked step by step
-  const example = examples[1], flat = JSON.parse(fs.readFileSync(example.source, "utf8"));
+async function spans(browser) { // a copy of the first example whose every node label holds a code span, walked step by step
+  const example = examples[0], flat = JSON.parse(fs.readFileSync(example.source, "utf8"));
   for (const node of flat.nodes) node.label += " `mark`";
   const copy = { name: example.name + "-marked", source: path.join(scratch, example.name + "-marked.json"), built: path.join(scratch, example.name + "-marked.html") };
   fs.writeFileSync(copy.source, JSON.stringify(flat));

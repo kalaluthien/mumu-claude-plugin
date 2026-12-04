@@ -1,6 +1,6 @@
 ---
 name: system
-description: Use when a system, a process or requirements must be described so that a reader can rebuild it, or when the owner asks to apply a person's edits on a local HTML page to its file.
+description: Use when a system, a process or requirements must be described so that a reader can rebuild it.
 ---
 
 # system
@@ -25,10 +25,9 @@ Take the cases that fit, in order; each playbook's steps go into the todo list.
 | write or change the contract | [references/contract.md](references/contract.md) |
 | word a text of the contract: a name, a purpose, a meaning, a note or a statement | [references/writing.md](references/writing.md) |
 | show the contract to a person as a page | [references/page.md](references/page.md) |
-| apply the changes a person makes on a local HTML page, such as comments, form values or diagram edits, to its file, only when the owner asks for it or hands those changes over (**Serve when asked**) | [references/relay.md](references/relay.md) |
 
 ## Rules
 
 - **Contract only**: every view of the subject is made from the contract by code, so a change goes into the contract.
 - **Seen, not supposed**: cite a source for each node and edge, and record what no source settles as a claim whose `fault` says so, never as a guess.
-- **After a change to this folder**: run `<runner>` for each `replay-*.py` in `${CLAUDE_PLUGIN_ROOT}/skills/system/fixtures/` and in `${CLAUDE_PLUGIN_ROOT}/lib/fixtures/`, then `${CLAUDE_PLUGIN_ROOT}/skills/system/scripts/check-contract.py fixtures`, `node ${CLAUDE_PLUGIN_ROOT}/lib/fixtures/drive-page-colours.cjs`, `node ${CLAUDE_PLUGIN_ROOT}/lib/fixtures/drive-claim-badges.cjs`, `node ${CLAUDE_PLUGIN_ROOT}/lib/fixtures/drive-page-sizes.cjs`, `node ${CLAUDE_PLUGIN_ROOT}/lib/fixtures/drive-selection-tint.cjs`, `node ${CLAUDE_PLUGIN_ROOT}/lib/fixtures/drive-shared-controls.cjs`, `node ${CLAUDE_PLUGIN_ROOT}/lib/fixtures/drive-missing-install.cjs`, and `node ${CLAUDE_PLUGIN_ROOT}/skills/system/scripts/run-relay.cjs`; each must print `PASS`. Each `node` run but `drive-missing-install.cjs`, which hides the install, drives a headless Chromium through `~/.local/share/relay-playwright/node_modules/playwright-core` (`npm install --prefix ~/.local/share/relay-playwright playwright-core`, then `npx --prefix ~/.local/share/relay-playwright playwright-core install chromium-headless-shell`) and prints `FAIL` with the missing path where none is.
+- **After a change to this folder**: run `<runner>` for each `replay-*.py` in `${CLAUDE_PLUGIN_ROOT}/skills/system/fixtures/` and in `${CLAUDE_PLUGIN_ROOT}/lib/fixtures/`, then `${CLAUDE_PLUGIN_ROOT}/skills/system/scripts/check-contract.py fixtures`, `node ${CLAUDE_PLUGIN_ROOT}/lib/fixtures/drive-page-colours.cjs`, `node ${CLAUDE_PLUGIN_ROOT}/lib/fixtures/drive-claim-badges.cjs`, `node ${CLAUDE_PLUGIN_ROOT}/lib/fixtures/drive-page-sizes.cjs`, `node ${CLAUDE_PLUGIN_ROOT}/lib/fixtures/drive-selection-tint.cjs`, `node ${CLAUDE_PLUGIN_ROOT}/lib/fixtures/drive-shared-controls.cjs` and `node ${CLAUDE_PLUGIN_ROOT}/lib/fixtures/drive-missing-install.cjs`; each must print `PASS`. Each `node` run but `drive-missing-install.cjs`, which hides the install, drives a headless Chromium through `~/.local/share/paperwork-playwright/node_modules/playwright-core` (`npm install --prefix ~/.local/share/paperwork-playwright playwright-core`, then `npx --prefix ~/.local/share/paperwork-playwright playwright-core install chromium-headless-shell`) and prints `FAIL` with the missing path where none is.

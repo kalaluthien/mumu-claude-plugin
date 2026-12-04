@@ -17,7 +17,7 @@ A contract holds the records every paperwork contract holds, as [contract.md](..
 - **scenario**: `id`, `title` (a slug), `purpose`, `principle` (true for the story that shows the contract's purpose met), `steps`. A step is `{"at": <node or edge id>, "note": <text>}`: the record it names says what happens.
 - **part**: `${CLAUDE_PLUGIN_ROOT}/skills/system/scripts/check-contract.py split <contract> <folder>` writes the parts: `top.json`, its `levels` the level ids in order, and `levels/<id>.json`, one level with its areas and nodes and the edges that leave them; an edit goes into the one part file it changes.
 
-`${CLAUDE_PLUGIN_ROOT}/skills/system/examples/self/contract.json` is a whole one, of this skill; `${CLAUDE_PLUGIN_ROOT}/skills/system/examples/page-changes/contract.json` is a larger one, of a folder of code with eight levels.
+`${CLAUDE_PLUGIN_ROOT}/skills/system/examples/self/contract.json` is a whole one, of this skill.
 
 ## Steps
 

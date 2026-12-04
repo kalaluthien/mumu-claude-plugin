@@ -83,13 +83,12 @@ Paperwork describes a subject, such as code, a process or requirements, so that 
 2. Type `/paperwork:system describe how <your subject> works`, or say the same in plain words.
 3. Answer the questions the session asks where the sources do not settle a point.
 4. Open the HTML page path it gives you in a browser. The page shows a diagram per level, a card for what is under the pointer, playable scenarios, and search (press `/`). A **level** is one zoom of the subject, small enough to read at once.
-5. Ask the session to open the page for comments, to change it by commenting. It serves the page on `127.0.0.1` behind a random link, applies each comment you leave, and reloads. It serves a page only when you ask.
 
 [A finished example page](paperwork/skills/system/examples/self/page.html) shows the result. Clone the repository, or save the file's raw view, and open it in a browser.
 
 ### Skills
 
-- [`system`](paperwork/skills/system/SKILL.md): describes a system, a process or requirements. Its [relay playbook](paperwork/skills/system/references/relay.md) applies your comments or edits on a local page.
+- [`system`](paperwork/skills/system/SKILL.md): describes a system, a process or requirements.
 - [`flow`](paperwork/skills/flow/SKILL.md): draws calls between systems, or a plan of work, as sequence diagrams.
 
 ## Homework

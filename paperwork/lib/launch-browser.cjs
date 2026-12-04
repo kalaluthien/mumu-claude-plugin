@@ -1,13 +1,13 @@
 // Start the browser a page check drives: the newest headless shell Playwright installed, else the installed Google
 // Chrome, run headless with a profile of its own, so a machine whose only browser is Chrome runs the checks too.
-// Playwright itself is loaded from ~/.local/share/relay-playwright/node_modules/playwright-core, outside the temporary
+// Playwright itself is loaded from ~/.local/share/paperwork-playwright/node_modules/playwright-core, outside the temporary
 // folders the system empties.
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
 
 // the account's home, not HOME, since the repository check gives each fixture runner an empty one
-const INSTALL = path.join(os.userInfo().homedir, ".local/share/relay-playwright");
+const INSTALL = path.join(os.userInfo().homedir, ".local/share/paperwork-playwright");
 const PLAYWRIGHT = path.join(INSTALL, "node_modules/playwright-core");
 
 function headlessShell() {
