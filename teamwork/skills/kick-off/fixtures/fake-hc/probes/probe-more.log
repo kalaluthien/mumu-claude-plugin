@@ -1,0 +1,121 @@
+
+### `hc run --bg --no-parent --name probe-b --cwd <probe-home>/work --label workspace=teamwork --label tab=probe-b sh`
+```
+{"address":"t2","agent":"sh","cwd":"<probe-home>/work","name":"probe-b","state":"live","turn":0}
+[exit 0]
+```
+
+### `hc label probe-b name=renamed`
+```
+{"address":"t2","argv":["sh"],"cols":200,"created_ms":1796339005893,"cwd":"<probe-home>/work","die_with_parent":false,"exit_code":null,"finished_ms":null,"identity":"ghostty 1.3.2-dev","keep":false,"labels":{"name":"renamed","tab":"probe-b","workspace":"teamwork"},"name":"probe-b","notify":true,"parent":null,"pid":106,"reason":null,"reported":false,"rm":false,"rows":120,"screen":"exact","signal":null,"state":"live","status":null,"status_ms":null,"template":null,"title":"","turn":0}
+[exit 0]
+```
+
+### `hc get renamed --json`
+```
+{"error":{"hint":"see `hc ls --all`","kind":"not_found","message":"no terminal \"renamed\""}}
+[exit 3]
+```
+
+### `hc run --bg --no-parent --name probe-c --cwd <probe-home>/work --label workspace=teamwork sh`
+```
+{"address":"t3","agent":"sh","cwd":"<probe-home>/work","name":"probe-c","state":"live","turn":0}
+[exit 0]
+```
+
+### `hc ls --label workspace=teamwork --table`
+```
+      NAME     AGENT  WHERE  STATUS
+○ t2  probe-b  sh     work   running
+○ t3  probe-c  sh     work   running
+[exit 0]
+```
+
+### `hc wait probe-b --output DONE-MARK --timeout 15 --json`
+```
+{"children":[],"ended":true,"exit_code":null,"reason":"output","signal":null,"status":null,"terminal":"t2","turn":0}
+[exit 0]
+```
+
+### `hc send probe-b exit 3`
+```
+{"started":null,"status":null,"turn":0}
+[exit 0]
+```
+
+### `hc get probe-b --json`
+```
+{"address":"t2","argv":["sh"],"cols":200,"created_ms":1796339005893,"cwd":"<probe-home>/work","die_with_parent":false,"exit_code":3,"finished_ms":1796339009290,"identity":"ghostty 1.3.2-dev","keep":false,"labels":{"name":"renamed","tab":"probe-b","workspace":"teamwork"},"name":"probe-b","notify":true,"parent":null,"pid":106,"reason":"exited","reported":false,"rm":false,"rows":120,"screen":"exact","signal":null,"state":"finished","status":null,"status_ms":null,"template":null,"title":"","turn":0}
+[exit 0]
+```
+
+### `hc send probe-b echo x`
+```
+{"error":{"hint":"hc read t2","kind":"finished","message":"t2 has finished"}}
+[exit 11]
+```
+
+### `hc ls --all --json`
+```
+{"hidden_finished":0,"terminals":[{"address":"t2","agent":"sh","cwd":"<probe-home>/work","exit_code":3,"name":"probe-b","reason":"exited","state":"finished","turn":0},{"address":"t3","agent":"sh","cwd":"<probe-home>/work","name":"probe-c","state":"live","turn":0}]}
+[exit 0]
+```
+
+### events seen
+```
+{"channel":null,"seq":8,"terminals":[{"address":"t2","argv":["sh"],"cols":200,"created_ms":1796339005893,"cwd":"<probe-home>/work","die_with_parent":false,"exit_code":null,"finished_ms":null,"identity":"ghostty 1.3.2-dev","keep":false,"labels":{"name":"renamed
+{"jsonrpc":"2.0","method":"event","params":{"data":{"argv":["sh"],"cwd":"<probe-home>/work","name":"bash","pid":106},"seq":9,"terminal":"t2","type":"foreground"}}
+{"jsonrpc":"2.0","method":"event","params":{"data":{"argv":["sleep","1"],"cwd":"<probe-home>/work","name":"sleep","pid":1288},"seq":11,"terminal":"t2","type":"foreground"}}
+{"jsonrpc":"2.0","method":"event","params":{"data":{"argv":["sh"],"cwd":"<probe-home>/work","name":"bash","pid":106},"seq":12,"terminal":"t2","type":"foreground"}}
+{"jsonrpc":"2.0","method":"event","params":{"data":{"exit_code":3,"finished_ms":1796339009290,"reason":"exited","signal":null},"seq":13,"terminal":"t2","type":"finished"}}
+```
+
+### `hc exec --help`
+```
+Run one program without a terminal, here or on a machine: exactly what it wrote, and its exit code
+
+Usage: herdr-core exec [OPTIONS] <ARGV>...
+
+Arguments:
+  <ARGV>...  Program and arguments, run as given (no shell)
+
+Options:
+      --json               JSON output even in a terminal
+      --on <MACHINE>       Run it on another machine (see `hc machine ls`)
+      --cwd <CWD>          Working directory (default: where hc runs; through the API, the core's; with --on, that machine's home)
+      --env <K=V>          Set on top of the core's environment, key=value (repeatable)
+      --timeout <TIMEOUT>  Seconds before it and everything it started are ended (default 60, at most 600)
+  -i, --stdin              Feed what is piped into hc to its stdin
+  -h, --help               Print help
+[exit 0]
+```
+
+### `hc exec sh -c echo HCID=${HC_TERMINAL_ID:-none}; exit 4`
+```
+HCID=none
+[exit 4]
+```
+
+### `hc kill probe-c`
+```
+{"address":"t3","argv":["sh"],"cols":200,"created_ms":1796339005949,"cwd":"<probe-home>/work","die_with_parent":false,"exit_code":null,"finished_ms":1796339010431,"identity":"ghostty 1.3.2-dev","keep":false,"labels":{"workspace":"teamwork"},"name":"probe-c","notify":true,"parent":null,"pid":125,"reason":"killed","reported":false,"rm":false,"rows":120,"screen":"exact","signal":1,"state":"finished","status":null,"status_ms":null,"template":null,"title":"","turn":0}
+[exit 0]
+```
+
+### `hc rm probe-b`
+```
+{"removed":"t2"}
+[exit 0]
+```
+
+### `hc rm probe-c`
+```
+{"removed":"t3"}
+[exit 0]
+```
+
+### `hc ls --all --json`
+```
+{"hidden_finished":0,"terminals":[]}
+[exit 0]
+```
