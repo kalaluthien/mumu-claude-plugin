@@ -18,7 +18,7 @@ Intent flows owner → manager → root → worker → tasks → judged changes.
 - **frozen**: a criterion after the task's first judge: only a manager's `DECIDED:` changes it, which the worker asks for by `BLOCKED:`
 - **probe**: a subagent the judge briefs on one outcome of a high-risk change, as [check/guarded.md](check/guarded.md) says, which tries the outcome; private to the judge until its verdict
 - **cut-off**: the task number [check-criteria.py](../scripts/check-criteria.py) `--cut-off` prints; a task numbered below it keeps the rules it was filed under, in the lint and in the judge
-- **pane, tab, workspace**: where a session runs: its pane, the tab that shows it, and the workspace that groups a team's tabs; the session adapter maps them onto its host
+- **pane, tab, workspace**: where a session runs: its pane, the tab that shows it, and the workspace that groups a team's tabs; the session adapter maps them onto its host: in herdr they are its own pane, tab and workspace; in hc (herdr-core), which has terminals only, a pane and a tab are both the session's terminal, and a workspace is the `workspace` label its team's terminals share
 - **tier**: how much a model must reason: `open`, `deep`, `mid` or `light`, each with an effort `xhigh`, `high`, `medium` or `low`, as the agent adapter names them
 
 ### Operations

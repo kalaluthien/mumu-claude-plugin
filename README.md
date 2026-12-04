@@ -29,7 +29,7 @@ Every plugin needs Claude Code (`claude update` updates it) and [uv](https://doc
 
 Teamwork hands a job to Claude and returns it reviewed and merged. You make one session your project's manager and say what you want. It files the ask as a task and starts a worker session in a new tab. The worker builds the change in its own copy of the repository. A fresh reviewer checks the work, and nothing merges without its approval. You only answer questions.
 
-**Needs**: Claude Code 2.1.299 or later; macOS; `git`; [herdr](https://herdr.dev), a terminal app that gives each session its own tab. Add GitHub's `gh` tool, signed in, only if your repository takes pull requests.
+**Needs**: Claude Code 2.1.299 or later; macOS; `git`; [herdr](https://herdr.dev), a terminal app that gives each session its own tab, or hc, from [herdr-core](https://github.com/herdrdev/herdr-core), which runs each session with no window. Add GitHub's `gh` tool, signed in, only if your repository takes pull requests.
 
 The words below name the parts of a team.
 
@@ -45,8 +45,8 @@ The [authority table](teamwork/skills/kick-off/references/protocol.md#authority)
 
 ### Before you start
 
-1. Install herdr, then start it with `herdr` in your terminal.
-2. Go to your repository's folder in a herdr tab and start `claude`. Restart a `claude` that began outside herdr.
+1. Install herdr with `curl -fsSL https://releases.herdr.dev/app/install.sh | sh`, then start it with `herdr` in your terminal. Or install hc with `curl -fsSL https://releases.herdr.dev/core/install.sh | sh`.
+2. Go to your repository's folder in a herdr tab and start `claude`, or there run `hc run --bg --name <name> claude` and join it by `hc attach <name>`. Restart a `claude` that began outside both.
 3. Check that the repository has a commit on its main branch, since workers branch from it and merge back.
 
 ### First run
@@ -95,7 +95,7 @@ Paperwork describes a subject, such as code, a process or requirements, so that 
 
 Homework makes each session keep what it learned, a **lesson**, where the next session will read it. Claude Code keeps an auto-memory: note files a session reads before it acts, listed in a `MEMORY.md` index. Homework adds each lesson to that memory once, and cleans up older notes now and then.
 
-**Needs**: Claude Code 2.1.224 or later; macOS or Linux; `git`; GitHub's `gh` tool, signed in; herdr, only for the memory clean-up below.
+**Needs**: Claude Code 2.1.224 or later; macOS or Linux; `git`; GitHub's `gh` tool, signed in; herdr or hc, only for the memory clean-up below.
 
 ### First run
 
@@ -115,7 +115,7 @@ Homework makes each session keep what it learned, a **lesson**, where the next s
 
 A **dream** needs 8 or more changed memory files, and a last look for repeated mistakes at least a day old or for your work preferences at least a week old. It backs memory up and reads recent sessions of every project on your machine. It then tidies every memory folder. Before it hands over a repeat, a preference or a fix that widens a permission or a guard, it asks you with numbered choices. The [dream playbook](homework/skills/wrap-up/references/dream.md) lists each step.
 
-A session that cannot run workflows opens a separate Dreamer session in a new herdr tab. Outside herdr, it asks you to start that session yourself.
+A session that cannot run workflows opens a separate Dreamer session in a new herdr tab, or a new hc terminal in hc. Outside both, it asks you to start that session yourself.
 
 ### What runs by itself
 
