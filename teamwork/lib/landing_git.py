@@ -27,6 +27,10 @@ def git(*argv, cwd=None, stdin=None, errors=None):
     return tool_call.run(["git", *argv], cwd=cwd, input=stdin, capture_output=True, text=True, errors=errors)
 
 
+# opens the last line of a merge's commit, `<change> <head squashed> <sha asked for>` after it, which tells a later merge that the change landed
+MERGE_LINE = "Teamwork-Merge:"
+
+
 def shown(*argv, cwd=None):
     """`git` for a command that moves a ref or a checkout, whose output is only shown: a hook of it writes any bytes, and failing to decode them would hide the move."""
     try:
@@ -479,12 +483,57 @@ def conflict_markers(base, head):
     return [place for place in places if lines("show", f"{head}:{place.rsplit(':', 1)[0]}")[int(place.rsplit(":", 1)[1]) - 1].rstrip() != b"======="]
 
 
+def landing(number, entry):
+    """The commit on the base of ENTRY whose last line, as `merge` writes it, says it squashed a head of the change NUMBER for a sha ENTRY keeps a verdict at, and
+    that head; None for none."""
+    judged = {kept["sha"].encode() for kept in entry.get("verdicts", [])}
+    # bytes, since another commit's message holds any
+    found = tool_call.run(["git", "log", "-z", "--format=%H%n%B", f"--grep={MERGE_LINE} {number} ", f"refs/heads/{entry['base']}"], capture_output=True)
+    if found.returncode:
+        raise LookupError(f"change {number}: {entry['base']} was not searched for an earlier merge of it: {os.fsdecode(found.stderr).strip()}")
+    for one in filter(None, found.stdout.split(b"\0")):
+        lines = one.strip().split(b"\n")
+        words = lines[-1].split()
+        if words[:2] == [MERGE_LINE.encode(), str(number).encode()] and len(words) == 4 and words[3] in judged:
+            return lines[0].decode(), words[2].decode()
+
+
+def record_landed(number, entry, commit, head):
+    """Closes the change ENTRY as merged by COMMIT, which its base already holds, at HEAD, the head COMMIT squashed; the LookupError that says so."""
+    held = f"change {number}: {entry['base']} already holds it as {commit[:9]}, so nothing was merged"
+    tags = git("tag", "--points-at", commit).stdout.split()
+    try:
+        save({**entry, "state": "CLOSED", "headRefOid": head, "baseOid": tip(f"{commit}^"), "mergeOid": commit, "tags": tags, "mergedAt": iso_time.stamp()})
+    except OSError as e:
+        return LookupError(f"{held}; do not merge it again: {e}")
+    return LookupError(f"{held}; the change is now closed as merged at {head[:9]}, with the tags here on that commit: {', '.join(tags) or 'none'}")
+
+
+def take_back(holder, base, commit, read):
+    """Takes the files of COMMIT back out of HOLDER's worktree after the base's move from BASE failed, only when READ, what the base was then read at, is BASE;
+    what the failure adds unless the worktree then holds nothing of them."""
+    warning = f"; {holder} may still hold the merge's files, so do not commit them"
+    if read != base:
+        return warning
+    # git writes the checkout before it moves the ref; the two-tree read takes back only what holds the merge's own content and refuses over anything else,
+    # a file merely touched included until the index is refreshed
+    shown("update-index", "-q", "--refresh", cwd=holder)
+    undone = shown("read-tree", "-m", "-u", commit, base, cwd=holder)
+    # its success says nothing of a file the failed checkout wrote and left out of the index, so the worktree is read
+    try:
+        left = clobbered(holder, base, commit)
+    except (LookupError, RuntimeError) as e:
+        return f"{warning}: {e}"
+    return f"{warning}: {', '.join(left[:5])} {undone.stderr.strip()}".rstrip() if left else ""
+
+
 def merge(number, sha):
     """Squashes the change's head onto its base as one commit, only when a judge approved SHA: the branch tip, or the tip when SHA's diff a rebase left the same,
     or SHA itself when later commits of the branch follow it; commits the files and tags it as the repository's release hook asks, pushes both to
     `origin` when there is one, and fast-forwards the worktree that has the base checked out, which refuses rather than overwrites; the new commit's sha.
     The change is merged once `origin` holds the commit, or with no `origin` once the base moved; a failure before `origin` took it or the base's move
-    leaves no tag behind, and a failed move keeps its tags."""
+    leaves no tag behind, and a failed move keeps its tags and takes its files back out of that worktree. A change whose commit the base already holds is
+    not merged again but recorded as merged, by a LookupError that says so."""
     entry = record(number)
     if entry["state"] != "OPEN":
         raise LookupError(f"change {number} is closed")
@@ -494,6 +543,8 @@ def merge(number, sha):
         raise LookupError(f"change {number}: {sha} is not the tip of {entry['headRefName']} ({head}), and the tip is not it rebased; judge the tip again")
     if not base:
         raise LookupError(f"change {number}: no branch {entry['base']} in this repository")
+    if earlier := landing(number, entry):
+        raise record_landed(number, entry, *earlier)
     head = landed_head(number, entry, base, named, head)
     if markers := conflict_markers(base, head):
         raise LookupError(f"change {number} adds a leftover merge conflict marker at {', '.join(markers[:5])}; resolve it and judge the tip again")
@@ -503,13 +554,13 @@ def merge(number, sha):
     tree = git("merge-tree", "--write-tree", base, head)
     if tree.returncode:
         raise LookupError(f"change {number} conflicts with {entry['base']}; rebase it")
-    made = git("commit-tree", tree.stdout.split()[0], "-p", base, "-F", "-", stdin=f"{entry['title']} (change {number})\n\n{entry['body']}")
+    made = git("commit-tree", tree.stdout.split()[0], "-p", base, "-F", "-", stdin=f"{entry['title']} (change {number})\n\n{entry['body'].rstrip()}\n\n{MERGE_LINE} {number} {head} {named}\n")
     if made.returncode:
         raise LookupError(f"change {number}: no commit made: {made.stderr.strip()}")
     commit, tags = release(number, base, made.stdout.strip())
     holder = worktree_of(entry["base"])
     if holder and (files := clobbered(holder, base, commit)):
-        raise LookupError(f"change {number}: {holder} holds uncommitted or ignored files, {', '.join(files[:5])}, which the merge would overwrite; commit them or move them aside")
+        raise LookupError(f"change {number}: {holder} holds uncommitted or ignored files, {', '.join(files[:5])}, which the merge would overwrite; move your own edits aside, and commit none of what a failed merge left there")
     closed = {**entry, "state": "CLOSED", "headRefOid": head, "baseOid": base, "mergeOid": commit, "tags": tags, "mergedAt": iso_time.stamp()}
     try:
         for tag in tags:
@@ -527,7 +578,8 @@ def merge(number, sha):
     # an autostash would put the person's changes back without what they had staged
     result = shown("merge", "--ff-only", "--no-autostash", "--quiet", commit, cwd=holder) if holder else shown("update-ref", f"refs/heads/{entry['base']}", commit, base)
     # a hook may hang after the base moved; `shown`, since a hung read must not end a merge that landed unrecorded
-    if shown("rev-parse", "--verify", "--quiet", f"refs/heads/{entry['base']}").stdout.strip() == commit:
+    read = shown("rev-parse", "--verify", "--quiet", f"refs/heads/{entry['base']}").stdout.strip()
+    if read == commit:
         result.returncode = 0
     unsaved = ""
     if pushed or not result.returncode:
@@ -536,7 +588,8 @@ def merge(number, sha):
         except OSError as e:
             unsaved = str(e)
     if result.returncode:  # what the base holds is not claimed, and the tags stay, since it may name COMMIT
-        raise LookupError(f"change {number}: {result.stderr.strip()}; read {entry['base']} before you retry" + (f"; {unsaved}" if unsaved else ""))
+        stranded = take_back(holder, base, commit, read) if holder else ""
+        raise LookupError(f"change {number}: {result.stderr.strip()}; read {entry['base']} before you retry" + stranded + (f"; {unsaved}" if unsaved else ""))
     if unsaved:  # the base has moved, so the failure names the move
         raise LookupError(f"change {number}: merged as {commit[:9]}{' on origin' if pushed else ''}, so do not merge it again: {unsaved}")
     return commit

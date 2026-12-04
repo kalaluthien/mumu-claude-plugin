@@ -6,6 +6,13 @@
 and print `PASS` as the last line when the case holds, else `FAIL: <what differed>` and exit 1.
 
 usage: replay-local-landing.py [--case <name>]   (no argument: every one in turn)
+- retried-merge: after a merge whose record was not saved, with and without `origin`, one whose move and read-back hung with no `origin` and one whose push
+  `origin` finished after the limit, merging again after a pull adds no commit, says the base holds it and closes the change as merged at the head that commit squashed,
+  not at a later commit of the branch that takes the change back, saying not to merge again while it cannot save that, a rebased tip included, while commits that only look
+  like its landing, or one the base does not hold, stop no merge, and a base git does not search refuses the merge;
+- refused-move: a base move a hook refuses leaves the checkout of the base as it was, a staged and an untracked file with it, and so does the retry, and with no
+  such checkout leaves every worktree alone; a file only touched is taken back, as are the files of a merge `origin` took; a base then not read, a file edited while the
+  move was refused, a checkout that failed partway and leftovers git does not list in time or at all end in a failure that says not to commit, as does the retry;
 - pushes: the merge puts the new commit on `origin`'s base, and the local base, its checkout and the change record show it
 - push-refused: an `origin` that refuses the push makes the merge exit 1 with the remote's reason, and the base here, the remote's base and the change are as they were
 - no-gh: change, merge and remove-worktree call no gh
@@ -926,6 +933,236 @@ def case_hung_cleanup(work):
         # with no origin a failed move leaves the change open
         if moved and not remote and not lands and (state := change_state(sandbox)) != "OPEN":
             return replay_probe.fail(f"{name}: the change is {state} after a failed move with no origin")
+    return 0
+
+
+def released_sandbox(work, remote=True):
+    """A sandbox whose release hook asks for the tag `probe-v1` and writes the merge's count of commits, so a second merge of one change would differ."""
+    sandbox = setup(work, remote)
+    (sandbox.repository / ".github").mkdir()
+    replay_probe.write_text(sandbox.repository, ".github/plan-release.py",
+                            "import pathlib, subprocess, sys\ncount = subprocess.run(['git', 'rev-list', '--count', sys.argv[1]], capture_output=True, text=True).stdout\n"
+                            "pathlib.Path(sys.argv[3], 'version.txt').write_text(count)\nprint(f'probe-v{count}')\n")
+    sandbox.git("add", "-A")
+    sandbox.git("commit", "-q", "-m", "a release hook")
+    if remote:
+        sandbox.git("push", "-q", "origin", "main")
+    return sandbox
+
+
+def case_retried_merge(work):
+    """A merge that landed while its change stayed open, merged again after a pull, adds no commit and closes the change as merged."""
+    trials = (("an unsaved record", True, False), ("an unsaved record with no origin", False, False), ("a hung move and read with no origin", False, False),
+              ("a push origin finished after the limit", True, False), ("a branch that went on", True, True))
+    for number, (name, remote, further) in enumerate(trials):
+        sandbox = released_sandbox(work / str(number), remote)
+        # a tag elsewhere is none of the merge's
+        sandbox.git("tag", "older")
+        tree, head = worker(sandbox)
+        record = sandbox.repository / ".teamwork" / "changes" / "1.json"
+        path, hooks = sandbox.environment["PATH"], []
+        if "hung move" in name or "after the limit" in name:
+            hung = "hung move" in name
+            folder = sandbox.repository / ".git" / "hooks" if hung else sandbox.origin / "hooks"
+            body = f'[ "$1" = committed ] && grep -q "refs/heads/main$" && touch {work}/{number}/moved && exec sleep 8\nexit 0' if hung else f"touch {work}/{number}/moved\nexec sleep 8"
+            hooks.append(replay_probe.write_text(folder, "reference-transaction" if hung else "post-receive", f"#!/bin/sh\n{body}\n"))
+            hooks[0].chmod(0o755)
+            (stuck := work / str(number) / "stuck").mkdir()
+            real = shutil.which("git", path=path)
+            stalled = "rev-parse --verify --quiet refs/heads/main" if hung else "ls-remote"
+            replay_probe.write_text(stuck, "git", f'#!/bin/sh\ncase " $* " in *"{stalled}"*) [ -e {work}/{number}/moved ] && exec sleep 8;; esac\nexec "{real}" "$@"\n').chmod(0o755)
+            sandbox.environment.update(PATH=f"{stuck}:{path}", TEAMWORK_TOOL_TIMEOUT="3")
+        else:
+            record.parent.chmod(0o555)
+        try:
+            first = merged(sandbox, tree, head)
+        finally:
+            record.parent.chmod(0o755)
+        sandbox.environment["PATH"] = path
+        sandbox.environment.pop("TEAMWORK_TOOL_TIMEOUT", None)
+        for hook in hooks:
+            hook.unlink()
+        if not first.returncode or change_state(sandbox) != "OPEN":
+            return replay_probe.fail(f"{name}: the first merge exited {first.returncode} with the change {change_state(sandbox)}: {first.stderr[-300:]}")
+        if remote:
+            sandbox.git("pull", "-q", "--ff-only", "--tags", "origin", "main")
+        landed = rev(sandbox, sandbox.repository, "main")
+        again = head
+        if further:
+            # a later commit taking the change back, which no judge read
+            sandbox.git("rm", "-q", "b.txt", cwd=tree)
+            sandbox.git("commit", "-q", "-m", "take it back", cwd=tree)
+            again = rev(sandbox, tree, "HEAD")
+        before = bases(sandbox) if remote else None
+        record.parent.chmod(0o555)
+        try:
+            unsaved = merged(sandbox, tree, again)
+        finally:
+            record.parent.chmod(0o755)
+        if unsaved.returncode != 1 or "do not merge it again: " not in unsaved.stderr or "Traceback" in unsaved.stderr:
+            return replay_probe.fail(f"{name}: a retry that cannot save exited {unsaved.returncode}: {unsaved.stderr[-300:]}")
+        run = merged(sandbox, tree, again)
+        subjects = sandbox.git("log", "--format=%s", "main").splitlines()
+        if run.returncode != 1 or f"already holds it as {landed[:9]}" not in run.stderr or "Traceback" in run.stderr or rev(sandbox, sandbox.repository, "main") != landed or (remote and bases(sandbox) != before):
+            return replay_probe.fail(f"{name}: the retry exited {run.returncode}: {run.stdout}{run.stderr[-300:]}; main {landed[:9]} -> {rev(sandbox, sandbox.repository, 'main')[:9]}")
+        kept = json.loads(record.read_text())
+        made = sandbox.git("tag", "--points-at", landed).split()
+        found = (subjects.count("Probe change (change 1)"), kept["state"], kept.get("mergeOid"), kept.get("baseOid"), kept.get("headRefOid"), kept.get("tags"))
+        if found != (1, "CLOSED", landed, rev(sandbox, sandbox.repository, f"{landed}^"), head, made) or len(made) != 1:
+            return replay_probe.fail(f"{name}: commits of the change, state, merge, base, head and tags are {found}")
+        if f"with the tags here on that commit: {made[0]}" not in run.stderr:
+            return replay_probe.fail(f"{name}: the retry does not name the tag {made}: {run.stderr[-300:]}")
+    # a tip rebased since the approval is what landed, and a repository with no release hook has no tag to name
+    sandbox = setup(work / "rebased")
+    tree, head = worker(sandbox)
+    commit_in(sandbox, sandbox.repository, "on.txt", "on\n", "base moved")
+    sandbox.git("push", "-q", "origin", "main")
+    sandbox.git("rebase", "-q", "main", cwd=tree)
+    tip = rev(sandbox, tree, "HEAD")
+    record = sandbox.repository / ".teamwork" / "changes" / "1.json"
+    record.parent.chmod(0o555)
+    try:
+        merged(sandbox, tree, head)
+    finally:
+        record.parent.chmod(0o755)
+    landed = rev(sandbox, sandbox.repository, "main")
+    # a later commit that only quotes such a line hides no landing below it
+    sandbox.git("commit", "-q", "--allow-empty", "-m", f"Follow up\n\nTeamwork-Merge: 1 {tip} {head}\n\nquoted above")
+    run = merged(sandbox, tree, head)
+    kept = json.loads(record.read_text())
+    if f"closed as merged at {tip[:9]}, with the tags here on that commit: none" not in run.stderr or (kept.get("mergeOid"), kept.get("headRefOid")) != (landed, tip):
+        return replay_probe.fail(f"a rebased tip merged again: exit {run.returncode}: {run.stderr[-300:]}")
+    # no commit on the base is this change's landing unless its last line names a sha this record keeps a verdict at: not another clone's change of the
+    # number, a line quoted above the end, one cut short, bytes that are no UTF-8, or a landing the base does not hold
+    sandbox = setup(work / "namesake")
+    tree, head = worker(sandbox)
+    other = "0" * 40
+    for number, said in enumerate((f"Teamwork-Merge: 1 {other} {other}".encode(), f"Teamwork-Merge: 1 {head} {head}\n\nquoted above".encode(),
+                                   f"Teamwork-Merge: 1 {head}".encode(), f"Teamwork-Merge: 1 \u00ff".encode("latin-1"), f"Teamwork-Merge: 1 {head} {head}\n\nTeamwork-Merge: 2 {head} {head}".encode())):
+        (message := sandbox.work / f"message-{number}").write_bytes(b"Probe change (change 1)\n\n" + said + b"\n")
+        sandbox.git("-c", "i18n.commitEncoding=x-none", "commit", "-q", "--allow-empty", "-F", message)
+    sandbox.git("switch", "-q", "-c", "aside")
+    (message := sandbox.work / "aside").write_text(f"Probe change (change 1)\n\nTeamwork-Merge: 1 {head} {head}\n")
+    sandbox.git("commit", "-q", "--allow-empty", "-F", message)
+    sandbox.git("switch", "-q", "main")
+    sandbox.git("push", "-q", "origin", "main")
+    path = sandbox.environment["PATH"]
+    (broken := work / "broken").mkdir()
+    replay_probe.write_text(broken, "git", f'#!/bin/sh\ncase " $* " in *--grep=*) echo "no log today" >&2; exit 1;; esac\nexec "{shutil.which("git", path=path)}" "$@"\n').chmod(0o755)
+    sandbox.environment["PATH"] = f"{broken}:{path}"
+    before = bases(sandbox)
+    run = merged(sandbox, tree, head)
+    if run.returncode != 1 or "was not searched for an earlier merge of it: no log today" not in run.stderr or bases(sandbox) != before:
+        return replay_probe.fail(f"a base git does not search: exit {run.returncode}: {run.stderr[-300:]}")
+    sandbox.environment["PATH"] = path
+    run = merged(sandbox, tree, head)
+    if run.returncode or change_state(sandbox) != "CLOSED":
+        return replay_probe.fail(f"a change beside commits that only look like its landing: exit {run.returncode}: {run.stderr[-300:]}")
+    return 0
+
+
+def case_refused_move(work):
+    """A base move a hook refuses leaves the checkout that holds the base as it was, the person's own changes with it, and the retry merges."""
+    sandbox = released_sandbox(work, remote=False)
+    tree, _ = worker(sandbox)
+    commit_in(sandbox, tree, "a.txt", "changed\n", "edit")
+    sandbox.git("rm", "-q", "a b.txt", cwd=tree)
+    sandbox.git("commit", "-q", "-m", "remove", cwd=tree)
+    judge(sandbox, tree, "1")
+    head = rev(sandbox, tree, "HEAD")
+    replay_probe.write_text(sandbox.repository, "mine.txt", "mine\n")
+    sandbox.git("add", "mine.txt")
+    replay_probe.write_text(sandbox.repository, "untracked.txt", "mine\n")
+    hook_body = '#!/bin/sh\n[ "$1" = prepared ] && grep -q "refs/heads/main$" && exit 1\nexit 0\n'
+    hook = replay_probe.write_text(sandbox.repository / ".git" / "hooks", "reference-transaction", hook_body)
+    hook.chmod(0o755)
+    before = sandbox.git("status", "--porcelain"), rev(sandbox, sandbox.repository, "main")
+    for attempt in ("the merge", "the retry"):
+        run = merged(sandbox, tree, head)
+        after = sandbox.git("status", "--porcelain"), rev(sandbox, sandbox.repository, "main")
+        if run.returncode != 1 or after != before or "move your own edits" in run.stderr or "do not commit" in run.stderr or "read main before you retry" not in run.stderr:
+            return replay_probe.fail(f"{attempt}: exit {run.returncode}: {run.stderr[-300:]}; status and main {before} -> {after}")
+        sandbox.git("tag", "-d", *sandbox.git("tag").split())
+    hook.unlink()
+    run = merged(sandbox, tree, head)
+    if run.returncode or (sandbox.repository / "mine.txt").read_text() != "mine\n":
+        return replay_probe.fail(f"the merge once the hook is gone: exit {run.returncode}: {run.stderr[-300:]}")
+    # a file the hook only touched is taken back with the rest
+    sandbox = released_sandbox(work / "touched", remote=False)
+    tree, head = worker(sandbox)
+    replay_probe.write_text(sandbox.repository / ".git" / "hooks", "reference-transaction",
+                            f'#!/bin/sh\n[ "$1" = prepared ] && grep -q "refs/heads/main$" && touch -t 200001010000 "{sandbox.repository}/b.txt" && exit 1\nexit 0\n').chmod(0o755)
+    before = sandbox.git("status", "--porcelain")
+    run = merged(sandbox, tree, head)
+    if run.returncode != 1 or "do not commit" in run.stderr or sandbox.git("status", "--porcelain") != before:
+        return replay_probe.fail(f"a file touched while the move was refused: exit {run.returncode}: {run.stderr[-300:]}")
+    # a checkout that fails partway leaves a file the failure names, and no retry asks to commit it
+    sandbox = setup(work / "partway", remote=False)
+    (locked := sandbox.repository / "sub").mkdir()
+    replay_probe.write_text(locked, "x.txt", "base\n")
+    sandbox.git("add", "-A")
+    sandbox.git("commit", "-q", "-m", "sub")
+    tree, _ = worker(sandbox, "a.txt", "changed\n")
+    commit_in(sandbox, tree, "sub/x.txt", "changed\n", "sub")
+    judge(sandbox, tree, "1")
+    head = rev(sandbox, tree, "HEAD")
+    locked.chmod(0o555)
+    try:
+        runs = [merged(sandbox, tree, head), merged(sandbox, tree, head)]
+    finally:
+        locked.chmod(0o755)
+    if runs[0].returncode != 1 or "may still hold the merge's files, so do not commit them: a.txt" not in runs[0].stderr \
+            or runs[1].returncode != 1 or "commit none of what a failed merge left there" not in runs[1].stderr:
+        return replay_probe.fail(f"a checkout that failed partway: exits {[run.returncode for run in runs]}: {runs[0].stderr[-300:]} {runs[1].stderr[-300:]}")
+    # a listing of what is left that fails or hangs still warns
+    for name, answer, said in (("unlisted", 'echo "no status today" >&2 && exit 1', "no status today"), ("unanswered", "exec sleep 8", "check the state")):
+        sandbox = released_sandbox(work / name, remote=False)
+        tree, head = worker(sandbox)
+        flag = work / f"{name}-refused"
+        replay_probe.write_text(sandbox.repository / ".git" / "hooks", "reference-transaction", f'#!/bin/sh\n[ "$1" = prepared ] && grep -q "refs/heads/main$" && touch {flag} && exit 1\nexit 0\n').chmod(0o755)
+        (failing := work / f"{name}-git").mkdir()
+        replay_probe.write_text(failing, "git", f'#!/bin/sh\ncase " $* " in *" status "*) [ -e {flag} ] && {answer};; esac\nexec "{shutil.which("git", path=sandbox.environment["PATH"])}" "$@"\n').chmod(0o755)
+        sandbox.environment.update(PATH=f"{failing}:{sandbox.environment['PATH']}", TEAMWORK_TOOL_TIMEOUT="3")
+        run = merged(sandbox, tree, head)
+        if run.returncode != 1 or "do not commit them: " not in run.stderr or said not in run.stderr or "read main before you retry" not in run.stderr or "Traceback" in run.stderr:
+            return replay_probe.fail(f"a refused move whose leftovers are {name}: exit {run.returncode}: {run.stderr[-300:]}")
+    # a merge `origin` took takes its files back out of the checkout too
+    sandbox = released_sandbox(work / "pushed")
+    tree, head = worker(sandbox)
+    replay_probe.write_text(sandbox.repository / ".git" / "hooks", "reference-transaction", hook_body).chmod(0o755)
+    before = sandbox.git("status", "--porcelain"), rev(sandbox, sandbox.repository, "main")
+    run = merged(sandbox, tree, head)
+    after = sandbox.git("status", "--porcelain"), rev(sandbox, sandbox.repository, "main")
+    if run.returncode != 1 or after != before or "do not commit" in run.stderr or change_state(sandbox) != "CLOSED" or bases(sandbox)[1] == before[1]:
+        return replay_probe.fail(f"a refused move after the push: exit {run.returncode}: {run.stderr[-300:]}; status and main {before} -> {after}")
+    # a base no worktree holds leaves the folder the merge runs in as it was
+    sandbox = released_sandbox(work / "unheld", remote=False)
+    tree, head = worker(sandbox)
+    sandbox.git("switch", "-q", "-c", "aside")
+    replay_probe.write_text(sandbox.repository / ".git" / "hooks", "reference-transaction", hook_body).chmod(0o755)
+    before = sandbox.git("status", "--porcelain", cwd=tree), sandbox.git("status", "--porcelain")
+    run = merged(sandbox, tree, head)
+    if run.returncode != 1 or "do not commit" in run.stderr or (sandbox.git("status", "--porcelain", cwd=tree), sandbox.git("status", "--porcelain")) != before:
+        return replay_probe.fail(f"a refused move of a base no worktree holds: exit {run.returncode}: {run.stderr[-300:]}")
+    # a base that is not read after the refusal is claimed nothing of, so its checkout is left and the failure warns against committing
+    sandbox = released_sandbox(work / "unread", remote=False)
+    tree, head = worker(sandbox)
+    flag = work / "refused"
+    replay_probe.write_text(sandbox.repository / ".git" / "hooks", "reference-transaction", f'#!/bin/sh\n[ "$1" = prepared ] && grep -q "refs/heads/main$" && touch {flag} && exit 1\nexit 0\n').chmod(0o755)
+    (stuck := work / "stuck").mkdir()
+    replay_probe.write_text(stuck, "git", f'#!/bin/sh\ncase " $* " in *"rev-parse --verify --quiet refs/heads/main"*) [ -e {flag} ] && exec sleep 8;; esac\nexec "{shutil.which("git", path=sandbox.environment["PATH"])}" "$@"\n').chmod(0o755)
+    sandbox.environment.update(PATH=f"{stuck}:{sandbox.environment['PATH']}", TEAMWORK_TOOL_TIMEOUT="3")
+    run = merged(sandbox, tree, head)
+    if run.returncode != 1 or "do not commit them" not in run.stderr or not (sandbox.repository / "b.txt").exists():
+        return replay_probe.fail(f"a refused move of a base then not read: exit {run.returncode}: {run.stderr[-300:]}")
+    # a hook that also edits a file the merge wrote keeps its edit, and the failure warns against committing
+    sandbox = released_sandbox(work / "edited", remote=False)
+    tree, head = worker(sandbox)
+    replay_probe.write_text(sandbox.repository / ".git" / "hooks", "reference-transaction",
+                            f'#!/bin/sh\n[ "$1" = prepared ] && grep -q "refs/heads/main$" && echo person > "{sandbox.repository}/b.txt" && exit 1\nexit 0\n').chmod(0o755)
+    run = merged(sandbox, tree, head)
+    if run.returncode != 1 or "do not commit them: " not in run.stderr or (sandbox.repository / "b.txt").read_text() != "person\n":
+        return replay_probe.fail(f"a file edited while the move was refused: exit {run.returncode}: {run.stderr[-300:]}")
     return 0
 
 
@@ -1909,7 +2146,7 @@ def case_approval_base(work):
     return 0
 
 
-CASES = {"approval-base": case_approval_base, "staged-under": case_staged_under, "moved-while-judged": case_moved_while_judged, "since-held": case_since_held, "since-kept": case_since_kept, "multiline-process": case_multiline_process, "half-done": case_half_done, "manifest-bytes": case_manifest_bytes, "keeps-ignored": case_keeps_ignored, "release": case_release, "hung-merge": case_hung_merge, "hung-cleanup": case_hung_cleanup, "finder": case_finder, "fix-count": case_fix_count, "pushes": case_pushes, "push-refused": case_push_refused, "no-gh": case_no_gh, "no-origin": case_no_origin, "swap-retired": case_swap_retired, "rebased": case_rebased,
+CASES = {"approval-base": case_approval_base, "staged-under": case_staged_under, "moved-while-judged": case_moved_while_judged, "since-held": case_since_held, "since-kept": case_since_kept, "multiline-process": case_multiline_process, "half-done": case_half_done, "manifest-bytes": case_manifest_bytes, "keeps-ignored": case_keeps_ignored, "release": case_release, "hung-merge": case_hung_merge, "hung-cleanup": case_hung_cleanup, "retried-merge": case_retried_merge, "refused-move": case_refused_move, "finder": case_finder, "fix-count": case_fix_count, "pushes": case_pushes, "push-refused": case_push_refused, "no-gh": case_no_gh, "no-origin": case_no_origin, "swap-retired": case_swap_retired, "rebased": case_rebased,
          "conflict-marker": case_conflict_marker, "marker-lines": case_marker_lines, "merge-bytes": case_merge_bytes, "dirty-base": case_dirty_base, "owned-branches": case_owned_branches,
          "closed": case_closed, "named-causes": case_named_causes, "since-bytes": case_since_bytes, "strategy": case_strategy, "approved": case_approved}
 
