@@ -43,12 +43,12 @@ Intent flows owner → manager → root → worker → tasks → judged changes.
 | session | `rename` | renames your session, tab and pane; a manager also its workspace, to `<project>` |
 | session | `list` | the live sessions by name, with pane, workspace and status |
 | session | `screen` | the text a session's pane shows |
-| session | `answer` | picks a choice of a tool prompt a session waits at, by [answer-prompt.py](../scripts/answer-prompt.py) |
+| session | `answer` | picks a choice of a tool prompt a session waits at |
 | session | `reload` | makes a session load the plugins again |
 | landing | `branch` | a worktree and branch `<name>` from the base |
 | landing | `change` | proposes a branch for merging into the base, citing its task |
-| landing | `judge` | a fresh subagent by `delegate` at the tier its strategy names, once per change and again only when its diff changed, prompted `Read <this folder>/judge.md, then judge <url or path>. Judge folder: <scratchpad>/judge-<round>/. Strategy: <playbook>.`, the line [pick-check-strategy.py](../scripts/pick-check-strategy.py) prints, then, from the second round, ` Last judged: <sha>.`, the head the judge before it judged, a new round number each `judge`; `tell` it to resume |
-| landing | `merge` | merges a change a judge approved at its head, at a sha whose diff a rebase left the same with no `fix` since and no move back or rewrite of the base, or at one `pick-verdict.py --since <that head>` prints `merge` for, and releases it when the repository's rules ask; for a listed gap whose fix it would send to a judge, its worker can merge the approved head, that fix going as [worker.md](worker.md)'s **Filing bar** says |
+| landing | `judge` | a fresh subagent by `delegate` at the tier its strategy names, once per change and again only when its diff changed, prompted `Read <this folder>/judge.md, then judge <url or path>. Judge folder: <scratchpad>/judge-<round>/. Strategy: <playbook>.`, the `Strategy:` line [check.md](check.md) picks, then, from the second round, ` Last judged: <sha>.`, the head the judge before it judged, a new round number each `judge`; `tell` it to resume |
+| landing | `merge` | merges a change a judge approved at its head, at a sha whose diff a rebase left the same with no `fix` since and no move back or rewrite of the base, or at a later head that only fixes gaps that approval listed, once the verdict on those fixes says `merge`, and releases it when the repository's rules ask; for a listed gap whose fix it would send to a judge, its worker can merge the approved head, that fix going as [worker.md](worker.md)'s **Filing bar** says |
 | landing | `abandon` | closes a change unmerged, its reason kept, by its own worker or a manager |
 | landing | `remove` | removes a closed worker's worktree and merged branches |
 | agent | `delegate` | starts a subagent at a tier and effort, with a brief |
