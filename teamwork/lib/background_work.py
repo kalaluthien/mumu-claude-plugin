@@ -110,10 +110,12 @@ def served(processes, children, pid):
 
 
 SYSTEM_SHELL = re.compile(r"/(?:usr/)?bin/(?:zsh|bash|sh)\b")
+# the process that is a `run-criteria.py` run, `uv` or Python running it, never a shell or tool whose command line only names it, which may be hours older
+CRITERIA_RUN = re.compile(r"(?:\S*/)?(?:uv run|[Pp]ython[\d.]*)(?: -\S+)* (?:\S*/)?run-criteria\.py(?: |$)")
 
 
 def runs(session_ids):
-    """Per session id, each process tree it still runs, as (root pid, root command, the tree's pids and CPU seconds, its oldest `run-criteria.py` as
+    """Per session id, each process tree it still runs, as (root pid, root command, the tree's pids and CPU seconds, its oldest `run-criteria.py` run as
     (seconds, command) or None); a root is a process carrying the id whose parent does not, and its tree is every process under it, the system
     binaries `ps -E` shows no environment for among them. The session's own heartbeat is no run, nor is a server, as `served` says, which waits for requests by design, and a process older than LIMIT_SECONDS with no `run-criteria.py` under it is a left-behind daemon, no run."""
     listing = subprocess.run(["ps", "-E", "-ww", "-A", "-o", "pid=,ppid=,etime=,time=,command="], capture_output=True).stdout.decode(errors="replace")
@@ -139,7 +141,7 @@ def runs(session_ids):
         while waiting:
             tree.append(waiting.pop())
             waiting += children.get(tree[-1], [])
-        criteria = max(((processes[member][1], shown(processes[member][3])) for member in tree if "run-criteria.py" in processes[member][3]), default=None)
+        criteria = max(((processes[member][1], shown(processes[member][3])) for member in tree if CRITERIA_RUN.match(processes[member][3])), default=None)
         if processes[pid][1] >= LIMIT_SECONDS and not criteria:  # a daemon a command left behind, which a check run never is
             continue
         found[owner[pid]].append((pid, shown(command), sum(processes[member][2] for member in tree), criteria))

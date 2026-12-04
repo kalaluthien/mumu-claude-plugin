@@ -17,9 +17,11 @@ commands that fail while a flag file exists, and print `ok <case>` or `fail <cas
 - `no-repository`: a manager's heartbeat run outside a repository prints nothing;
 - `start-role`: SessionStart prints a manager's role line and its gaps, the role line and one `error gaps:` line when the gap read fails, and the role line alone outside a repository;
 - `manager-gone`: a sentinel's and a worker's heartbeat print one `manager gone` line each time no manager lives in their workspace, none while only the successor `-manager-next` and a nameless pane live, a manager in another workspace not counting,
-  and a session with no team role prints none; no heartbeat prints an `error` line, and the worker, which holds nothing, gets one `holds nothing` line.
+  and a session with no team role prints none; no heartbeat prints an `error` line, and the worker, which holds nothing, gets one `holds nothing` line;
+- `young-run-old-shell`: on a stand-in `ps`, a `run-criteria.py` run aged ten minutes under a shell aged two hours whose command line names it prints no `slow` line, while
+  runs past an hour, started by `uv` or by Python alone, each print one dated by their own process.
 
-usage: replay-heartbeat-failures.py"""
+usage: replay-heartbeat-failures.py [--case young-run-old-shell]"""
 import os
 import pathlib
 import shutil
@@ -70,13 +72,39 @@ def wait(live, polls):
     return live.process.poll() is None
 
 
+def young_run_old_shell(cases):
+    """The `slow` lines of a manager's heartbeat over runs a stand-in `ps` lists, since no real process can be made hours old."""
+    with replay_probe.scratch("heartbeat-slow-") as work:
+        workers = ("young-worker", "uv-worker", "python-worker")
+        agents = [replay_probe.agent(name, pane, "working", agent_session={"value": f"slow-{name}"}) for pane, name in enumerate(workers, 2)]
+        sandbox = replay_probe.Sandbox(work, [replay_probe.agent("x-manager", 1, "working"), *agents])
+        # each tree: a system shell, which `ps -E` shows no environment for, aged two hours, over the run; (pid, parent, age, command)
+        trees = (("young-worker", 1000, "10:00", "uv run --script /p/run-criteria.py 7 --hunks"),
+                 ("uv-worker", 2000, "01:10:00", "/opt/bin/uv run --script /p/run-criteria.py 8 --hunks"),
+                 ("python-worker", 3000, "01:20:00", "/p/Python.app/Contents/MacOS/Python -u run-criteria.py 9"))
+        rows = []
+        for name, pid, age, command in trees:
+            rows.append(f"{pid} 1 02:00:00 0:00.10 /bin/zsh -c source snapshot && {command}")
+            rows.append(f"{pid + 1} {pid} {age} 0:00.10 {command} CLAUDE_CODE_SESSION_ID=slow-{name}")
+        listing = replay_probe.write_text(work, "ps.txt", "\n".join(rows) + "\n")
+        replay_probe.write_text(sandbox.bin, "ps", f'#!/bin/sh\ncase "$*" in *ppid=,etime=,time=*) exec cat "{listing}";; esac\nexec /bin/ps "$@"\n').chmod(0o755)
+        with sandbox.monitor("w1:p1", POLLS, work / "slow.log") as live:
+            shown = live.until(lambda: live.text().count("slow ") >= 2) and live.polls(2)
+            slow = sorted(line.split("`")[0] + line.split("`")[1] for line in live.text().splitlines() if line.startswith("slow "))
+        expected = ["slow python-worker: Python -u run-criteria.py 9", "slow uv-worker: uv run --script run-criteria.py 8 --hunks"]
+        cases.step("young-run-old-shell", shown and slow == expected, f"slow lines {slow}")
+
+
 def main(args):
     if {"-h", "--help"} & set(args):
         print(__doc__)
         return 0
-    if args:
+    if args not in ([], ["--case", "young-run-old-shell"]):
         usage_parser.refuse_call(__doc__, usage_parser.misfit(args))
     cases = replay_probe.Cases("heartbeat failures")
+    young_run_old_shell(cases)
+    if args:
+        return cases.finish()
     with replay_probe.scratch("heartbeat-failures-") as work:
         manager, worker = replay_probe.agent("x-manager", 1, "working"), replay_probe.agent("r-worker", 2, "working")
         sandbox = replay_probe.Sandbox(work, [manager, worker, replay_probe.agent("d-worker", 6, "done")])
