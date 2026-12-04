@@ -8,9 +8,11 @@ on any failure.
 
 usage: replay-team-scenarios.py [--only <scenario>,...] [--verbose]
 `--verbose` also prints each run's output."""
+import ast
 import json
 import pathlib
 import re
+import shutil
 import sys
 import time
 
@@ -328,7 +330,115 @@ def startup_context(box):
         and all(re.match(r"You are \S+, a teamwork (worker|sentinel|manager): follow \S+/\1\.md\.", out) for out in followed), "\n".join([*held, *followed])
 
 
+def unlimited_calls():
+    """Each call in the plugin's own code that waits on a program with no limit, or names `tool_call` without importing it."""
+    # a user's own command and the monitor's compile of itself wait as long as they take
+    own = {("run-on-refs.py", "sh"), ("print-team-gaps.py", "loads")}
+    found = []
+    for path in sorted(ROOT.rglob("*.py")):
+        if "fixtures" in path.parts or path.name == "replay_probe.py":
+            continue
+        tree = ast.parse(path.read_text())
+        imported = {name.name for node in ast.walk(tree) if isinstance(node, ast.Import) for name in node.names}
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "tool_call" and "tool_call" not in imported:
+                found.append(f"{path.name}:{node.lineno} tool_call not imported")
+            if isinstance(node, ast.Call) and ast.unparse(node.func) == "subprocess.Popen" and path.name not in ("run-criteria.py", "close-session.py", "tool_call.py"):
+                found.append(f"{path.name}:{node.lineno} Popen")  # nothing here limits its wait
+            if not (isinstance(node, ast.Call) and ast.unparse(node.func) in ("subprocess.run", "subprocess.call", "subprocess.check_call", "subprocess.check_output")):
+                continue
+            first = node.args[0] if node.args else None
+            word = first.elts[0].value if isinstance(first, ast.List) and isinstance(first.elts[0], ast.Constant) else ast.unparse(first) if first else ""
+            if (path.name, word) not in own and not any(keyword.arg in ("timeout", None) for keyword in node.keywords):
+                found.append(f"{path.name}:{node.lineno}")
+    return found
+
+
+def stalled(box, tool, word, argv, **options):
+    """The run of ARGV while TOOL answers nothing to a call holding WORD, and passes every other call on."""
+    options = {"TEAMWORK_TOOL_TIMEOUT": "1", "TEAMWORK_START_SESSION_TIMEOUT": "1", **options}
+    stuck = box.work / f"stuck-{tool}"
+    stuck.mkdir(exist_ok=True)
+    real = shutil.which(tool, path=box.environment["PATH"])
+    replay_probe.write_text(stuck, tool, f'#!/bin/sh\ncase " $* " in *"{word}"*) exec sleep 60;; esac\nexec "{real}" "$@"\n').chmod(0o755)
+    return run(box, argv, "w1:p1", seconds=40, PATH=f"{stuck}:{box.environment['PATH']}", **options)
+
+
+def hung_herdr(box):
+    """A herdr or git that answers nothing ends each script that asks it, exit nonzero, in one line naming the call and the limit, and no call in the plugin waits unlimited."""
+    if unlimited_calls():
+        return False, "\n".join(unlimited_calls())
+    box.herdr((*TEAM, agent("receiver-codex", 5, "idle", agent="codex")))
+    note = replay_probe.write_text(box.work, "note.md", "hi")
+    board = [SCRIPTS / "use-board.py", "file", "--title", "Seed the board", "--body", note]
+    run(box, board, "w1:p1")
+    listing, telling, closing = [SCRIPTS / "list-sessions.py"], [TELL, "protocol-split-worker", note], [SCRIPTS / "close-session.py", "protocol-split-worker"]
+    strategy = [SCRIPTS / "pick-check-strategy.py", "--ref", "main"]
+    calls = (("herdr", "", listing), ("herdr", "", telling), ("herdr", "", closing), ("herdr", "agent prompt", [TELL, "receiver-codex", note]),
+             ("git", "--git-common-dir", [SCRIPTS / "add-worktree.py", "name", "main"]), ("git", "merge-base", strategy), ("git", "--numstat", strategy), ("git", "ls-files", strategy),
+             ("git", "--show-toplevel", [SCRIPTS / "pick-verdict.py", "--since", "abc"]), ("git", "rev-parse --short", [SCRIPTS / "run-on-refs.py", "true", "main", "main"]),
+             ("git", "archive", [SCRIPTS / "run-on-refs.py", "true", "main", "main"]), ("git", "--git-dir", [SCRIPTS / "convert-records.py"]), ("git", "--git-dir", [SCRIPTS / "use-board.py", "read", "1"]),
+             ("herdr", "agent start", [SCRIPTS / "start-session.py", "a-worker", box.repository, "worker a-worker manager teamwork-manager", "--model", "haiku", "--effort", "low"]))
+    ran = [(tool, word, *stalled(box, tool, word, argv)) for tool, word, argv in calls]
+    # with no seam: a tool's own limit, the shorter one a hook's host leaves, the wait a call asks for on top, and a value that is no number
+    waits = (("herdr", "agent list", listing, {"TEAMWORK_TOOL_TIMEOUT": ""}, r"no answer within 20s"),
+             ("git", "rev-parse", [replay_probe.ROUTER], {"TEAMWORK_TOOL_TIMEOUT": "", "input": json.dumps({"hook_event_name": "SessionStart", "source": "startup", "cwd": str(box.repository), "session_id": "s"})}, r"no answer within 10s"),
+             ("herdr", "agent wait", [TELL, "receiver-codex", note], {"TEAMWORK_TELL_SESSION_TIMEOUT": "3"}, r"no answer within [23]\.\d+s|no answer within 4s"),
+             ("herdr", "nothing", listing, {"TEAMWORK_TOOL_TIMEOUT": "soon"}, r"TEAMWORK_TOOL_TIMEOUT 'soon': not a number"),
+             ("herdr", "nothing", listing, {"TEAMWORK_TOOL_TIMEOUT": "nan"}, r"TEAMWORK_TOOL_TIMEOUT 'nan': not a number"),
+             ("herdr", " create ", [SCRIPTS / "start-session.py", "a-worker", box.repository, "worker a-worker manager teamwork-manager", "--model", "haiku", "--effort", "low"], {}, r"start-session\.py: NoAnswer: herdr .*check the state"))
+    box.herdr((*TEAM, agent("receiver-codex", 5, "working", agent="codex")))
+    for tool, word, argv, options, said in waits:
+        code, out = stalled(box, tool, word, argv, **options)
+        # the hook answers its host and says what failed inside the answer
+        if (not code) != (argv == [replay_probe.ROUTER]) or "Traceback" in out or not re.search(said, out):
+            return False, str((tool, word, options, code, out))
+    # a write that got no answer is left unclaimed: an answer sent to a prompt, and a converted board put in place
+    screen = "Bash command\n\nDo you want to proceed?\n\u276f 1. Yes\n  2. No"
+    box.herdr((*TEAM, agent("asking-worker", 6, "blocked", "w9", screen=screen)))
+    old = ('export GIT_INDEX_FILE="$PWD/.git/old-index"; board=refs/teamwork-blackboard; git read-tree $board; path=$(git ls-files | grep "task.json$" | head -1); '
+           'blob=$(git cat-file blob ":$path" | sed \'s/"state": *"open"/"state": "OPEN"/\' | git hash-object -w --stdin); git update-index --cacheinfo "100644,$blob,$path"; '
+           'git update-ref $board $(git commit-tree $(git write-tree) -p $board -m old)')
+    code, out = run(box, ["sh", "-c", old])
+    if code:
+        return False, out
+    for tool, word, argv in (("herdr", "send-text", [SCRIPTS / "answer-prompt.py", "asking-worker", "1"]), ("git", "update-ref -m", [SCRIPTS / "convert-records.py"])):
+        code, out = stalled(box, tool, word, argv)
+        if not code or not re.fullmatch(rf"{argv[0].name}: NoAnswer: {tool} .*check the state it acts on before you retry\s*", out):
+            return False, str((argv[0].name, code, out))
+    # git and gh move whole repositories, so a slow one outlasts the limit any other tool gets
+    slow = box.work / "slow"
+    slow.mkdir()
+    for tool in ("git", "gh"):
+        replay_probe.write_text(slow, tool, "#!/bin/sh\nexec sleep 22\n").chmod(0o755)
+    both = f"import concurrent.futures, sys; sys.path.insert(0, {str(ROOT / 'lib')!r}); import tool_call; list(concurrent.futures.ThreadPoolExecutor().map(lambda tool: tool_call.run([tool], check=True), ['git', 'gh']))"
+    code, out = run(box, [sys.executable, "-c", both], seconds=60, PATH=f"{slow}:{box.environment['PATH']}", TEAMWORK_TOOL_TIMEOUT="")
+    if code:
+        return False, out
+    code, out = run(box, [sys.executable, "-c", f"import sys; sys.path.insert(0, {str(ROOT / 'lib')!r}); import tool_call; tool_call.run(['false'], check=True)"])
+    if not code or "CalledProcessError" not in out:
+        return False, f"a failed call asked to check was taken as done: {code} {out}"
+    for case in ("hung-merge", "hung-cleanup", "release", "push-refused"):
+        code, out = run(box, [ROOT / "skills" / "kick-off" / "fixtures" / "replay-local-landing.py", "--case", case])
+        if code:
+            return False, out
+    # an answering git leaves each ref's files for the command
+    replay_probe.write_text(box.repository, "probe.txt", "x\n")
+    box.git("add", "probe.txt")
+    box.git("commit", "-q", "-m", "a probe")
+    code, out = run(box, [SCRIPTS / "run-on-refs.py", "cat probe.txt", "HEAD~1", "HEAD"])
+    if code or "fails on HEAD~1, passes on HEAD" not in out:
+        return False, out
+    # the heartbeat outlives a failed poll, so it names the call and goes on
+    beat = stalled(box, "ps", "-A", [SCRIPTS.parent.parent.parent / "monitors" / "print-team-gaps.py", "--polls", "1"], TEAMWORK_MONITOR_POLL="0")
+    if not re.search(r"^error heartbeat: NoAnswer: ps .*no answer within 1s", beat[1], re.M):
+        return False, str(beat)
+    return all(code and "Traceback" not in out and not out.rstrip().endswith("None") and re.search(rf"^[\w-]+\.py: .*{tool} .*no answer within (1|4\.001)s", out, re.M) and len(out.splitlines()) == 1
+               for tool, word, code, out in ran), "\n".join(map(str, ran))
+
+
 SCENARIOS = {
+    "hung-herdr": hung_herdr,
     "git-team": git_team,
     "herdr-idle": lambda box: herdr_receiver(box, "idle", 0, r"^delivered to receiver-codex$"),
     "herdr-busy": lambda box: herdr_receiver(box, "working", 0, r"^delivered to receiver-codex after its turn$"),

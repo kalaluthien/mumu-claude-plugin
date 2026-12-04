@@ -15,6 +15,7 @@ import tempfile
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "lib"))
 import data_folder  # noqa: E402
+import tool_call  # noqa: E402
 import usage_parser  # noqa: E402
 
 
@@ -28,12 +29,12 @@ def main(args):
     command, *refs = args
     codes = {}
     for ref in refs:
-        sha = subprocess.run(["git", "rev-parse", "--short", ref], capture_output=True, text=True, check=True).stdout.strip()
+        sha = tool_call.run(["git", "rev-parse", "--short", ref], capture_output=True, text=True, check=True).stdout.strip()
         copy = tempfile.mkdtemp(prefix="run-on-refs-")
         try:
-            archive = subprocess.Popen(["git", "archive", ref], stdout=subprocess.PIPE)
-            subprocess.run(["tar", "-x", "-C", copy], stdin=archive.stdout, check=True)
-            archive.wait()
+            with tempfile.NamedTemporaryFile() as archive:
+                tool_call.run(["git", "archive", ref], stdout=archive, stderr=subprocess.PIPE, text=True, check=True)
+                tool_call.run(["tar", "-x", "-f", archive.name, "-C", copy], check=True)
             codes[ref] = subprocess.run(["sh", "-c", command], cwd=copy).returncode
         finally:
             shutil.rmtree(copy)

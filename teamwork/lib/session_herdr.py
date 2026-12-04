@@ -1,10 +1,10 @@
 """herdr as the session port's adapter: each session is a herdr agent in a pane, shown by a tab, and a team's tabs share one workspace."""
 import json
 import os
-import subprocess
 import time
 
 from json_command import run
+import tool_call
 
 LOOK = "herdr pane read {}"
 EMPTY = "herdr lists no agent; run it inside herdr."
@@ -42,7 +42,10 @@ def remember(out):
 def live_names():
     """The names of the live agents, from a list at most LIVE_SECONDS old, or None when herdr gave no list, such as outside herdr."""
     if _latest["at"] is None or time.monotonic() - _latest["at"] > LIVE_SECONDS:
-        out = run("herdr", "agent", "list")
+        try:
+            out = run("herdr", "agent", "list")
+        except RuntimeError:  # a herdr that never answers gave no list either
+            out = None
         remember(out) if out is not None else _latest.update(at=time.monotonic(), names=None)
     return _latest["names"]
 
@@ -52,7 +55,7 @@ def agent(name):
 
 
 def screen(pane, styled=False):
-    return subprocess.run(["herdr", "agent", "read", pane, "--source", "visible", *(["--ansi"] if styled else [])], capture_output=True, text=True).stdout
+    return tool_call.run(["herdr", "agent", "read", pane, "--source", "visible", *(["--ansi"] if styled else [])], capture_output=True, text=True).stdout
 
 
 def tabs(workspace):
@@ -83,7 +86,7 @@ def start(name, pane, kind, argv, timeout):
     deadline = time.time() + timeout
     limit = str(int(min(max(timeout, START_WAIT[0]), START_WAIT[1]) * 1000))
     while True:
-        process = subprocess.run(["herdr", "agent", "start", name, "--kind", kind, "--pane", pane, "--timeout", limit, "--", *argv], capture_output=True, text=True)
+        process = tool_call.run(["herdr", "agent", "start", name, "--kind", kind, "--pane", pane, "--timeout", limit, "--", *argv], int(limit) / 1000, capture_output=True, text=True)
         out = process.stdout + process.stderr
         if not process.returncode or '"agent_not_ready"' in out:  # not ready: the trust dialog holds it
             return
@@ -106,7 +109,7 @@ def name_late(name, pane, timeout):
 
 def prompt(pane, text):
     """None once herdr took the text, else its error code, such as `agent_blocked` for a session at a tool prompt."""
-    process = subprocess.run(["herdr", "agent", "prompt", pane, text], capture_output=True, text=True)
+    process = tool_call.run(["herdr", "agent", "prompt", pane, text], capture_output=True, text=True)
     if not process.returncode:
         return None
     try:
@@ -126,7 +129,7 @@ def answer(pane, choice):
 def wait_idle(name, timeout):
     # a session that finished a turn is `done`, for which `--until idle` alone never returns
     argv = ["herdr", "agent", "wait", name, "--until", "idle", "--until", "done", "--timeout", str(int(timeout * 1000))]
-    return subprocess.run(argv, capture_output=True).returncode == 0
+    return tool_call.run(argv, timeout, capture_output=True).returncode == 0
 
 
 def close(session):

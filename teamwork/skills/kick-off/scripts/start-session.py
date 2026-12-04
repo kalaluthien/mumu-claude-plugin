@@ -8,7 +8,7 @@ any other manager in a new workspace of its own. `--allow` turns a tool on that 
 
 usage: start-session.py <name> <cwd> <kick-off arguments> --model <model> --effort <effort> [--allow <tool>]... [--steer <key>]... [--channel <plugin>]... [--repository <folder>]
 
-A manager, a successor included, always runs at model opus, effort low, whatever `--model` and `--effort` say, save a tier word as `--model`, which is refused as for any role, since it only routes and decides; the script says so on stderr when it changes them.
+A manager, a successor included, always runs at model opus, effort low, since it only routes and decides: each `--model` and `--effort` given for it is replaced so, and the script says so on stderr, though a tier word as its `--model` is refused as for any role.
 
 A worker or sentinel started while its manager's heartbeat `print-team-gaps.py` runs under no process of the manager's session gets a warning on stderr naming the command that starts it.
 
@@ -30,6 +30,7 @@ import data_folder  # noqa: E402
 import session  # noqa: E402
 import steering_lines  # noqa: E402
 import team_names  # noqa: E402
+import tool_call  # noqa: E402
 import usage_parser  # noqa: E402
 
 TIERS = {"open": "fable", "deep": "opus", "mid": "sonnet", "light": "haiku"}  # agent-claude.md's Tier of a worker table
@@ -169,6 +170,8 @@ def main(args):
         wait(options.name, lambda state: state.get("agent_status") not in (None, "idle")
              and not (agent.draft(session.screen(options.name, styled=True)) or "").startswith(text[:16]),  # typed but unsent: press Enter
              lambda screen: text[:40] in screen and session.send_keys(options.name, "enter"), "never took its kick-off")
+    except tool_call.NoAnswer:  # what the session holds is unknown
+        raise
     except RuntimeError as e:
         if not session.agent(options.name):
             state = f"{options.name} is not live and got no kick-off; " + (f"look at its pane with `{look(options.name, pane)}` before starting it again" if pane else "no pane was opened for it")

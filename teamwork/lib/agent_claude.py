@@ -3,9 +3,9 @@ import json
 import os
 import pathlib
 import re
-import subprocess
 
 import claude_config
+import tool_call
 
 KIND = "claude"
 # claude.ai connectors (Gmail, Drive, Notion...) serve no teamwork role, and their tool list costs ~5k tokens every turn
@@ -68,7 +68,7 @@ def own_transcript():
 
 def nearest_claude():
     """The words of the command line of the nearest `claude` process above this one; None when there is none."""
-    listed = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,command="], capture_output=True).stdout.decode(errors="replace").split("\n")  # text mode or `splitlines` would cut a command line at a CR or form feed
+    listed = tool_call.run(["ps", "-A", "-o", "pid=,ppid=,command="], capture_output=True).stdout.decode(errors="replace").split("\n")  # text mode or `splitlines` would cut a command line at a CR or form feed
     rows = (re.match(r"\s*([0-9]+)\s+([0-9]+)\s+(\S.*)", line) for line in listed)
     processes = {int(row[1]): (int(row[2]), row[3].split()) for row in rows if row}  # a line of another shape is the rest of a command line holding a newline
     at = os.getppid()

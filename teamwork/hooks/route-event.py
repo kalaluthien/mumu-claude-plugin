@@ -23,6 +23,7 @@ import record_types  # noqa: E402
 import session  # noqa: E402
 import team_gaps  # noqa: E402
 import team_names  # noqa: E402
+import tool_call  # noqa: E402
 
 PLAYBOOKS = ROOT / "skills" / "kick-off" / "references"
 GRAMMAR = PLAYBOOKS / "task-grammar.md"
@@ -46,6 +47,9 @@ CHANGE_DIRECTORY = re.compile(r"(?:^|[;&|({]|\bthen|\bdo)[ \t]*(?:(?:builtin|com
 SUBSTITUTED = r"(?:\$\((?:[^()]|\([^()]*\))*\)|`(?:\\.|[^`\\])*`)"
 SPANS = re.compile(rf"\\.|'[^']*'|\"(?:\\.|{SUBSTITUTED}|\$(?!\()|[^\"\\$`])*\"|{SUBSTITUTED}|(?<![^\s;&|(])#[^\n]*")
 PUNCTUATION = set(";&|()<>\n")
+
+
+tool_call.ceiling = 10  # hooks.json gives this hook 30 s, so a hung call must end well inside it
 
 
 def blanked_bodies(command):

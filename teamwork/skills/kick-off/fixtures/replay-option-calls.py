@@ -4,9 +4,9 @@
 # ///
 """Call every teamwork script that takes words with `--help` and with an unknown `--x` at each word position of a valid call, on a throwaway git board in the fixtures' sandbox, with the fake herdr, and list each call not answered as AGENTS.md's Script form says.
 
-usage: replay-option-calls.py [--named] [root]
+usage: replay-option-calls.py [--named | --case named-failures] [root]
 
-A help call is answered when the script exits 0, prints `usage:` on stdout and nothing on stderr; an unknown option when it exits 2, prints `usage:` on stderr and nothing on stdout; either leaves the folder, the git refs and worktrees, and the herdr call log as they were. Prints one `option <script>: <call> gave <answer>` line per call not answered, and a script that takes words but has no valid call in CALLS, then a summary line `<n> scripts, <n> calls, <n> not answered`, and exits 0 only when none failed. A refusal's first stderr line must name the unknown option, or the flag before it that the option left without a value; `run-criteria.py --jobs 0` and `--hunks --base`, and `--repository` with no folder and given twice, and each call a script reads itself must name there the argument that is wrong or missing; a `--from-json` input that cannot be used ends in one such line, exit 1; and `run-criteria.py --base`, alone or with `--jobs 2`, and `--from-json` on an empty history are not refused and end in no traceback. `--named` prints `ok named` when every call is answered."""
+A help call is answered when the script exits 0, prints `usage:` on stdout and nothing on stderr; an unknown option when it exits 2, prints `usage:` on stderr and nothing on stdout; either leaves the folder, the git refs and worktrees, and the herdr call log as they were. Prints one `option <script>: <call> gave <answer>` line per call not answered, and a script that takes words but has no valid call in CALLS, then a summary line `<n> scripts, <n> calls, <n> not answered`, and exits 0 only when none failed. A refusal's first stderr line must name the unknown option, or the flag before it that the option left without a value; `run-criteria.py --jobs 0` and `--hunks --base`, and `--repository` with no folder and given twice, and each call a script reads itself must name there the argument that is wrong or missing; a `--from-json` input that cannot be used ends in one such line, exit 1; and `run-criteria.py --base`, alone or with `--jobs 2`, and `--from-json` on an empty history are not refused and end in no traceback. `--named` prints `ok named` when every call is answered. Each valid call of a script is also run outside any repository, and `route-event.py` on empty and garbled input: none may print a traceback, and one that fails without refusing the call, exit 2, says why in one stderr line; `--case named-failures` runs only these and prints `ok named-failures` when all hold."""
 import concurrent.futures
 import pathlib
 import re
@@ -287,6 +287,31 @@ def replay_named(root):
             if answered.returncode != expected or word not in (answered.stderr.splitlines() or [""])[0]]
 
 
+def replay_failures(root):
+    """A line for each valid call run outside a repository, and each unreadable hook input, that ends in a traceback or fails in other than one line."""
+    with replay_probe.scratch("option-calls-") as work:
+        sandbox = build_sandbox(root, work)
+        outside = work / "outside"
+        outside.mkdir()
+        for path in sandbox.repository.iterdir():
+            if path.is_file():
+                (outside / path.name).write_bytes(path.read_bytes())
+        runs = [(path, words, " ".join(words), None) for path in scripts_of(root) if path in CALLS for words in CALLS[path]]
+        runs += [("hooks/route-event.py", [], f"on input {text!r}", text) for text in ("", "{x", "[1]", "null")]
+        # a bare call of a script that acts on a repository
+        needing = ("skills/kick-off/scripts/convert-records.py", "hooks/wait-team-change.py")
+        runs += [(path, [], "bare", None) for path in needing]
+        inside = sandbox.python(root / PLUGIN / needing[0], cwd=sandbox.repository, timeout=30)
+        unread = [] if not inside.returncode and "nothing to convert" in inside.stdout else [f"option {PLUGIN}/{needing[0]}: bare in a repository gave exit {inside.returncode}, {(inside.stdout + inside.stderr)[-200:]!r}"]
+        answers = [(path, said, text, sandbox.python(root / PLUGIN / path, *words, cwd=outside, timeout=30, **({} if text is None else {"input": text}))) for path, words, said, text in runs]
+    return unread + [f"option {PLUGIN}/{path}: {said} outside a repository gave exit {answered.returncode}, {answered.stderr[-200:]!r}" for path, said, text, answered in answers
+            if answered.returncode is None or "Traceback" in answered.stderr or (text is not None and not answered.returncode)
+            or (said == "bare" and path in needing and (answered.returncode != 1 or "git repository" not in answered.stderr))
+            or (answered.returncode not in (0, 2) and len((answered.stderr or answered.stdout).splitlines()) != 1)
+            # a failed git's own words are the cause
+            or (path.endswith("run-on-refs.py") and answered.returncode == 1 and "not a git repository" not in answered.stderr)]
+
+
 def replay_call(root, path, words):
     """The calls made from one valid call WORDS of a script and the lines of those not answered, run in a sandbox of its own so calls replay side by side."""
     failures, called = [], 0
@@ -305,6 +330,10 @@ def replay_call(root, path, words):
 
 
 def main(args):
+    if args[:2] == ["--case", "named-failures"] and len(args) < 4:
+        failures = replay_failures(pathlib.Path(args[2] if args[2:] else HERE.parents[3]).resolve())
+        print("\n".join(failures or ["ok named-failures"]))
+        return 1 if failures else 0
     named = "--named" in args
     args = [argument for argument in args if argument != "--named"]
     if len(args) > 1 or (args and args[0].startswith("-")):
@@ -319,7 +348,7 @@ def main(args):
     called = sum(count for count, _ in replayed)
     for _, lines in replayed:
         failures += lines
-    failures += replay_named(root)
+    failures += replay_named(root) + replay_failures(root)
     for line in failures:
         print(line)
     print(f"{len({path for path in scripts if path in CALLS})} scripts, {called} calls, {len(failures)} not answered")

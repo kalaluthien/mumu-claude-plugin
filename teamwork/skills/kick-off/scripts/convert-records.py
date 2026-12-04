@@ -18,7 +18,6 @@ import json
 import os
 import pathlib
 import re
-import subprocess
 import sys
 import tempfile
 
@@ -28,6 +27,7 @@ import data_folder  # noqa: E402
 import iso_time  # noqa: E402
 import record_types  # noqa: E402
 import task_state  # noqa: E402
+import tool_call  # noqa: E402
 import usage_parser  # noqa: E402
 
 REF, BACKUP = board_refs.REF, "refs/teamwork-blackboard-backup/4"
@@ -39,7 +39,7 @@ WRITER = {"GIT_AUTHOR_NAME": "teamwork", "GIT_AUTHOR_EMAIL": "teamwork@localhost
 
 
 def git(common, *args, data=None, env=None):
-    run = subprocess.run(["git", f"--git-dir={common}", *args], capture_output=True, input=data, env={**os.environ, **(env or {})})
+    run = tool_call.run(["git", f"--git-dir={common}", *args], capture_output=True, input=data, env={**os.environ, **(env or {})})
     if run.returncode:
         raise RuntimeError(f"git {args[0]}: {run.stderr.decode(errors='replace').strip()}")
     return run.stdout.decode()
@@ -48,7 +48,7 @@ def git(common, *args, data=None, env=None):
 def files_at(common, tip):
     """{path: text} of every file in TIP's tree, read in one batch."""
     entries = [line.split("\t", 1) for line in git(common, "ls-tree", "-r", "-z", tip).split("\0") if line]
-    output = subprocess.run(["git", f"--git-dir={common}", "cat-file", "--batch"], capture_output=True, check=True,
+    output = tool_call.run(["git", f"--git-dir={common}", "cat-file", "--batch"], capture_output=True, check=True,
                             input="".join(f"{head.split()[2]}\n" for head, _ in entries).encode()).stdout
     found, at = {}, 0
     for _, path in entries:
@@ -156,7 +156,10 @@ def main(args):
     if args:
         usage_parser.refuse_call(__doc__, usage_parser.misfit(args))
     common = data_folder.common_folder()
-    tip = subprocess.run(["git", f"--git-dir={common}", "rev-parse", "--verify", f"{REF}^{{commit}}"], capture_output=True, text=True).stdout.strip()
+    if common is None:
+        print("convert-records.py: run it inside a git repository", file=sys.stderr)
+        return 1
+    tip = tool_call.run(["git", f"--git-dir={common}", "rev-parse", "--verify", f"{REF}^{{commit}}"], capture_output=True, text=True).stdout.strip()
     if not tip:
         print(f"nothing to convert: this repository has no {REF}")
         return 0
@@ -168,7 +171,7 @@ def main(args):
     if not changed:
         print("nothing to convert: every record is in the form whose records carry their kind")
         return 0
-    backup = subprocess.run(["git", f"--git-dir={common}", "rev-parse", "--verify", BACKUP], capture_output=True, text=True).stdout.strip()
+    backup = tool_call.run(["git", f"--git-dir={common}", "rev-parse", "--verify", BACKUP], capture_output=True, text=True).stdout.strip()
     if backup and backup != tip:
         print(f"{BACKUP} names {backup}, not the board's {tip}: it holds an earlier board, so nothing was changed; move it aside by `git update-ref -d {BACKUP}` once you no longer need it", file=sys.stderr)
         return 1
@@ -176,6 +179,8 @@ def main(args):
         git(common, "update-ref", BACKUP, tip, "")
     try:
         git(common, "update-ref", "-m", "convert every record", REF, committed(common, tip, changed), tip)
+    except tool_call.NoAnswer:  # whether the board was converted is unknown
+        raise
     except RuntimeError as e:
         print(f"the board moved while it was converted, so it was left as it was: run this again ({e})", file=sys.stderr)
         return 1

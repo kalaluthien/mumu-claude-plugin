@@ -6,13 +6,13 @@ import json
 import os
 import pathlib
 import random
-import subprocess
 import threading
 import time
 
 import board_records
 import board_refs
 import data_folder
+import tool_call
 
 REF = board_refs.REF
 TRIES = 100  # 40 writers racing gc on one task needed at most 34 in the probes
@@ -36,7 +36,7 @@ class Ref(board_records.Store):
             if found is None:
                 raise LookupError("the git board needs a git repository: run this inside a project's checkout")
             self.common = str(found)
-        run = subprocess.run(["git", f"--git-dir={self.common}", *args], capture_output=True, input=data, env={**os.environ, **(env or {})})
+        run = tool_call.run(["git", f"--git-dir={self.common}", *args], capture_output=True, input=data, env={**os.environ, **(env or {})})
         if check and run.returncode:
             raise GitFailed(f"git {args[0]}: {run.stderr.decode(errors='replace').strip()}")
         return run

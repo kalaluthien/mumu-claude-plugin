@@ -12,6 +12,7 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "lib"))
 import session  # noqa: E402
+import tool_call  # noqa: E402
 import usage_parser  # noqa: E402
 
 # A prompt's question starts with one of these: a Bash command, an edit, a file creation
@@ -63,6 +64,8 @@ def main(args):
         sys.exit(f"answer-prompt.py: choice {choice} \"{label}\" allows more than this one action, so it is never sent; `ask` the owner.")
     try:
         session.answer((session.agent(name) or live)["pane_id"], choice)  # read again, since herdr may move the pane and send-text takes only a pane
+    except tool_call.NoAnswer:  # what was sent is unknown
+        raise
     except RuntimeError as e:
         sys.exit(f"answer-prompt.py: {e}; nothing answered.")
     print(f"{name} answered \"{question}\" with {choice}. {label}")

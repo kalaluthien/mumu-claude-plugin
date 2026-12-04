@@ -1,15 +1,15 @@
 """Which folder of the repository a project's records live in: the top-level folder named like the project, else the repository root (''), and no setting.
 A folder is a path from the repository root, `teamwork` or `teamwork/hooks`; the folder of a record holds `<n>/task.json`."""
 import pathlib
-import subprocess
 
 import session
 import team_names
+import tool_call
 
 
 def top():
     """The repository root of the current folder; LookupError outside a repository."""
-    found = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True)
+    found = tool_call.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True)
     if found.returncode or not found.stdout.strip():
         raise LookupError("a board scope needs a git repository: run this inside a project's checkout")
     return pathlib.Path(found.stdout.strip())

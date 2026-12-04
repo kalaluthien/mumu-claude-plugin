@@ -4,10 +4,10 @@ import functools
 import os
 import pathlib
 import re
-import subprocess
 import sys
 
 import usage_parser
+import tool_call
 
 FLAG = "--repository"
 WORKTREE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*")
@@ -25,7 +25,7 @@ def common_folder():
 @functools.cache  # one script call asks several times, and each git start costs milliseconds
 def asked_common_folder(here):
     try:
-        run = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=here, capture_output=True, text=True)
+        run = tool_call.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=here, capture_output=True, text=True)
     except OSError:
         return None
     return pathlib.Path(run.stdout.strip()) if run.returncode == 0 and run.stdout.strip() else None

@@ -2,10 +2,10 @@
 import json
 import os
 import re
-import subprocess
 
 import agent_claude
 import claude_config
+import tool_call
 
 # the key by which a tool's record names the background work it started, by tool; a Bash command moved to the background says so only after its own output
 RECORDED = {"Bash": "backgroundTaskId", "Monitor": "taskId", "Workflow": "taskId"}
@@ -78,7 +78,7 @@ def running_commands(session_id):
     with nothing, holds no worker busy. `ps -E` shows no environment for a system binary such as `sleep`, so a detached command of system binaries alone is not seen."""
     if not session_id:
         return []
-    listing = subprocess.run(["ps", "-E", "-ww", "-A", "-o", "pid=,etime=,command="], capture_output=True).stdout.decode(errors="replace")
+    listing = tool_call.run(["ps", "-E", "-ww", "-A", "-o", "pid=,etime=,command="], capture_output=True).stdout.decode(errors="replace")
     mark = f" CLAUDE_CODE_SESSION_ID={session_id}"
     rows = (line for line in listing.split("\n") if re.match(r"\s*\d+\s+(\d+-)?(\d+:)?\d+:\d+\s", line))  # a line of another shape is the rest of a command line holding a newline
     return [int(line.split()[0]) for line in rows
@@ -118,7 +118,7 @@ def runs(session_ids):
     """Per session id, each process tree it still runs, as (root pid, root command, the tree's pids and CPU seconds, its oldest `run-criteria.py` run as
     (seconds, command) or None); a root is a process carrying the id whose parent does not, and its tree is every process under it, the system
     binaries `ps -E` shows no environment for among them. The session's own heartbeat is no run, nor is a server, as `served` says, which waits for requests by design, and a process older than LIMIT_SECONDS with no `run-criteria.py` under it is a left-behind daemon, no run."""
-    listing = subprocess.run(["ps", "-E", "-ww", "-A", "-o", "pid=,ppid=,etime=,time=,command="], capture_output=True).stdout.decode(errors="replace")
+    listing = tool_call.run(["ps", "-E", "-ww", "-A", "-o", "pid=,ppid=,etime=,time=,command="], capture_output=True).stdout.decode(errors="replace")
     processes = {}
     for line in listing.split("\n"):
         fields = line.split(None, 4)
@@ -155,5 +155,5 @@ def shown(command):
 
 def heartbeat_running(session_id):
     """Whether the heartbeat `print-team-gaps.py` runs under SESSION_ID, which a manager's watch needs while any task it routed is held."""
-    listing = subprocess.run(["ps", "-E", "-ww", "-A", "-o", "pid=,command="], capture_output=True).stdout.decode(errors="replace")
+    listing = tool_call.run(["ps", "-E", "-ww", "-A", "-o", "pid=,command="], capture_output=True).stdout.decode(errors="replace")
     return any(f" CLAUDE_CODE_SESSION_ID={session_id}" in line and "/monitors/print-team-gaps.py" in line for line in listing.split("\n"))

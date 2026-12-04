@@ -1,10 +1,10 @@
 """The past work a worker's read of a task prints after it: the tasks related to it and the recent commits on the files its body names,
 read from the board and `git log` alone. `lines(task, records)` takes the task's record and every record of the board."""
 import re
-import subprocess
 
 import decisions
 import task_links
+import tool_call
 
 TASKS, COMMITS, DAYS = 5, 5, 30  # the bounds of #1582's routing decision, about 30 lines
 STOP = set("a an and as at be by for from in into is it its no not of on or the to with".split())
@@ -15,7 +15,7 @@ REVERSED = re.compile(r"(\d+)#comment-(\d+)$")
 
 
 def git(*argv):
-    done = subprocess.run(["git", *argv], capture_output=True, text=True)
+    done = tool_call.run(["git", *argv], capture_output=True, text=True)
     return done.stdout.splitlines() if done.returncode == 0 else []
 
 

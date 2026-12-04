@@ -7,7 +7,6 @@ import json
 import os
 import pathlib
 import re
-import shlex
 import subprocess
 import sys
 import tempfile
@@ -16,6 +15,7 @@ import board_writers
 import data_folder
 import iso_time
 import team_signal
+import tool_call
 
 RELEASE_HOOK = ".github/plan-release.py"
 # a task number holds at most 18 digits, since `int` refuses a very long one
@@ -24,12 +24,15 @@ TASK_URL = re.compile(r"refs/teamwork-blackboard/(?:[^\s#);,]*/)?(\d{1,18})\b")
 
 
 def git(*argv, cwd=None, stdin=None, errors=None):
-    return subprocess.run(["git", *argv], cwd=cwd, input=stdin, capture_output=True, text=True, errors=errors)
+    return tool_call.run(["git", *argv], cwd=cwd, input=stdin, capture_output=True, text=True, errors=errors)
 
 
 def shown(*argv, cwd=None):
     """`git` for a command that moves a ref or a checkout, whose output is only shown: a hook of it writes any bytes, and failing to decode them would hide the move."""
-    return git(*argv, cwd=cwd, errors="backslashreplace")
+    try:
+        return git(*argv, cwd=cwd, errors="backslashreplace")
+    except tool_call.NoAnswer as e:  # a hung one may have moved the ref already, so its caller reads what holds as after any failure
+        return subprocess.CompletedProcess(argv, 124, "", str(e))
 
 
 def folder():
@@ -332,7 +335,7 @@ def abandon(number, reason, writer):
 def fields_listed(holder, listing, *argv):
     """The NUL-separated fields `git ARGV` lists in HOLDER, read byte for byte, since a path holds any byte and a text read turns a carriage return into a newline;
     LookupError naming the LISTING when git does not make it, since a list cut short would read as nothing to lose."""
-    done = subprocess.run(["git", *argv], cwd=holder, capture_output=True)
+    done = tool_call.run(["git", *argv], cwd=holder, capture_output=True)
     if done.returncode:
         raise LookupError(f"no list of {listing}: {os.fsdecode(done.stderr).strip()}")
     return os.fsdecode(done.stdout).split("\0")
@@ -405,7 +408,7 @@ def release(number, base, commit):
         script, written = pathlib.Path(scratch, "plan-release.py"), pathlib.Path(scratch, "written")
         script.write_text(source.stdout)
         written.mkdir()
-        planned = subprocess.run([sys.executable, str(script), base, commit, str(written)], capture_output=True, text=True)
+        planned = tool_call.run([sys.executable, str(script), base, commit, str(written)], 280, capture_output=True, text=True)  # the script runs git itself
         if planned.returncode:
             raise LookupError(f"change {number}: the release hook refused, so nothing was merged: {planned.stderr.strip()}")
         return with_files(number, commit, written), planned.stdout.split()
@@ -417,7 +420,7 @@ def with_files(number, commit, written):
         index = {**os.environ, "GIT_INDEX_FILE": str(pathlib.Path(scratch, "index"))}
 
         def indexed(*argv, stdin=None):
-            done = subprocess.run(["git", *argv], env=index, input=stdin, capture_output=True, text=True)
+            done = tool_call.run(["git", *argv], env=index, input=stdin, capture_output=True, text=True)
             if done.returncode:
                 raise LookupError(f"change {number}: the release hook's files were not committed, so nothing was merged: {done.stderr.strip()}")
             return done.stdout.strip()
@@ -435,10 +438,14 @@ def push(number, base_name, commit, tags=()):
     if git("remote", "get-url", "origin").returncode:
         return False
     result = shown("push", "--atomic", "--porcelain", "origin", f"{commit}:refs/heads/{base_name}", *(f"refs/tags/{tag}" for tag in tags))
-    if result.returncode:
-        reason = (result.stderr.strip() or result.stdout.strip()).splitlines()
-        raise LookupError(f"change {number}: origin refused the push of {base_name}, so nothing was merged: {' | '.join(reason[-4:])}")
-    return True
+    if not result.returncode:
+        return True
+    if shown("ls-remote", "origin", f"refs/heads/{base_name}").stdout.split()[:1] == [commit]:
+        return True
+    if result.returncode == 124:
+        raise LookupError(f"change {number}: {result.stderr}")
+    reason = result.stderr.strip().splitlines()
+    raise LookupError(f"change {number}: origin refused the push of {base_name}, so nothing was merged: {' | '.join(reason[-4:])}")
 
 
 def replay(base, judged, head, cwd=None):
@@ -465,7 +472,7 @@ def conflict_markers(base, head):
     fork = git("merge-base", base, head).stdout.strip()
 
     def lines(*argv):  # bytes, since a diff or a file holds any, split at LF alone, as git numbers lines
-        return subprocess.run(["git", *argv], capture_output=True).stdout.split(b"\n")
+        return tool_call.run(["git", *argv], capture_output=True).stdout.split(b"\n")
 
     found = lines("diff", "--check", "--no-color", "--no-ext-diff", fork, head) if fork else []
     places = [os.fsdecode(line.rsplit(b":", 1)[0]) for line in found if line.endswith(b": leftover conflict marker")]
@@ -476,7 +483,8 @@ def merge(number, sha):
     """Squashes the change's head onto its base as one commit, only when a judge approved SHA: the branch tip, or the tip when SHA's diff a rebase left the same,
     or SHA itself when later commits of the branch follow it; commits the files and tags it as the repository's release hook asks, pushes both to
     `origin` when there is one, and fast-forwards the worktree that has the base checked out, which refuses rather than overwrites; the new commit's sha.
-    The change is merged once `origin` holds the commit, or with no `origin` once the base moved; until then a failure leaves no tag behind."""
+    The change is merged once `origin` holds the commit, or with no `origin` once the base moved; a failure before `origin` took it or the base's move
+    leaves no tag behind, and a failed move keeps its tags."""
     entry = record(number)
     if entry["state"] != "OPEN":
         raise LookupError(f"change {number} is closed")
@@ -499,7 +507,7 @@ def merge(number, sha):
     if made.returncode:
         raise LookupError(f"change {number}: no commit made: {made.stderr.strip()}")
     commit, tags = release(number, base, made.stdout.strip())
-    holder, tagged = worktree_of(entry["base"]), []
+    holder = worktree_of(entry["base"])
     if holder and (files := clobbered(holder, base, commit)):
         raise LookupError(f"change {number}: {holder} holds uncommitted or ignored files, {', '.join(files[:5])}, which the merge would overwrite; commit them or move them aside")
     closed = {**entry, "state": "CLOSED", "headRefOid": head, "baseOid": base, "mergeOid": commit, "tags": tags, "mergedAt": iso_time.stamp()}
@@ -507,34 +515,28 @@ def merge(number, sha):
         for tag in tags:
             result = shown("tag", tag, commit)
             if result.returncode:
-                raise LookupError(f"change {number}: tag {tag} was not made, so nothing was merged: {result.stderr.strip()}")
-            tagged.append(tag)
+                claim = "" if result.returncode == 124 else f"tag {tag} was not made, so nothing was merged: "
+                raise LookupError(f"change {number}: {claim}{result.stderr.strip()}")
         pushed = push(number, entry["base"], commit, tags)
-        # the worktree that has the base checked out moves with it, so its files never fall behind the branch
-        # an autostash would put the person's changes back without what they had staged
-        result = shown("merge", "--ff-only", "--no-autostash", "--quiet", commit, cwd=holder) if holder else shown("update-ref", f"refs/heads/{entry['base']}", commit, base)
-        if result.returncode and not pushed:
-            raise LookupError(f"change {number}: {holder or entry['base']} did not take the merge, so nothing was merged: {result.stderr.strip()}")
-    except LookupError:
-        for tag in tagged:  # a tag stays only with the merge it names
-            shown("tag", "-d", tag)
+    except (LookupError, RuntimeError):
+        for tag in tags:  # only this merge names COMMIT, so a tag on it is its own, even one a hung call made
+            if tip(f"refs/tags/{tag}") == commit:
+                shown("tag", "-d", tag)
         raise
-    try:
-        save(closed)
-        unsaved = ""
-    except OSError as e:  # the base has moved, so the failure names the move
-        unsaved = f"change {number}: merged as {commit[:9]}{' on origin' if pushed else ''}, but its record still says it is open, so do not merge it again: {e}"
-    if result.returncode:
-        # a pull --rebase replays the base's own commits on origin's tip; with no worktree on the base, a worktree made for it moves no other branch
-        name = shlex.quote(entry["base"])
-        if holder:
-            catch_up = f"git -C {shlex.quote(str(holder))} pull --rebase origin {name}"
-        else:
-            spare = shlex.quote(str(folder() / f"catch-up-{number}"))
-            catch_up = (f"git -C {shlex.quote(str(folder()))} worktree add {spare} {name} && git -C {spare} pull --rebase origin {name} "
-                        f"&& git -C {shlex.quote(str(folder()))} worktree remove {spare}")
-        raise LookupError(f"change {number}: merged on origin as {commit[:9]}, but {holder or entry['base']} did not take it: {result.stderr.strip()}; "
-                          f"bring it up to origin by `{catch_up}`" + (f"; {unsaved}" if unsaved else ""))
-    if unsaved:
-        raise LookupError(unsaved)
+    # the worktree that has the base checked out moves with it, so its files never fall behind the branch
+    # an autostash would put the person's changes back without what they had staged
+    result = shown("merge", "--ff-only", "--no-autostash", "--quiet", commit, cwd=holder) if holder else shown("update-ref", f"refs/heads/{entry['base']}", commit, base)
+    # a hook may hang after the base moved; `shown`, since a hung read must not end a merge that landed unrecorded
+    if shown("rev-parse", "--verify", "--quiet", f"refs/heads/{entry['base']}").stdout.strip() == commit:
+        result.returncode = 0
+    unsaved = ""
+    if pushed or not result.returncode:
+        try:
+            save(closed)
+        except OSError as e:
+            unsaved = str(e)
+    if result.returncode:  # what the base holds is not claimed, and the tags stay, since it may name COMMIT
+        raise LookupError(f"change {number}: {result.stderr.strip()}; read {entry['base']} before you retry" + (f"; {unsaved}" if unsaved else ""))
+    if unsaved:  # the base has moved, so the failure names the move
+        raise LookupError(f"change {number}: merged as {commit[:9]}{' on origin' if pushed else ''}, so do not merge it again: {unsaved}")
     return commit

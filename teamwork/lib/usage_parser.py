@@ -6,6 +6,15 @@ import re
 import sys
 
 
+def report_failure(kind, error, _trace):
+    """One line naming the cause of an exception no script caught, in place of a traceback."""
+    said = getattr(error, "stderr", None) or ""  # a failed command's own words are the cause
+    print(f"{pathlib.Path(sys.argv[0]).name}: {kind.__name__}: {' '.join(f'{error} {said}'.split())}", file=sys.stderr)
+
+
+sys.excepthook = report_failure  # every script imports this module before it can fail
+
+
 def parser(doc, **options):
     """An ArgumentParser that prints DOC on stderr and exits 2 on a call it cannot read, instead of argparse's own usage line."""
     made = argparse.ArgumentParser(add_help=False, **options)

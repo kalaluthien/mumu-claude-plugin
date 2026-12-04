@@ -31,11 +31,11 @@ import json
 import os
 import pathlib
 import re
-import subprocess
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "lib"))
 import landing  # noqa: E402
+import tool_call  # noqa: E402
 import usage_parser  # noqa: E402
 
 BLOCKING = ("code-fault", "failed-scenario", "not-run")
@@ -48,7 +48,7 @@ ASKS = 3  # the `fix` verdicts on one task at which its worker asks the manager,
 
 def git(root, *words):
     # a file name or text may hold bytes that are no UTF-8; each stays its own, so the name still names its file
-    return subprocess.run(["git", "-C", root, "-c", "core.quotepath=false", *words], capture_output=True, text=True, errors="surrogateescape")
+    return tool_call.run(["git", "-C", root, "-c", "core.quotepath=false", *words], capture_output=True, text=True, errors="surrogateescape")
 
 
 def replayed(root, sha, ref):
@@ -174,7 +174,7 @@ def main(args):
         return 0
     ref = dict(zip(args[2::2], args[3::2])).get("--ref")
     if args[:1] == ["--since"] and len(args) in (2, 4) and not any(word.startswith("-") for word in args[1::2]) and args[2:3] in ([], ["--ref"]):
-        top = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True)
+        top = tool_call.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True)
         if top.returncode:
             sys.exit(f"pick-verdict: git cannot read {args[1]}: {top.stderr.strip()}")
         root = top.stdout.rstrip("\n")

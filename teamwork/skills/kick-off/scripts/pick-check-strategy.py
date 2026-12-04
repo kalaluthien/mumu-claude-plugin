@@ -18,10 +18,10 @@ import fnmatch
 import math
 import pathlib
 import re
-import subprocess
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "lib"))
+import tool_call  # noqa: E402
 import usage_parser  # noqa: E402
 
 REFERENCES = pathlib.Path(__file__).resolve().parents[1] / "references"
@@ -32,11 +32,11 @@ TIER = re.compile(r"\*\*Judge tier\*\*: (?P<tier>[^;\n]+?)(?:; under (?P<lines>\
 def changed(base):
     """(the files, the count of lines added and removed) of the head against the merge base with BASE, committed or not, a moved file under both its names; a binary
     or unreadable file counts as too many lines to be small, and an untracked entry that is no file, such as a nested repository or a broken link, as none."""
-    merge_base = subprocess.run(["git", "merge-base", base, "HEAD"], capture_output=True, text=True)
+    merge_base = tool_call.run(["git", "merge-base", base, "HEAD"], capture_output=True, text=True)
     if merge_base.returncode:
         sys.exit(f"pick-check-strategy: git found no merge base of {base} and the head: {merge_base.stderr.strip()}")
-    listed = subprocess.run(["git", "-c", "core.quotepath=false", "diff", "--numstat", "--no-renames", merge_base.stdout.strip()], capture_output=True, text=True)
-    untracked = subprocess.run(["git", "-c", "core.quotepath=false", "ls-files", "--others", "--exclude-standard"], capture_output=True, text=True)
+    listed = tool_call.run(["git", "-c", "core.quotepath=false", "diff", "--numstat", "--no-renames", merge_base.stdout.strip()], capture_output=True, text=True)
+    untracked = tool_call.run(["git", "-c", "core.quotepath=false", "ls-files", "--others", "--exclude-standard"], capture_output=True, text=True)
     files, lines = [], 0
     for added, removed, file in (line.split("\t", 2) for line in listed.stdout.splitlines()):
         files.append(file)

@@ -13,7 +13,6 @@ import collections
 import math
 import pathlib
 import re
-import subprocess
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[5] / "lib"))
@@ -21,6 +20,7 @@ import board  # noqa: E402
 import data_folder  # noqa: E402
 import record_types  # noqa: E402
 import task_links  # noqa: E402
+import tool_call  # noqa: E402
 import usage_parser  # noqa: E402
 
 STOP = set("a an and as at be by for from in into is it its no not of on or the to with".split())
@@ -34,7 +34,7 @@ TOP = 10  # the tasks printed
 
 def run(*argv, tries=3):
     for left in reversed(range(tries)):  # gh's list calls fail now and then, then pass on retry
-        process = subprocess.run(argv, capture_output=True, text=True)
+        process = tool_call.run(argv, capture_output=True, text=True)
         if process.returncode == 0 or not left:
             break
     if process.returncode:
