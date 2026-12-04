@@ -83,14 +83,20 @@ def setup(work, remote=True):
     """A sandbox whose repository holds `a.txt` and `a b.txt`, pushed to a bare `origin` at `sandbox.origin` when REMOTE."""
     sandbox = replay_probe.Sandbox(work, commit=False)
     sandbox.origin = work / "origin.git"
-    for name in ("a.txt", "a b.txt"):
-        replay_probe.write_text(sandbox.repository, name, "base\n")
-    sandbox.git("add", "-A")
-    sandbox.git("commit", "-q", "-m", "base")
-    if remote:
-        sandbox.git("init", "-q", "--bare", sandbox.origin, cwd=work)
-        sandbox.git("remote", "add", "origin", sandbox.origin)
-        sandbox.git("push", "-q", "-u", "origin", "main")
+
+    def build(built):
+        repository, origin = built / "repo", built / "origin.git"
+        sandbox.build(repository, commit=False)
+        for name in ("a.txt", "a b.txt"):
+            replay_probe.write_text(repository, name, "base\n")
+        sandbox.git("add", "-A", cwd=repository)
+        sandbox.git("commit", "-q", "-m", "base", cwd=repository)
+        if remote:
+            sandbox.git("init", "-q", "--bare", origin, cwd=built)
+            sandbox.git("remote", "add", "origin", origin, cwd=repository)
+            sandbox.git("push", "-q", "-u", "origin", "main", cwd=repository)
+
+    replay_probe.copy_template(("landing", remote), work, build)
     return sandbox
 
 

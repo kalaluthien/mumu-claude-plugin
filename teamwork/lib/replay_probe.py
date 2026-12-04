@@ -2,6 +2,8 @@
 and `Sandbox`, a scratch git repository with an environment isolated from this machine, the herdr state the runner declares served by
 `fake-herdr/herdr`, stand-ins first on `PATH`, a clock the runner sets, lib code evaluated inside it and the heartbeat monitor run for a number of polls.
 A call the fake herdr refuses fails the verdict, naming the call."""
+import atexit
+import concurrent.futures
 import contextlib
 import json
 import os
@@ -23,7 +25,8 @@ IDENTITY = {"GIT_AUTHOR_NAME": "probe", "GIT_AUTHOR_EMAIL": "probe@example.com",
             "GIT_COMMITTER_NAME": "probe", "GIT_COMMITTER_EMAIL": "probe@example.com"}
 CHECK = "1. [check] **The probe prints PASS when it runs**: `basename PASS` prints `PASS`; on base `FAIL`; covers: `probe.py`.\n"
 BODY = f"A summary.\n\n## Goal\n\nDo it.\n\nPath: caller: the probe run; meets: the owner\n\n## Definition of done\n\n{CHECK}"
-GIT_CONFIG = "[user]\n\tname = probe\n\temail = probe@example.com\n[init]\n\tdefaultBranch = main\n"
+# maintenance in the foreground, since a detached one still writes in a repository a copy or a removal is reading
+GIT_CONFIG = "[user]\n\tname = probe\n\temail = probe@example.com\n[init]\n\tdefaultBranch = main\n[maintenance]\n\tautoDetach = false\n[gc]\n\tautoDetach = false\n"
 # a session's own variables, which would let a script under test reach the live herdr, the session's transcript or another repository
 SESSION_PREFIXES = ("HERDR_", "CLAUDE", "TEAMWORK_", "GH_", "GIT_")
 KEPT = ("GIT_ALLOW_PROTOCOL",)  # set by a caller that bars the network
@@ -85,6 +88,26 @@ def scratch(prefix="replay-"):
     finally:
         collect_refusals()
         shutil.rmtree(folder, ignore_errors=True)
+
+
+_templates = {}
+
+
+def copy_template(key, folder, build):
+    """FOLDER given a copy of what BUILD wrote into an empty folder, built once per process for KEY in a scratch folder removed at exit, and each
+    file of the copy naming that folder's path, such as a git config's remote, made to name FOLDER; one copy costs less than the dozen git processes a build starts."""
+    if key not in _templates:
+        built = pathlib.Path(tempfile.mkdtemp(prefix="template-"))
+        atexit.register(shutil.rmtree, built, ignore_errors=True)
+        build(built)
+        _templates[key] = built
+    built, folder = _templates[key], pathlib.Path(folder)
+    shutil.copytree(built, folder, symlinks=True, dirs_exist_ok=True)
+    old, new = str(built).encode(), str(folder).encode()
+    for path in folder.rglob("*"):
+        if path.is_file() and old in (data := path.read_bytes()):
+            path.write_bytes(data.replace(old, new))
+    return folder
 
 
 def write_text(folder, name, text):
@@ -165,6 +188,9 @@ class Sandbox:
 
     def init(self, folder, commit=True):
         """FOLDER made a git repository on `main`, with one empty commit when COMMIT."""
+        return copy_template(commit, folder, lambda built: self.build(built, commit))
+
+    def build(self, folder, commit):
         pathlib.Path(folder).mkdir(parents=True, exist_ok=True)
         self.git("init", "-q", "-b", "main", cwd=folder)
         if commit:
@@ -313,11 +339,10 @@ class Monitor:
 
 
 def run_every(script, flag, names):
-    """Run SCRIPT once per name as `SCRIPT FLAG <name>`, one at a time, print each failing run's last lines and `FAIL <name>`, then `PASS` or
-    `FAIL`; 0 when all pass, else 1."""
+    """Run SCRIPT once per name of NAMES, a list or dict read twice, as `SCRIPT FLAG <name>`, all at once, since each run keeps its own scratch folder, the longest case alone sets the wall time
+    and a Ctrl-C reaches every case, none left queued to start after it; print each failing run's last lines and `FAIL <name>` in the order of NAMES, then `PASS` or `FAIL`; 0 when all pass, else 1."""
     failed = []
-    for name in names:
-        done = subprocess.run([sys.executable, str(script), flag, name], capture_output=True, text=True)
+    for name, done in zip(names, concurrent.futures.ThreadPoolExecutor(len(names)).map(lambda name: subprocess.run([sys.executable, str(script), flag, name], capture_output=True, text=True), names)):
         if done.returncode:
             failed.append(name)
             print("\n".join((done.stdout + done.stderr).strip().splitlines()[-20:] + [f"FAIL {name}"]))
