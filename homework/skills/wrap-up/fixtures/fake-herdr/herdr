@@ -1,0 +1,93 @@
+#!/usr/bin/env python3
+"""Stand in for herdr in a dreamer's calls: log each call and keep agents and tabs in a JSON state file, answering in herdr's `{"result": ...}` shape.
+
+`tab create` makes a tab with a root pane, `agent start` an idle agent in a pane, refused `agent_name_taken` while a live agent holds its name; `agent
+prompt` sets an agent working, `pane get` names a pane's workspace and `tab close` shuts every agent in that tab. It answers only the calls of CALLS with
+their options; any other is refused as herdr refuses one, exit 1, and appended to the file HOMEWORK_FAKE_HERDR_REFUSED names, so a runner fails on a call
+the real herdr may not take. The state lives in HOMEWORK_FAKE_HERDR_STATE, created on first use."""
+import json, os, pathlib, sys
+
+# (verb, noun) -> (the positional words it takes, each option with how many values it takes)
+CALLS = {("agent", "list"): (0, {}), ("agent", "prompt"): (2, {}), ("agent", "start"): (1, {"--kind": 1, "--pane": 1, "--timeout": 1}),
+         ("pane", "get"): (1, {}), ("tab", "create"): (0, {"--workspace": 1, "--cwd": 1, "--label": 1, "--no-focus": 0}), ("tab", "close"): (1, {})}
+
+
+def known(argv):
+    """Whether ARGV is a call of CALLS with only its options, an `agent start` taking its command after `--`."""
+    if tuple(argv[:2]) not in CALLS:
+        return False
+    count, options = CALLS[tuple(argv[:2])]
+    words, rest = argv[2:], []
+    if argv[:2] == ["agent", "start"] and "--" in words:
+        words, rest = words[:words.index("--")], words[words.index("--") + 1:]
+    positional, at = [], 0
+    while at < len(words):
+        if words[at] in options:
+            at += 1 + options[words[at]]
+            if at > len(words):
+                return False
+        elif words[at].startswith("--"):
+            return False
+        else:
+            positional.append(words[at])
+            at += 1
+    return len(positional) == count and (argv[:2] != ["agent", "start"] or bool(rest))
+
+
+def option(name):
+    return argv[argv.index(name) + 1] if name in argv else None
+
+
+def answer(result=None):
+    print(json.dumps({"result": result or {}}))
+    return 0
+
+
+def refuse(code, message):
+    print(json.dumps({"error": {"code": code, "message": message}}))
+    return 1
+
+
+def call(head):
+    agent = next((agent for agent in state["agents"] if argv[2:3] and argv[2] in (agent["pane_id"], agent["name"])), None)
+    if head == ["agent", "list"]:
+        return answer({"agents": state["agents"]})
+    if head == ["pane", "get"]:
+        return answer({"pane": {"pane_id": argv[2], "workspace_id": argv[2].split(":")[0]}})
+    if head == ["tab", "create"]:
+        state["n"] += 1
+        workspace = option("--workspace")
+        state["tabs"].append({"tab_id": f"{workspace}:t{state['n']}", "workspace_id": workspace, "label": option("--label") or ""})
+        return answer({"tab": {"tab_id": f"{workspace}:t{state['n']}"}, "root_pane": {"pane_id": f"{workspace}:p{state['n']}", "tab_id": f"{workspace}:t{state['n']}"}})
+    if head == ["tab", "close"]:
+        state["agents"] = [agent for agent in state["agents"] if agent["tab_id"] != argv[2]]
+        state["tabs"] = [tab for tab in state["tabs"] if tab["tab_id"] != argv[2]]
+        return answer()
+    if head == ["agent", "start"]:
+        if any(agent["name"] == argv[2] for agent in state["agents"]):
+            return refuse("agent_name_taken", f"an agent is already named {argv[2]}")
+        pane = option("--pane")
+        state["agents"].append({"name": argv[2], "pane_id": pane, "tab_id": pane.replace(":p", ":t"), "workspace_id": pane.split(":")[0], "agent": "claude",
+                                "agent_status": "idle", "interactive_ready": True, "prompts": []})
+        return answer({"agent": state["agents"][-1]})
+    if agent is None:
+        return refuse("agent_not_found", f"no agent {argv[2]}")
+    agent["agent_status"], agent["prompts"] = "working", agent["prompts"] + [argv[3]]
+    return answer()
+
+
+state_path = pathlib.Path(os.environ["HOMEWORK_FAKE_HERDR_STATE"])
+state = json.loads(state_path.read_text()) if state_path.exists() else {"n": 0, "agents": [], "tabs": []}
+argv = sys.argv[1:]
+with open(os.environ.get("HOMEWORK_FAKE_HERDR_LOG", os.devnull), "a") as log:
+    log.write(json.dumps(argv) + "\n")
+if not known(argv):
+    with open(os.environ.get("HOMEWORK_FAKE_HERDR_REFUSED", os.devnull), "a") as refused:
+        refused.write(f"herdr {' '.join(argv)}\n")
+    print(f"error: herdr {' '.join(argv)}: no such command or option", file=sys.stderr)
+    sys.exit(refuse("invalid_command", f"herdr {' '.join(argv)}: no such command or option"))
+code = call(argv[:2])
+temporary = state_path.with_suffix(f".{os.getpid()}")  # replaced whole, since callers run at once
+temporary.write_text(json.dumps(state))
+os.replace(temporary, state_path)
+sys.exit(code)

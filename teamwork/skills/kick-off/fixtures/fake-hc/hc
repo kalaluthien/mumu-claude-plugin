@@ -150,6 +150,8 @@ def call(verb, target, options, words):
             finish(terminal, "killed", signal=1)
         print(json.dumps(record(terminal)))
     elif verb == "rm":
+        if terminal["state"] == "live":  # hc removes only a finished terminal
+            return fail("live", f'{terminal["address"]} is still running', 1, f'kill it first: hc kill {terminal["address"]}')
         state["terminals"].remove(terminal)
         print(json.dumps({"removed": terminal["address"]}))
     elif verb == "read":
