@@ -8,7 +8,8 @@ usage: make-page.py CONTRACT.json [PAGE.html]   check the contract, then write t
 
 The page holds its style, code and data inline and asks the network for nothing; the contract is its page data. CONTRACT.json may be a
 folder of part files that `check-contract.py split` wrote. A contract the checker refuses builds no page: its breaks are printed and the
-exit status is 1.
+exit status is 1. So is it, with the cause printed and nothing written, when PAGE exists and is no page built so, or its folder
+is missing.
 
 The page keeps each part's key, made of the part, what its check reads of the other parts and the code that checks and builds it; over
 an earlier page, a part whose key is unchanged keeps its pieces from it, and only the other parts are checked and built again. It prints
@@ -21,7 +22,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "lib"))
 from contract_levels import nested  # noqa: E402
 from contract_parts import SYSTEM, code_digest, keys, load, split  # noqa: E402
 from contract_tags import catalogue  # noqa: E402
-from page_parts import assembled, earlier, page, report  # noqa: E402
+from page_parts import assembled, earlier, page, refusal, report  # noqa: E402
 from tex_mathml import drawn, named  # noqa: E402
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -56,6 +57,10 @@ def main(args):
     source = pathlib.Path(args[0])
     beside = source.absolute()  # a folder named by `..` is the one the OS opens; a link elsewhere stays as named
     target = pathlib.Path(args[1]) if len(args) == 2 else (beside.resolve() if beside.name == ".." else beside).with_name("page.html")
+    kept = refusal(target)
+    if kept:
+        print(kept, file=sys.stderr)
+        return 1
     try:
         contract = load(source, SYSTEM)
         parts = split(contract, SYSTEM)

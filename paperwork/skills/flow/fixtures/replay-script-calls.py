@@ -16,6 +16,7 @@ Each call runs in a scratch folder of its own:
              when no copy breaks one rule
   page       `make-page.py` writes a page from a copy whose title holds `&` and `<` and whose purpose holds `</script>`: the title
              escaped, every script element closed by its own end tag and the page data the contract itself
+  kept       `make-page.py` over a hand-written HTML file or an empty file exits 1 and leaves it as it was
 It prints `FAIL <call>: <reason>` per miss, then PASS or FAIL; exit 1 on a miss."""
 import html
 import json
@@ -131,6 +132,18 @@ def page(folder):
     return missed
 
 
+def kept(folder):
+    """Misses of building over a file that is no built page."""
+    missed = []
+    for name, text in (("notes.html", "<!doctype html>\n<p>Notes</p>\n"), ("empty.html", "")):
+        target = folder / name
+        target.write_text(text)
+        done = run(BUILDER, [str(SKILL / "examples" / "name-lookup" / "contract.json"), str(target)], folder)
+        if done.returncode != 1 or target.read_text() != text:
+            missed.append(f"kept {name}: exit {done.returncode}, {'unchanged' if target.read_text() == text else 'overwritten'}")
+    return missed
+
+
 def main(args):
     if args:
         print(__doc__, file=sys.stderr)
@@ -138,7 +151,7 @@ def main(args):
     held = dict(copies(HERE))
     with tempfile.TemporaryDirectory() as scratch:
         folder = pathlib.Path(scratch)
-        missed = breaks(held, folder) + catalogue(folder) + usage(folder) + fixtures(folder) + page(folder)
+        missed = breaks(held, folder) + catalogue(folder) + usage(folder) + fixtures(folder) + page(folder) + kept(folder)
     for line in missed:
         print(f"FAIL {line}")
     print("FAIL" if missed else "PASS")

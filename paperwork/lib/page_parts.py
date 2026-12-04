@@ -71,6 +71,15 @@ def block(value, lines=False):
     return (spread(value) if lines else dumps(value)).replace("<", "\\u003c")
 
 
+def refusal(target):
+    """Why no page may be written at TARGET, or "": its folder is missing, or what is there is no page built here."""
+    if not target.parent.is_dir():
+        return f"{target.parent} is no folder, so no page is written; make it first"
+    if target.exists() and not earlier(target):
+        return f"{target} is no page make-page.py built, so it stays as it was; name another page"
+    return ""
+
+
 def earlier(target):
     """The data blocks of the page at TARGET by name, read as JSON: none when no page is there or it keeps no part keys."""
     try:
