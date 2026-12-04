@@ -27,8 +27,8 @@ CHECK = "1. [check] **The probe prints PASS when it runs**: `basename PASS` prin
 BODY = f"A summary.\n\n## Goal\n\nDo it.\n\nPath: caller: the probe run; meets: the owner\n\n## Definition of done\n\n{CHECK}"
 # maintenance in the foreground, since a detached one still writes in a repository a copy or a removal is reading
 GIT_CONFIG = "[user]\n\tname = probe\n\temail = probe@example.com\n[init]\n\tdefaultBranch = main\n[maintenance]\n\tautoDetach = false\n[gc]\n\tautoDetach = false\n"
-# a session's own variables, which would let a script under test reach the live herdr, the session's transcript or another repository
-SESSION_PREFIXES = ("HERDR_", "CLAUDE", "TEAMWORK_", "GH_", "GIT_")
+# a session's own variables, which would let a script under test reach the live herdr or hc, the session's transcript or another repository
+SESSION_PREFIXES = ("HERDR_", "HC_", "CLAUDE", "TEAMWORK_", "GH_", "GIT_")
 KEPT = ("GIT_ALLOW_PROTOCOL",)  # set by a caller that bars the network
 DETAIL = 1500  # characters of a fail line's detail, its head and its tail kept
 _refusal_logs, _refused = [], []

@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
 """Stand in for herdr-core's `hc`: log each call and keep its terminals in a JSON state file, answering with the shapes, error kinds and exit codes hc 0.1.23 gave.
 
-A terminal is live until it is killed or its shell exits (a sent `exit <n>`), then finished until `rm`. A sent text that starts with `claude` starts a
-stand-in Claude Code in it, whose status `hc` reads as `idle`; each prompt sent to it is one turn that ends `done` at once, or `blocked` at a question
-when the prompt names AskUserQuestion, a run named `trust...` starts at the folder trust dialog, which `keys enter` clears; a digit sent by `keys` to a
-blocked one answers its dialog, and a sent `/exit` ends it, leaving the shell. `wait` returns the status a turn ended at, or times out on a terminal with
-no turn to end; a wait on `--output` times out, since hc counts only what is printed during the wait, and the fake prints nothing then.
-It answers only the calls of CALLS with their options; any other is refused as hc refuses a bad call, exit 6, and appended to the file
-TEAMWORK_FAKE_HC_REFUSED names, so a runner fails on a call the real hc may not take. The state lives in TEAMWORK_FAKE_HC_STATE, created on first use."""
+A terminal is live until it is killed or its shell exits (a sent `exit <n>`), then finished until `rm`. A sent text that starts with `claude` or `codex`, or a run of
+one, starts a stand-in agent in it, whose status `hc` reads as `idle`; each prompt sent to it is one turn that ends `done` at once, or `blocked` at a question
+when the prompt names AskUserQuestion, or at a permission dialog when it names `Bash(`; a terminal named `trust...` starts it at the folder trust
+dialog, which `keys down enter` clears; a digit sent by `keys` to a blocked one answers its dialog, and a sent `/exit` ends it, leaving the shell, or
+finishing the terminal when the agent is its own program, as `run -- claude` makes it. `wait` returns the status a turn ended at, or times out on a terminal with
+no turn to end; a wait on `--output` times out, since hc counts only what is printed during the wait, and the fake prints nothing then. A `run` without
+`--bg` waits like a shell until its terminal finishes, and one without `--no-parent` from inside a terminal (`HC_TERMINAL_ID`) is that terminal's child,
+killed when it finishes.
+An error goes to stderr as JSON, with or without `--json`, as hc's does. It answers only the calls of CALLS with their options; any other is refused as hc refuses a bad call, exit 2, and appended to the file
+TEAMWORK_FAKE_HC_REFUSED names, so a runner fails on a call the real hc may not take. A live agent's screen ends in its empty prompt box, and with
+TEAMWORK_FAKE_HC_CONFIG set to a Claude config folder, a `/rename <name>` prompt is recorded in that folder's transcript of the terminal's `session` label. A call of the verb TEAMWORK_FAKE_HC_STALL names never answers, as a hung hc. The state lives in TEAMWORK_FAKE_HC_STATE, created on first use."""
 import json, os, pathlib, re, sys, time
 
 # verb -> (how many words it takes before its text: 1 for a target, 0 for none; whether it takes a text or keys after them; each option with how many values)
@@ -18,6 +22,7 @@ CALLS = {"ls": (0, False, {"--json": 0, "--all": 0, "--table": 0, "--label": 1})
          "label": (1, True, {"--json": 0}), "kill": (1, False, {"--json": 0}), "rm": (1, False, {"--json": 0})}
 NAME = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,31}$")
 CLAUDE = "\n ▐▛███▛█   Claude Code v2.1.336\n"
+AGENTS = ("claude", "codex")  # the programs that report a status, as Claude Code does by OSC 7501
 
 
 def parse(argv):
@@ -45,7 +50,7 @@ def parse(argv):
 
 
 def fail(kind, message, code, hint="see `hc ls --all`"):
-    print(json.dumps({"error": {"hint": hint, "kind": kind, "message": message}}))
+    print(json.dumps({"error": {"hint": hint, "kind": kind, "message": message}}), file=sys.stderr)
     return code
 
 
@@ -78,15 +83,19 @@ def find(target):
 def finish(terminal, reason, exit_code=None, signal=None):
     terminal.update(state="finished", reason=reason, exit_code=exit_code, signal=signal, finished_ms=now(), status=None)
     terminal.pop("foreground", None)
+    for child in state["terminals"]:
+        if child["parent"] == terminal["address"] and child["state"] == "live":
+            finish(child, "killed", signal=1)
 
 
 def turn(terminal, text):
     """A prompt to the stand-in Claude Code: one turn, ending `done`, or `blocked` at a question."""
     terminal["turn"] += 1
-    asked = "AskUserQuestion" in text
-    terminal["status"] = {"kind": "question", "msg": "answer: A or B (A · B)", "state": "blocked"} if asked else {"state": "done"}
+    asked, tool = "AskUserQuestion" in text, "Bash(" in text
+    terminal["status"] = {"kind": "question", "msg": "answer: A or B (A · B)", "state": "blocked"} if asked else \
+        {"kind": "permission", "msg": "Bash", "state": "blocked"} if tool else {"state": "done"}
     terminal["status_ms"] = now()
-    terminal["screen_text"] += f"\n❯ {text}\n" + ("Pick A or B\n❯ 1. A\n  2. B\n" if asked else "⏺ OK\n")
+    terminal["screen_text"] += f"\n❯ {text}\n" + ("Pick A or B\n❯ 1. A\n  2. B\n" if asked else "Do you want to proceed?\n❯ 1. Yes\n  2. No\n" if tool else "⏺ OK\n")
 
 
 def call(verb, target, options, words):
@@ -109,17 +118,23 @@ def call(verb, target, options, words):
             return fail("invalid_params", f'bad name "{name}": use 1-32 of a-z 0-9 - _ . starting with a letter or digit, not shaped like an id (t7)', 6, "see `hc schema`")
         if name and any(terminal["name"] == name and terminal["state"] == "live" for terminal in state["terminals"]):
             return fail("name_taken", f'a live terminal is already named "{name}"', 1, "pick another name, or kill the one holding it")
+        caller = os.environ.get("HC_TERMINAL_ID")
+        parent = None if "--no-parent" in options or not any(row["address"] == caller and row["state"] == "live" for row in state["terminals"]) else caller
         state["n"] += 1
         address = f"t{state['n']}"
         argv0 = os.path.basename(words[0])
         terminal = {"address": address, "argv": words, "agent": argv0, "cols": 200, "created_ms": now(), "cwd": (options.get("--cwd") or [os.getcwd()])[0],
-                    "die_with_parent": "--no-parent" not in options, "exit_code": None, "finished_ms": None, "identity": "fake-hc", "keep": False,
-                    "labels": dict(label.split("=", 1) for label in options.get("--label", [])), "name": name or address, "notify": True, "parent": None,
+                    "die_with_parent": parent is not None, "exit_code": None, "finished_ms": None, "identity": "fake-hc", "keep": False,
+                    "labels": dict(label.split("=", 1) for label in options.get("--label", [])), "name": name or address, "notify": True, "parent": parent,
                     "pid": 1000 + state["n"], "reason": None, "reported": False, "rm": False, "rows": 120, "signal": None, "state": "live", "status": None,
                     "status_ms": None, "template": None, "title": "", "turn": 0, "screen_text": "sh-3.2$", "trust": False}
-        if argv0 == "claude":
+        if argv0 in AGENTS:
             start_claude(terminal, words)
         state["terminals"].append(terminal)
+        if "--bg" not in options:
+            save()
+            while any(row["address"] == address and row["state"] == "live" for row in json.loads(state_path.read_text())["terminals"]):
+                time.sleep(1)
         print(json.dumps(row(terminal)))
         return 0
     terminal = find(target)
@@ -138,7 +153,8 @@ def call(verb, target, options, words):
         state["terminals"].remove(terminal)
         print(json.dumps({"removed": terminal["address"]}))
     elif verb == "read":
-        lines = terminal["screen_text"].splitlines()
+        box = "\n" + "─" * 40 + "\n❯ \n" + "─" * 40 if running_agent(terminal) and terminal["state"] == "live" else ""  # an agent's empty prompt box
+        lines = (terminal["screen_text"] + box).splitlines()
         text = "\n".join(lines[-int(options["--lines"][0]):] if "--lines" in options else lines)
         print(json.dumps({"complete": True, "how": "screen", "text": text}) if json_out else text)
     elif verb == "send":
@@ -151,12 +167,26 @@ def call(verb, target, options, words):
 
 
 def start_claude(terminal, argv):
-    terminal["foreground"] = {"argv": argv, "cwd": terminal["cwd"], "name": "claude.exe", "pid": terminal["pid"] + 500}
+    terminal["foreground"] = {"argv": argv, "cwd": terminal["cwd"], "name": f"{os.path.basename(argv[0])}.exe", "pid": terminal["pid"] + 500}
     terminal["status"], terminal["status_ms"] = {"state": "idle"}, now()
     terminal["trust"] = terminal["name"].startswith("trust")
     terminal["screen_text"] += CLAUDE + ("Do you trust the files in this folder?\n❯ 1. Yes, I trust this folder\n  2. No, exit\n" if terminal["trust"] else "")
     if terminal["trust"]:
         terminal["status"] = {"kind": "question", "msg": "trust this folder", "state": "blocked"}
+
+
+def running_agent(terminal):
+    return (terminal.get("foreground") or {}).get("name", "").removesuffix(".exe") in AGENTS
+
+
+def record_title(terminal, text):
+    """Record a `/rename <name>` in the session's transcript under TEAMWORK_FAKE_HC_CONFIG, as Claude Code does, keyed by its `session` label."""
+    folder, session_id = os.environ.get("TEAMWORK_FAKE_HC_CONFIG"), terminal["labels"].get("session")
+    if folder and session_id:
+        transcript = pathlib.Path(folder) / "projects" / "fake" / f"{session_id}.jsonl"
+        transcript.parent.mkdir(parents=True, exist_ok=True)
+        with transcript.open("a") as file:
+            file.write(json.dumps({"type": "custom-title", "customTitle": text.split(" ", 1)[1]}, separators=(",", ":")) + "\n")
 
 
 def send(terminal, options, text):
@@ -170,21 +200,26 @@ def send(terminal, options, text):
         kind = terminal["status"].get("kind", "question")
         return fail("blocked", f"{terminal['address']} is blocked ({kind})", 9, f"typing would answer its dialog; read its screen first (hc read {terminal['address']}), or --force")
     before = {"started": None, "status": status, "turn": terminal["turn"]}
-    if "foreground" in terminal and terminal["foreground"]["name"] == "claude.exe":
-        if text == "/exit":
+    if running_agent(terminal):
+        if text == "/exit" and terminal["agent"] in AGENTS:  # the terminal's own program ends, and the terminal with it
+            before["started"] = False
+            finish(terminal, "exited", exit_code=0)
+        elif text == "/exit":
             before["started"] = False
             terminal["foreground"] = {"argv": terminal["argv"], "cwd": terminal["cwd"], "name": "bash", "pid": terminal["pid"]}
             terminal["reported"], terminal["status"] = True, None
             terminal["screen_text"] += "\nsh-3.2$"
         else:
             before["started"] = True
+            if text.startswith("/rename "):
+                record_title(terminal, text)
             turn(terminal, text)
     elif re.fullmatch(r"exit( \d+)?", text):
         finish(terminal, "exited", exit_code=int(text.split()[1]) if " " in text else 0)
     else:
         terminal["screen_text"] += f" {text}\nsh-3.2$"
         terminal["foreground"] = {"argv": terminal["argv"], "cwd": terminal["cwd"], "name": "bash", "pid": terminal["pid"]}
-        if text.split()[:1] == ["claude"]:
+        if text.split()[:1] and text.split()[0] in AGENTS:
             start_claude(terminal, text.split())
     if "--wait" in options:
         before["wait"] = wait(terminal, options)
@@ -197,7 +232,7 @@ def keys(terminal, words):
         return fail("finished", f"{terminal['address']} has finished", 11, f"hc read {terminal['address']}")
     print(json.dumps({"status": state_of(terminal), "turn": terminal["turn"]}))
     if state_of(terminal) == "blocked":
-        if terminal["trust"] and words in (["enter"], ["1"]):  # the trust dialog's first choice is yes
+        if terminal["trust"] and words == ["down", "enter"]:  # the keys the agent port sends to the trust dialog
             terminal["trust"], terminal["status"] = False, {"state": "idle"}
         elif words[:1] and words[0].isdigit() and len(words) == 1:
             terminal["turn"] += 1
@@ -224,9 +259,15 @@ parsed = parse(argv)
 if parsed is None:
     with open(os.environ.get("TEAMWORK_FAKE_HC_REFUSED", os.devnull), "a") as refused:
         refused.write(f"hc {' '.join(argv)}\n")
-    sys.exit(fail("invalid_params", f"hc {' '.join(argv)}: no such command or option", 6, "see `hc --help`"))
+    sys.exit(fail("usage", f"hc {' '.join(argv)}: no such command or option", 2, "see `hc --help`"))
+def save():
+    temporary = state_path.with_suffix(f".{os.getpid()}")  # replaced whole, since callers run at once
+    temporary.write_text(json.dumps(state))
+    os.replace(temporary, state_path)
+
+
+while parsed[0] == os.environ.get("TEAMWORK_FAKE_HC_STALL"):
+    time.sleep(1)
 code = call(*parsed)
-temporary = state_path.with_suffix(f".{os.getpid()}")  # replaced whole, since callers run at once
-temporary.write_text(json.dumps(state))
-os.replace(temporary, state_path)
+save()
 sys.exit(code)

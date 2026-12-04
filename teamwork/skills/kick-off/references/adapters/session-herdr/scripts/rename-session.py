@@ -72,7 +72,7 @@ def main(args):
         print(f"not renamed to {name}: {e}")
         return 1
     session.rename(me, name)
-    session.herdr("agent", "rename", me.get("name") or me["pane_id"], name)  # its name, resolved on each call, since herdr may move the pane
+    session.name_session(me.get("name") or me["pane_id"], name)  # its name, resolved on each call, since herdr may move the pane
     refused = None
     for _ in range(TRIES):
         if why := wait_empty(name):

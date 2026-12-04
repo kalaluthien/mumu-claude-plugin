@@ -3,7 +3,7 @@
 # requires-python = ">=3.14"
 # ///
 """Replay the calls logged by the hc 0.1.23 probes in `fake-hc/probes/` against the fake `fake-hc/hc`, in the order the probes ran, one fake state for all,
-and print `fail <log> <call>: <what differs>` for each answer that differs from the logged one in its exit code, its kind (JSON or text, and an error's
+and print `fail <log> <call>: <what differs>` for each answer, its stdout and stderr together as a probe logged them, that differs from the logged one in its exit code, its kind (JSON or text, and an error's
 `kind`), its JSON fields (`foreground` aside, which hc adds only once it has seen a terminal's program) or the value of a field the session port reads,
 then a summary line and `PASS` or `FAIL`, exiting 1 on any failure.
 
@@ -95,7 +95,7 @@ def main(args):
                 known.add(target)
                 done = hc(words)
                 replayed += 1
-                found = ([f"exit {code} logged, {done.returncode} answered"] if done.returncode != code else []) + differences(logged, done.stdout.strip(), OUTPUT_READ if "--output" in words else READ)
+                found = ([f"exit {code} logged, {done.returncode} answered"] if done.returncode != code else []) + differences(logged, (done.stdout + done.stderr).strip(), OUTPUT_READ if "--output" in words else READ)
                 failures += [f"fail {log.name} hc {' '.join(words)[:80]}: {'; '.join(found)}"] if found else []
         refused = pathlib.Path(folder, "refused")
         failures += [f"fail refused: {line}" for line in (refused.read_text().splitlines() if refused.exists() else [])]

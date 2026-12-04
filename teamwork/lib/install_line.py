@@ -1,7 +1,7 @@
 """Names the install page of a command that is missing."""
 import shutil
 
-INSTALL = {"herdr": "https://herdr.dev"}
+INSTALL = {"herdr": "https://herdr.dev", "hc": "https://github.com/herdrdev/herdr-core"}
 
 
 def missing(name):

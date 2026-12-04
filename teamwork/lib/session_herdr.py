@@ -82,6 +82,10 @@ def rename(place, name):
     run("herdr", "pane", "rename", place["pane_id"], name)
 
 
+def name_session(pane, name):
+    herdr("agent", "rename", pane, name)
+
+
 def start(name, pane, kind, argv, timeout):
     deadline = time.time() + timeout
     limit = str(int(min(max(timeout, START_WAIT[0]), START_WAIT[1]) * 1000))

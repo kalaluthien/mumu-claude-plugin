@@ -26,7 +26,7 @@ FIXED_NAME = re.compile(r"^[A-Z]+\.md$")
 COMMAND_NAME = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 ENVIRONMENT_READ = re.compile(r"""(?:environ\.get\(\s*|environ\[\s*|getenv\(\s*|process\.env\[\s*)["']([A-Za-z_][A-Za-z0-9_]*)["']|process\.env\.([A-Za-z_][A-Za-z0-9_]*)""")
 CODE_SUFFIXES = {".py", ".js", ".mjs", ".ts", ".tsx"}
-OUTSIDE_PREFIXES = ("CLAUDE_", "HERDR_", "GH_")  # Claude Code's, herdr's and the GitHub CLI's
+OUTSIDE_PREFIXES = ("CLAUDE_", "HERDR_", "HC_", "GH_")  # Claude Code's, herdr's, herdr-core's and the GitHub CLI's
 OUTSIDE_NAMES = {"PATH", "HOME", "TMPDIR", "USER", "SHELL", "PWD"}
 
 
