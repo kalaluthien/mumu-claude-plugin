@@ -28,6 +28,8 @@ SPAN = re.compile(r"(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)")
 EXACT_KEYWORD = re.compile(r"^\s*(" + "|".join(KEYWORDS) + r"):")
 # the one wait the pane highlights, since only the owner's answer is the owner's to give
 OWNER_WAIT = "waits on the owner"
+PARK_HOLDER = "owner"  # the holder that parks a task: kept, and not to be started before the owner's word
+PARKED_WAIT = "held by the owner, waits on their word"
 DIFF = re.compile(r"^(`{3,})diff\n(.*?)^\1$", re.M | re.S)
 # a data fence at a line's start, which a text may not hold, since every datum is an option
 FENCE = re.compile(r"^```(teamwork|decision)[ \t]*$", re.M)
@@ -261,6 +263,11 @@ def holder_values(task):
     return [held["holders"] for _, held, _ in records(task) if "holders" in held]
 
 
+def parked(task):
+    """Whether the latest holders parks TASK, a raw board record."""
+    return PARK_HOLDER in ((holder_values(task) or [[]])[-1])
+
+
 def live_runs(task):
     """The latest `live_runs` count a record set, or None when none did."""
     return next((held["live_runs"] for _, held, _ in reversed(records(task)) if "live_runs" in held), None)
@@ -269,12 +276,15 @@ def live_runs(task):
 def compose(task, blockers=(), live=None):
     """{'holders': the latest names among LIVE, the live sessions' names, every recorded one when LIVE is None, as when the host gives no list, or None when no record ever set them;
     'was': the recorded names no longer live; 'waits': its wait line, in the grammar's order;
+    'parked': whether the owner holds it back with no question to them open, which would need their answer first;
     'done': the body's criteria, each {'met': True, False or None when it has no box, 'kind', 'name', 'detail'}}."""
     recorded = (holder_values(task) or [None])[-1]
-    holders = recorded if recorded is None or live is None else [name for name in recorded if name in live]
+    holders = recorded if recorded is None or live is None else [name for name in recorded if name in live or name == PARK_HOLDER]
     was = [name for name in recorded or [] if name not in holders]
     if any(question["fields"].get("asks") == "owner" for question in open_questions(task)):
         waits = OWNER_WAIT
+    elif parked(task):
+        waits = PARKED_WAIT
     elif blockers:
         waits = " ".join(f"blocked by #{number}" for number in blockers)
     else:
@@ -284,4 +294,4 @@ def compose(task, blockers=(), live=None):
     done = [dict(zip(("box", "kind", "name", "detail"), CRITERION.match(item).groups())) for item in ITEM.findall(current.get("done", ""))]
     done = [{"met": criterion["box"] and criterion["box"] != " ", "kind": criterion["kind"] or "", "name": criterion["name"] or criterion["detail"], "detail": criterion["detail"] if criterion["name"] else ""}
             for criterion in done]
-    return {"holders": holders, "was": was, "waits": waits, "done": done}
+    return {"holders": holders, "was": was, "waits": waits, "parked": waits == PARKED_WAIT, "done": done}

@@ -7,8 +7,15 @@ body and resolve the task, which closes the root, then retitle and reopen the ro
 writing only through use-board.py, and print after each step a `step <name>` line, the head of `use-board.py read` for each task it filed and the board `list-task-board.py` draws, numbers and urls replaced
 by names, then each task's stored `state`, one of open, completed and stopped, so a change that moves the protocol shows in the text.
 The board is a scratch repository whose holder is a live session of the fake herdr.
+Then it runs the parked cases on a board of their own, printing `ok <case>` or `fail <case>: <what it saw>` per case, then `PASS` or `FAIL`; exit 1 on any fail.
+- parked-task-owner: a task the owner parked, by `decide --by owner --holders owner`, reads as held by the owner and waiting on their word, in `use-board.py read`
+  and the pane's rows, with no summary line naming `owner` as a worker; the owner's word to start leaves it with no holder. `hold` and a `decide` by another
+  refuse to unpark it or to name `owner` beside a worker. While a question to the owner is open it reads as that question; the answer that keeps it parked
+  prints no `start` line for its closed asker, one that frees it does, a live asker gets none
+- parked-task-orange: the pane draws that row's `parked` label in orange, which it draws on no other task's text
 
-usage: replay-board-scenario.py"""
+usage: replay-board-scenario.py [parked-task-owner | parked-task-orange]
+With a case name, only that case runs."""
 import json
 import pathlib
 import re
@@ -75,9 +82,106 @@ def link(name, added, why):
     use("edit", number(name), "--body", text(f"{name}-link.md", body_of(name).rstrip("\n") + "\n" + added), "--reason", why, "--base", sha_of(name))
 
 
+PANE = HERE.parents[2] / "hooks" / "fixtures" / "replay-task-pane.ts"
+PARKED_CASES = ("parked-task-owner", "parked-task-orange")
+ORANGE = "color:#ff8700 "
+
+
+def board_rows(*options):
+    done = box.python(LIST, "probe", "--json", *options)
+    if done.returncode:
+        sys.exit(f"replay-board-scenario: list-task-board.py: {done.stderr.strip()}")
+    return json.loads(done.stdout)
+
+
+def parked_cases(cases):
+    global box
+    with replay_probe.scratch("board-parked-") as work:
+        team = ("probe-worker", "d-worker", "b-worker", "c-worker", "a-worker")
+        box = replay_probe.Sandbox(work, [replay_probe.agent(name, tab) for tab, name in enumerate(team, 4)])
+        filed("parked", "Probe the parked task", replay_probe.BODY)
+        filed("held", "Probe the held task", replay_probe.BODY)
+        use("hold", number("held"), "--holders", " ".join((*team, "gone-worker")))
+        filed("asked", "Probe the asking task", replay_probe.BODY)
+        use("comment", number("asked"), "--blocked", "which sample proves the probe", "--asks", "owner", "--option", "ok: the first", "--option", "no: the second")
+        filed("waits", "Probe the waiting task", replay_probe.BODY)
+        use("depend", number("waits"), "--depends", number("held"))
+
+        def decide(holders, said):
+            owner, words = box.decider("owner", said)
+            use("decide", number("parked"), "--decision", "set who holds this task", "--holders", holders, *words, **owner)
+
+        seen = {}
+
+        def row():
+            listed = board_rows("--pane")
+            found = next(task for task in listed["rows"] if task["number"] == number("parked"))
+            others = {name: next(task for task in listed["rows"] if task["number"] == number(name)) for name in ("held", "asked", "waits")}
+            seen.update({name: (task["state"], " ".join(task["lines"]["status"])) for name, task in others.items()})
+            return found, [line["line"] for line in listed["summary"]], use("read", number("parked"))
+
+        decide("owner", "hold this, do not start")
+        if cases.wanted("parked-task-owner"):
+            parked, summary, read = row()
+            status = " ".join(parked["lines"]["status"])
+            decide("", "start it now")
+            started, unparked, _ = row()
+            decide("owner", "hold it again")
+            target = str(number("parked"))
+            refused = [box.python(USE, "hold", target, "--holders", "probe-worker"), box.python(USE, "hold", target, "--holders", "owner probe-worker"), box.python(USE, "hold", str(number("held")), "--holders", "owner probe-worker"),
+                       box.python(USE, "decide", target, "--decision", "start it", "--holders", "", claude=["--name", "probe-manager"])]
+            answered = []
+            for kept, asker in (("owner", "gone-worker"), ("", "gone-worker"), ("", "probe-worker")):
+                asked = box.python(USE, "comment", target, "--blocked", "start now", "--asks", "owner", "--option", "ok: yes", "--option", "no: later",
+                                   claude=["--name", asker]).stdout.strip()
+                open_state = row()[0]["state"]
+                owner, words = box.decider("owner", "my answer")
+                printed = use("decide", target, "--decision", "set who holds this task", "--holders", kept, "--answers", asked, *words, **owner)
+                answered.append((open_state, "start #" in printed, row()[0]["state"]))
+            asked = box.python(USE, "comment", target, "--blocked", "start now", "--asks", "owner", "--option", "ok: yes", "--option", "no: later",
+                               claude=["--name", "gone-worker"]).stdout.strip()
+            herdr = replay_probe.write_text(box.bin, "herdr", "#!/bin/sh\nexit 1\n")
+            herdr.chmod(0o755)  # a host that gives no session list
+            owner, words = box.decider("owner", "my answer")
+            unlisted = use("decide", target, "--decision", "set who holds this task", "--holders", "", "--answers", asked, *words, **owner)
+            herdr.unlink()
+            decide("owner", "hold it once more")
+            kinds = [kind for spans in parked["lines"]["status_parts"] for _, _, kind in spans]
+            ok = (parked["state"] == "parked" and parked["holder"] == "owner" and status == "parked held by the owner, waits on their word"
+                  and "state: open, held by the owner, waits on their word\nholders: owner\n" in read
+                  and not any(" owner " in line.replace("\xa0", " ") and f"#{number('parked')}" in line for line in summary if "parked" not in line)
+                  and "start #" not in unlisted and kinds == ["parked", "word"] and summary[0] == "4 open · 1 wait on the owner · 1 blocked"
+                  and all(done.returncode for done in refused) and answered == [("owner", False, "parked"), ("owner", True, "ready"), ("owner", False, "ready")] and any(line.endswith(f"parked: #{number('parked')}") for line in summary)
+                  and started["state"] == "ready" and not started["holder"] and not started["wait"] and not any("parked:" in line for line in unparked)
+                  and [line.split()[1].split("\xa0")[0] for line in summary if line.startswith("● ")] == sorted(team)
+                  and seen == {"held": ("held", " ".join(team)), "asked": ("owner", "waits on the owner"), "waits": ("blocked", f"blocked by #{number('held')}")})
+            cases.step("parked-task-owner", ok, f"{parked['state']} {parked['holder']!r} {status!r} {summary} {read[:200]!r} started {started['state']} {unparked} {seen} {[done.returncode for done in refused]} {answered} {kinds}")
+        if cases.wanted("parked-task-orange"):
+            nodes = box.run([sys.executable, "-c", f"import json, sys; sys.path.insert(0, {str(HERE.parents[2] / 'lib')!r}); import board; print(json.dumps(board.tree(None)))"])
+            if nodes.returncode:
+                sys.exit(f"replay-board-scenario: the board read: {nodes.stderr.strip()}")
+            file = replay_probe.write_text(work, "nodes.json", nodes.stdout)
+            drawn = box.run(["bun", str(PANE), str(file), "--styled"])
+            orange = [line.removeprefix(ORANGE) for line in drawn.stdout.splitlines() if line.startswith(ORANGE)]
+            own = f"#{number('parked')}"
+            ok = (not drawn.returncode and "parked" in orange and own in orange
+                  and not any(f"#{number(name)}" in " ".join(orange) for name in ("held", "asked", "waits")))
+            cases.step("parked-task-orange", ok, f"orange {orange} exit {drawn.returncode} {drawn.stderr[-200:]}")
+
+
 def main(args):
     global box
-    usage_parser.parser(__doc__).parse_args(args)
+    if len(args) > 1 or args and args[0] not in PARKED_CASES:
+        usage_parser.refuse_call(__doc__, usage_parser.misfit(args))
+    cases = replay_probe.Cases(only=tuple(args))
+    if not args:
+        scenario()
+    parked_cases(cases)
+    return cases.finish()
+
+
+def scenario():
+    global box
     with replay_probe.scratch("board-scenario-") as work:
         box = replay_probe.Sandbox(work, [replay_probe.agent("probe-worker", 4)])
         filed("root", "Probe the board root", "Probe the board by a root.\n")
@@ -118,7 +222,6 @@ def main(args):
         show("stop")
         stored = {name: json.loads(box.git("show", f"refs/teamwork-blackboard:{task_number}/task.json"))["state"] for task_number, name in names.items()}
         print("stored states: " + ", ".join(f"{name} {state}" for name, state in sorted(stored.items())))
-    return 0
 
 
 if __name__ == "__main__":

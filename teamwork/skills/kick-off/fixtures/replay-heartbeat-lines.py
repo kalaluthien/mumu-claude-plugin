@@ -19,9 +19,11 @@ Each case is a class of line found in past managers' transcripts (#1202):
 - answer-stale: no `answer` line for a question answered while the heartbeat makes its lines, after its read of the board
 - feed-steps: no `feed` line for a worker's `REPORTED: criteria at` or `REPORTED: task filed`
 - feed-own: no `feed` line for a report this manager posted through use-board.py
+- parked-task-silent: a task the owner parked, by `decide --by owner --holders owner`, gets no `route` line, no `idle` line naming it, and no `rebalance` line,
+  in a worker's queue, for the queue that waits on it, or for a file another task shares with it; each returns once the owner's word unparks it
 
-usage: replay-heartbeat-lines.py [--verbose]
-`--verbose` prints each use-board.py call and its output on stderr."""
+usage: replay-heartbeat-lines.py [--verbose] [parked-task-silent]
+With a case name, only the parked cases run. `--verbose` prints each use-board.py call and its output on stderr."""
 import json
 import pathlib
 import shlex
@@ -54,8 +56,15 @@ class Team:
             print(f"$ use-board.py {' '.join(map(str, argv))}\n{done.stdout}{done.stderr}", file=sys.stderr)
         return done.stdout.strip()
 
-    def file(self, title, holder=None, depends=()):
-        body = replay_probe.write_text(self.work, "body.md", "Probe the heartbeat.\n")
+    def owner_holds(self, task, holders, said):
+        """The owner's word SAID, typed in the manager's session, setting TASK's holders to HOLDERS."""
+        owner, words = self.sandbox.decider("owner", said, manager="x-manager")
+        done = self.sandbox.python(SCRIPTS / "use-board.py", "decide", task, "--decision", "set who holds this task", "--holders", holders, *words, pane="w1:p1", **owner)
+        if done.returncode:
+            sys.exit(f"replay-heartbeat-lines: decide: {done.stderr.strip()}")
+
+    def file(self, title, holder=None, depends=(), text="Probe the heartbeat.\n"):
+        body = replay_probe.write_text(self.work, "body.md", text)
         number = self.use("file", "--title", title, "--body", body, "--depends", " ".join(depends)).rsplit("/", 1)[-1].removesuffix(".json")
         if holder:
             self.use("hold", number, "--holders", holder)
@@ -207,17 +216,58 @@ def feed_cases(team, cases):
     cases.step("feed-own", fed and all(line.startswith(f"feed #{root} ") for line in fed) and "own note" not in said and mine, live.text())
 
 
+def parked_cases(team, cases):
+    covered = "Probe the heartbeat. covers: `probe/shared.py`\n"
+    free = team.file("Probe a task nobody holds", text=covered)
+    sharing = team.file("Probe a task sharing a file", holder="s-worker", depends=[free], text=covered)
+    kept = team.file("Probe a task its worker keeps", holder="k-worker")
+    first = team.file("Probe a first task", holder="o-worker")
+    queue = [team.file(f"Probe a queued task {place}", holder="q-worker", depends=[first]) for place in "abc"]
+    waiting = team.file("Probe an unheld waiting task", depends=[first])
+    asking = team.file("Probe an unheld asking task")
+    team.use("comment", asking, "--blocked", "which way?", "--asks", "owner", "--option", "ok: this", "--option", "no: that")
+    for place in "abc":
+        team.file(f"Probe a started task {place}", holder="o-worker")
+    agents = [replay_probe.agent(name, tab, status) for tab, (name, status) in enumerate((("k-worker", "idle"), ("o-worker", "working"), ("q-worker", "working"), ("s-worker", "working")), 2)]
+
+    def seen():
+        out = team.heartbeat(*agents)
+        return [bool(about(out, f"route #{free} ")), bool(about(out, f"holds #{kept};")), bool(about(out, "rebalance q-worker")),
+                bool(about(out, f"rebalance #{sharing} waits"))], out
+
+    def quiet(out):
+        """No route line for a held task, an unheld one that waits on a task or on the owner's answer, and no queue line for tasks that wait on nothing."""
+        return not any(about(out, f"route #{task} ") for task in (sharing, first, waiting, asking)) and not about(out, "rebalance o-worker")
+
+    before, first_out = seen()
+    for task, holders in ((free, "owner"), (kept, "owner"), (queue[0], "owner")):
+        team.owner_holds(task, holders, "hold this, do not start")
+    parked, parked_out = seen()
+    team.owner_holds(queue[0], "q-worker", "start the queued one")
+    team.owner_holds(first, "owner", "hold the one they wait on")
+    behind = about(team.heartbeat(*agents), "rebalance q-worker")
+    for task, holders in ((free, ""), (kept, "k-worker"), (first, "o-worker")):
+        team.owner_holds(task, holders, "start it now")
+    after, after_out = seen()
+    cases.step("parked-task-silent", all(before) and not any(parked) and not behind and all(after) and all(map(quiet, (first_out, parked_out, after_out))),
+               f"route, idle, queue, shared seen before {before} {first_out} parked {parked} {parked_out} behind {behind} after {after} {after_out}")
+
+
 def main(args):
     global VERBOSE
-    if any(argument != "--verbose" for argument in args):
-        usage_parser.refuse_call(__doc__, usage_parser.misfit([argument for argument in args if argument != "--verbose"]))
-    VERBOSE = bool(args)
+    words = [argument for argument in args if argument != "--verbose"]
+    if words not in ([], ["parked-task-silent"]):
+        usage_parser.refuse_call(__doc__, usage_parser.misfit(words))
+    VERBOSE = "--verbose" in args
     cases = replay_probe.Cases()
-    with replay_probe.scratch("heartbeat-lines-") as work:
-        team = Team(work)
-        monitor_cases(team, cases)
-        line_cases(team, cases)
-        feed_cases(team, cases)
+    if not words:
+        with replay_probe.scratch("heartbeat-lines-") as work:
+            team = Team(work)
+            monitor_cases(team, cases)
+            line_cases(team, cases)
+            feed_cases(team, cases)
+    with replay_probe.scratch("heartbeat-parked-") as work:
+        parked_cases(Team(work), cases)
     return cases.finish()
 
 

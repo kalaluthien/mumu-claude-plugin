@@ -2,9 +2,9 @@ import type { BoardTask } from '../types'
 import { matchesIn, type Spans } from './match-task-text'
 
 // one colour per state, the same on a row's mark and number, its status part and a summary line
-export const STATE_COLOR: Record<string, string> = { owner: 'yellow', blocked: 'red', held: 'green', ready: '#c8c8c8', landed: 'green', stopped: '#c8c8c8' }
+export const STATE_COLOR: Record<string, string> = { owner: 'yellow', parked: '#ff8700', blocked: 'red', held: 'green', ready: '#c8c8c8', landed: 'green', stopped: '#c8c8c8' }
 // a status part takes its state's colour; the holder is the held state's, the parts' count stays dim
-export const PART_COLOR: Record<string, string | undefined> = { holder: STATE_COLOR.held, owner: STATE_COLOR.owner, blocked: STATE_COLOR.blocked, progress: undefined }
+export const PART_COLOR: Record<string, string | undefined> = { holder: STATE_COLOR.held, owner: STATE_COLOR.owner, parked: STATE_COLOR.parked, word: undefined, blocked: STATE_COLOR.blocked, progress: undefined }
 
 // what a row's drawing needs from the pane: the surface's elements, the search, the folds and the presses
 export type RowContext = {

@@ -42,9 +42,9 @@ def entry(node, superseded=frozenset(), live=None):
     closed.sort(key=lambda task: task["closedAt"], reverse=True)
     next_step = next_step_of(node["comments"]["nodes"]) if summary.get("total") and summary.get("total") == summary.get("completed") else ""
     holder = " ".join(state["holders"] or [])
-    wait = state["waits"] if state["waits"] == task_state.OWNER_WAIT else ""
+    wait = state["waits"] if state["waits"] in (task_state.OWNER_WAIT, task_state.PARKED_WAIT) else ""
     return {"number": node["number"], "title": node["title"], "url": node["url"], "scope": node.get("scope", ""),
-            "state": "owner" if wait else "blocked" if blockers else "held" if holder else "ready",
+            "state": "parked" if state["parked"] else "owner" if wait else "blocked" if blockers else "held" if holder else "ready",
             "holder": holder, "wait": wait, "progress": progress_of(summary, next_step),
             "done": [item for item in state["done"] if item["kind"] != "task"],
             "next": next_step, "latest": max((comment["created"] for comment in node["comments"]["nodes"]), default=""),

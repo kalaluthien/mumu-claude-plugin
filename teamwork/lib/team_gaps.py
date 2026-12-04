@@ -196,7 +196,7 @@ def routing_lines(found, present, open_tasks, blockers, again, shown=()):
     AGAIN, a `Reread`, confirms a task that looks unrouted against a read now; a line in SHOWN stays while that read fails."""
     lines = []
     # a task whose question waits on the owner has nothing to route until the answer, which starts a fresh worker as `decide --answers` says
-    unrouted = lambda task, names: not waiting(task, open_tasks, blockers) and owner_wait(task) is None and not any(holds(task, name) for name in names if name)
+    unrouted = lambda task, names: not waiting(task, open_tasks, blockers) and not task_state.parked(task) and owner_wait(task) is None and not any(holds(task, name) for name in names if name)
     for task in found:
         # the kept read may predate the manager's own `decide`, so a candidate is read again before it is called unrouted
         line = board_text.line(f"route #{task['number']} is held by no live worker: route it, or name by `depend` the open task it waits for, or close it as not planned;", title=task["title"])
@@ -245,8 +245,11 @@ def team_lines(team, listed, data, open_tasks, blockers, again, shown=()):
 def rebalance_lines(team, open_tasks, blockers):
     """The rebalance lines for the tasks each live worker holds that wait on a task."""
     workers = [name for name in team if not name.endswith("-sentinel")]
-    queues = {name: [number for number, task in open_tasks.items() if holds(task, name) and blockers.get(number)] for name in workers}
-    return team_balance.lines(queues, open_tasks, blockers, len(workers))
+    parked = {number for number, task in open_tasks.items() if task_state.parked(task)}
+    # a parked task joins no queue, and a wait on it is none a rebalance can move up or fold
+    waits = {number: [blocker for blocker in found if blocker not in parked] for number, found in blockers.items() if number not in parked}
+    queues = {name: [number for number, task in open_tasks.items() if holds(task, name) and waits.get(number)] for name in workers}
+    return team_balance.lines(queues, open_tasks, waits, len(workers))
 
 
 def run_lines(team, listed, readings):

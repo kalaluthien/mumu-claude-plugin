@@ -194,6 +194,16 @@ def quote(said, path):
     return f"{head}\n\n" + "".join(f"> {line}".rstrip() + "\n" for line in lines) + (rest if rest.strip() else "")  # `composed` opens REST with its blank line
 
 
+def park_refusals(number, holders, by):
+    """Why the names HOLDERS may not be set on task NUMBER by BY: the holder that parks stands alone, and only the owner's word takes it away."""
+    names = holders.split()
+    if task_state.PARK_HOLDER in names:
+        return [] if names == [task_state.PARK_HOLDER] else [f"`{task_state.PARK_HOLDER}` parks a task, so it holds it alone: `--holders {task_state.PARK_HOLDER}`"]
+    if by != "owner" and task_state.parked(decisions.read(number, board.fresh)[number]):
+        return [f"#{number} is parked, and only the owner's word unparks it: `decide` their words with `--by owner --owner-said <file> --holders <names>`"]
+    return []
+
+
 def decide_task(options):
     said = composed("decide", task_state.ANSWER, options.decision, "--decision", options.text)
     said = quote(said, options.owner_said) if options.owner_said else said
@@ -207,6 +217,7 @@ def decide_task(options):
     if not (options.live_runs or "0").isdigit():
         found.append("`--live-runs` takes one count, as `--live-runs 12`")
     found += [why for key in ("supersedes", "answers") if getattr(options, key) is not None for why in board_link(f"--{key}", getattr(options, key))]
+    found += [] if options.holders is None else park_refusals(options.task, options.holders, by)
     refuse("decide", found)
     fields = {"decision": options.decision.strip(), "by": by, **({"supersedes": options.supersedes} if options.supersedes is not None else {})}
     fields.update({"answers": [options.answers]} if options.answers is not None else {})
@@ -221,17 +232,18 @@ def decide_task(options):
 
 
 def print_restart(number, answered):
-    """A `start` line when the question ANSWERED was asked by a session no longer live, such as a worker closed for a long wait, so its manager starts a fresh one."""
+    """A `start` line when the question ANSWERED was asked by a session no longer live, such as a worker closed for a long wait, so its manager starts a fresh one, unless the task stays parked."""
     task = board.fresh(number)
     live = session.live_names()
     # `decide` refuses an `--answers` naming no question of the task, so one question holds the link
     asked = next(question["ask"] for question in task_state.questions(task) if board_refs.stored(answered) in question["links"])
-    if live is not None and asked["author"] not in live:
+    if live is not None and asked["author"] not in live and not task_state.parked(task):
         print(f"start #{number}: its asker {asked['author']} is closed, so `start` a fresh worker named {asked['author']} on {task['url']}, "
               "whose first read shows this answer and its last report")
 
 
 def hold_task(options):
+    refuse("hold", park_refusals(options.task, options.holders, None))
     names = options.holders.split()
     print(board.comment(options.task, f"{task_state.ANSWER}: {' and '.join(names)} hold{'s' * (len(names) == 1)} this." if names else f"{task_state.ANSWER}: no one holds this.",
                         {"holders": names}))

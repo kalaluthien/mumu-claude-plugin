@@ -7,7 +7,7 @@ PANE_WIDTH = 40  # a narrow docked pane, for a listing given no width, as before
 MIN_TEXT = 16  # cells a row keeps for its text before its depth stops growing
 NOTE_LINES = 3  # lines a question or decision takes at most, so one long text leaves room for the next task
 # one mark per state, the same in a row, the summary and a closed part
-MARKS = {"owner": "!", "blocked": "⊘", "held": "●", "ready": "○", "landed": "✓", "stopped": "✗"}
+MARKS = {"owner": "!", "parked": "‖", "blocked": "⊘", "held": "●", "ready": "○", "landed": "✓", "stopped": "✗"}
 
 
 def blocked_by(blockers):
@@ -18,7 +18,8 @@ def blocked_by(blockers):
 
 def status_parts(task):
     """A task's status as named parts in one order: who holds it, what it waits on, how far its parts are."""
-    parts = [("holder", task["holder"]), ("owner", task["wait"]), ("blocked", blocked_by(task["blockers"])), ("progress", task["progress"])]
+    parked = task["state"] == "parked"  # its wait names who holds it, so the holder part would say `owner` twice
+    parts = [("parked", "parked" if parked else ""), ("holder", "" if parked else task["holder"]), ("word" if parked else "owner", task["wait"]), ("blocked", blocked_by(task["blockers"])), ("progress", task["progress"])]
     return [(kind, text) for kind, text in parts if text]
 
 

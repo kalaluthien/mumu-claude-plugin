@@ -18,7 +18,7 @@ A comment is kept as its kind (the keyword it opens with, a `DECIDED` a decision
 
 | field | set by | meaning |
 | --- | --- | --- |
-| holders | `hold <task> --holders <names>`, `decide --holders` | the sessions that hold the task; none when empty |
+| holders | `hold <task> --holders <names>`, `decide --holders` | the sessions that hold the task, or `owner` alone, which parks it as **Waits** says until a `decide --by owner` sets others; none when empty |
 | asks | `comment --asks owner` | the owner answers this `BLOCKED`, not the manager |
 | options | `comment --option <answer>`, once per answer | the answers a `BLOCKED` offers, numbered from 1 in the order given; two or more on a question to the owner, who answers with a number |
 | live runs | `decide --live-runs <n>` | how many live sessions the checks run in one worktree may start in all; 4 when none says |
@@ -73,9 +73,10 @@ A task is open, completed or stopped; `use-board.py` changes a task's state only
 What an open task waits on, first match:
 
 1. an open question to the owner: `waits on the owner`, the one wait the pane highlights; the opened row numbers the answers each such question offers, under its question when two are open, and the owner answers the manager with a number;
-2. a task it depends on that is not closed as completed: `blocked by #<n>`;
-3. holders with names: `held`;
-4. else `no holder`.
+2. the holder `owner`, which parks it: `held by the owner, waits on their word`, the pane's orange `parked`;
+3. a task it depends on that is not closed as completed: `blocked by #<n>`;
+4. holders with names: `held`;
+5. else `no holder`.
 
 A question to the manager is no wait of the task's: it stays an open question, drawn dim, which the team clears.
 

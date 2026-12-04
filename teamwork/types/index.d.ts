@@ -1,6 +1,6 @@
 export type BoardLine = { line: string; kind: string }
 export type BoardTask = {
-  number: number; title: string; url: string; state: 'owner' | 'blocked' | 'held' | 'ready'
+  number: number; title: string; url: string; state: 'owner' | 'parked' | 'blocked' | 'held' | 'ready'
   holder: string; wait: string; progress: string; done: { met: boolean | null; kind: string; name: string; line: string }[]; next: string; tasks: BoardTask[]
   guide: string; pad: string; home: number | null; ancestors: number[]
   lines: { title: string[]; status: string[]; status_parts: [number, number, string][][]; notes: string[]; questions: number; quiet: number[] }
