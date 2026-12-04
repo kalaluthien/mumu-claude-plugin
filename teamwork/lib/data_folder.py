@@ -1,5 +1,6 @@
 """Where a project keeps the data teamwork writes for itself, `<main checkout>/.teamwork/<name>`, the same for every worktree of the project, and where its worktrees sit, `<main checkout>/.claude/worktrees/<name>`;
 and the one `--repository <folder>` flag, which names the checkout a script call acts on."""
+import functools
 import os
 import pathlib
 import re
@@ -16,7 +17,15 @@ WORKTREES = pathlib.PurePath(".claude") / "worktrees"
 def common_folder():
     """The git common folder of the current folder's repository; None outside one, or with no git."""
     try:
-        run = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], capture_output=True, text=True)
+        return asked_common_folder(os.getcwd())
+    except FileNotFoundError:  # the current folder was removed
+        return None
+
+
+@functools.cache  # one script call asks several times, and each git start costs milliseconds
+def asked_common_folder(here):
+    try:
+        run = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=here, capture_output=True, text=True)
     except OSError:
         return None
     return pathlib.Path(run.stdout.strip()) if run.returncode == 0 and run.stdout.strip() else None
