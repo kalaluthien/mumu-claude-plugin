@@ -1,0 +1,155 @@
+
+### `hc wait probe-claude --timeout 60 --json`
+```
+{"children":[],"ended":true,"exit_code":null,"reason":"status","signal":null,"status":"done","terminal":"t4","turn":2}
+[exit 0]
+```
+
+### `hc send probe-claude --json Call the AskUserQuestion tool once to ask me to pick A or B. Do nothing else.`
+```
+{"started":true,"status":"done","turn":2}
+[exit 0]
+```
+
+### `hc wait probe-claude --timeout 90 --json`
+```
+{"children":[],"ended":true,"exit_code":null,"reason":"status","signal":null,"status":"blocked","terminal":"t4","turn":3}
+[exit 0]
+```
+
+### `hc get probe-claude --json`
+```
+{"address":"t4","argv":["sh"],"cols":200,"created_ms":1796339052911,"cwd":"<probe-home>/claude-work","die_with_parent":false,"exit_code":null,"finished_ms":null,"foreground":{"argv":["claude","--model","haiku"],"cwd":"<probe-home>/claude-work","name":"claude.exe","pid":23061},"identity":"ghostty 1.3.2-dev","keep":false,"labels":{},"name":"probe-claude","notify":true,"parent":null,"pid":17611,"reason":null,"reported":true,"rm":false,"rows":120,"screen":"exact","signal":null,"state":"live","status":{"app":"claude-code","kind":"question","msg":"answer: A와 B 중 하나를 골라 주십시오. (A · B)","state":"blocked"},"status_ms":1796339093450,"template":null,"title":"Single word OK reply","turn":3}
+[exit 0]
+```
+
+### `hc send probe-claude --json typed while blocked`
+```
+{"error":{"hint":"typing would answer its dialog; read its screen first (hc read t4), or --force","kind":"blocked","message":"t4 is blocked (question)"}}
+[exit 9]
+```
+
+### `hc read probe-claude`
+```
+
+ ▐▛███▛█   Claude Code v2.1.336
+▝▜██████▀  Haiku 5.5 · Claude Max
+ ▝▝   ▝▝   <probe-home>/claude-work · /rc
+
+
+❯ Reply with the single word OK.
+
+⏺ OK
+
+✻ Sautéed for 1s · done 23:04Z
+
+❯ hello while blocked
+
+⏺ 안녕하세요. 지금은 작업이 막혀 있지 않습니다. 무엇을 도와드릴까요?
+
+✻ Baked for 1s · done 23:04Z
+
+❯ Call the AskUserQuestion tool once to ask me to pick A or B. Do nothing else.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ ☐ 선택
+
+A와 B 중 하나를 골라 주십시오.
+
+❯ 1. A
+     A를 선택합니다.
+  2. B
+     B를 선택합니다.
+  3. Type something.
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  4. Chat about this
+
+Enter to select · ↑/↓ to navigate · Esc to cancel
+[exit 0]
+```
