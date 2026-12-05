@@ -16,7 +16,8 @@ when a session named `*-dreamer` is in any state but idle or done, since its dre
 waits; a finished one, idle or done, is no bar: its tab, or its hc terminal, is closed first when it holds the name this start needs, since the host
 refuses a second session of the same name (`agent_name_taken`, `name_taken`) and the Dreamer's own close (close-dreamer.py) may not have run. It prints
 `failed to start` and exits 1, starting none, when the host is missing, cannot run or replies with no list, or
-when the new session stays busy past 60 seconds or the start fails, closing the tab or terminal it created. <note> goes into the Dreamer's prompt.
+when the new session stays busy past 60 seconds or the start fails, closing the tab or terminal it created. <note> goes into the Dreamer's prompt. The Dreamer's
+settings set HOMEWORK_DATA to <data>, which its wrap-up skill reads as its data folder.
 """
 import json
 import os
@@ -65,18 +66,22 @@ def field(value, *keys):
     return value if isinstance(value, str) and value and "\0" not in value else None
 
 
-def start_agent(name, pane):
+def claude_words(name, data):
+    """The Dreamer's claude arguments: HOMEWORK_DATA names <data> in its settings, since `--plugin-dir` gives it another ${CLAUDE_PLUGIN_DATA}."""
+    return ["--name", name, "--plugin-dir", str(PLUGIN), "--model", "sonnet", "--settings", json.dumps({"env": {"HOMEWORK_DATA": str(data)}})]
+
+
+def start_agent(name, pane, data):
     """herdr's reply to `agent start`, asked again until START_WAIT seconds pass while it answers `agent_pane_busy`, since the new tab's shell is still starting, or `agent_name_taken`, since herdr may free a closed tab's name late."""
     deadline = time.time() + START_WAIT
     while True:
-        started = herdr("agent", "start", name, "--kind", "claude", "--pane", pane, "--timeout", "120000", "--",
-                        "--name", name, "--plugin-dir", str(PLUGIN), "--model", "sonnet")
+        started = herdr("agent", "start", name, "--kind", "claude", "--pane", pane, "--timeout", "120000", "--", *claude_words(name, data))
         if started.get("agent") or not any(code in str(started.get("error")) for code in ("agent_pane_busy", "agent_name_taken")) or time.time() >= deadline:
             return started
         time.sleep(START_POLL)
 
 
-def start_on_hc(name, prompt):
+def start_on_hc(name, prompt, data):
     """Start the Dreamer in a new hc terminal named NAME and hand it PROMPT once it waits; the exit code."""
     listed = hc("ls", "--all", "--json")
     if "error" in listed:
@@ -92,7 +97,7 @@ def start_on_hc(name, prompt):
         if record["name"] == name:  # hc keeps a finished terminal's name until it is removed
             hc("kill", record["address"], "--json")  # a finished terminal takes the kill as done
             hc("rm", record["address"], "--json")
-    started = hc("run", "--bg", "--no-parent", "--name", name, "--cwd", os.getcwd(), "--json", "claude", "--name", name, "--plugin-dir", str(PLUGIN), "--model", "sonnet")
+    started = hc("run", "--bg", "--no-parent", "--name", name, "--cwd", os.getcwd(), "--json", "claude", *claude_words(name, data))
     if "error" in started:
         print(f"failed to start {name}: hc run: {started['error']}")
         return 1
@@ -134,7 +139,7 @@ def main(args):
         print(f"failed to start {name}: both HERDR_PANE_ID and HC_TERMINAL_ID are set, so either host could run this session; unset the other host's")
         return 1
     if terminal:
-        return start_on_hc(name, prompt)
+        return start_on_hc(name, prompt, data)
     if not pane:
         print(f"no herdr or hc here: started none; tell the owner to start {name} with this plugin")
         return 0
@@ -159,7 +164,7 @@ def main(args):
         return 1
     tab = herdr("tab", "create", "--workspace", workspace, "--cwd", os.getcwd(), "--label", name, "--no-focus")
     new_pane = field(tab, "root_pane", "pane_id")
-    started = start_agent(name, new_pane) if new_pane else {}
+    started = start_agent(name, new_pane, data) if new_pane else {}
     if not started.get("agent"):
         tab_id = field(tab, "tab", "tab_id")
         if tab_id:

@@ -17,7 +17,7 @@ Close a stretch of work so the next session starts ahead: keep what this session
 - **Placement test**: a lesson loads in every session, in an instruction file, when an agent meets its situation with no sign that would send it to the memory index first; else it is a memory file. A must-know-first lesson goes in `<config>/rules/machine.md` when it holds only on this machine, in the project's `AGENTS.md` when only in one project, else in `<config>/rules/<topic>.md`, which stays private, never in the published `<config>/CLAUDE.md`.
 - **Dig**: find a case's root cause by asking why, each answer the cause of the one before, citing the transcript line or a fresh read of the file, `git log` or usage line it names, never a digest; an uncited answer is a guess no fix rests on. Keep a cause only if removing it would have prevented every example, so a lesson memory held when the case recurred is no root. Stop at the first kept cause an instruction, check, script or tool could change; two causes branch. A mistake code refused rightly, by a hook, guard, script check or classifier, is handled and gets no fix or lesson; a refusal of a right step, or one the owner objected to, is a finding of the code that refused. Cases ending at one cause share one fix. A fix outside memory carries `Reproduce:`, a command replaying the case where the fix lands that prints `FAIL` now and `PASS` once fixed, kept as the change's check; a memory fix names its repeat's key, whose `seen since` shows it failed.
 - **Memory home**: `<home>` is the folder `autoMemoryDirectory` names in `<config>/settings.json`, whose `MEMORY.md` loads in every session and holds the lessons true for every project; a lesson goes there by default, and only one wrong or harmful outside a repository sits in `<home>/<repo>/`, which the SessionStart hook names at start. With no `autoMemoryDirectory` the memory scripts exit 1 and name the setting, since a lesson has no shared home to go to.
-- `<data>` is `${CLAUDE_PLUGIN_DATA}` and `<config>` is the folder the owner names, else `${CLAUDE_CONFIG_DIR:-$HOME/.claude}`.
+- `<data>` is what Bash prints for `"${HOMEWORK_DATA:-${CLAUDE_PLUGIN_DATA}}"`, since `start-dreamer.py` sets `HOMEWORK_DATA` to the folder of the session that started a Dreamer, whose `--plugin-dir` gives it another `${CLAUDE_PLUGIN_DATA}`; and `<config>` is the folder the owner names, else `${CLAUDE_CONFIG_DIR:-$HOME/.claude}`.
 
 ## Route
 
@@ -26,7 +26,7 @@ Take every row whose condition holds, in order, and copy its playbook's steps ve
 | when | playbook |
 | --- | --- |
 | `<p>` reaches `<t>`, this session's first retro `<f>` is `due`, or the owner asks to keep a lesson | [references/retro.md](references/retro.md) |
-| `<m>` reaches `<l>`, and `${CLAUDE_PLUGIN_ROOT}/skills/wrap-up/scripts/list-sessions.py due <data>/dejavu` or `... due <data>/habit` prints `due`; neither alone starts a dream | [references/dream.md](references/dream.md) |
+| `<m>` reaches `<l>`, and `${CLAUDE_PLUGIN_ROOT}/skills/wrap-up/scripts/list-sessions.py due "${HOMEWORK_DATA:-${CLAUDE_PLUGIN_DATA}}/dejavu"` or `... due "${HOMEWORK_DATA:-${CLAUDE_PLUGIN_DATA}}/habit"` prints `due`; neither alone starts a dream | [references/dream.md](references/dream.md) |
 | typed with no signal and no row fits | [references/retro.md](references/retro.md) |
 
 ## Rules

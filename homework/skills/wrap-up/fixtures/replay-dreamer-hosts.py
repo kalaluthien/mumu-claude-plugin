@@ -3,7 +3,7 @@
 # requires-python = ">=3.14"
 # ///
 """Start and close the Dreamer on the fake herdr `fake-herdr/herdr` and on the fake hc `fake-hc/hc`, in a temporary folder: on each host start it by
-`start-dreamer.py`, hold a second start while it works, start it again over a finished one of its name, and close it by `close-dreamer.py`; check that
+`start-dreamer.py` with claude's name, plugin folder, model and settings that name its data folder by HOMEWORK_DATA, hold a second start while it works, start it again over a finished one of its name, and close it by `close-dreamer.py`; check that
 a start with both HERDR_PANE_ID and HC_TERMINAL_ID set refuses and one with neither starts none; print `ok <step>` or `fail <step>: <output>` per step,
 then `PASS` or `FAIL`, and exit 1 on any failure or any call a fake refused.
 
@@ -38,7 +38,9 @@ def main(args):
         clean = {key: value for key, value in os.environ.items() if not key.startswith(("HERDR_", "HC_", "HOMEWORK_"))}
         environment = {**clean, "PATH": os.pathsep.join([str(HERE / "fake-herdr"), str(HERE / "fake-hc"), clean.get("PATH", "")]),
                        "HOMEWORK_FAKE_HERDR_STATE": str(work / "herdr.json"), "HOMEWORK_FAKE_HC_STATE": str(work / "hc.json"),
-                       "HOMEWORK_FAKE_HERDR_REFUSED": str(work / "refused.log"), "HOMEWORK_FAKE_HC_REFUSED": str(work / "refused.log")}
+                       "HOMEWORK_FAKE_HERDR_REFUSED": str(work / "refused.log"), "HOMEWORK_FAKE_HERDR_LOG": str(work / "herdr.log"), "HOMEWORK_FAKE_HC_REFUSED": str(work / "refused.log")}
+        settings = json.dumps({"env": {"HOMEWORK_DATA": str(work / "data")}})
+        claude = ["--name", NAME, "--plugin-dir", str(HERE.parents[2]), "--model", "sonnet", "--settings", settings]
         starts = [str(SCRIPTS / "start-dreamer.py"), str(work / "data"), str(work / "config"), str(work / "home"), "5", "5"]
 
         def run(argv, **variables):
@@ -54,7 +56,8 @@ def main(args):
         dreamers = lambda: [agent for agent in herdr_state()["agents"] if agent["name"] == NAME]
         done, output = run(starts, HERDR_PANE_ID="w1:p1")
         step("start on herdr", done.returncode == 0 and f"started {NAME} in pane w1:p" in done.stdout and len(dreamers()) == 1
-             and dreamers()[0]["prompts"][0].startswith(f"You are the Dreamer {NAME}"), output)
+             and dreamers()[0]["prompts"][0].startswith(f"You are the Dreamer {NAME}")
+             and any(words[:2] == ["agent", "start"] and words[words.index("--") + 1:] == claude for words in map(json.loads, (work / "herdr.log").read_text().splitlines())), output)
         done, output = run(starts, HERDR_PANE_ID="w1:p1")
         step("hold a start on herdr while one works", done.returncode == 0 and f"held by {NAME}" in done.stdout and len(dreamers()) == 1, output)
         edit(work / "herdr.json", lambda state: [agent.update(agent_status="idle") for agent in state["agents"]])
@@ -70,7 +73,7 @@ def main(args):
         hc("run", "--bg", "--name", "owner", "--", "claude")
         done, output = run([*starts, "Leave notes/ alone."], HC_TERMINAL_ID="t1")
         record, sent = hc("get", NAME, "--json"), hc("read", NAME, "--json").get("text", "")
-        step("start on hc", done.returncode == 0 and f"started {NAME} in hc terminal" in done.stdout and record.get("state") == "live" and record.get("turn") == 1
+        step("start on hc", done.returncode == 0 and f"started {NAME} in hc terminal" in done.stdout and record.get("state") == "live" and record.get("turn") == 1 and record.get("argv") == ["claude", *claude]
              and all(words in sent for words in (f"You are the Dreamer {NAME}", "skills/wrap-up/references/dream.md", "Leave notes/ alone.")), output)
         edit(work / "hc.json", lambda state: [terminal.update(status={"state": "working"}) for terminal in state["terminals"] if terminal["name"] == NAME])
         done, output = run(starts, HC_TERMINAL_ID="t1")
