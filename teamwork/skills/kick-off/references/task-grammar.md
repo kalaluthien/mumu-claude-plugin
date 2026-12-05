@@ -49,7 +49,7 @@ A body holds no other `## ` line, not even in a fence, and a criterion starts at
 
 ### Criteria
 
-- **criterion**: a `[check]`, a command whose output decides, its failing output on base quoted; or a `[score]`, a rubric over a named sample, head against the base by a margin set after measuring the base on it. From the cut-off on, a task's criteria are one per outcome: each `[check]` a **scenario**, a command that runs the real system and prints `PASS`, on base `FAIL`, never only a text scan such as a grep; a skill or document task's a `claude -p` run that prints `PASS` or `FAIL`, or a `[score]` whose yes-or-no rubric is fixed before the build
+- **criterion**: a `[check]`, a command whose output decides, its failing output on base quoted; or a `[score]`, a rubric over a named sample, head against the base by a margin set after measuring the base on it. From the cut-off on, a task's criteria are one per outcome: each `[check]` a **scenario**, a command that runs the real system and prints `PASS`, on base `FAIL`, never only a text scan such as a grep; a skill or document task's a `claude -p` run that prints `PASS` or `FAIL`, or a `[score]` whose yes-or-no rubric is fixed before the build; a criterion on a time measures base and head in the same conditions, and a gain under 2x 3 runs each, counted only beyond their spread, which [check-criteria.py](../scripts/check-criteria.py) warns of
 - **frozen**: a criterion after the task's first judge: only a manager's `DECIDED:` changes it, which the worker asks for by `BLOCKED:`
 - **cut-off**: the task number [check-criteria.py](../scripts/check-criteria.py) `--cut-off` prints; a task numbered below it keeps the rules it was filed under, in the lint and in the judge
 

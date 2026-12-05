@@ -80,7 +80,7 @@ def replay(box):
         code = "import board, sys; print(board.file('Probe a held body', open(sys.argv[1]).read()))"
         return box.evaluate(code, body(name, text), cwd=cwd)
 
-    floor(box, max(criteria_check.CUT_OFF, criteria_check.GOAL_CUT_OFF, criteria_check.COVERS_CUT_OFF) - 1)
+    floor(box, max(criteria_check.CUT_OFF, criteria_check.GOAL_CUT_OFF, criteria_check.COVERS_CUT_OFF, criteria_check.NOISE_CUT_OFF) - 1)
     filed = use("file", "--title", "Probe the gate", "--body", body("good", GOOD))
     task = number(filed.stdout) if filed.returncode == 0 else None
     refusals = {}
@@ -106,6 +106,12 @@ def replay(box):
     step("warned", posted.returncode == 0 and edited.returncode == 0 and all(advice in done.stderr and "no covers" in done.stderr for done in (posted, child, edited)) and not filed.stderr
          and "covers" not in use("read", task, "--body").stdout and labelled.returncode == 2 and ref() == before and lint_codes == [0, 1, 1],
          [(done.returncode, done.stderr) for done in (filed, posted, child, edited, labelled)] + [lint_codes])
+
+    timed = GOOD.replace("1. [check]", "1. [score]").replace("`basename PASS` prints `PASS`; on base `FAIL`", "sample: the run time of `probe.py`; rubric: yes 2, no 0 for a run time below the base's; base scores 0")
+    one = use("file", "--title", "Probe a timed body", "--body", body("timed", timed))
+    repeated = use("file", "--title", "Probe a repeated body", "--body", body("repeated", timed.replace("of `probe.py`", "of `probe.py`, base and head in the same conditions")))
+    step("timed", one.returncode == 0 and "unmatched time" in one.stderr and repeated.returncode == 0 and "unmatched time" not in repeated.stderr,
+         [(done.returncode, done.stderr) for done in (one, repeated)])
 
     linted = box.python(CHECKER, body("lint", PATHLESS)).stdout
     fix = re.search(r"^- no path in the Goal: (.*)$", linted, re.M)

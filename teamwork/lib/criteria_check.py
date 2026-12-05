@@ -257,10 +257,15 @@ CUT_OFF = 1195
 MOST = 5
 # the number of the task that added the covers check, so every criterion written before it keeps its old rules
 COVERS_CUT_OFF = 1610
+# the number of the task that added the same-conditions check for a timed criterion
+NOISE_CUT_OFF = 1719
+# a number one run of which is noise: a time, or a gain in one
+TIMED = re.compile(r"\b(?:run times?|wall time|seconds|minutes|faster|slower|speed-?ups?|latency|\d+(?:\.\d+)?\s?(?:ms|s|min))\b", re.I)
+SAME = re.compile(r"\bsame conditions\b", re.I)
 # as run-criteria.py reads the clause, whose `--since` judges again every criterion that names none
 COVERS = re.compile(r"\bcovers:\s*(?:`[^`]+`\s*,?\s*)+")
 # defects a write posts with a warning, since a missing one only costs a fuller judge round later and the writer may judge an exception
-WARNINGS = {"no covers"}
+WARNINGS = {"no covers", "unmatched time"}
 # programs that only read or reshape text, so a check made of them alone never runs the system it judges
 SCANS = {"grep", "egrep", "fgrep", "rg", "ag", "awk", "gawk", "sed", "cat", "head", "tail", "wc", "sort", "uniq",
          "cut", "tr", "test", "[", "diff", "cmp", "jq", "echo", "printf", "true", "false"}
@@ -296,6 +301,7 @@ FIX = {
     "no one value after `on base`": "quote one value after `on base`, in a code span or one word",
     "elided command": "write the whole command; `...` or `…` in the code span cannot be run",
     "no sample": "name the sample with `sample:`",
+    "unmatched time": "measure base and head in the same conditions, saying `same conditions` in the criterion, and a gain under 2x 3 runs each, counted beyond their spread, since a time taken under other load or once is noise",
     "no rubric": "name the rubric with `rubric:`",
     "no base measure": "state the base's measure on the sample, with the word `base`",
     "no covers": "a warning, posted anyway: name the parts the criterion checks, after its other clauses: `covers: `<path>`, `<folder>` or `<path>#<section>``, "
@@ -431,6 +437,13 @@ def uncovered(detail, task):
     return (task is None or task >= COVERS_CUT_OFF) and not COVERS.search(detail)
 
 
+def unmatched(detail, task):
+    """True when DETAIL, outside its command, judges a time without saying base and head run in the same conditions."""
+    span = task_state.SPAN.search(detail)
+    rest = detail[:span.start()] + detail[span.end():] if span else detail
+    return (task is None or task >= NOISE_CUT_OFF) and bool(TIMED.search(rest)) and not SAME.search(rest)
+
+
 def lint(body, task=None):
     """[(position, key, defects)] of BODY's Goal and criteria, as check-criteria.py prints them, key naming what holds the defects so an old body's can be told from a new one's."""
     lines = task_state.ITEM.findall(task_state.sections(body).get("done", ""))
@@ -445,7 +458,9 @@ def lint(body, task=None):
                for found in [defects(*groups) + (scenario_defects(groups[0], groups[2]) + live_defects(groups[0], groups[2]) + order_defects(groups[0], groups[2]) if new_rules else [])] if found]
     held = {line_number: found for line_number, _, found in flagged}
     bare = {line_number for line_number, _, groups in criteria if uncovered(groups[2], task)}
-    flagged = [(line_number, " ".join(line.split()), held.get(line_number, []) + ["no covers"] * (line_number in bare)) for line_number, line, _ in criteria if line_number in held.keys() | bare]
+    timed = {line_number for line_number, _, groups in criteria if unmatched(groups[2], task)}
+    flagged = [(line_number, " ".join(line.split()), held.get(line_number, []) + ["no covers"] * (line_number in bare) + ["unmatched time"] * (line_number in timed))
+               for line_number, line, _ in criteria if line_number in held.keys() | bare | timed]
     if new_rules and len(criteria) > MOST:
         flagged.insert(0, ("body", "body", ["more than 5 criteria"]))
     form = [(f"line {number}", f"form {' '.join(line.split())}", [name]) for number, line, name in task_state.form_defects(body)]
