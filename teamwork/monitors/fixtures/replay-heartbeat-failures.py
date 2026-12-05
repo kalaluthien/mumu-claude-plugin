@@ -18,6 +18,9 @@ commands that fail while a flag file exists, and print `ok <case>` or `fail <cas
 - `start-role`: SessionStart prints a manager's role line and its gaps, the role line and one `error gaps:` line when the gap read fails, and the role line alone outside a repository;
 - `manager-gone`: a sentinel's and a worker's heartbeat print one `manager gone` line each time no manager lives in their workspace, none while only the successor `-manager-next` and a nameless pane live, a manager in another workspace not counting,
   and a session with no team role prints none; no heartbeat prints an `error` line, and the worker, which holds nothing, gets one `holds nothing` line;
+- `sub-folder question`: the heartbeat of a manager at the repository root prints one `answer`, `feed`, `route`, `links` and `superseded twice` line each for tasks filed in a sub-folder, owner question included,
+  though the folder's own manager watches a worker, and no `route` line for a task that manager's worker holds; the folder's manager prints its own tasks' lines and none of the root's;
+- `folder rebalance`: of two tasks that each wait on another only for a file both change, one pair at the root and one in a sub-folder, the sub-folder's manager prints a `rebalance` line for its own alone, the root's manager for both;
 - `young-run-old-shell`: on a stand-in `ps`, a `run-criteria.py` run aged ten minutes under a shell aged two hours whose command line names it prints no `slow` line, while
   runs past an hour, started by `uv` or by Python alone, each print one dated by their own process.
 
@@ -244,6 +247,64 @@ def main(args):
                        and mine.text().count("holds nothing:") == 1 and not errors,
                        f"with the manager: {calm}; with only its successor: {successor}; after it left: {first}; back: {back}; after it left again: {counts}; errors: {errors};"
                        f" the worker's: {mine.text()!r}")
+        (sandbox.repository / "z" / "deep").mkdir(parents=True)
+        boss = replay_probe.agent("top-manager", 8, "working", workspace="w3")
+        helper = replay_probe.agent("s-worker", 9, "working", workspace="w3")
+        folder = replay_probe.agent("z-manager", 10, "working", workspace="w4")
+        crew = replay_probe.agent("t-worker", 11, "working", workspace="w4")
+
+        def put(title, scope, holder=None):
+            number = sandbox.python(USE_BOARD, "file", "--title", title, "--body", body, "--scope", scope, pane="w3:p9").stdout.strip().rsplit("/", 1)[-1].removesuffix(".json")
+            if holder:
+                sandbox.python(USE_BOARD, "hold", number, "--holders", holder, pane="w3:p9")
+            return number
+
+        asked, loose, rooted = put("Probe a sub-folder question", "z/deep", "s-worker"), put("Probe a sub-folder route", "z"), put("Probe a root route", "")
+        owned = put("Probe a question to the owner", "z", "s-worker")
+        sandbox.python(USE_BOARD, "comment", asked, "--blocked", "which way", pane="w3:p9")
+        sandbox.python(USE_BOARD, "comment", owned, "--blocked", "which road", "--asks", "owner", "--option", "left", "--option", "right", pane="w3:p9")
+        knot = [put("Probe a link cycle", "z", "s-worker"), put("Probe its other end", "z", "s-worker")]
+        busy = put("Probe a task the folder's worker holds", "z", "t-worker")
+        # written past the link check, which two writes racing can each pass alone
+        for number, part in zip(knot, knot[::-1]):
+            sandbox.python("-c", "import sys; sys.path.insert(0, sys.argv[1]); import board_git\n"
+                           "board_git.STORE.write(lambda: [board_git.STORE.stage(sys.argv[2], f'## Definition of done\\n\\n1. [task] #{sys.argv[3]} x\\n')])",
+                           ROOT / "lib", f"z/{number}/body.md", part, pane="w3:p9")
+
+        covering = replay_probe.write_text(work, "covering.md", "Probe a shared file.\n\nIt covers: `probe.py`.\n")
+
+        def waits(scope):
+            """The number of a task filed in SCOPE that waits on another there for a file both cover."""
+            first, second = (sandbox.python(USE_BOARD, "file", "--title", f"Probe a shared file {end}", "--body", covering, "--scope", scope, pane="w3:p9").stdout.strip()
+                             .rsplit("/", 1)[-1].removesuffix(".json") for end in ("first", "second"))
+            sandbox.python(USE_BOARD, "depend", second, "--depends", first, pane="w3:p9")
+            return second
+
+        outside, inside = waits(""), waits("z")
+
+        def decide(*more):
+            return sandbox.python(USE_BOARD, "decide", busy, "--decision", "probe", *more, pane="w3:p9", **sandbox.decider("probe-manager")[0]).stdout.strip()
+
+        sandbox.herdr([replay_probe.agent("probe-manager", 9, "working", workspace="w3")])  # a decision is written only by a named session
+        target = decide()
+        for _ in range(2):
+            decide("--supersedes", target)
+        keys = (f"answer #{asked}:", f"question #{owned} ", f"feed #{asked} ", f"route #{loose} ", "links cycle ", "superseded twice ", f"route #{rooted} ", f"route #{busy} ", "error ", f"rebalance #{outside} ", f"rebalance #{inside} ")
+
+        def heard(pane, log):
+            """The count of each of KEYS in PANE's lines."""
+            with sandbox.monitor(pane, POLLS, work / log) as live:
+                live.polls(2)
+                sandbox.python(USE_BOARD, "comment", asked, "--reported", f"probe {log}", pane="w3:p9")
+                live.until(lambda: f"feed #{asked} " in live.text())
+                live.polls(3)
+                return [sum(key in line for line in live.text().splitlines()) for key in keys]
+
+        sandbox.herdr([boss, helper, folder, crew])
+        above, below = heard("w3:p8", "root.log"), heard("w4:p10", "folder.log")
+        cases.step("sub-folder question", above[:-2] == [1, 1, 1, 1, 1, 1, 1, 0, 0] and below[:-2] == [1, 1, 1, 1, 1, 1, 0, 0, 0],
+                   {"keys": keys, "root": above, "the folder's manager": below})
+        cases.step("folder rebalance", above[-2:] == [1, 1] and below[-2:] == [0, 1], {"keys": keys[-2:], "root": above[-2:], "the folder's manager": below[-2:]})
     return cases.finish()
 
 

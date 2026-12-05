@@ -78,10 +78,16 @@ def background(agent):
     return bool(transcript and background_work.running_work(transcript)) or bool(background_work.running_commands(session_id))
 
 
-def feed_read(name, since):
-    """The reports posted since SINCE (an ISO time) on this manager's project's open roots and parents and on its tasks closed now, as (task, comment);
+def reach(manager):
+    """The project whose tasks MANAGER's gaps read: its own folder's, or, for a manager at the repository root, None, every folder's;
+    LookupError outside a repository."""
+    return project(manager) if board.scoped(project(manager)) else None
+
+
+def feed_read(scope, since):
+    """The reports posted since SINCE (an ISO time) on the open roots and parents of SCOPE, a `reach`, and on its tasks closed now, as (task, comment);
     None when a read failed. A task's other reports, such as each precheck table, are steps the owner need not follow."""
-    touched = board.tasks("all", project(name), comments=False, since=since)
+    touched = board.tasks("all", scope, comments=False, since=since)
     posted = board.comments_since(since)
     if touched is None or posted is None:
         return None
@@ -97,17 +103,21 @@ def feed_read(name, since):
 def manager_read(me, since=None):
     """What a manager's gaps need from the board, read once and kept by the caller until something changed; None when a read failed.
     SINCE adds the reports posted since then."""
-    found = tasks(project(me["name"]))
+    try:
+        scope = reach(me["name"])
+    except LookupError:
+        return None
+    found = tasks(scope)
     if found is None:  # the first read failed, or the folder lies outside a repository: the reads below would fail the same way
         return None
     # a worker may hold an open task outside the project's folder, which the idle line must still count
-    everything = tasks() if found is not None else found
+    everything = tasks() if scope else found
     # one page of the latest updated closed pulls, whose merged ones are the newest merges
     pulls = landing.pulls("closed", limit=PULL_LIMIT)
     pulls = pulls and [pull for pull in pulls if pull["mergedAt"]]
-    feed = feed_read(me["name"], since) if since else []  # a first read has no earlier one, so a restart pushes nothing old
+    feed = feed_read(scope, since) if since else []  # a first read has no earlier one, so a restart pushes nothing old
     # a failed tree read costs only the link lines
-    tree = board.tree(project(me["name"]))
+    tree = board.tree(scope)
     links = task_links.drift(tree) if tree is not None else ["unread: the board's tree read failed, so link gaps are not checked this time"]
     if found is None or everything is None or pulls is None or feed is None:
         return None
@@ -139,7 +149,7 @@ def manager_actions(me, listed, data=None, fed_urls=None, readings=None, shown=(
         lines.append(f"shared workspace: {', '.join(crowd)} manage another project in your workspace; move to a workspace of your own: "
                      f"`start` `{me['name']}-next` with `succeed {me['name']}`, as Succession says, which opens one")
     # a started worker names its tab before its agent is live, so its tab counts it as routed
-    present = set(team) | {tab.get("label") for tab in tabs(me.get("workspace_id", ""))}
+    present = live(me, listed)
     again = Reread(me)
     open_tasks = {task["number"]: task for task in [*data["everything"], *found]}
     blockers = data.get("blockers") or wait_blockers(open_tasks, open_tasks)
@@ -149,9 +159,16 @@ def manager_actions(me, listed, data=None, fed_urls=None, readings=None, shown=(
     lines += [f"links {gap}" for gap in data.get("links", [])]
     lines += decisions.gaps(found)
     lines += team_lines(team, listed, data, open_tasks, blockers, again, shown)
-    lines += rebalance_lines(team, open_tasks, blockers)
+    lines += rebalance_lines(team, found, open_tasks, blockers)
     lines += run_lines(team, listed, readings)
     return lines + feed_lines(me, data, fed_urls)
+
+
+def live(me, listed):
+    """The names that count as a live holder of a task the manager ME's gaps read: its workspace's workers and tabs, and, for a manager at the repository root,
+    which reads every folder's tasks, every listed session, since a folder's worker lives in its own manager's workspace."""
+    near = set(members(me, listed)) | {tab.get("label") for tab in tabs(me.get("workspace_id", ""))}
+    return near | {agent.get("name") for agent in listed} if reach(me["name"]) is None else near
 
 
 class Reread:
@@ -168,7 +185,7 @@ class Reread:
 
     def present(self):
         listed = self.sessions()
-        return set(members(self.me, listed)) | {tab.get("label") for tab in tabs(self.me.get("workspace_id", ""))} if listed else None
+        return live(self.me, listed) if listed else None
 
     def holding(self, name):
         """The open tasks NAME holds from a read now; None when it failed."""
@@ -242,8 +259,9 @@ def team_lines(team, listed, data, open_tasks, blockers, again, shown=()):
     return lines
 
 
-def rebalance_lines(team, open_tasks, blockers):
-    """The rebalance lines for the tasks each live worker holds that wait on a task."""
+def rebalance_lines(team, found, open_tasks, blockers):
+    """The rebalance lines for those of the tasks FOUND, a manager's own, that wait on a task."""
+    blockers = {task["number"]: blockers.get(task["number"], []) for task in found}
     workers = [name for name in team if not name.endswith("-sentinel")]
     parked = {number for number, task in open_tasks.items() if task_state.parked(task)}
     # a parked task joins no queue, and a wait on it is none a rebalance can move up or fold
