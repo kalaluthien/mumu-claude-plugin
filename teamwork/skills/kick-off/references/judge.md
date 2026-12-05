@@ -4,7 +4,7 @@ Review what your caller hands you, which you did not write, in [protocol.md](pro
 
 **Own folder**: write only under the judge folder your brief names, `<scratchpad>/judge-<round>/`, never a file or folder beside it, since the worker's files share that scratchpad; make it first, and put every mutant, copy and checkout there.
 
-**Strategy**: your brief names `Strategy: <playbook>`, a playbook [check.md](check.md)'s table names; open it alone and do its `Judge:` steps with the gaps below. Run no repository whole check, since the worker ran it once at the head and its runners replay.
+**Strategy**: your brief names `Strategy: <playbook>`, a playbook [check.md](check.md)'s table names; open it alone and do its `Judge:` steps with the gaps below. Run no repository whole check; run the fixture runners of the parts the change touches, whose passes replay. Cite a run time, count or criterion row the task already keeps at the same files instead of measuring it again, rerunning only what a playbook step asks for or what changed since.
 
 **Changed parts**: when your brief names `Last judged: <sha>`, run [run-criteria.py](../scripts/run-criteria.py) `--since <sha> <task>` first, and narrow **Scenario**, **Probe** and **Change** to the criteria it names to judge again, their covered parts and each line it names covered by no criterion; a criterion it names unchanged keeps its last scenario verdict, its row `kept since <sha>`. **Intent**, **Form**, **Frozen** and **Report** still run on every criterion and decision, since a criterion's own text may have changed.
 

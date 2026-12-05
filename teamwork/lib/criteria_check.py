@@ -307,7 +307,7 @@ FIX = {
                                  "and name the paths it runs against: `watches: <path>...`; the stages after it judge its saved transcript",
     **GOAL_FIX,
     "text scan": "run the system and judge its behaviour; a grep, `awk` or file read alone checks words, not what works",
-    "whole repository check": "run the fixture runners the change touches; the whole check runs once, at the head before the judge, as worker.md's Land says",
+    "whole repository check": "run the fixture runners the change touches; no worker or judge runs the whole check, as worker.md's Land says",
 }
 
 
