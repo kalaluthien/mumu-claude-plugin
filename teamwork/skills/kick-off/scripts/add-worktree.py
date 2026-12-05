@@ -30,10 +30,11 @@ def main(args):
     except (LookupError, ValueError) as e:
         sys.exit(f"add-worktree.py: {e}")
     main_checkout = data_folder.main_checkout()
-    if landing_git.git("rev-parse", "--verify", "--quiet", f"{base}^{{commit}}", cwd=main_checkout).returncode:
-        sys.exit(f"add-worktree.py: base '{base}' names no commit: pass a branch or a sha.")
-    old = landing_git.git("rev-parse", "--verify", "--quiet", f"refs/heads/{branch}", cwd=main_checkout).stdout.strip()
     ref = f"refs/heads/{branch}"  # the short name would read a tag of the same name
+    found = landing_git.tips(base, ref, cwd=main_checkout)
+    if not found[base]:
+        sys.exit(f"add-worktree.py: base '{base}' names no commit: pass a branch or a sha.")
+    old = found[ref]
     ahead = landing_git.git("rev-list", "--count", f"{base}..{ref}", cwd=main_checkout).stdout.strip() if old else ""
     # its commits may not have landed, unless a merged change's head holds them, since a squash leaves them off the base
     if ahead not in ("", "0") and all(landing_git.git("merge-base", "--is-ancestor", ref, head, cwd=main_checkout).returncode for head in landing.merged_heads([branch])):

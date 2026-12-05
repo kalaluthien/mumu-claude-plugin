@@ -159,6 +159,17 @@ def tip(ref):
     return git("rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}").stdout.strip() or None
 
 
+def tips(*refs, cwd=None):
+    """{ref: the commit it names, or None}, of each of REFS, read in CWD by one git process, since a verdict reads four refs and each process costs more than
+    its read; a ref holding a line feed, a carriage return or a NUL, which git refuses in a name and which would split the one input or, read as text, its answer, or cut it, names nothing."""
+    found = {ref: None for ref in refs if re.search(r"[\r\n\x00]", ref)}
+    asked = [ref for ref in dict.fromkeys(refs) if ref not in found]
+    # one answer per input line, split on the line feed alone, since a name may hold any other break; a git that failed answers nothing, so its names read as naming nothing
+    answers = (git("cat-file", "--batch-check=%(objectname)", stdin="".join(f"{ref}^{{commit}}\n" for ref in asked), cwd=cwd).stdout.split("\n") if asked else []) + [""] * len(asked)
+    # git answers a name it cannot read with the name and a word, and a commit with its sha alone
+    return found | {ref: answer if re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", answer) else None for ref, answer in zip(asked, answers)}
+
+
 def pulls(state="open", limit=None, branch=None):
     """Changes as `number`, `headRefName`, `headRefOid`, `mergedAt`, newest update first; an open one's head is its branch tip now. None outside a repository."""
     found = records(skip=True)
@@ -203,8 +214,9 @@ def bare_flagged():
 
 def change(branch, title, body, base):
     """Files BRANCH as a change into BASE; its url."""
+    found = tips(*(f"refs/heads/{name}" for name in (branch, base)))
     for name in (branch, base):
-        if not tip(f"refs/heads/{name}"):
+        if not found[f"refs/heads/{name}"]:
             raise LookupError(f"no branch {name} in this repository")
     directory = folder()
     directory.mkdir(parents=True, exist_ok=True)
@@ -215,14 +227,6 @@ def change(branch, title, body, base):
             return f"file://{directory}/{number}.json"
         except FileExistsError:
             number += 1
-
-
-def head_of(number, entry):
-    """The tip of the branch of the change ENTRY; LookupError naming the branch when it is gone."""
-    head = tip(f"refs/heads/{entry['headRefName']}")
-    if not head:
-        raise LookupError(f"change {number}: no branch {entry['headRefName']} in this repository")
-    return head
 
 
 def forks(base, head):
@@ -255,31 +259,39 @@ def verdict(number, said, read, base=None, since=None):
     entry = record(number)
     if entry["state"] != "OPEN":
         raise LookupError(f"change {number} is closed, so no verdict on it counts")
-    head = head_of(number, entry)
-    if tip(read) != head:
+    branch, base_branch = f"refs/heads/{entry['headRefName']}", f"refs/heads/{entry['base']}"
+    noted = base if since is None and re.fullmatch(r"[0-9a-f]{7,40}", base) else None
+    found = tips(branch, read, base_branch, *[ref for ref in (noted, since) if ref])
+    if not (head := found[branch]):
+        raise LookupError(f"change {number}: no branch {entry['headRefName']} in this repository")
+    if found[read] != head:
         raise LookupError(f"change {number}: the files were read at {read}, not at the tip of {entry['headRefName']} ({head}); judge the tip")
     # with no base there is nothing to record the head left, which would leave a later move back unseen
-    if not tip(f"refs/heads/{entry['base']}"):
+    if not (base_tip := found[base_branch]):
         raise LookupError(f"change {number}: no branch {entry['base']} in this repository")
+    left = None
     if since is None:
         # what the judge read starts where the head left the base it noted, which the base may have dropped during the judging
-        if not (re.fullmatch(r"[0-9a-f]{7,40}", base) and (read_at := tip(base))):
+        if not (noted and (read_at := found[noted])):
             raise LookupError(f"change {number}: name the sha {entry['base']} was at when the head was read, since a branch name would follow a move")
         if not (read_from := forks(read_at, head)):
             raise LookupError(f"change {number}: the head and {base} share no commit, so it is not the base the head was read against")
-        if lost := dropped(entry, read_from):
+        # a base still at the noted sha holds every fork of it, and the head left it there
+        if read_at == base_tip:
+            left = read_from
+        elif lost := dropped(entry, read_from):
             raise LookupError(f"change {number}: {entry['base']} was moved back or rewritten while the head was judged, no longer holding {lost[:9]}, "
                               f"where the head left {base}; judge the tip against {entry['base']} as it is")
     else:
-        if not approved(entry, tip(since)):
+        if not approved(entry, found[since]):
             raise LookupError(f"change {number}: no judge approved {since}, so no approval carries to the tip")
         # a carry replaces the newest verdict at the head, so it must not lift what that one records
-        for kept in (tip(since), head):
+        for kept in (found[since], head):
             check_held(number, entry, kept)
-        if rejected := sent_back_after(entry, tip(since)):
+        if rejected := sent_back_after(entry, found[since]):
             raise LookupError(f"change {number}: a judge returned fix at {rejected} after approving {since}, and the newest verdict holds; judge the tip")
     # recorded against the base as it is, since a head rebased during the judging leaves it later than the base the judge noted
-    save({**entry, "verdicts": [*entry.get("verdicts", []), {"sha": head, "verdict": said, "at": iso_time.stamp(), "forks": forks(f"refs/heads/{entry['base']}", head)}]})
+    save({**entry, "verdicts": [*entry.get("verdicts", []), {"sha": head, "verdict": said, "at": iso_time.stamp(), "forks": left or forks(base_branch, head)}]})
     return head
 
 
@@ -308,15 +320,15 @@ def sent_back_after(entry, sha):
 
 
 def landed_head(number, entry, base, sha, head):
-    """The commit a merge of SHA squashes: HEAD, the tip, when it is SHA rebased, else SHA, an approved head the tip's later commits left for their own task.
+    """The commit a merge of SHA, a full sha, squashes: HEAD, the tip, when it is SHA rebased, else SHA, an approved head the tip's later commits left for their own task.
     LookupError naming the rule when no judge approved SHA."""
     if not approved(entry, sha):
         raise LookupError(f"change {number}: no judge approved {sha}, and a worker merges only a head a judge approved;"
                           " the judge keeps its verdict by `pick-verdict.py --gaps <class>... --change <n> <head> <base>`")
-    check_held(number, entry, tip(sha))
+    check_held(number, entry, sha)
     if same_diff(base, sha, head):
         # a rebase of a rejected tip keeps its diff, so a `fix` at any head since the approval holds it back, but never the approved commit itself
-        if head != tip(sha) and (rejected := sent_back_after(entry, tip(sha))):
+        if head != sha and (rejected := sent_back_after(entry, sha)):
             raise LookupError(f"change {number}: a judge returned fix at {rejected} after approving {sha}, and the newest verdict holds; judge the tip")
         return head
     if git("merge-base", "--is-ancestor", sha, head).returncode == 0:
@@ -537,9 +549,14 @@ def merge(number, sha):
     entry = record(number)
     if entry["state"] != "OPEN":
         raise LookupError(f"change {number} is closed")
-    head, base = head_of(number, entry), tip(f"refs/heads/{entry['base']}")
+    branch, base_branch = f"refs/heads/{entry['headRefName']}", f"refs/heads/{entry['base']}"
+    hexadecimal = re.fullmatch(r"[0-9a-f]{7,40}", sha)
+    found = tips(branch, base_branch, *[sha] * bool(hexadecimal))
+    if not (head := found[branch]):
+        raise LookupError(f"change {number}: no branch {entry['headRefName']} in this repository")
+    base = found[base_branch]
     # only a sha names what the judge approved; a branch name would follow the tip wherever it moved
-    if not re.fullmatch(r"[0-9a-f]{7,40}", sha) or not (named := tip(sha)):
+    if not hexadecimal or not (named := found[sha]):
         raise LookupError(f"change {number}: {sha} is not the tip of {entry['headRefName']} ({head}), and the tip is not it rebased; judge the tip again")
     if not base:
         raise LookupError(f"change {number}: no branch {entry['base']} in this repository")

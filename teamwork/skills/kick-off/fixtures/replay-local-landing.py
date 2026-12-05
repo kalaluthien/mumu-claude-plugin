@@ -479,10 +479,10 @@ def case_approved(work):
     judge(sandbox, shifted, "4")
     sandbox.git("reset", "-q", "--hard", "HEAD~1", cwd=shifted)
     commit_in(sandbox, shifted, "x.txt", "".join(lines[:14] + ["z\n"] + lines[15:]), "line 15, the same hunk but its line numbers")
-    moved = merged(sandbox, shifted, seen, "4")
-    if closed.returncode != 1 or closed.stdout or moved.returncode != 1 or "judge the tip again" not in moved.stderr:
+    moved, named = merged(sandbox, shifted, seen, "4"), merged(sandbox, shifted, "refs/heads/probe-lines", "4")
+    if closed.returncode != 1 or closed.stdout or any(run.returncode != 1 or "judge the tip again" not in run.stderr for run in (moved, named)):
         return replay_probe.fail(f"a verdict on a merged change exited {closed.returncode}, printing {closed.stdout!r}; a tip whose hunk differs from the"
-                                 f" approved one only in its line numbers merged with exit {moved.returncode}: {moved.stderr}")
+                                 f" approved one only in its line numbers merged with exit {moved.returncode}: {moved.stderr}; a merge naming the branch, not a sha, exited {named.returncode}: {named.stderr}")
     return 0
 
 
@@ -656,9 +656,18 @@ def case_named_causes(work):
     (work / "stores").mkdir()
     apart = work / "apart"
     sandbox.git("init", "-q", f"--separate-git-dir={work / 'stores' / 'apart.git'}", apart, cwd=work)
+    sandbox.git("commit", "-q", "--allow-empty", "-m", "start", cwd=apart)
     unplaced = script(sandbox, LANDING, "change", "probe-worker", "Apart", sandbox.work / "body.md", cwd=apart)
     if unplaced.returncode != 1 or f"HEAD of {(work / 'stores').resolve()}:" not in unplaced.stderr or "not a git repository" not in unplaced.stderr or "detached" in unplaced.stderr:
         return replay_probe.fail(f"a change beside a separate git folder exited {unplaced.returncode}: {unplaced.stdout}{unplaced.stderr}")
+    # a reftable repository's HEAD file names no branch, so the base comes from git
+    tabled = work / "tabled"
+    sandbox.git("init", "-q", "--ref-format=reftable", "-b", "main", tabled, cwd=work)
+    sandbox.git("commit", "-q", "--allow-empty", "-m", "start", cwd=tabled)
+    sandbox.git("branch", "probe-tabled", cwd=tabled)
+    listed = script(sandbox, LANDING, "change", "probe-tabled", "Tabled", sandbox.work / "body.md", cwd=tabled)
+    if listed.returncode or json.loads(pathlib.Path(listed.stdout.strip().removeprefix("file://")).read_text())["base"] != "main":
+        return replay_probe.fail(f"a change in a reftable repository exited {listed.returncode}: {listed.stdout}{listed.stderr}")
     # a record is a `.json` whose name a digit opens
     note, copied = file.with_name("notes.json"), file.with_name("1 copy.json")
     note.write_text("{")

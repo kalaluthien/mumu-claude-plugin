@@ -10,6 +10,7 @@ usage: use-landing.py <operation> <args> [--repository <folder>]
   merge <change> <sha>                         squash SHA, a head a judge approved by `pick-verdict.py --change`, onto the base; print the new commit
   abandon <change> <reason>                    close an open change unmerged, a worker only its own; print its url
   find <task>...                               print the url of each open change citing one of the tasks"""
+import os
 import pathlib
 import re
 import sys
@@ -50,16 +51,21 @@ def main(args):
         if verb == "change" and len(operands) in (3, 4):
             if landing_git.folder() is None:
                 sys.exit("use-landing: run it inside the repository")
-            main_checkout = data_folder.common_folder().parent
-            read = landing_git.git("symbolic-ref", "--short", "HEAD", cwd=main_checkout)
-            base = read.stdout.strip()
-            if not base and not operands[3:]:
-                sys.exit(f"use-landing: no branch read from the HEAD of {main_checkout}: {read.stderr.strip()}; name the base")
+            common, base = data_folder.common_folder(), operands[3] if operands[3:] else None
+            # the HEAD file of a main checkout's `.git` names its branch, read without a git start, when the branch is a loose ref file; a detached HEAD,
+            # a git folder with no checkout beside it, a packed branch and a reftable repository, whose HEAD names no branch, are git's to explain
+            if base is None and common.name == ".git" and (head := os.fsdecode((common / "HEAD").read_bytes()).strip()).startswith("ref: refs/heads/") \
+                    and (common / head.removeprefix("ref: ")).exists():
+                base = head.removeprefix("ref: refs/heads/")
+            if base is None:
+                read = landing_git.git("symbolic-ref", "--short", "HEAD", cwd=common.parent)
+                if not (base := read.stdout.strip()):
+                    sys.exit(f"use-landing: no branch read from the HEAD of {common.parent}: {read.stderr.strip()}; name the base")
             try:
                 body = pathlib.Path(operands[2]).read_text()
             except UnicodeError as e:
                 sys.exit(f"use-landing: cannot read {operands[2]}: {e}")
-            print(landing_git.change(operands[0], operands[1], body, operands[3] if operands[3:] else base))
+            print(landing_git.change(operands[0], operands[1], body, base))
         elif verb == "merge" and len(operands) == 2:
             print(landing_git.merge(*operands))
         elif verb == "abandon" and len(operands) == 2:
