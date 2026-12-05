@@ -25,6 +25,7 @@ import time
 HOOK = pathlib.Path(__file__).resolve().parents[1] / "signal-wrap-up.py"
 CALLS = 25  # the hook's first retro limit, so each session is asked
 WAIT = 50  # tenths of a second the stand-in holds a stop for the other run to end, which a locked one cannot
+BESIDE = 0.5  # seconds a run beside a held one gets to save before the release, which one lacking the lock takes
 GIT = f"""#!/bin/sh
 [ "$1 $3 $4" = "-C rev-parse --show-toplevel" ] && [ "$2" = "$WANTED" ] || exit 1
 if [ -n "$HUNG" ]; then exec sleep 60; fi
@@ -77,7 +78,7 @@ def main(args):
             """Run OTHER, which returns its process, then RELEASE the held run SLOW."""
             second = other()
             try:
-                second.wait(timeout=WAIT / 20)
+                second.wait(timeout=BESIDE)
             except subprocess.TimeoutExpired:
                 pass
             release()
@@ -124,6 +125,11 @@ def main(args):
         def command(*words):
             return subprocess.Popen([sys.executable, str(HOOK), *words], stdout=subprocess.DEVNULL, env=environment)
 
+        # a hung `git` holds its stop's lock for the hook's whole git limit, so that stop runs beside the rest in a home of its own
+        hung_config, hung_home = root / "hung-config", root / "hung-home" / "memory"
+        hung_config.mkdir()
+        (hung_config / "settings.json").write_text(json.dumps({"autoMemoryDirectory": str(hung_home)}))
+        hung = start("hung", HUNG="1", CLAUDE_CONFIG_DIR=str(hung_config))
         faults = during("slow-1", lambda: start("quick"))
         asked = json.loads(state.read_text())["asked"]
         faults += [f"asked lost {name}" for name in ("slow-1", "quick") if name not in asked]
@@ -147,7 +153,8 @@ def main(args):
             faults += [] if start("later").wait(timeout=30) == 0 else ["a later stop failed"]
             faults += [] if reader.read() == before and state.read_text() != before else ["a save rewrote the file a reader held"]
         try:
-            faults += [] if start("hung", HUNG="1").wait(timeout=30) == 0 and "hung" not in json.loads(state.read_text())["asked"] else ["a hung git asked or failed"]
+            hung_state = hung_home.parent / "memory.wrap-up.json"
+            faults += [] if hung.wait(timeout=30) == 0 and "hung" not in (json.loads(hung_state.read_text())["asked"] if hung_state.exists() else []) else ["a hung git asked or failed"]
         except subprocess.TimeoutExpired:
             faults.append("a hung git held the stop")
         absent = root / "absent" / "memory"
