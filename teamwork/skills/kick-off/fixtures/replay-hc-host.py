@@ -68,13 +68,13 @@ def main(args):
         cases.step("start a manager", done.returncode == 0 and "started" in done.stdout and (manager.get("status") or {}).get("state") == "done"
                    and manager["labels"].get("workspace") == "hc" and manager["argv"][:2] == ["claude", "--session-id"] and "--effort" in manager["argv"]
                    and manager["labels"].get("session") == manager["argv"][2], output(done))
-        done = start("trust-worker", "worker trust-worker manager hc-manager do-the-work")
+        done = start("trust-worker", "worker trust-worker manager hc-manager https://example.com/1")
         worker = hc("get", "trust-worker", "--json")
         cases.step("start a worker through the trust dialog", done.returncode == 0 and "took its kick-off" in done.stdout
                    and worker.get("labels", {}).get("workspace") == "hc" and "Run the teamwork:kick-off skill" in hc("read", "trust-worker", "--json").get("text", ""),
                    output(done))
         long_name = "a-session-name-longer-than-hc-takes-worker"
-        done = run([SCRIPTS / "start-session.py", long_name, box.repository, "worker a-session-name-longer-than-hc-takes-worker manager hc-manager do-the-work",
+        done = run([SCRIPTS / "start-session.py", long_name, box.repository, "worker a-session-name-longer-than-hc-takes-worker manager hc-manager https://example.com/1",
                     "--model", "haiku", "--effort", "low"], HC_TERMINAL_ID=manager.get("address", ""))
         cases.step("start a worker from the manager's terminal, its name too long for hc", done.returncode == 0 and "took its kick-off" in done.stdout
                    and [hc("get", row["address"], "--json")["parent"] for row in hc("ls", "--label", f"teamwork-name={long_name}", "--json")["terminals"]] == [None],

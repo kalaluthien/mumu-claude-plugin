@@ -68,6 +68,15 @@ def own_transcript():
 
 def nearest_claude():
     """The words of the command line of the nearest `claude` process above this one; None when there is none."""
+    return nearest()[1]
+
+
+def process_id():
+    """The pid of that process, which a `/clear` keeps while it changes the session id; None when there is none."""
+    return nearest()[0]
+
+
+def nearest():
     listed = tool_call.run(["ps", "-A", "-o", "pid=,ppid=,command="], capture_output=True).stdout.decode(errors="replace").split("\n")  # text mode or `splitlines` would cut a command line at a CR or form feed
     rows = (re.match(r"\s*([0-9]+)\s+([0-9]+)\s+(\S.*)", line) for line in listed)
     processes = {int(row[1]): (int(row[2]), row[3].split()) for row in rows if row}  # a line of another shape is the rest of a command line holding a newline
@@ -75,9 +84,9 @@ def nearest_claude():
     while at in processes and at > 1:
         parent, words = processes[at]
         if os.path.basename(words[0]) == KIND:
-            return words
+            return at, words
         at = parent
-    return None
+    return None, None
 
 
 def started_name():

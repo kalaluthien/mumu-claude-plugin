@@ -5,7 +5,7 @@ and the one table `MAY` of which role may write which kind of record.
 - `check(verb, number, fields, writer)` why WRITER may not do VERB (a board write verb, or `abandon`) on task or change NUMBER, whose record FIELDS
   holds (for a comment its `text` and fields, for an abandon the change); empty when it may
 - `record(name)` keeps NAME as this session's name, raising ValueError when it would change the role it has
-- `keep_started(session_id, replace)` keeps the name this process's session was started with as SESSION_ID's, for a later resume without `--name`; a name kept already stays unless REPLACE"""
+- `keep_started(session_id, source)` keeps the name this process's session was started with as SESSION_ID's, for a later resume without `--name`, at SOURCE, its SessionStart's; a compaction leaves a name kept already, and a session without `--name` keeps its own, or at a `clear`, which gives a new id, its process's last"""
 import collections
 import json
 import re
@@ -34,10 +34,16 @@ def folder():
 
 def recorded():
     session_id = agent.own_id()
+    return kept(folder() / f"{session_id}.json").get("name") if session_id else None
+
+
+def kept(path):
+    """The record at PATH; empty when there is none or it cannot be read."""
     try:
-        return json.loads((folder() / f"{session_id}.json").read_text()).get("name") if session_id else None
-    except (OSError, ValueError, AttributeError):
-        return None
+        record = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return {}
+    return record if isinstance(record, dict) else {}
 
 
 def role(name):
@@ -60,14 +66,22 @@ def record(name):
     session_id = agent.own_id()
     if session_id:
         folder().mkdir(parents=True, exist_ok=True)
-        (folder() / f"{session_id}.json").write_text(json.dumps({"name": name}))
+        # the process stays, so a later `clear` carries the new name
+        (folder() / f"{session_id}.json").write_text(json.dumps({"name": name, "process": agent.process_id()}))
 
 
-def keep_started(session_id, replace):
-    path = folder() / f"{session_id}.json"
-    if session_id and (name := agent.started_name()) and (replace or not path.exists()):
+def keep_started(session_id, source):
+    if not session_id:
+        return
+    path, process = folder() / f"{session_id}.json", agent.process_id()
+    name = agent.started_name() if source != "compact" or not path.exists() else None
+    if not name and source == "clear":
+        earlier = (kept(other) for other in sorted(folder().glob("*.json"), key=lambda other: other.stat().st_mtime, reverse=True))
+        name = next((record.get("name") for record in earlier if process and record.get("process") == process), None)
+    name = name or kept(path).get("name")
+    if name:  # written again at each start, so a later `clear` finds the record by the process that resumed it
         folder().mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({"name": name}))
+        path.write_text(json.dumps({"name": name, "process": process}))
 
 
 def kind(verb, fields):

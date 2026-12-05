@@ -12,6 +12,7 @@ import ast
 import json
 import pathlib
 import re
+import shlex
 import shutil
 import sys
 import time
@@ -156,11 +157,11 @@ def worker_placement(box):
     is refused with nothing opened, and no placement flag is taken."""
     box.herdr([*TEAM, agent("other-task-worker", 1, "idle", "w2")])
     before = workspaces(box)
-    outs = [start(box, "w2:p1", "place-task-worker", "worker place-task-worker manager teamwork-manager x"),
+    outs = [start(box, "w2:p1", "place-task-worker", "worker place-task-worker manager teamwork-manager https://example.com/1"),
             start(box, "w2:p1", "place-duty-sentinel", "sentinel place-duty-sentinel manager teamwork-manager x")]
     tabs_before = tabs(box)
-    refused = [start(box, "w1:p1", "lost-task-worker", "worker lost-task-worker manager gone-manager x"),
-               *(start(box, "w1:p1", "flag-task-worker", "worker flag-task-worker manager teamwork-manager x", *flags)
+    refused = [start(box, "w1:p1", "lost-task-worker", "worker lost-task-worker manager gone-manager https://example.com/1"),
+               *(start(box, "w1:p1", "flag-task-worker", "worker flag-task-worker manager teamwork-manager https://example.com/1", *flags)
                  for flags in (["--team"], ["--beside", "teamwork-manager"]))]
     ok = all(code == 0 for code, _ in outs) and listed(box, "place-task-worker").get("workspace_id") == listed(box, "place-duty-sentinel").get("workspace_id") == "w1" \
         and workspaces(box) == before and tabs(box) == tabs_before \
@@ -175,7 +176,7 @@ def worker_workspace(box):
     before, tabs_before = workspaces(box), tabs(box)
     refused = [start(box, "w1:p1", "stray-task-worker", "manager stray-task-worker"),
                start(box, "w1:p1", "stray-duty-sentinel", "teamwork-manager"),
-               start(box, "w1:p1", "stray-other-manager", "worker stray-other-manager manager teamwork-manager x")]
+               start(box, "w1:p1", "stray-other-manager", "worker stray-other-manager manager teamwork-manager https://example.com/1")]
     ok = all(code == 2 and "kick-off arguments start a" in out for code, out in refused) and workspaces(box) == before and tabs(box) == tabs_before
     return ok, "\n".join(out for _, out in refused)
 
@@ -185,12 +186,12 @@ def role_names(box):
     named and nothing opened, since the heartbeat lists a session by that suffix."""
     box.herdr(TEAM)
     long_stem = "x" * 40
-    allowed = [start(box, "w1:p1", f"{long_stem}-worker", f"worker {long_stem}-worker manager teamwork-manager x"),
+    allowed = [start(box, "w1:p1", f"{long_stem}-worker", f"worker {long_stem}-worker manager teamwork-manager https://example.com/1"),
                start(box, "w1:p1", "duty-sentinel", "sentinel duty-sentinel manager teamwork-manager x"),
                start(box, "w1:p1", "odd-manager", "odd"),
                start(box, "w1:p1", "teamwork-manager-next", "succeed teamwork-manager")]
     tabs_before = tabs(box)
-    refused = [start(box, "w1:p1", "bare-task", "worker bare-task manager teamwork-manager x"),
+    refused = [start(box, "w1:p1", "bare-task", "worker bare-task manager teamwork-manager https://example.com/1"),
                start(box, "w1:p1", "bare-lead", "bare")]
     ok = all(code == 0 for code, _ in allowed) and all(code == 2 and "<task>-worker" in out and "<manager>-next" in out for code, out in refused) \
         and tabs(box) == tabs_before
@@ -277,7 +278,7 @@ def moved_rename(box):
 def moved_start(box):
     """A started session whose pane moves before its kick-off is typed still takes its kick-off."""
     box.herdr(TEAM)
-    code, out = run(box, [SCRIPTS / "start-session.py", "moving-slow-worker", box.repository, "worker moving-slow-worker manager teamwork-manager x",
+    code, out = run(box, [SCRIPTS / "start-session.py", "moving-slow-worker", box.repository, "worker moving-slow-worker manager teamwork-manager https://example.com/1",
                           "--model", "haiku", "--effort", "low"], "w1:p1", seconds=60, TEAMWORK_START_SESSION_TIMEOUT="10")
     return code == 0 and "took its kick-off" in out and listed(box, "moving-slow-worker").get("agent_status") == "working", out
 
@@ -287,28 +288,28 @@ def heartbeat_start(box):
     called not ready; one that stays idle, or shows no status, after its kick-off is reported as typed, one already showing it that never starts as showing it; a working one that refuses it is not called started, and one that
     leaves it in its box is sent Enter."""
     box.herdr(TEAM)
-    code, out = run(box, [SCRIPTS / "start-session.py", "heartbeat-worker", box.repository, "worker heartbeat-worker manager teamwork-manager x",
+    code, out = run(box, [SCRIPTS / "start-session.py", "heartbeat-worker", box.repository, "worker heartbeat-worker manager teamwork-manager https://example.com/1",
                           "--model", "haiku", "--effort", "low"], "w1:p1", seconds=60, TEAMWORK_START_SESSION_TIMEOUT="10")
-    typed = [prompt.endswith("worker heartbeat-worker manager teamwork-manager x") for prompt in listed(box, "heartbeat-worker").get("prompts", [])]
+    typed = [prompt.endswith("worker heartbeat-worker manager teamwork-manager https://example.com/1") for prompt in listed(box, "heartbeat-worker").get("prompts", [])]
     box.herdr(TEAM)
-    shown_code, shown = run(box, [SCRIPTS / "start-session.py", "busy-heartbeat-worker", box.repository, "worker busy-heartbeat-worker manager teamwork-manager x",
+    shown_code, shown = run(box, [SCRIPTS / "start-session.py", "busy-heartbeat-worker", box.repository, "worker busy-heartbeat-worker manager teamwork-manager https://example.com/1",
                                   "--model", "haiku", "--effort", "low"], "w1:p1", seconds=60, TEAMWORK_START_SESSION_TIMEOUT="10")
     again = listed(box, "busy-heartbeat-worker").get("prompts", [])
     said = {}
     for name, words in (("asleep-worker", "not ready"), ("dialog-worker", "not ready"), ("unseen-worker", "its kick-off was typed"), ("refuse-heartbeat-worker", "herdr refused the kick-off"),
                         ("stale-worker", "its pane shows its kick-off")):
         box.herdr(TEAM)
-        refused, said[name] = run(box, [SCRIPTS / "start-session.py", name, box.repository, f"worker {name} manager teamwork-manager x",
+        refused, said[name] = run(box, [SCRIPTS / "start-session.py", name, box.repository, f"worker {name} manager teamwork-manager https://example.com/1",
                                         "--model", "haiku", "--effort", "low"], "w1:p1", seconds=60, TEAMWORK_START_SESSION_TIMEOUT="3")
         if refused != 1 or words not in said[name] or "Traceback" in said[name]:
             return False, f"{name} exited {refused}: {said[name]}"
     box.herdr(TEAM)
-    muted, silent = run(box, [SCRIPTS / "start-session.py", "mute-worker", box.repository, "worker mute-worker manager teamwork-manager x",
+    muted, silent = run(box, [SCRIPTS / "start-session.py", "mute-worker", box.repository, "worker mute-worker manager teamwork-manager https://example.com/1",
                               "--model", "haiku", "--effort", "low"], "w1:p1", seconds=60, TEAMWORK_START_SESSION_TIMEOUT="3")
     if muted != 1 or "its kick-off was typed" not in silent:
         return False, f"mute-worker exited {muted} with no status after its kick-off: {silent}"
     box.herdr(TEAM)
-    boxed, held = run(box, [SCRIPTS / "start-session.py", "slow-heartbeat-worker", box.repository, "worker slow-heartbeat-worker manager teamwork-manager x",
+    boxed, held = run(box, [SCRIPTS / "start-session.py", "slow-heartbeat-worker", box.repository, "worker slow-heartbeat-worker manager teamwork-manager https://example.com/1",
                             "--model", "haiku", "--effort", "low"], "w1:p1", seconds=60, TEAMWORK_START_SESSION_TIMEOUT="10")
     if boxed or listed(box, "slow-heartbeat-worker").get("screen"):
         return False, f"slow-heartbeat-worker exited {boxed} with its kick-off in its box: {held}"
@@ -331,7 +332,7 @@ def startup_context(box):
 
 
 def resumed_without_name(box):
-    """A session started as a worker and resumed without `--name` decides on the board as that worker, one that never started named does not, and of the session starts only a compaction keeps a name recorded since the start."""
+    """A session started as a worker and resumed without `--name` decides on the board as that worker, one that never started named does not, of the session starts only a compaction keeps a name recorded since the start, and a clear carries a resumed session's name, or the name a rename gave it, to its new id within that process only."""
     box.herdr(TEAM)
     session_id = "00000000-0000-4000-8000-000000000001"
     named, resumed = ({"claude": words, "CLAUDE_CODE_SESSION_ID": session_id} for words in (["--name", "restored-worker"], ["--resume", session_id]))
@@ -358,10 +359,36 @@ def resumed_without_name(box):
         record.write_text(json.dumps({"name": "renamed-worker"}))
         printed.append(began(named, source))
         kept.append(json.loads(record.read_text())["name"])
+    record.write_text(json.dumps({"name": "restored-worker"}))
+    cleared = record.with_name("00000000-0000-4000-8000-000000000002.json")
+    # one process resumes the session and then clears it, as `/clear` does
+    other, stale = (record.with_name(f"00000000-0000-4000-8000-00000000000{end}.json") for end in (3, 0))
+    starts = [shlex.join([sys.executable, str(replay_probe.ROUTER)]) + " <<'EOF'\n" + json.dumps({"hook_event_name": "SessionStart", "session_id": of, "source": source}) + "\nEOF"
+              for source, of in (("resume", session_id), ("resume", other.stem), ("clear", cleared.stem))]
+    # an older record of the same process, which the clear must not take
+    age = shlex.join([sys.executable, "-c", "import json, os, sys; record = json.load(open(sys.argv[1])); json.dump({**record, 'name': 'stale-worker'}, open(sys.argv[2], 'w')); os.utime(sys.argv[2], (0, 0))",
+                      str(record), str(stale)])
+    printed.append(run(box, ["/bin/sh", "-c", "\n".join([starts[0], age, *starts[1:], "true"])], **resumed)[1])
+    borrowed = other.exists()  # a resume takes no other session's name
+    stale.unlink(missing_ok=True)
+    carried = cleared.exists() and json.loads(cleared.read_text())["name"]
+    cleared.unlink(missing_ok=True)
+    printed.append(began(resumed, "clear", of=cleared.stem))  # another process, which the record is not
+    stray = cleared.exists()
+    # one process resumes the session, renames it and clears it
+    rename = shlex.join([sys.executable, "-c", "import board_writers; board_writers.record('renamed-worker')"])
+    printed.append(run(box, ["/bin/sh", "-c", "\n".join([starts[0], f"PYTHONPATH={shlex.quote(str(ROOT / 'lib'))} {rename}", starts[2], "true"])], **resumed)[1])
+    renamed = cleared.exists() and json.loads(cleared.read_text())["name"]
+    cleared.unlink(missing_ok=True)
+    record.write_text(json.dumps({"name": "restored-worker"}))
+    record.write_text("{")
+    broken = began(resumed, "resume")
+    printed.append(broken)
+    broken = "Traceback" in broken or "Traceback" in before[1] or record.read_text() != "{"
     record.unlink()
     printed += [began(named, "compact"), began(named, "startup", of="")]
     files = [path.name for path in record.parent.iterdir()]
-    return before[0] != 0 and after[0] == 0 and kept == ["renamed-worker", "restored-worker", "restored-worker", "restored-worker"] and files == [record.name], "\n".join(map(str, [filed, before, after, kept, files, *printed]))
+    return before[0] != 0 and after[0] == 0 and kept == ["renamed-worker", "restored-worker", "restored-worker", "restored-worker"] and carried == "restored-worker" and renamed == "renamed-worker" and not stray and not borrowed and not broken and files == [record.name], "\n".join(map(str, [filed, before, after, kept, carried, renamed, stray, borrowed, broken, files, *printed]))
 
 
 def unlimited_calls():
@@ -412,7 +439,7 @@ def hung_herdr(box):
              ("git", "--git-common-dir", [SCRIPTS / "add-worktree.py", "name", "main"]), ("git", "merge-base", strategy), ("git", "--numstat", strategy), ("git", "ls-files", strategy),
              ("git", "--show-toplevel", [SCRIPTS / "pick-verdict.py", "--since", "abc"]), ("git", "rev-parse --short", [SCRIPTS / "run-on-refs.py", "true", "main", "main"]),
              ("git", "archive", [SCRIPTS / "run-on-refs.py", "true", "main", "main"]), ("git", "--git-dir", [SCRIPTS / "convert-records.py"]), ("git", "--git-dir", [SCRIPTS / "use-board.py", "read", "1"]),
-             ("herdr", "agent start", [SCRIPTS / "start-session.py", "a-worker", box.repository, "worker a-worker manager teamwork-manager", "--model", "haiku", "--effort", "low"]))
+             ("herdr", "agent start", [SCRIPTS / "start-session.py", "a-worker", box.repository, "worker a-worker manager teamwork-manager https://example.com/1", "--model", "haiku", "--effort", "low"]))
     ran = [(tool, word, *stalled(box, tool, word, argv)) for tool, word, argv in calls]
     # with no seam: a tool's own limit, the shorter one a hook's host leaves, the wait a call asks for on top, and a value that is no number
     waits = (("herdr", "agent list", listing, {"TEAMWORK_TOOL_TIMEOUT": ""}, r"no answer within 20s"),
@@ -420,7 +447,7 @@ def hung_herdr(box):
              ("herdr", "agent wait", [TELL, "receiver-codex", note], {"TEAMWORK_TELL_SESSION_TIMEOUT": "3"}, r"no answer within [23]\.\d+s|no answer within 4s"),
              ("herdr", "nothing", listing, {"TEAMWORK_TOOL_TIMEOUT": "soon"}, r"TEAMWORK_TOOL_TIMEOUT 'soon': not a number"),
              ("herdr", "nothing", listing, {"TEAMWORK_TOOL_TIMEOUT": "nan"}, r"TEAMWORK_TOOL_TIMEOUT 'nan': not a number"),
-             ("herdr", " create ", [SCRIPTS / "start-session.py", "a-worker", box.repository, "worker a-worker manager teamwork-manager", "--model", "haiku", "--effort", "low"], {}, r"start-session\.py: NoAnswer: herdr .*check the state"))
+             ("herdr", " create ", [SCRIPTS / "start-session.py", "a-worker", box.repository, "worker a-worker manager teamwork-manager https://example.com/1", "--model", "haiku", "--effort", "low"], {}, r"start-session\.py: NoAnswer: herdr .*check the state"))
     box.herdr((*TEAM, agent("receiver-codex", 5, "working", agent="codex")))
     for tool, word, argv, options, said in waits:
         code, out = stalled(box, tool, word, argv, **options)

@@ -13,7 +13,6 @@ usage: replay-hook-guards.py
   argument, an empty word, and a write to a pull request pass, with no error on stderr
 - quotes: a call with no command, a null one or a command of 30000 quotes, and a command with an escaped quote inside quotes, or any of fifty generated from quotes, escapes, heredocs and joiners, ends 0 with nothing on stderr, never raises or hangs
 - order: a session whose name ends in no role gets no answer and no `ps` run, by the hook or by `list-sessions.py --me`, while the worker's own run does call `ps`
-- reminder: a `use-board.py` write gets the playbook's Reminder on its first call in a session, nothing on a second, and the Reminder again in another session
 - install: a SessionStart with no `herdr` on PATH gets a `systemMessage` naming where to install it, and none with herdr on PATH"""
 import concurrent.futures
 import json
@@ -31,7 +30,6 @@ import usage_parser  # noqa: E402
 PLUGIN = pathlib.Path(__file__).resolve().parents[2]
 ROUTE = PLUGIN / "hooks" / "route-event.py"
 LIST_SESSIONS = PLUGIN / "skills" / "kick-off" / "scripts" / "list-sessions.py"
-USE_BOARD = PLUGIN / "skills" / "kick-off" / "scripts" / "use-board.py"
 GONE = f"{PLUGIN}/skills/kick-off/scripts/gone-script.py"
 STALE = f"{PLUGIN}/scripts/use-board.py"
 # a command and whether it is denied
@@ -168,13 +166,6 @@ def order(sandbox, work):
     return None if [(*one[:5], one[5] or 0) for one in outcomes] == expected else f"each of the worker and the unroled session gave {outcomes}, not {expected}"
 
 
-def reminder(sandbox, work):
-    """A board write's Reminder comes on its first call in a session and not on a second, and comes again in another session."""
-    event = lambda session: {"hook_event_name": "PreToolUse", "cwd": str(work), "session_id": session, "tool_input": {"command": f"python3 {USE_BOARD} comment 5 --text x"}}
-    said = [ask(sandbox, None, work, event(session), TMPDIR=work)[0].get("additionalContext", "") for session in ("s-one", "s-one", "s-two")]
-    return None if said[0].startswith("Reminder:") and not said[1] and said[2] == said[0] else f"three calls, the second in the same session, were answered {said}"
-
-
 def install(sandbox, work):
     """A SessionStart with no herdr on PATH tells the person to install it; with herdr on PATH it does not. The router runs by this python, since a folder
     dropped from PATH for holding a herdr may hold python3 too."""
@@ -191,7 +182,7 @@ def main(args):
     cases = replay_probe.Cases("hook guards")
     with replay_probe.scratch("hook-guards-") as work:
         sandbox = setup(work)
-        for name, case in (("missing", missing), ("github", github), ("quotes", quotes), ("order", order), ("reminder", reminder), ("install", install)):
+        for name, case in (("missing", missing), ("github", github), ("quotes", quotes), ("order", order), ("install", install)):
             problem = case(sandbox, work)
             cases.step(name, not problem, problem)
     return cases.finish()

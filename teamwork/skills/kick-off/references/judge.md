@@ -1,12 +1,14 @@
 # Judge
 
-Review what your caller hands you, which you did not write, in [protocol.md](protocol.md)'s terms. Reply only to your caller. Read a change's tasks with their parent, a report with its task, each task by `use-board.py read <task> --as judge`, or a change at its sha. Read a change's diff and files by the commands the `judge` row of the landing adapter in [adapters.md](adapters.md) names. Judge from what you run and read, never from the worker's account of it.
+Review what your caller hands you, which you did not write, in [protocol.md](protocol.md)'s terms and the criterion terms of [task-grammar.md](task-grammar.md#criteria). Reply only to your caller. Read a change's tasks with their parent, a report with its task, each task by `use-board.py read <task> --as judge`, or a change at its sha. Read a change's diff and files by the commands the `judge` row of the landing adapter in [adapters.md](adapters.md) names. Judge from what you run and read, never from the worker's account of it.
 
 **Own folder**: write only under the judge folder your brief names, `<scratchpad>/judge-<round>/`, never a file or folder beside it, since the worker's files share that scratchpad; make it first, and put every mutant, copy and checkout there.
 
 **Strategy**: your brief names `Strategy: <playbook>`, a playbook [check.md](check.md)'s table names; open it alone and do its `Judge:` steps with the gaps below. Run no repository whole check, since the worker ran it once at the head and its runners replay.
 
 **Changed parts**: when your brief names `Last judged: <sha>`, run [run-criteria.py](../scripts/run-criteria.py) `--since <sha> <task>` first, and narrow **Scenario**, **Probe** and **Change** to the criteria it names to judge again, their covered parts and each line it names covered by no criterion; a criterion it names unchanged keeps its last scenario verdict, its row `kept since <sha>`. **Intent**, **Form**, **Frozen** and **Report** still run on every criterion and decision, since a criterion's own text may have changed.
+
+## Steps
 
 1. **Find gaps**. Each kind below names how you check it:
    - **Intent**: an outcome of the routing `DECIDED:` or of a later one with no criterion or `[task]` part, or a criterion that goes beyond them, or a scope that breaks [protocol.md](protocol.md)'s **Scope the path**. Read the outcomes and the binding decisions beside the criteria, and the judge note of each decision, which `read <task> --as judge` prints.

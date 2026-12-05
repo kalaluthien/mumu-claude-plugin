@@ -11,10 +11,12 @@ A skill is each `<plugin>/skills/<skill>/` folder of root (default: this reposit
 unchanged), `examples/`, `scripts/` and `fixtures/`; any other file or folder in it is misplaced, and a Markdown file under
 `scripts/` too, since a playbook there is never routed to. A playbook, each Markdown file under `references/`, opens with `# ` and its
 file name's words, hyphens as spaces, first letter capital and any other letter in either case, such as `# Landing GitHub` for
-`landing-github.md`, since a reader finds a playbook by its title; one that does not is listed too. Prints `misplaced <path>: <reason>` lines, then a summary, and exits 1
+`landing-github.md`, since a reader finds a playbook by its title; one that does not is listed too, and so is one whose numbered list starts
+before its first `## ` heading, since a reader and a brief name a playbook's steps by its `## Steps`. Prints `misplaced <path>: <reason>` lines, then a summary, and exits 1
 when it printed any, else 0. Standard library only, Python 3.14."""
 
 import pathlib
+import re
 import subprocess
 import sys
 
@@ -55,7 +57,10 @@ def main(args):
             lines.append(f"misplaced {path}: a playbook belongs in references/, a text a script hands over in assets/")
         elif inside[0] == "references" and path.endswith(".md"):
             words = parts[-1][:-3].replace("-", " ")
-            title = (root / path).read_text(encoding="utf-8", errors="replace").split("\n", 1)[0]
+            text = (root / path).read_text(encoding="utf-8", errors="replace")
+            title = text.split("\n", 1)[0]
+            if re.search(r"^1\. ", re.split(r"^## ", text, maxsplit=1, flags=re.M)[0], re.M):
+                lines.append(f"misplaced {path}: its numbered steps come before any `## ` heading; put them under `## Steps`")
             if title[2:].lower() != words.lower() or not title.startswith("# " + words[:1].upper()):
                 lines.append(f"misplaced {path}: titled {title!r}; a playbook's title is `# {words[:1].upper() + words[1:]}`, its file name's words")
     for line in lines:

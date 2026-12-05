@@ -10,7 +10,6 @@ writing, `refresh()` lets a long-lived reader see later writes, and `keep(change
 A task's parts live in its body, as `task_links` reads them."""
 import functools
 import json
-import re
 
 import board_refs
 import board_scope
@@ -19,7 +18,6 @@ import record_types
 import task_links
 import team_signal
 
-USE = re.compile(r"use-board\.py\s+(file|comment|decide|hold|depend|edit|title|resolve|reopen|label)\b")
 RECORD = "task.json"
 FLOOR = "floor"  # a file at the board's top holding the number a copied board's newest task or pull request had, so no new task reuses one
 LINKS = ("again", "supersedes", "answers")
@@ -306,20 +304,11 @@ def retitle(store, number, title):
     store.write(lambda: save(store, number, title=title))
 
 
-def command(text):
-    """The `use-board.py` write TEXT runs, as the fields route-event reads; None when it runs none."""
-    found = USE.search(text)
-    if not found:
-        return None
-    verb = found.group(1)
-    return {"called": f"use-board.py {verb}", "write": {"decide": "comment", "title": "edit"}.get(verb, verb if verb in ("file", "comment", "resolve", "edit") else None)}
-
-
 PORT = ("atomic", "tasks", "fresh", "comments_since", "changed_since", "blockers", "scoped", "tree", "comment", "file", "body", "edit", "resolve", "reopen",
         "retitle", "depend", "parent_of", "check_links")
 
 
 def bind(store):
-    """The board port's functions over STORE, with the store-free `command`."""
+    """The board port's functions over STORE."""
     here = globals()
-    return {**{name: functools.partial(here[name], store) for name in PORT}, "command": command}
+    return {name: functools.partial(here[name], store) for name in PORT}

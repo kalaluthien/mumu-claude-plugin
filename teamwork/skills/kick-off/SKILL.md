@@ -16,7 +16,7 @@ Arguments: $ARGUMENTS
 
 | arguments | role | playbook |
 | --- | --- | --- |
-| `worker <name> manager <manager>`, then a url or the owner's words | worker | [references/worker.md](references/worker.md) |
+| `worker <name> manager <manager>`, then its task url | worker | [references/worker.md](references/worker.md) |
 | `sentinel <name> manager <manager>`, then a duty's words or url | sentinel | [references/sentinel.md](references/sentinel.md) |
-| `succeed <name>` | manager | [references/manager-succession.md](references/manager-succession.md) |
+| `succeed <name>` | manager, from its **Succession** step | [references/manager.md](references/manager.md) |
 | anything else | manager | [references/manager.md](references/manager.md) |

@@ -17,7 +17,6 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
 import agent  # noqa: E402
 import background_work  # noqa: E402
-import board  # noqa: E402
 import board_writers  # noqa: E402
 import install_line  # noqa: E402
 import record_types  # noqa: E402
@@ -27,11 +26,6 @@ import team_names  # noqa: E402
 import tool_call  # noqa: E402
 
 PLAYBOOKS = ROOT / "skills" / "kick-off" / "references"
-GRAMMAR = PLAYBOOKS / "task-grammar.md"
-# the rules are found in the playbooks at each call, never copied here, so a playbook edit cannot leave a stale reminder
-NO_DATA = "A text never carries data"
-REMINDED = {"file": ("`file`", "40 characters", NO_DATA), "change": ("40 characters",), "comment": ("**Comment**", "`comment`", NO_DATA), "change comment": ("**Comment**",),
-            "resolve": ("`resolve`", NO_DATA), "edit": ("**Body**", "40 characters"), "change edit": ("40 characters",)}
 WORKTREES = "/.claude/worktrees/"
 # a word the shell hands to a command that only names files or text, so the words after it run nothing
 NEVER_RUNS = frozenset("in echo printf grep egrep fgrep rg git cat tee ls head tail wc man which type test tr cut sort uniq jq nl diff less".split())
@@ -257,33 +251,6 @@ def live_change_directory(command, cwd):
     return None
 
 
-def unseen(lines, session_id):
-    """LINES not yet reminded in this session, recorded so each playbook line is added to the context once; a record that cannot be read or written
-    leaves them all unseen, since a reminder must never break the call it decorates."""
-    if not session_id:
-        return lines
-    seen_file = pathlib.Path(os.environ.get("TMPDIR", "/tmp")) / "teamwork-reminded" / f"{session_id}.txt"
-    try:
-        seen = set(seen_file.read_text().splitlines()) if seen_file.exists() else set()
-        new = [line for line in lines if line not in seen]
-        if new:
-            seen_file.parent.mkdir(parents=True, exist_ok=True)
-            with seen_file.open("a") as fh:
-                fh.write("".join(line + "\n" for line in new))
-        return new
-    except OSError:
-        return lines
-
-
-def reminder(call, role, session_id=None):
-    needles = REMINDED.get(call["write"], ())
-    found = [f"- {path.relative_to(PLAYBOOKS.parents[1])}:{number}: {line.strip()}"
-             for path in (PLAYBOOKS / "protocol.md", PLAYBOOKS / f"{role}.md", GRAMMAR)
-             for number, line in enumerate(path.read_text().splitlines(), 1) if any(needle in line for needle in needles)]
-    found = unseen(found, session_id)
-    return found and "\n".join([f"Reminder: the playbook rules this `{call['called']}` must keep:", *found])
-
-
 def expanded_path(word):
     """WORD with `${CLAUDE_PLUGIN_ROOT}`, `$CLAUDE_PLUGIN_ROOT`, `$HOME` and a leading tilde written as the folders they name; None when another variable or a substitution is left in it."""
     folders = {"CLAUDE_PLUGIN_ROOT": str(ROOT), "HOME": os.path.expanduser("~")}
@@ -336,9 +303,7 @@ def route(kind, event, role, me, listed):
                 f"Team work (a task, finding, hand-over, question or answer) lives on the git-refs board, never in a GitHub issue; nothing in this command ran. Write it with "
                 f"`{PLAYBOOKS.parent / 'scripts' / 'use-board.py'}` with `file`, `comment`, `decide`, `edit` or `resolve`, as {PLAYBOOKS / 'adapters' / 'board-git.md'} says. When the owner asked for a GitHub issue, "
                 "ask them to run the command themselves by typing `! <command>`."}}
-    call = board.command(command_of(event))
-    text = call and reminder(call, role, event.get("session_id"))
-    return text and {"hookSpecificOutput": {"hookEventName": kind, "additionalContext": text}}
+    return None
 
 
 def main(args):
@@ -351,12 +316,12 @@ def main(args):
                           f"{missing[0]} does not exist, so nothing in this command ran; this plugin has that script at {found}."}}))
         return 0
     if kind == "SessionStart":  # a host that restores the session resumes it without `--name`; a compaction keeps a name given since the start
-        board_writers.keep_started(event.get("session_id"), event.get("source") != "compact")
+        board_writers.keep_started(event.get("session_id"), event.get("source"))
     # without its host's command no session has a name, so no role matches and the role's SessionStart text never comes to say why
     if kind == "SessionStart" and (missing := next(filter(None, map(install_line.missing, session.NEEDS)), None)):
         print(json.dumps({"systemMessage": missing}))
     elif kind in ("SessionStart", "Stop") \
-            or kind == "PreToolUse" and (board.command(command) or writes_github_issue(command) or live_change_directory(command, event.get("cwd"))):  # skip other Bash fast
+            or kind == "PreToolUse" and (writes_github_issue(command) or live_change_directory(command, event.get("cwd"))):  # skip other Bash fast
         listed, me = session.sessions(event.get("session_id"))
         role = team_names.role(me.get("name"))  # first, since a name with no role ends the lookup and `agent.named` walks `ps` and transcripts
         try:

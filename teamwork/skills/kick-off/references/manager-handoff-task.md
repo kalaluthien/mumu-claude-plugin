@@ -29,7 +29,6 @@ Task properties, for the routing decision:
 1. Read the words for the purpose, the implied outcomes, the open edges and the kind of work, scoping each outcome as [protocol.md](protocol.md)'s **Scope the path** says.
 2. Take the rows of the table that fit.
 3. Write the routing `DECIDED:` with its outcomes, a `Why:` line, the guesses, the properties the rows add, and its judge note by `--judge-note <file>`.
-4. Count the owner's added words by `wc -w`, their urls and quoted words deleted, since `print-steering.py` refuses a prompt over the cap.
 
 ## Rules
 

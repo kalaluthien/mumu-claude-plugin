@@ -21,6 +21,7 @@ The working rules of this repository and of every plugin in it. Each rule carrie
 - **No agents**: a plugin has no `agents/` folder; a role is a skill.
 - **Scripts beside their user**: a script sits in the folder of the hook, monitor, skill or reference domain that runs it, one per use, never in a root `scripts/` folder; code two parts share is a module in `lib/`, and a script imports no other script.
 - **bin for PATH only**: `bin/` holds only a command that must be found on `PATH`.
+- **Plugin commands**: run a throwaway plugin test by `claude plugin test <plugin>` on a copy inside the plugin's folder, an eval case by `claude plugin eval ./<plugin>`, and after a rename or move `claude plugin validate ./<plugin>`.
 - **No tests or evals**: no `tests/` or `evals/` folder; check a change by running it and by Evaluation below. A part may keep in `fixtures/` what a runner replays; a fixture no runner replays goes.
 - **Names**: a file name says what the file does or prints, never a verdict, state or measurement, a script's opening with a verb, `<verb>-<noun>`; a new file follows its siblings'. `.github/list-misnamed.py` holds the forms and exceptions.
 - **Environment names**: an environment variable a plugin reads is `<PLUGIN>_<WORDS>`, since every plugin's scripts share one environment.
@@ -34,6 +35,7 @@ The working rules of this repository and of every plugin in it. Each rule carrie
 
 Every plugin's panes share one frame as tabs, and every plugin's hook receives every pane's events.
 
+- **Compile first**: compile a changed pane by `bun build <file> --external claude-code --external 'react*' --outdir <scratchpad>`, which checks syntax and imports, not types.
 - **Prefixed names**: name each pane id `<plugin>-<noun>`.
 - **Own panes only**: match each pane hook on its own id (`requestId` for `ui.render`, `id` for `ui.close`), or hand any other pane on by `next(e)`.
 - **Raise when asked**: open a pane unasked only once per session, or again when a reload or a compaction took it down or what a closed pane shows changes, never with `focus: true`, since each open takes the shown tab; on the person's ask close and open it again, since a plain open leaves it behind and `focus: true` may take the prompt's keys.

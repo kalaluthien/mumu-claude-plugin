@@ -165,10 +165,17 @@ def manager_actions(me, listed, data=None, fed_urls=None, readings=None, shown=(
 
 
 def live(me, listed):
-    """The names that count as a live holder of a task the manager ME's gaps read: its workspace's workers and tabs, and, for a manager at the repository root,
-    which reads every folder's tasks, every listed session, since a folder's worker lives in its own manager's workspace."""
-    near = set(members(me, listed)) | {tab.get("label") for tab in tabs(me.get("workspace_id", ""))}
-    return near | {agent.get("name") for agent in listed} if reach(me["name"]) is None else near
+    """A function from a task the manager ME's gaps read to the names that count as its live holder: the workers and tabs of ME's workspace, and, for a
+    sub-folder's task a root manager reads, every listed session and the tabs of their workspaces, since a folder's worker lives in its own manager's workspace."""
+    near = set(members(me, listed)) | labels([me.get("workspace_id", "")])
+    if reach(me["name"]) is not None:
+        return lambda task: near
+    far = near | {agent.get("name") for agent in listed} | labels({agent.get("workspace_id") for agent in listed})
+    return lambda task: far if task["scope"] else near
+
+
+def labels(workspaces):
+    return {tab.get("label") for workspace in workspaces for tab in tabs(workspace)}
 
 
 class Reread:
@@ -209,11 +216,11 @@ def holds_none(again, name):
 
 
 def routing_lines(found, present, open_tasks, blockers, again, shown=()):
-    """Per open task, a route line while no live worker in PRESENT holds it and an answer line while its worker asks.
+    """Per open task, a route line while no live worker holds it, by PRESENT, a `live`, and an answer line while its worker asks.
     AGAIN, a `Reread`, confirms a task that looks unrouted against a read now; a line in SHOWN stays while that read fails."""
     lines = []
     # a task whose question waits on the owner has nothing to route until the answer, which starts a fresh worker as `decide --answers` says
-    unrouted = lambda task, names: not waiting(task, open_tasks, blockers) and not task_state.parked(task) and owner_wait(task) is None and not any(holds(task, name) for name in names if name)
+    unrouted = lambda task, names: not waiting(task, open_tasks, blockers) and not task_state.parked(task) and owner_wait(task) is None and not any(holds(task, name) for name in names(task) if name)
     for task in found:
         # the kept read may predate the manager's own `decide`, so a candidate is read again before it is called unrouted
         line = board_text.line(f"route #{task['number']} is held by no live worker: route it, or name by `depend` the open task it waits for, or close it as not planned;", title=task["title"])

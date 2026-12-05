@@ -12,6 +12,8 @@ A manager, a successor included, always runs at model opus, effort low, since it
 
 A worker or sentinel started while its manager's heartbeat `print-team-gaps.py` runs under no process of the manager's session gets a warning on stderr naming the command that starts it.
 
+A worker starts only on its task: kick-off arguments other than `worker <name> manager <manager> <task url>` are refused, exit 2.
+
 `--steer` puts the steering lines of those keys (print-steering.py lists them) after the kick-off arguments; a key it refuses, exit 2, starts nothing.
 `--channel` starts a sentinel listening on that channel plugin (`plugin:telegram@claude-plugins-official`), so messages sent there reach it; a plugin off Claude Code's channel allowlist starts but registers no channel; a worker or manager refuses it, exit 2, and so does an empty plugin; a plugin named twice counts once.
 One bot serves one session at a time, so start at most one sentinel per channel.
@@ -139,6 +141,9 @@ def main(args):
         print(f"start-session.py: a manager runs at opus, low: using that, not {options.model}, {options.effort}.", file=sys.stderr)
         options.model, options.effort = "opus", "low"
     off = [tool for tool in role_off if tool not in options.allow]
+    if role == "worker" and not re.fullmatch(r"worker \S+ manager \S+ \S*://\S*/\d+(#comment-\d+)?", options.args):  # a worker started on words has no task to read, hold or be judged by
+        print("start-session.py: a worker starts on its task: its kick-off arguments are exactly `worker <name> manager <manager> <task url>`; file the task first.", file=sys.stderr)
+        return 2
     listed = session.sessions()[0]
     if any(listed_agent.get("name") == options.name for listed_agent in listed):
         sys.exit(f"start-session.py: {options.name} is already live: hand it the work instead of starting another.")

@@ -163,7 +163,7 @@ class Group(subprocess.Popen):
     def kill(self):
         try:
             os.killpg(self.pid, signal.SIGKILL)
-        except ProcessLookupError:
+        except (ProcessLookupError, PermissionError):  # macOS answers an exited group not yet reaped with the second
             pass
 
 

@@ -53,6 +53,10 @@ def check(box):
         done, words = run(box, name, kickoff)
         if done.returncode:
             problems.append(f"{kickoff!r} exited {done.returncode} and said {done.stderr.strip()[:200]!r}")
+    for kickoff in ("worker a-worker manager teamwork-manager fix the export", "worker a-worker manager teamwork-manager", f"worker a-worker manager teamwork-manager {board}/12 and the export"):
+        done, words = run(box, "a-worker", kickoff)
+        if done.returncode != 2 or words or "starts on its task" not in done.stderr:
+            problems.append(f"{kickoff!r} exited {done.returncode}, said {done.stderr.strip()[:200]!r} and ran {words}")
     done, words = run(box, "a-sentinel", "sentinel a-sentinel manager teamwork-manager the duty", *CHANNELS)
     if "--channels" not in words or tuple(words[words.index("--channels") + 1:][:2]) != CHANNELS:
         problems.append(f"a sentinel with two channels ran {words}")

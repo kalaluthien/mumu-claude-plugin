@@ -19,12 +19,14 @@ commands that fail while a flag file exists, and print `ok <case>` or `fail <cas
 - `manager-gone`: a sentinel's and a worker's heartbeat print one `manager gone` line each time no manager lives in their workspace, none while only the successor `-manager-next` and a nameless pane live, a manager in another workspace not counting,
   and a session with no team role prints none; no heartbeat prints an `error` line, and the worker, which holds nothing, gets one `holds nothing` line;
 - `sub-folder question`: the heartbeat of a manager at the repository root prints one `answer`, `feed`, `route`, `links` and `superseded twice` line each for tasks filed in a sub-folder, owner question included,
-  though the folder's own manager watches a worker, and no `route` line for a task that manager's worker holds; the folder's manager prints its own tasks' lines and none of the root's;
-- `folder rebalance`: of two tasks that each wait on another only for a file both change, one pair at the root and one in a sub-folder, the sub-folder's manager prints a `rebalance` line for its own alone, the root's manager for both;
+  though the folder's own manager watches a worker, and no `route` line for a sub-folder task held by that manager's worker or by a tab of its workspace, even when that worker is listed only at the read again,
+  but one for a root task its worker holds; the folder's manager prints its own tasks' lines, a `route` line for one held outside its workspace included, and none of the root's, its idle worker holding a root task;
+- `folder rebalance`: of two tasks that each wait on another only for a file both change, one pair at the root and one in a sub-folder, the sub-folder's manager prints a `rebalance` line for its own alone, the root's manager for both, and a worker's queue of waiting tasks names the sub-folder's alone to that manager;
 - `young-run-old-shell`: on a stand-in `ps`, a `run-criteria.py` run aged ten minutes under a shell aged two hours whose command line names it prints no `slow` line, while
   runs past an hour, started by `uv` or by Python alone, each print one dated by their own process.
 
 usage: replay-heartbeat-failures.py [--case young-run-old-shell]"""
+import json
 import os
 import pathlib
 import shutil
@@ -251,6 +253,7 @@ def main(args):
         boss = replay_probe.agent("top-manager", 8, "working", workspace="w3")
         helper = replay_probe.agent("s-worker", 9, "working", workspace="w3")
         folder = replay_probe.agent("z-manager", 10, "working", workspace="w4")
+        resting = replay_probe.agent("i-worker", 12, workspace="w4")
         crew = replay_probe.agent("t-worker", 11, "working", workspace="w4")
 
         def put(title, scope, holder=None):
@@ -280,7 +283,12 @@ def main(args):
             sandbox.python(USE_BOARD, "depend", second, "--depends", first, pane="w3:p9")
             return second
 
-        outside, inside = waits(""), waits("z")
+        outside, inside, *queued = waits(""), waits("z"), waits("z"), waits("z")
+        queued = [inside, *queued]
+        for number in (outside, *queued):
+            sandbox.python(USE_BOARD, "hold", number, "--holders", "t-worker", pane="w3:p9")
+        far = put("Probe a root task a folder worker holds", "", "i-worker")
+        starting = put("Probe a task a starting worker holds", "z", "u-worker")
 
         def decide(*more):
             return sandbox.python(USE_BOARD, "decide", busy, "--decision", "probe", *more, pane="w3:p9", **sandbox.decider("probe-manager")[0]).stdout.strip()
@@ -289,7 +297,8 @@ def main(args):
         target = decide()
         for _ in range(2):
             decide("--supersedes", target)
-        keys = (f"answer #{asked}:", f"question #{owned} ", f"feed #{asked} ", f"route #{loose} ", "links cycle ", "superseded twice ", f"route #{rooted} ", f"route #{busy} ", "error ", f"rebalance #{outside} ", f"rebalance #{inside} ")
+        keys = (f"answer #{asked}:", f"question #{owned} ", f"feed #{asked} ", f"route #{loose} ", "links cycle ", "superseded twice ", f"route #{rooted} ", f"route #{busy} ", "error ", f"route #{asked} ", f"route #{far} ", f"route #{starting} ", f"idle i-worker: holds #{far};",
+                f"rebalance #{outside} ", f"rebalance #{inside} ", f"rebalance t-worker holds {' '.join(f'#{number}' for number in queued[::-1])}, ")
 
         def heard(pane, log):
             """The count of each of KEYS in PANE's lines."""
@@ -300,11 +309,19 @@ def main(args):
                 live.polls(3)
                 return [sum(key in line for line in live.text().splitlines()) for key in keys]
 
-        sandbox.herdr([boss, helper, folder, crew])
+        sandbox.herdr([boss, helper, folder, crew, resting])
+        state = sandbox.herdr_state()
+        state["tabs"].append({"tab_id": "w4:t13", "workspace_id": "w4", "label": "u-worker"})  # a started worker's tab, before its agent is live
+        sandbox.state.write_text(json.dumps(state))
         above, below = heard("w3:p8", "root.log"), heard("w4:p10", "folder.log")
-        cases.step("sub-folder question", above[:-2] == [1, 1, 1, 1, 1, 1, 1, 0, 0] and below[:-2] == [1, 1, 1, 1, 1, 1, 0, 0, 0],
-                   {"keys": keys, "root": above, "the folder's manager": below})
-        cases.step("folder rebalance", above[-2:] == [1, 1] and below[-2:] == [0, 1], {"keys": keys[-2:], "root": above[-2:], "the folder's manager": below[-2:]})
+        # the root's gaps from a list read before the folder's worker started, which the read again finds
+        early = sandbox.python("-c", "import sys; sys.path.insert(0, sys.argv[1]); import team_gaps\nfrom session import sessions\n"
+                               "me = next(agent for agent in sessions()[0] if agent['name'] == 'top-manager')\nprint(*team_gaps.manager_actions(me, [me]), sep='\\n')",
+                               ROOT / "lib", pane="w3:p8").stdout
+        late = [f"route #{loose} " in early, f"route #{busy} " in early]
+        cases.step("sub-folder question", above[:-3] == [1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 1, 0, 0] and below[:-3] == [1, 1, 1, 1, 1, 1, 0, 0, 0, 1, 0, 0, 1] and late == [True, False],
+                   {"keys": keys, "root": above, "the folder's manager": below, "the read again": late})
+        cases.step("folder rebalance", above[-3:] == [1, 1, 0] and below[-3:] == [0, 1, 1], {"keys": keys[-3:], "root": above[-3:], "the folder's manager": below[-3:]})
     return cases.finish()
 
 

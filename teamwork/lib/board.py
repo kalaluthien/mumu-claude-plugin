@@ -6,7 +6,6 @@
   `atomic(change)` runs CHANGE's writes as one, `comment(number, text, fields)`, `file(title, body, scope, depends) -> int` (`scope` the folder), `depend(number, targets)`, `body(number)` and `edit(number, body)`, `resolve(number, summary, completed)`, `reopen(number)`, `retitle(number, title)`;
   this module's `edit`, `resolve` and `reopen` move the tree as task-grammar.md's States table says
 - links: `parent_of(number)` the task whose body names it as a part, `check_links(number, body, depends)` raises LookupError naming why NUMBER cannot have BODY and wait on DEPENDS
-- `command(text)`, the board write a shell command runs
 A record has `number`, `title`, `body`, `labels` (names), `state` (`open`, `completed` or `stopped`), `parent` (a number or None),
 `depends` (the numbers of the tasks it waits on) and `comments`, each as `record_types.Comment.view` gives it; a read of a record in the old form
 exits 2 by `record_types.OldRecord`, naming the record and the migration."""
@@ -18,7 +17,7 @@ import board_writers
 import task_state
 import task_links
 
-READS = ("tasks", "fresh", "comments_since", "changed_since", "blockers", "scoped", "tree", "body", "parent_of", "check_links", "command", "atomic")
+READS = ("tasks", "fresh", "comments_since", "changed_since", "blockers", "scoped", "tree", "body", "parent_of", "check_links", "atomic")
 
 
 def body_sha(text):
