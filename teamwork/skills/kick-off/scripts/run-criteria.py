@@ -59,7 +59,15 @@ made to raise at its first line, which a criterion that only finds two runs equa
 `<file>:<line>: surviving mutant` is printed for each that fails no criterion; in a needed hunk that adds two or more lines to a code file (`.py`, `.sh`, `.ts`, `.tsx`, `.js`, `.cjs` or `.mjs`) outside `fixtures/`, each added line that is not blank, a comment alone, a Python text standing alone, such as a docstring, or a later line of a Python text is then removed alone, a Python removal that is no Python left out, and `<file>:<line>: unneeded line` is printed for each whose removal fails no criterion; a hunk of more than 20 such lines prints `<file>:<line>: <n> lines not judged one by one` instead, and `--each` removes each; exit 1 on any of these, since a refusal, a bound, a weight, an argument or a codec no check
 reaches hides inside a hunk a check needs, and a judge would find each in a round of its own; a file under a `fixtures/` folder
 gets no mutant, since it is the check, not the change. It runs
-the checks once per reverted group and per such mutant, stopping at the first that fails, the checks that failed most so far first,
+the checks once per reverted group and per such mutant, a Python mutant only the checks, and of a held runner that runs its cases by `run_every` only the cases,
+picked by `TEAMWORK_CASES` and run all at once, that run its statement at the head, as a `sitecustomize` traces with one more run of each, so a mutant none runs
+survives with no run; a mutant that drops line ends gets blank lines in their place where the file still compiles, so no later line moves; every check that
+runs or reads the file runs for a mutant that may act outside its statement, one that no longer compiles, still moves later lines or changes a `yield`, `await` or `:=`,
+the whole runner runs for one its own process runs, and every check runs where the trace cannot tell, as with a Python child started untraced, or after the
+check changed its own `PYTHONPATH`, or a command that reads the file as text. Trusted unseen are a child that is no Python,
+such as git or a shell, with whatever it starts, a Python child whose command line does not show it isolated, as by its shebang or `executable=`,
+a Python check that only stats the file or opens it relative to a folder's descriptor, and a line a check runs only under a load or at a time unlike the
+trace's, so a mutant only one of these would fail is wrongly named surviving. Each mutant's run stops at the first that fails, the checks that failed most so far first,
 in parallel, each job in its own clone of the head, as many as `--jobs`, a count of 1 or more, or else the CPU count, a job starting while the machine's 1-minute load is below its CPU count or none of the sweep's jobs runs, and a waiting start waking when any check job on the machine ends, as LoadGate says, and a live check starts one session at a time; give a long check time with `--timeout`; it never fetches.
 A revert's or mutant's result is kept in the git common dir's `teamwork-clone-sweeps/` and replayed, by any session, while the head's files, that file's text, the
 passing criteria, the timeout and the files outside the repository they name are the same, unless a check timed out, met the live-run cap or a missing watched path, or started a live session: `cached: <n> reverts and
@@ -581,19 +589,24 @@ class Sweep:
         self.prefix = None if None in outside else json.dumps([git_output("rev-parse", "HEAD^{tree}", cwd=root), options.timeout, held, outside])
         self.replayed = 0
         self.unswept = set()
+        os.environ.pop("PYTHONPYCACHEPREFIX", None)  # bytecode kept outside a clone would outlive the text it was made from
 
-    def alive(self, copy, file, state, change, undo):
-        """True when every held row passes in COPY with FILE made STATE by CHANGE, which UNDO takes back."""
+    def alive(self, copy, file, state, change, undo, narrow=None):
+        """True when every row NARROW() names, every held row by default, passes in COPY with FILE made STATE by CHANGE, which UNDO takes back."""
         entry = self.folder / hashlib.sha256(f"{self.prefix}\0{file}\0".encode() + state).hexdigest()[:32] if self.prefix else None
         if entry and not self.options.fresh and entry.exists():
             with self.lock:
                 self.replayed += 1
             return entry.read_text() == "alive"
+        held = narrow() if narrow else self.held
         with self.lock:
-            order = sorted(self.held, key=lambda held: -self.kills[held[0]])
+            order = sorted(held, key=lambda held: -self.kills[held[0]])
         change()
         killer, settled, capped = None, True, None
         try:
+            # Python runs a `.pyc` made from another text of the same size and second, whether of the swept file or of a copy a check made
+            for cache in list(pathlib.Path(copy).rglob("__pycache__")):
+                shutil.rmtree(cache, ignore_errors=True)
             for label, criterion in order:
                 result, settled = self.judged(criterion, copy)
                 if result == "capped":
@@ -1006,6 +1019,224 @@ def raised_at_start(text):
     return [(1, first, first, b"raise RuntimeError\n", "start of the file")] if text else []
 
 
+# a `sitecustomize` every Python process of a check traced for its lines loads first: it appends to LOG, under the case its process runs for, its own start,
+# each line it first runs of a file holding one of TARGETS' bytes, a read of such a file other than an import or a copy, and `unseen` for a child that may run
+# Python without this file
+TRACER = """import hashlib, json, os, re, sys, _thread
+
+LOG, TARGETS, FOLDER, NAMES = %r, %r, %r, %r
+UNTRACED, TEXT_READERS = re.compile(%r), re.compile(%r)
+CASE = os.environ.get("TEAMWORK_CASE")
+_open, _write, _close = os.open, os.write, os.close
+
+
+def _note(*entry):
+    handle = _open(LOG, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+    try:
+        _write(handle, (json.dumps([CASE, *entry]) + "\\n").encode())
+    finally:
+        _close(handle)
+
+
+_hashed, _held, _busy = set(), {}, set()  # _busy: the threads hashing a file, whose own opens are not the check's
+
+
+# the targets `path` has held, all of them, since lines of code loaded from it may run after it is rewritten or gone
+def _digests(path):
+    try:
+        seen = os.stat(path)
+        # hashed again after each write, since a check may write a target where it opened another file before
+        key = path, seen.st_ctime_ns
+        if key not in _hashed:
+            _busy.add(_thread.get_ident())
+            try:
+                if seen.st_size in TARGETS.values() and os.path.isfile(path):
+                    with open(path, "rb") as handle:
+                        found = hashlib.sha256(handle.read()).hexdigest()
+                    if found in TARGETS:
+                        _held.setdefault(path, set()).add(found)
+                _hashed.add(key)
+            finally:
+                _busy.discard(_thread.get_ident())
+    except (OSError, ValueError):
+        pass
+    return _held.get(path, ())
+
+
+def _line(code, number):
+    for found in _digests(code.co_filename):
+        _note("line", found, number)
+    return sys.monitoring.DISABLE
+
+
+def _traced(environment):
+    # an environment passed as bytes has bytes keys, which `os.environ` refuses to be asked for
+    path = next((value for key, value in environment.items() if os.fsdecode(key) == "PYTHONPATH"), "")
+    return os.fsdecode(path).split(os.pathsep)[0] == FOLDER
+
+
+def _hook(event, args):
+    if _thread.get_ident() in _busy:
+        return
+    if event == "open":
+        path = args[0]
+        if isinstance(path, int):
+            return
+        try:
+            frame = sys._getframe(1)
+        except ValueError:
+            return  # no Python frame: the interpreter opens the script it is about to run
+        caller = frame.f_code.co_filename
+        # a loader's `get_code` opens a source for an import or `runpy` to run it, whose lines are traced; its other callers, as its other readers, take the text
+        if os.path.basename(caller) == "shutil.py" or caller.startswith("<frozen") and frame.f_back.f_code.co_name == "get_code" and getattr(
+                frame.f_back.f_back, "f_code", None) and frame.f_back.f_back.f_code.co_name in ("exec_module", "_get_module_details"):
+            return
+        for found in _digests(os.path.abspath(os.fsdecode(path))):
+            _note("line", found, 0)
+    elif event in ("subprocess.Popen", "os.posix_spawn", "os.exec", "os.system"):
+        if event == "os.system":
+            environment, words = os.environ, []
+        else:
+            words = [os.fsdecode(word) for word in (args[1] if isinstance(args[1], (list, tuple)) else [args[1]])]
+            environment = args[3] if event == "subprocess.Popen" else args[2]
+        said = " ".join(words) if words else os.fsdecode(args[0])
+        read = TEXT_READERS.search(said) and any(name in said for name in NAMES)
+        if read or UNTRACED.search(said) or not _traced(os.environ if environment is None else environment):
+            _note("unseen")
+    elif event in ("os.putenv", "os.unsetenv") and os.fsdecode(args[0]) == "PYTHONPATH":
+        # a child started after this takes the process's own environment, which `os.environ` no longer tells
+        if event == "os.unsetenv" or os.fsdecode(args[1]).split(os.pathsep)[0] != FOLDER:
+            _note("unseen")
+
+
+if hasattr(sys, "monitoring"):
+    _note("start")
+    sys.monitoring.use_tool_id(3, "reach")
+    sys.monitoring.register_callback(3, sys.monitoring.events.LINE, _line)
+    sys.monitoring.set_events(3, sys.monitoring.events.LINE)
+    sys.addaudithook(_hook)
+else:
+    _note("unseen")
+"""
+# a command that may start a Python without TRACER, behind a shell the trace does not see into
+UNTRACED = re.compile(r"PYTHONPATH|\benv\s+(?:-i\b|--ignore-environment)|\bpython[0-9.]*\b[^;&|]*\s-[A-Za-z]*[ISE]")
+# a command that reads a file as text, which no trace of Python sees
+TEXT_READERS = re.compile(r"(?<![\w-])(?:grep|rg|cat|sed|awk|diff|cmp|wc|head|tail|shasum|sha256sum|md5)(?![\w-])")
+
+
+def traced(command, detail, copy, options, live, targets):
+    """(status, {the case a process ran for, as `TEAMWORK_CASE` names it, or None: {sha-256 of a target: the lines run of it, 0 among them when it was read
+    as text}} or None when the trace cannot be trusted, output) of the check COMMAND run in COPY; one no trace can follow is not run."""
+    sizes, names = targets
+    if criteria_check.live_stage(detail) or UNTRACED.search(command) or TEXT_READERS.search(command) and any(name in command for name in names):
+        return None, None, ""
+    with tempfile.TemporaryDirectory(prefix="run-criteria-reach-") as folder:
+        log = pathlib.Path(folder, "reach.log")
+        log.touch()
+        pathlib.Path(folder, "sitecustomize.py").write_text(TRACER % (str(log), sizes, folder, names, UNTRACED.pattern, TEXT_READERS.pattern))
+        # set by the command's own shell, so checks running beside this one keep their environment
+        status, out = execute(f"unset TEAMWORK_CASE TEAMWORK_CASES; export PYTHONPATH={shlex.quote(folder)}${{PYTHONPATH:+:$PYTHONPATH}}; {command}",
+                              detail, copy, options.timeout, live)
+        entries = [json.loads(line) for line in log.read_text().splitlines()]
+    kinds = {kind for _, kind, *_ in entries}
+    if "start" not in kinds or "unseen" in kinds:
+        return status, None, out
+    found = {}
+    for case, kind, *reached in entries:
+        lines = found.setdefault(case, {})
+        if kind == "line":
+            lines.setdefault(reached[0], set()).add(reached[1])
+    return status, found, out
+
+
+def reach_lines(text, line, removed):
+    """The lines one of which runs whenever the Python TEXT does anything with a mutant of its LINE: those of the innermost statement holding it, with
+    the header lines up to LINE of each statement whose header holds LINE, since a constant folded there is run as the header's first line, or, for a
+    line REMOVED, which may change how other lines read a name, the body of the innermost function holding it; None when there is none."""
+    kinds = ast.FunctionDef if removed else ast.stmt
+    held = [node for node in ast.walk(ast.parse(text)) if isinstance(node, kinds) and (node.body[0] if removed else node).lineno <= line <= node.end_lineno]
+    if not held:
+        return None
+    lines = set(min((range((node.body[0] if removed else node).lineno, node.end_lineno + 1) for node in held), key=len))
+    rows = text.encode().splitlines()
+    for node in [] if removed else held:
+        body = getattr(node, "body", None)
+        # a body on the header's last line leaves the header's text before it
+        if isinstance(body, list) and (line < body[0].lineno or line == body[0].lineno and rows[line - 1][:body[0].col_offset].strip()):
+            lines.update(range(node.lineno, line + 1))
+    return lines
+
+
+def beyond_statement(text, mutated, cut):
+    """Whether a mutant changing the bytes CUT of TEXT may act outside its statement: the text it leaves, MUTATED, no longer compiles, as a `nonlocal`
+    that lost its binding, so every import of the file fails, it moves the lines after it, which a line number read later tells, or CUT holds a word
+    that decides how the whole function runs or where a name is bound."""
+    try:
+        compile(mutated, "<mutant>", "exec", dont_inherit=True)
+    except (SyntaxError, ValueError):
+        return True
+    return mutated.count(b"\n") != text.count(b"\n") or re.search(rb"\byield\b|\bawait\b|:=", cut) is not None
+
+
+def level(text, start, end, replacement):
+    """REPLACEMENT for the bytes START to END of the Python TEXT with the line ends it drops put back after it, so no later line moves, unless the text
+    then no longer compiles where it did without them."""
+    padded = replacement + b"\n" * (text[start:end].count(b"\n") - replacement.count(b"\n"))
+    for kept in (padded, replacement):
+        try:
+            compile(text[:start] + kept + text[end:], "<mutant>", "exec", dont_inherit=True)
+            return kept
+        except (SyntaxError, ValueError):
+            pass
+    return padded
+
+
+class Reach:
+    """Which lines of the swept Python files each held row runs at the head, a held runner told apart by the case each of its processes runs for, as
+    `run_every` names it; a row whose trace cannot be trusted reaches every line. The rows are traced when first asked, so a sweep replayed whole traces none."""
+
+    def __init__(self, sweep, runners, copy, texts):
+        self.sweep, self.runners, self.copy, self.texts = sweep, runners, copy, texts
+        self.targets = ({hashlib.sha256(data).hexdigest(): len(data) for data in texts.values()}, {os.path.basename(file) for file in texts})
+        self.rows = {}  # label to {case name or None for the whole row: what `traced` found}
+        self.lock = threading.Lock()
+
+    def row(self, label, criterion):
+        detail = criterion[2]
+        command, test = criteria_check.expectation(detail)
+        progress(f"tracing the lines {label} runs")
+        status, found, out = traced(command, detail, self.copy, self.sweep.options, self.sweep.live, self.targets)
+        if criteria_check.verdict(test, status, out) != "pass" or found is None:
+            return {None: None}
+        if label in self.runners:
+            return found  # None holds what the runner's own process runs, which every case runs beside
+        whole = {}
+        for lines in found.values():
+            for sha, numbers in lines.items():
+                whole.setdefault(sha, set()).update(numbers)
+        return {None: whole}
+
+    def narrowed(self, file, line, kind, mutated, cut):
+        """The held rows, and a runner's cases, that may meet the mutant of KIND at LINE of the swept FILE, which makes it MUTATED by changing its bytes CUT."""
+        with self.lock:
+            for label, criterion in self.sweep.held:
+                if label not in self.rows:
+                    self.rows[label] = self.row(label, criterion)
+        lines = None if kind == "start of the file" or beyond_statement(self.texts[file], mutated, cut) else reach_lines(self.texts[file].decode(), line, kind == "line")
+        sha = hashlib.sha256(self.texts[file]).hexdigest()
+        kept = []
+        for label, criterion in self.sweep.held:
+            cases = self.rows[label]
+            met = [name for name, found in cases.items() if found is None or found.get(sha, set()) & (found.get(sha, set()) if lines is None else lines | {0})]
+            if len(met) == len(cases) or None in met:
+                kept.append((label, criterion))
+            elif met:
+                command = criteria_check.expectation(criterion[2])[0]
+                chosen = f"export TEAMWORK_CASES={shlex.quote(' '.join(met))}; {command}"
+                kept.append((label, (*criterion[:2], criterion[2].replace(f"`{command}`", f"`{chosen}`", 1))))
+        return kept
+
+
 def run_per_hunk(options, task, root, live):
     """Names each hunk of the change whose revert alone turns no passing row into another result; exit 1 on one."""
     ref = base_ref(options.ref)
@@ -1107,11 +1338,14 @@ def run_per_hunk(options, task, root, live):
 
         finished, counting = collections.Counter(), threading.Lock()
 
-        def mutant_survives(copy, file, text, start, end, replacement, where):
+        def mutant_survives(copy, file, text, start, end, replacement, where, narrow):
             path = pathlib.Path(copy, file)
             data = text.encode()
+            if narrow:
+                replacement = level(data, start, end, replacement)  # a moved line would reach checks no statement of the mutant runs
             mutated = data[:start] + replacement + data[end:]
-            alive = sweep.alive(copy, file, b"file\0" + mutated, lambda: path.write_bytes(mutated), lambda: path.write_text(text))
+            alive = sweep.alive(copy, file, b"file\0" + mutated, lambda: path.write_bytes(mutated), lambda: path.write_text(text),
+                                narrow and functools.partial(narrow, mutated, data[start:end]))
             # jobs end in any order, so the count is of the file's mutants finished, which reaches the total last
             with counting:
                 finished[file] += 1
@@ -1123,6 +1357,12 @@ def run_per_hunk(options, task, root, live):
             by_file.setdefault(hunk[0], []).append(hunk)
         unneeded, conditions, mutants, unjudged, crowded = [], 0, 0, [], []
         gate = LoadGate()
+        swept = {file: pathlib.Path(first, file).read_bytes() for file in by_file
+                 if file.endswith(".py") and pathlib.Path(first, file).is_file() and "fixtures" not in pathlib.PurePosixPath(file).parts}
+        if swept:
+            # in a clone of its own, since a traced check may leave files behind
+            shutil.copytree(first, os.path.join(folder, "reach"), symlinks=True)
+            reach = Reach(sweep, runners, os.path.join(folder, "reach"), swept)
         with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
             reverts = {}
             for file, group in by_file.items():
@@ -1157,7 +1397,8 @@ def run_per_hunk(options, task, root, live):
                 # a file whose every hunk is unneeded is named already, so only one a criterion needs is made to raise
                 made = [mutant for each in needed + [raised_at_start(text if python else "")] * bool(kept_hunks) for mutant in each]
                 tried[file] = [(number, start, end, replacement, kind, text,
-                                pool.submit(gate.run, in_a_copy, mutant_survives, file, text, start, end, replacement, f" of {len(made)} in {file}, file {place} of {len(by_file)}"))
+                                pool.submit(gate.run, in_a_copy, mutant_survives, file, text, start, end, replacement, f" of {len(made)} in {file}, file {place} of {len(by_file)}",
+                                            functools.partial(reach.narrowed, file, number, kind) if file in swept else None))
                                for number, start, end, replacement, kind in made]
             for file in by_file:
                 unneeded += [f"{file}:{line}: unneeded hunk: a hunk whose revert fails no criterion is unneeded, or its criterion is vacuous" for _, line, _ in alone[file]]

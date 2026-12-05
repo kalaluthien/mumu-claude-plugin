@@ -29,7 +29,7 @@ BODY = f"A summary.\n\n## Goal\n\nDo it.\n\nPath: caller: the probe run; meets: 
 GIT_CONFIG = "[user]\n\tname = probe\n\temail = probe@example.com\n[init]\n\tdefaultBranch = main\n[maintenance]\n\tautoDetach = false\n[gc]\n\tautoDetach = false\n"
 # a session's own variables, which would let a script under test reach the live herdr or hc, the session's transcript or another repository
 SESSION_PREFIXES = ("HERDR_", "HC_", "CLAUDE", "TEAMWORK_", "GH_", "GIT_")
-KEPT = ("GIT_ALLOW_PROTOCOL",)  # set by a caller that bars the network
+KEPT = ("GIT_ALLOW_PROTOCOL", "TEAMWORK_CASE")  # set by a caller that bars the network, and by `run_every` for a sweep that tells its cases apart
 DETAIL = 1500  # characters of a fail line's detail, its head and its tail kept
 _refusal_logs, _refused = [], []
 
@@ -340,9 +340,17 @@ class Monitor:
 
 def run_every(script, flag, names):
     """Run SCRIPT once per name of NAMES, a list or dict read twice, as `SCRIPT FLAG <name>`, all at once, since each run keeps its own scratch folder, the longest case alone sets the wall time
-    and a Ctrl-C reaches every case, none left queued to start after it; print each failing run's last lines and `FAIL <name>` in the order of NAMES, then `PASS` or `FAIL`; 0 when all pass, else 1."""
+    and a Ctrl-C reaches every case, none left queued to start after it; print each failing run's last lines and `FAIL <name>` in the order of NAMES, then `PASS` or `FAIL`; 0 when all pass, else 1.
+    `TEAMWORK_CASES`, when set, names the only cases to run, and each run gets its name as `TEAMWORK_CASE` unless an outer run set one, so a hunk sweep tells
+    each case's processes apart and runs only the cases a mutant reaches, all at once under one limit as a whole run would."""
+    picked = os.environ.get("TEAMWORK_CASES")
+    names = [name for name in names if picked is None or name in picked.split()]
+    outer = os.environ.get("TEAMWORK_CASE")
+    # a case gets no pick, so a runner it starts runs all its own cases
+    environment = {key: value for key, value in os.environ.items() if key != "TEAMWORK_CASES"}
     failed = []
-    for name, done in zip(names, concurrent.futures.ThreadPoolExecutor(len(names)).map(lambda name: subprocess.run([sys.executable, str(script), flag, name], capture_output=True, text=True), names)):
+    for name, done in zip(names, concurrent.futures.ThreadPoolExecutor(max(len(names), 1)).map(
+            lambda name: subprocess.run([sys.executable, str(script), flag, name], capture_output=True, text=True, env={**environment, "TEAMWORK_CASE": outer or name}), names)):
         if done.returncode:
             failed.append(name)
             print("\n".join((done.stdout + done.stderr).strip().splitlines()[-20:] + [f"FAIL {name}"]))
