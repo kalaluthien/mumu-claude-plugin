@@ -17,6 +17,11 @@ exit 1 on any failure:
 - `reached-lines`: the sweep prints the findings and exit status of a sweep whose checks and runners all run outside the trace, while a traced check
   runs for the mutants of the lines it runs, a runner told apart by its cases only the cases that run them, and a check or runner the trace cannot
   follow, whole or in one case, or whose own process runs the line, runs whole; a check that prints a runner's `PASS` is held.
+- `reach-kept`: on a change adding two Python files, each run by one check, and a note no check reads, a sweep after a committed edit to the second
+  and the note replays every mutant of the first and sweeps the rest again, and one after an edit to the note alone, which no revert reads, replays
+  every revert and mutant, each printing the findings a `--fresh` sweep prints.
+- `checkout-pass-kept`: a sweep after `run-criteria.py <task>` passed in a clean checkout runs no check at the head, replaying both, and one after it
+  passed with an untracked file there runs them.
 
 usage: replay-hunk-speed.py [--case <name>]..."""
 import pathlib
@@ -458,9 +463,46 @@ def main(args):
     cases = replay_probe.Cases(only=options.case or ())
     if cases.wanted("reached-lines"):
         reached_lines(cases)
+    if any([cases.wanted(name) for name in ("reach-kept", "checkout-pass-kept")]):
+        reach_kept(cases)
     if any([cases.wanted(name) for name in ("same-findings-fewer-checks", "second-sweep-replayed", "timeout-not-kept")]):
         swept_again(cases)
     return cases.finish()
+
+
+KEPT_TESTS = ["python3 -c 'import a, sys; sys.exit(a.one(1) != 2)'", "python3 -c 'import b, sys; sys.exit(b.two(3) != 6)'"]
+
+
+def reach_kept(cases):
+    with replay_probe.scratch("hunk-reach-kept-") as work:
+        box = replay_probe.Sandbox(work)
+        box.git("checkout", "-qb", "change")
+        (box.repository / "a.py").write_text("def one(number):\n    return number + 1\n")
+        (box.repository / "b.py").write_text("def two(number):\n    return number * 2\n")
+        (box.repository / "notes.md").write_text("Two helpers.\n")
+        box.git("add", "a.py", "b.py", "notes.md")
+        box.git("commit", "-qm", "change")
+        counter = work / "runs.txt"
+        body = replay_probe.write_text(box.work, "body.md", "## Definition of done\n\n" + "".join(CHECK.format(n=n, counter=counter, test=test) for n, test in enumerate(KEPT_TESTS, 1)))
+        at_head = box.python(SCRIPT, body, timeout=300)
+        first = sweep(box, counter, tests=KEPT_TESTS)
+        made = re.findall(r"mutant \d+ of (\d+) in a\.py", first[3])
+        (box.repository / "b.py").write_text("def two(number):\n    return 2 * number\n")
+        (box.repository / "notes.md").write_text("Two small helpers.\n")
+        box.git("commit", "-qam", "edit")
+        (box.repository / "scratch.txt").write_text("untracked\n")
+        dirty = box.python(SCRIPT, body, timeout=300)
+        again = sweep(box, counter, tests=KEPT_TESTS)
+        fresh = sweep(box, counter, "--fresh", tests=KEPT_TESTS)
+        (box.repository / "notes.md").write_text("Two tiny helpers.\n")
+        box.git("commit", "-qam", "note")
+        noted = sweep(box, counter, tests=KEPT_TESTS)
+        swept = len(re.findall(r"run-criteria: (?:reverting|mutant) ", noted[3]))
+        cases.step("reach-kept", made and f"cached: {made[0]} reverts and mutants replayed" in again[3] and again[:2] == fresh[:2] and again[2] < fresh[2]
+                   and noted[:2] == fresh[:2] and f"cached: {swept} reverts and mutants replayed" in noted[3],
+                   f"a.py mutants: {made}; runs {again[2]} against fresh {fresh[2]}\n{again[3]}\n-- fresh:\n{fresh[3]}\n-- after a note's edit:\n{noted[3]}")
+        cases.step("checkout-pass-kept", at_head.returncode == dirty.returncode == 0 and "cached: 2 checks replayed" in first[3] and "checks replayed" not in again[3],
+                   f"{at_head.stdout}\n{first[3]}\n-- after an untracked file:\n{again[3]}")
 
 
 def swept_again(cases):

@@ -70,8 +70,14 @@ a Python check that only stats the file or opens it relative to a folder's descr
 trace's, so a mutant only one of these would fail is wrongly named surviving. Each mutant's run stops at the first that fails, the checks that failed most so far first,
 in parallel, each job in its own clone of the head, as many as `--jobs`, a count of 1 or more, or else the CPU count, a job starting while the machine's 1-minute load is below its CPU count or none of the sweep's jobs runs, and a waiting start waking when any check job on the machine ends, as LoadGate says, and a live check starts one session at a time; give a long check time with `--timeout`; it never fetches.
 A revert's or mutant's result is kept in the git common dir's `teamwork-clone-sweeps/` and replayed, by any session, while the head's files, that file's text, the
-passing criteria, the timeout and the files outside the repository they name are the same, unless a check timed out, met the live-run cap or a missing watched path, or started a live session: `cached: <n> reverts and
-mutants replayed` follows, and `--fresh` sweeps them again.
+passing criteria, the timeout and the files outside the repository they name are the same, unless a check timed out, met the live-run cap or a missing watched path, or failed a live check: `cached: <n> reverts and
+mutants replayed` follows, and `--fresh` sweeps them again. When the change touches a Python file it sweeps, a revert's or Python mutant's result is kept too under the files of the merge base
+and the files the change touches but those, Python or data, that none of its checks or cases, traced at the head, runs or reads, so a later head that changed only such files replays it; a file of another code
+or one with its executable bit counts as read, as does every file when a check's own command reads a data file the change touches as text, while a read the trace
+trusts unseen, as above, is no read here either.
+The checks at the head replay a pass of `run-criteria.py <task>` in the checkout when it has no uncommitted change, since the clone holds the same files.
+When every `[check]` names its parts by `covers:` (below), a file only a `[score]` covers is neither reverted nor mutated, since the score judges it, and
+`left to the judge's [score]: <file>, ...` names those files.
 With `--since <sha>`, the head of the last sweep, it reverts and mutates only the hunks a line of which changed between that sha and the head,
 and counts the rest as `unchanged since <sha>, not swept`, since the last sweep already judged them; the checks at the head still run first.
 
@@ -537,10 +543,11 @@ class Live:
 class Memory:
     """The `pass` of each check on one tree of files, kept in the git common dir's `teamwork-passes/`, so a check whose files did not change runs once for every session of the repository."""
 
-    def __init__(self, root, tree, scope, fresh):
+    def __init__(self, root, tree, scope, fresh, also=()):
         self.root = root
         self.folder = pathlib.Path(git_output("rev-parse", "--path-format=absolute", "--git-common-dir", cwd=root), "teamwork-passes")
         self.prefix = f"{tree}\0{scope}\0" if tree else None  # no tree, no memory
+        self.recalled = [f"{tree}\0{other}\0" for other in (scope, *also)] if tree else []  # ALSO: scopes whose pass stands for this one's
         self.fresh = fresh
         self.replayed = 0
 
@@ -548,19 +555,21 @@ class Memory:
         """The memory of the files as they are now: this one, unless its maker, whose files can change under it, gives it another."""
         return self
 
-    def entry(self, detail):
-        return self.folder / hashlib.sha256((self.prefix + detail).encode()).hexdigest()[:32]
+    def entry(self, detail, prefix=None):
+        return self.folder / hashlib.sha256(((prefix or self.prefix) + detail).encode()).hexdigest()[:32]
 
     def recall(self, detail):
-        """(status, output) of the check's earlier pass on these files, or None."""
+        """(status, output) of the check's earlier pass on these files, in this scope or one that stands for it, or None."""
         if self.prefix is None or self.fresh:
             return None
-        try:
-            status, out = json.loads(self.entry(detail).read_text())
-        except (OSError, ValueError):
-            return None
-        self.replayed += 1
-        return status, out
+        for prefix in self.recalled:
+            try:
+                status, out = json.loads(self.entry(detail, prefix).read_text())
+            except (OSError, ValueError):
+                continue
+            self.replayed += 1
+            return status, out
+        return None
 
     def keep(self, detail, status, out):
         if self.prefix is not None:
@@ -577,8 +586,10 @@ class Memory:
 class Sweep:
     """Whether the rows passing at the head all still pass with one file changed, the checks that failed most tried first, each result kept in the git common dir's `teamwork-clone-sweeps/`."""
 
-    def __init__(self, root, held, options, live):
+    def __init__(self, root, held, options, live, changed):
         self.held = held
+        self.changed = changed  # {path: its blob at the head, or None when gone} of each file the change touches
+        self.base = git_output("rev-parse", f"{git_output('merge-base', base_ref(options.ref), 'HEAD', cwd=root)}^{{tree}}", cwd=root)
         self.options = options
         self.live = live
         self.kills = collections.Counter()
@@ -586,19 +597,39 @@ class Sweep:
         self.folder = pathlib.Path(git_output("rev-parse", "--path-format=absolute", "--git-common-dir", cwd=root), "teamwork-clone-sweeps")
         outside = [outside_files(criteria_check.expectation(criterion[2])[0], root) for _, criterion in held]
         # a check that names a folder outside the repository reads files no key holds, so its results are never kept
+        self.outside = None if None in outside else outside
         self.prefix = None if None in outside else json.dumps([git_output("rev-parse", "HEAD^{tree}", cwd=root), options.timeout, held, outside])
         self.replayed = 0
         self.unswept = set()
         os.environ.pop("PYTHONPYCACHEPREFIX", None)  # bytecode kept outside a clone would outlive the text it was made from
 
+    def entry(self, prefix, file, state):
+        return self.folder / hashlib.sha256(f"{prefix}\0{file}\0".encode() + state).hexdigest()[:32]
+
+    def replay(self, entries):
+        """The kept result of the first of ENTRIES that holds one, as True for alive, or None."""
+        for entry in entries if not self.options.fresh else []:
+            if entry.exists():
+                with self.lock:
+                    self.replayed += 1
+                return entry.read_text() == "alive"
+        return None
+
     def alive(self, copy, file, state, change, undo, narrow=None):
-        """True when every row NARROW() names, every held row by default, passes in COPY with FILE made STATE by CHANGE, which UNDO takes back."""
-        entry = self.folder / hashlib.sha256(f"{self.prefix}\0{file}\0".encode() + state).hexdigest()[:32] if self.prefix else None
-        if entry and not self.options.fresh and entry.exists():
-            with self.lock:
-                self.replayed += 1
-            return entry.read_text() == "alive"
-        held = narrow() if narrow else self.held
+        """True when every row NARROW() names, every held row by default, passes in COPY with FILE made STATE by CHANGE, which UNDO takes back; kept
+        under the head's files, and for a narrowed mutant also under the base's files and those of the change its rows reach, so a later head that
+        changed only files they do not reach replays it."""
+        entries = [self.entry(self.prefix, file, state)] if self.prefix else []
+        found = self.replay(entries)
+        if found is not None:
+            return found
+        held, unreached = narrow() if narrow else (self.held, set())
+        if narrow and self.outside is not None:
+            files = {path: blob for path, blob in self.changed.items() if path not in unreached}
+            entries.append(self.entry(json.dumps([self.base, self.options.timeout, held, self.outside, sorted(files.items(), key=str)]), file, state))
+            found = self.replay(entries[-1:])
+            if found is not None:
+                return found
         with self.lock:
             order = sorted(held, key=lambda held: -self.kills[held[0]])
         change()
@@ -608,7 +639,8 @@ class Sweep:
             for cache in list(pathlib.Path(copy).rglob("__pycache__")):
                 shutil.rmtree(cache, ignore_errors=True)
             for label, criterion in order:
-                result, settled = self.judged(criterion, copy)
+                result, done = self.judged(criterion, copy)
+                settled = settled and done
                 if result == "capped":
                     capped = label
                 elif result != "pass":
@@ -623,23 +655,25 @@ class Sweep:
         if killer:
             with self.lock:
                 self.kills[killer] += 1
-        if entry and settled:
+        if entries and settled:
             try:
                 self.folder.mkdir(parents=True, exist_ok=True)
-                entry.write_text("killed" if killer else "alive")
+                for entry in entries:
+                    entry.write_text("killed" if killer else "alive")
             except OSError:
                 pass  # a git dir the run cannot write is no reason to lose the sweep
         return killer is None
 
     def judged(self, criterion, copy):
-        """(result, settled) of one held row in COPY; a timeout, the live-run cap or a missing watched path, whose status is None, and a live check,
-        whose session may fail for a rate limit or a login, are not settled, so a later sweep runs them again instead of replaying them."""
+        """(result, settled) of one held row in COPY; a timeout, the live-run cap or a missing watched path, whose status is None, and a live check
+        that failed, whose session may have failed for a rate limit or a login, are not settled, so a later sweep runs them again instead of replaying them."""
         detail = criterion[2]  # a held row passed, so it is a `[check]` with a test
         command, test = criteria_check.expectation(detail)
         status, out = execute(command, detail, copy, self.options.timeout, self.live)
         if out == CAPPED.format(self.live.cap):
             return "capped", False
-        return criteria_check.verdict(test, status, out), status is not None and not criteria_check.live_stage(detail)
+        result = criteria_check.verdict(test, status, out)
+        return result, status is not None and (result == "pass" or not criteria_check.live_stage(detail))
 
     def report(self):
         return f"\ncached: {self.replayed} reverts and mutants replayed from an earlier sweep of the same files; --fresh sweeps them again" if self.replayed else ""
@@ -1195,9 +1229,10 @@ class Reach:
     """Which lines of the swept Python files each held row runs at the head, a held runner told apart by the case each of its processes runs for, as
     `run_every` names it; a row whose trace cannot be trusted reaches every line. The rows are traced when first asked, so a sweep replayed whole traces none."""
 
-    def __init__(self, sweep, runners, copy, texts):
-        self.sweep, self.runners, self.copy, self.texts = sweep, runners, copy, texts
-        self.targets = ({hashlib.sha256(data).hexdigest(): len(data) for data in texts.values()}, {os.path.basename(file) for file in texts})
+    def __init__(self, sweep, runners, copy, texts, watched):
+        """TEXTS: {path: text} of each swept file; WATCHED: the same of each file the change touches that only Python runs, whose runs and reads are traced too."""
+        self.sweep, self.runners, self.copy, self.texts, self.watched = sweep, runners, copy, texts, watched
+        self.targets = ({hashlib.sha256(data).hexdigest(): len(data) for data in (watched | texts).values()}, {os.path.basename(file) for file in texts})
         self.rows = {}  # label to {case name or None for the whole row: what `traced` found}
         self.lock = threading.Lock()
 
@@ -1216,25 +1251,60 @@ class Reach:
                 whole.setdefault(sha, set()).update(numbers)
         return {None: whole}
 
-    def narrowed(self, file, line, kind, mutated, cut):
-        """The held rows, and a runner's cases, that may meet the mutant of KIND at LINE of the swept FILE, which makes it MUTATED by changing its bytes CUT."""
+    def traced_rows(self):
         with self.lock:
             for label, criterion in self.sweep.held:
                 if label not in self.rows:
                     self.rows[label] = self.row(label, criterion)
+
+    def unreached(self, kept, runs):
+        """The files of the change that none of RUNS, the traces of the rows KEPT, runs or reads at the head; none when one of them cannot be traced."""
+        data = {os.path.basename(path) for path in self.watched if not path.endswith(".py")}
+        # a check's own text reader of a data file the change touches reads it where no trace sees
+        if any(found is None for found in runs) or any(TEXT_READERS.search(command) and any(name in command for name in data)
+                                                        for command in (criteria_check.expectation(criterion[2])[0] for _, criterion in kept)):
+            return set()
+        reached = {found_sha for found in runs for found_sha, numbers in found.items() if numbers}
+        return {path for path, data in (self.watched | self.texts).items() if hashlib.sha256(data).hexdigest() not in reached}
+
+    def whole(self):
+        """(every held row, the files of the change none of them runs or reads at the head), for a revert, which every held row judges."""
+        self.traced_rows()
+        return self.sweep.held, self.unreached(self.sweep.held, [found for cases in self.rows.values() for found in cases.values()])
+
+    def narrowed(self, file, line, kind, mutated, cut):
+        """(the held rows, and a runner's cases, that may meet the mutant of KIND at LINE of the swept FILE, which makes it MUTATED by changing its bytes CUT,
+        the Python files of the change none of them runs or reads at the head), the second empty when one of them cannot be traced."""
+        self.traced_rows()
         lines = None if kind == "start of the file" or beyond_statement(self.texts[file], mutated, cut) else reach_lines(self.texts[file].decode(), line, kind == "line")
         sha = hashlib.sha256(self.texts[file]).hexdigest()
-        kept = []
+        kept, runs = [], []
         for label, criterion in self.sweep.held:
             cases = self.rows[label]
             met = [name for name, found in cases.items() if found is None or found.get(sha, set()) & (found.get(sha, set()) if lines is None else lines | {0})]
             if len(met) == len(cases) or None in met:
                 kept.append((label, criterion))
+                runs += cases.values()
             elif met:
                 command = criteria_check.expectation(criterion[2])[0]
-                chosen = f"export TEAMWORK_CASES={shlex.quote(' '.join(met))}; {command}"
+                # sorted, since the trace names the cases in the order they ran, which differs between runs
+                chosen = f"export TEAMWORK_CASES={shlex.quote(' '.join(sorted(met)))}; {command}"
                 kept.append((label, (*criterion[:2], criterion[2].replace(f"`{command}`", f"`{chosen}`", 1))))
-        return kept
+                runs += [cases[name] for name in met] + [cases[None]] * (None in cases)  # the runner's own process runs beside its cases
+        return kept, self.unreached(kept, runs)
+
+
+def left_to_scores(found, files):
+    """The FILES, sorted, that a `[score]` of FOUND covers by `covers:` and no `[check]` does, since a revert of theirs is judged by the score; none
+    when a `[check]` names no `covers:`, since it covers every part."""
+    def covers(detail, file):
+        return any(file == path or file.startswith(path + "/") for path in (part.partition("#")[0].rstrip("/") for part in covered_parts(detail)))
+
+    checks = [detail for kind, _, detail in found if kind == "check"]
+    if any(not covered_parts(detail) for detail in checks):
+        return []
+    return sorted(file for file in files if not any(covers(detail, file) for detail in checks)
+                  and any(covers(detail, file) for kind, _, detail in found if kind == "score"))
 
 
 def run_per_hunk(options, task, root, live):
@@ -1244,6 +1314,8 @@ def run_per_hunk(options, task, root, live):
     hunks = split_hunks(diff.decode("latin-1"))
     found = [(str(n), criterion) for n, criterion in enumerate(task_criteria(task), 1)]
     runners = sorted({file for file, _, _ in hunks if RUNNER.search(file)})
+    left = left_to_scores(task_criteria(task), {file for file, _, _ in hunks})
+    hunks = [hunk for hunk in hunks if hunk[0] not in left]
     if options.since:
         # a hunk no line of which moved since the last sweep keeps that sweep's result, so only the moved ones are swept
         moved = changed_lines(root, options.since)
@@ -1253,8 +1325,15 @@ def run_per_hunk(options, task, root, live):
         hunks = [hunk for hunk in hunks if hunk not in kept]
     found += [(file, ("check", file, f"`{'bun' if file.endswith('.ts') else 'python3'} {file}` exits 0")) for file in runners]
 
-    # a check that passed on the head's files is replayed, so a second sweep of the same head runs none
-    memory = Memory(root, git_output("rev-parse", "HEAD^{tree}", cwd=root), "hunks in a clone", options.fresh)
+    # a check that passed on the head's files is replayed, so a second sweep of the same head runs none; a clean checkout at the head's tree held
+    # the files the clone holds, so its pass in `run-criteria.py <task>` stands for the clone's
+    tree = git_output("rev-parse", "HEAD^{tree}", cwd=root)
+    clean = not git_output("status", "--porcelain", cwd=root) and tree_of_files(root) == tree
+    memory = Memory(root, tree, "hunks in a clone", options.fresh, [f"{root}\0{git_state(root)}"] * clean)
+    names = call(["git", "-c", "core.quotepath=false", "diff", "--no-renames", "--name-only", "-z", f"{ref}...HEAD"], cwd=root, text=True).stdout.split("\0")
+    listed = call(["git", "--literal-pathspecs", "ls-tree", "-r", "-z", "HEAD", "--", *filter(None, names)], cwd=root, text=True).stdout.split("\0") if any(names) else []
+    blobs = dict(reversed(entry.split(" ", 2)[2].split("\t", 1)) for entry in listed if entry)
+    changed = {name: blobs.get(name) for name in names if name}
 
     def results(copy):
         """Label to result of each row in COPY."""
@@ -1275,7 +1354,7 @@ def run_per_hunk(options, task, root, live):
             print(*[f"{label}: fails at the head: make it pass first, since a hunk cannot be judged by a criterion that does not" for label in failing], sep="\n")
             print(live.report(), end="")
             return 1
-        sweep = Sweep(root, [(label, criterion) for label, criterion in found if at_head[label] == "pass"], options, live)
+        sweep = Sweep(root, [(label, criterion) for label, criterion in found if at_head[label] == "pass"], options, live, changed)
         jobs = options.jobs or os.cpu_count()
         copies = queue.Queue()
         for n in range(jobs):
@@ -1326,7 +1405,7 @@ def run_per_hunk(options, task, root, live):
                     path.chmod(stat.S_IMODE(mode))
 
             state = b"absent" if absent else (b"link\0" if symlink else b"file\0") + text.encode("latin-1")
-            return sweep.alive(copy, group[0][0], state, revert, restore)
+            return sweep.alive(copy, group[0][0], state, revert, restore, reach.whole if swept else None)
 
         def judged_file(copy, group):
             """(hunks needed by no row, hunks not judged one by one) of a file of many hunks, judged whole and by halves."""
@@ -1362,7 +1441,11 @@ def run_per_hunk(options, task, root, live):
         if swept:
             # in a clone of its own, since a traced check may leave files behind
             shutil.copytree(first, os.path.join(folder, "reach"), symlinks=True)
-            reach = Reach(sweep, runners, os.path.join(folder, "reach"), swept)
+            # a file of another code, or one run by its own mode, runs where no Python trace sees, so it stays in every key
+            watched = {name: pathlib.Path(first, name).read_bytes() for name, blob in changed.items() if blob and pathlib.Path(first, name).is_file()
+                       and not pathlib.Path(first, name).is_symlink() and (name.endswith(".py") or pathlib.PurePosixPath(name).suffix not in COMMENTS
+                                                                            and not os.access(pathlib.Path(first, name), os.X_OK))}
+            reach = Reach(sweep, runners, os.path.join(folder, "reach"), swept, watched)
         with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
             reverts = {}
             for file, group in by_file.items():
@@ -1416,6 +1499,8 @@ def run_per_hunk(options, task, root, live):
                         unneeded.append(f"{file}:{number}: surviving mutant: no criterion fails when the {kind} `{' '.join(data[start:end].decode().split())[:80]}` becomes `{replacement.decode().strip()}`, so make a criterion fail on it or drop it")
     print(f"hunks: {len(hunks)} reverted against {ref}, {conditions} conditions made False, {mutants} mutants made, {len(unneeded)} unneeded"
           + (f", {len(kept)} unchanged since {options.since}, not swept" if options.since else ""))
+    if left:
+        print(f"left to the judge's [score]: {', '.join(left)}: only a [score] covers them by `covers:`, so their hunks are not reverted")
     print(*unneeded, sep="\n")
     print(*[f"{file}: {count} hunks not judged one by one, since reverting them together fails a criterion; --each judges each" for file, count in unjudged]
           + [f"{file}:{line}: {count} lines not judged one by one; --each judges each" for file, line, count in crowded]

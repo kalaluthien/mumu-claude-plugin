@@ -32,7 +32,12 @@
 - `while-condition`: a change adding a `while` loop whose test no check reaches makes `--hunks` name that test as an unneeded condition, never
   negating it again as a comparison, and a check that runs through the loop makes it name none;
 - `capped-live`: with three of the four live runs used, a live check watching both files, beside a plain check that needs the second, makes
-  `--hunks` print that the first file was not swept by the live check, and not the second, which the plain check needs, name no hunk unneeded and exit 0.
+  `--hunks` print that the first file was not swept by the live check, and not the second, which the plain check needs, name no hunk unneeded and exit 0;
+- `live-pass-kept`: on a change to three files, a plain check of the second, tried first, and a live check of the first, a second sweep one revert at a
+  time replays the revert of the second file, which the plain check fails, and of the third, which both pass with the live check run last, and
+  runs again the revert of the first, which the live check fails, printing the same findings;
+- `score-left`: a check covering the second file by `covers:` beside a score covering the first makes `--hunks` name the first file as left to the
+  score and revert it not, while the third, which no criterion covers, is reverted; with a check that names no `covers:` it reverts the first too.
 
 usage: replay-hunk-revert.py"""
 import pathlib
@@ -190,6 +195,30 @@ def replay(folder):
     counted.unlink()
     cases.step("capped-live", done.returncode == 0 and "a.txt: not swept by 1" in done.stdout and "0 unneeded" in done.stdout and "b.txt" not in done.stdout,
                (done.returncode, done.stdout, done.stderr))
+    git("checkout", "-q", "-b", "kept", "change")
+    (work / "c.txt").write_text("new\n")
+    git("add", "c.txt")
+    git("commit", "-qm", "kept")
+    claude = replay_probe.write_text(sandbox.bin, "claude", "#!/bin/sh\ncat a.txt\n")
+    claude.chmod(0o755)
+    body = folder / "kept.md"
+    body.write_text(BODY.format(command="grep -q new b.txt && echo ok")
+                    + "2. [check] **The probe reads the first file**: `claude -p probe | grep -q new && echo ok` prints `ok`; watches: a.txt b.txt; on base nothing.\n")
+    swept = [sandbox.python(SCRIPT, "--hunks", "--jobs", "1", "--ref", "main", body, timeout=RUN_SECONDS) for _ in range(2)]
+    claude.unlink()
+    findings = [[line for line in done.stdout.splitlines() if line.startswith("hunks:") or ": unneeded" in line] for done in swept]
+    cases.step("live-pass-kept", [done.returncode for done in swept] == [1, 1] and findings[0] == findings[1] == ["hunks: 3 reverted against main, 0 conditions made False, 0 mutants made, 1 unneeded",
+               "c.txt:1: unneeded hunk: a hunk whose revert fails no criterion is unneeded, or its criterion is vacuous"]
+               and "cached: 2 reverts and mutants replayed" in swept[1].stdout,
+               "\n--\n".join(done.stdout + done.stderr for done in swept))
+    body = folder / "left.md"
+    for covers, more in (("`b.txt`", "`a.txt`"), ("", "`a.txt`")):
+        body.write_text(BODY.format(command="grep -q new b.txt && echo ok").replace("on base nothing.", f"on base nothing{'; covers: ' + covers if covers else ''}.")
+                        + f"2. [score] **The first file reads well**: sample: a.txt; rubric: yes 2, no 0; covers: {more}\n")
+        swept.append(sandbox.python(SCRIPT, "--hunks", "--ref", "main", body, timeout=RUN_SECONDS))
+    cases.step("score-left", "left to the judge's [score]: a.txt, c.txt" not in swept[2].stdout and "left to the judge's [score]: a.txt:" in swept[2].stdout
+               and "hunks: 2 reverted" in swept[2].stdout and "a.txt:1: unneeded hunk" not in swept[2].stdout and "c.txt:1: unneeded hunk" in swept[2].stdout
+               and "left to" not in swept[3].stdout and "a.txt:1: unneeded hunk" in swept[3].stdout, "\n--\n".join(done.stdout + done.stderr for done in swept[2:]))
     return cases.finish()
 
 
