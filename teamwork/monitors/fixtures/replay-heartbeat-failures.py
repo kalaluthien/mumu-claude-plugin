@@ -25,7 +25,10 @@ commands that fail while a flag file exists, and print `ok <case>` or `fail <cas
 - `young-run-old-shell`: on a stand-in `ps`, a `run-criteria.py` run aged ten minutes under a shell aged two hours whose command line names it prints no `slow` line, while
   runs past an hour, started by `uv` or by Python alone, each print one dated by their own process.
 
-usage: replay-heartbeat-failures.py [--case young-run-old-shell]"""
+Each group of cases runs at once in a sandbox of its own, a process each, so the longest group alone sets the wall time; then it prints `PASS` or `FAIL`, each failing group's last lines and `FAIL <group>` before it.
+
+usage: replay-heartbeat-failures.py [--case <group>]   (a group: host, start-error, restart-feed, damaged-feed, start-role, manager-gone, sub-folder, young-run-old-shell)"""
+import concurrent.futures
 import json
 import os
 import pathlib
@@ -71,10 +74,16 @@ exec "{replay_probe.FAKE_HERDR / "herdr"}" "$@"
     return herdr_flag, alternate_flag, once_flag, git_flag, garbled_flag, misnamed_flag
 
 
-def wait(live, polls):
-    """Wall time for POLLS polls at the monitor's period, since a failed list leaves no call in the fake herdr's log to count."""
+def wait(live, polls, seen):
+    """Whether the monitor still runs once SEEN came true and then the wall time of POLLS polls at its period passed, since a failed list leaves no call in the
+    fake herdr's log to count, and a monitor slow to start under load would otherwise meet no fault at all."""
+    shown = live.until(seen)
     time.sleep(polls * 0.1 + 0.5)
-    return live.process.poll() is None
+    return shown and live.process.poll() is None
+
+
+def erred(live):
+    return lambda: "error heartbeat:" in live.text()
 
 
 def young_run_old_shell(cases):
@@ -100,34 +109,36 @@ def young_run_old_shell(cases):
         cases.step("young-run-old-shell", shown and slow == expected, f"slow lines {slow}")
 
 
-def main(args):
-    if {"-h", "--help"} & set(args):
-        print(__doc__)
-        return 0
-    if args not in ([], ["--case", "young-run-old-shell"]):
-        usage_parser.refuse_call(__doc__, usage_parser.misfit(args))
-    cases = replay_probe.Cases("heartbeat failures")
-    young_run_old_shell(cases)
-    if args:
-        return cases.finish()
-    with replay_probe.scratch("heartbeat-failures-") as work:
-        manager, worker = replay_probe.agent("x-manager", 1, "working"), replay_probe.agent("r-worker", 2, "working")
-        sandbox = replay_probe.Sandbox(work, [manager, worker, replay_probe.agent("d-worker", 6, "done")])
-        herdr_flag, alternate_flag, once_flag, git_flag, garbled_flag, misnamed_flag = stand_ins(sandbox, work)
-        body = replay_probe.write_text(work, "body.md", "Probe the heartbeat.\n")
-        (sandbox.repository / "x").mkdir()  # the scope of a task filed for the manager of project x
+MANAGER, WORKER = replay_probe.agent("x-manager", 1, "working"), replay_probe.agent("r-worker", 2, "working")
 
-        def file(title):
-            return sandbox.python(USE_BOARD, "file", "--title", title, "--body", body, "--scope", "x", pane="w1:p1").stdout.strip().rsplit("/", 1)[-1].removesuffix(".json")
 
-        first = file("Probe an unrouted task")
-        route, idle = f"route #{first} ", "idle d-worker: holds nothing open"
+class Team:
+    """A sandbox in WORK whose workspace holds a working manager of project x, a working worker and a `done` one, its fault flags as `stand_ins` names them,
+    a task body, and one task `first` filed for that manager, whose `route` line, beside the done worker's `idle` line, its heartbeat prints."""
+
+    def __init__(self, work):
+        self.sandbox = replay_probe.Sandbox(work, [MANAGER, WORKER, replay_probe.agent("d-worker", 6, "done")])
+        self.flags = stand_ins(self.sandbox, work)
+        self.body = replay_probe.write_text(work, "body.md", "Probe the heartbeat.\n")
+        (self.sandbox.repository / "x").mkdir()  # the scope of a task filed for the manager of project x
+        self.first = self.file("Probe an unrouted task")
+        self.route, self.idle = f"route #{self.first} ", "idle d-worker: holds nothing open"
+
+    def file(self, title):
+        return self.sandbox.python(USE_BOARD, "file", "--title", title, "--body", self.body, "--scope", "x", pane="w1:p1").stdout.strip().rsplit("/", 1)[-1].removesuffix(".json")
+
+
+def host(cases):
+    with replay_probe.scratch("heartbeat-host-") as work:
+        team = Team(work)
+        sandbox, file, first, route, idle = team.sandbox, team.file, team.first, team.route, team.idle
+        herdr_flag, alternate_flag, once_flag, git_flag, garbled_flag, misnamed_flag = team.flags
         with sandbox.monitor("w1:p1", POLLS, work / "host.log") as live:
             shown = live.until(lambda: route in live.text() and idle in live.text())
             before = live.text()
             herdr_flag.touch()
             began = time.monotonic()
-            during = wait(live, FAILED_POLLS) and live.text()
+            during = wait(live, FAILED_POLLS, lambda: herdr_flag.read_text().count("x") >= FAILED_POLLS) and live.text()
             calls, spent = herdr_flag.read_text().count("x"), time.monotonic() - began
             herdr_flag.unlink()
             after = live.polls(3) and live.text()
@@ -151,7 +162,7 @@ def main(args):
             git_flag.touch()
             # a write by the real git signals a change, so the next poll reads the board through the failing one
             sandbox.python(USE_BOARD, "comment", first, "--reported", "probe the fault", pane="w1:p2", PATH=sandbox.environment["PATH"].split(os.pathsep, 1)[1])
-            failing = wait(live, FAILED_POLLS) and live.text()
+            failing = wait(live, FAILED_POLLS, erred(live)) and live.text()
             git_flag.unlink()
             second = file("Probe a task after the fault")
             routed = live.until(lambda: f"route #{second} " in live.text())
@@ -159,7 +170,7 @@ def main(args):
             cases.step("error", failing and len(errors) == 1 and routed and live.process.poll() is None, f"error lines {errors}; routed after: {routed}; {live.text()[-400:]!r}")
 
             garbled_flag.touch()
-            garbled = wait(live, FAILED_POLLS) and live.text()
+            garbled = wait(live, FAILED_POLLS, lambda: live.text().count("error heartbeat:") == 2) and live.text()
             garbled_flag.unlink()
             third = file("Probe a task after the garbled list")
             routed = live.until(lambda: f"route #{third} " in live.text())
@@ -167,17 +178,29 @@ def main(args):
             cases.step("session-error", garbled and len(errors) == 1 and routed and live.process.poll() is None,
                        f"error lines {errors}; routed after: {routed}; {live.text()[-400:]!r}")
 
+
+def start_error(cases):
+    with replay_probe.scratch("heartbeat-start-") as work:
+        team = Team(work)
+        sandbox, file = team.sandbox, team.file
+        garbled_flag, misnamed_flag = team.flags[4:]
         started = {}
         for flag, fault in ((garbled_flag, "garbled"), (misnamed_flag, "misnamed")):  # a fault from the first poll on, before any poll has worked
             flag.touch()
             with sandbox.monitor("w1:p1", POLLS, work / f"start-{flag.name}.log") as live:
-                failing = wait(live, FAILED_POLLS) and live.text()
+                failing = wait(live, FAILED_POLLS, erred(live)) and live.text()
                 flag.unlink()
                 task = file(f"Probe a task after a {fault} start")
                 routed = live.until(lambda: f"route #{task} " in live.text())
                 errors = [line for line in live.text().splitlines() if line.startswith("error heartbeat:")]
                 started[flag.name] = failing and len(errors) == 1 and routed and live.process.poll() is None or f"error lines {errors}; #{task} routed: {routed}; {live.text()[-300:]!r}"
         cases.step("start-error", all(result is True for result in started.values()), started)
+
+
+def restart_feed(cases):
+    with replay_probe.scratch("heartbeat-feed-") as work:
+        team = Team(work)
+        sandbox, first = team.sandbox, team.first
 
         def feeds(log, after=None):
             with sandbox.monitor("w1:p1", POLLS, work / log) as live:
@@ -194,16 +217,28 @@ def main(args):
         said = " ".join(fed_next)
         cases.step("restart-feed", len(fed_first) == 1 and len(fed_next) == 1 and "posted while down" in said and "fed while running" not in said, fed_first + fed_next)
 
-        kept = sandbox.repository / ".teamwork" / "heartbeat" / "x-manager.json"
-        damaged, rewritten = {}, {}
-        for text in DAMAGED:
+
+def damaged_feed(cases):
+    def started(text):
+        """(the `error` and `feed` lines of a heartbeat that starts on a kept feed file holding TEXT, whether it wrote that file anew), in a sandbox of its own."""
+        with replay_probe.scratch("heartbeat-damaged-") as work:
+            sandbox = Team(work).sandbox
+            kept = sandbox.repository / ".teamwork" / "heartbeat" / "x-manager.json"
+            kept.parent.mkdir(parents=True, exist_ok=True)
             kept.write_text(text)
             with sandbox.monitor("w1:p1", POLLS, work / "damaged.log") as live:
                 live.polls(3)
-                damaged[text] = [line for line in live.text().splitlines() if line.startswith(("error ", "feed "))]
-            rewritten[text] = kept.read_text() != text
-        cases.step("damaged-feed", damaged == dict.fromkeys(DAMAGED, []) and all(rewritten.values()), {"lines": damaged, "rewritten": rewritten})
+                return [line for line in live.text().splitlines() if line.startswith(("error ", "feed "))], kept.read_text() != text
 
+    seen = dict(zip(DAMAGED, concurrent.futures.ThreadPoolExecutor(len(DAMAGED)).map(started, DAMAGED)))
+    damaged, rewritten = {text: lines for text, (lines, _) in seen.items()}, {text: anew for text, (_, anew) in seen.items()}
+    cases.step("damaged-feed", damaged == dict.fromkeys(DAMAGED, []) and all(rewritten.values()), {"lines": damaged, "rewritten": rewritten})
+
+
+def start_role(cases):
+    with replay_probe.scratch("heartbeat-role-") as work:
+        team = Team(work)
+        sandbox, route, git_flag = team.sandbox, team.route, team.flags[3]
         with sandbox.monitor("w1:p1", POLLS, work / "outside.log", GIT_DIR=work / "no-repository") as live:
             live.polls(3)
             outside = live.text()
@@ -220,6 +255,10 @@ def main(args):
         cases.step("start-role", whole.startswith(role) and route in whole and "error gaps:" not in whole and broken.startswith(role) and broken.count("error gaps:") == 1
                    and outside.startswith(role) and "\n" not in outside, f"read whole: {whole!r}; with git failing: {broken!r}; outside a repository: {outside!r}")
 
+
+def manager_gone(cases):
+    with replay_probe.scratch("heartbeat-gone-") as work:
+        sandbox, manager, worker = Team(work).sandbox, MANAGER, WORKER
         sentinel, plain = replay_probe.agent("x-sentinel", 3, "idle"), replay_probe.agent("probe-shell", 4, "idle")
         elsewhere = replay_probe.agent("y-manager", 5, "working", workspace="w2")
         sandbox.herdr([manager, worker, sentinel, plain, elsewhere])
@@ -249,6 +288,12 @@ def main(args):
                        and mine.text().count("holds nothing:") == 1 and not errors,
                        f"with the manager: {calm}; with only its successor: {successor}; after it left: {first}; back: {back}; after it left again: {counts}; errors: {errors};"
                        f" the worker's: {mine.text()!r}")
+
+
+def sub_folder(cases):
+    with replay_probe.scratch("heartbeat-folder-") as work:
+        team = Team(work)
+        sandbox, body = team.sandbox, team.body
         (sandbox.repository / "z" / "deep").mkdir(parents=True)
         boss = replay_probe.agent("top-manager", 8, "working", workspace="w3")
         helper = replay_probe.agent("s-worker", 9, "working", workspace="w3")
@@ -322,6 +367,22 @@ def main(args):
         cases.step("sub-folder question", above[:-3] == [1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 1, 0, 0] and below[:-3] == [1, 1, 1, 1, 1, 1, 0, 0, 0, 1, 0, 0, 1] and late == [True, False],
                    {"keys": keys, "root": above, "the folder's manager": below, "the read again": late})
         cases.step("folder rebalance", above[-3:] == [1, 1, 0] and below[-3:] == [0, 1, 1], {"keys": keys[-3:], "root": above[-3:], "the folder's manager": below[-3:]})
+
+
+GROUPS = {"host": host, "start-error": start_error, "restart-feed": restart_feed, "damaged-feed": damaged_feed, "start-role": start_role, "manager-gone": manager_gone,
+          "sub-folder": sub_folder, "young-run-old-shell": young_run_old_shell}
+
+
+def main(args):
+    if {"-h", "--help"} & set(args):
+        print(__doc__)
+        return 0
+    if args and (len(args) != 2 or args[0] != "--case" or args[1] not in GROUPS):
+        usage_parser.refuse_call(__doc__, usage_parser.misfit(args))
+    if not args:
+        return replay_probe.run_every(__file__, "--case", list(GROUPS))
+    cases = replay_probe.Cases("heartbeat failures")
+    GROUPS[args[1]](cases)
     return cases.finish()
 
 

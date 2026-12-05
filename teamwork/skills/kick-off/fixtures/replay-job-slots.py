@@ -20,7 +20,11 @@ Print `ok <case>` or `fail <case>: <detail>` per case, then `PASS` or `FAIL`, th
 - `sampled`: a `--pass` run waiting for a held slot past `--run-timeout` exits 1 naming that limit;
 - `unwritable`: a run that cannot make the slot folder, or may not write in it, runs its check.
 
+With no case named, the cases run CASES_AT_ONCE at a time, each a call of its own, since each keeps its own scratch folder and so its own slots; then it
+prints each failing case's last lines and `FAIL <case>`, then `PASS` or `FAIL`.
+
 usage: replay-job-slots.py [--case <name>]..."""
+import concurrent.futures
 import os
 import pathlib
 import resource
@@ -210,8 +214,9 @@ def waiting(slots):
     replay_probe.write_text(slots.work, "sitecustomize.py", COUNT)
     slots.box.environment.update(PYTHONPATH=str(slots.work), TEAMWORK_SLOT_LOCKS=str(locks))
     run = slots.start(slots.check("held", 0), preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_NOFILE, (40, 40)))
-    if slots.wait(lambda: slots.notes("held") or run.poll() is not None, 6):
-        return False, "the check started, or the run ended, while every slot was held"
+    # the 6 s count from the run's first lock, since a loaded machine may take seconds to start it
+    if not slots.wait(locks.exists, 60) or slots.wait(lambda: slots.notes("held") or run.poll() is not None, 6):
+        return False, "the run took no lock, or the check started, or the run ended, while every slot was held"
     taken, calls = len(locks.read_text()), len(listed.read_text().splitlines())
     return 0 < taken < 300 and calls == 1, (taken, calls)
 
@@ -347,6 +352,7 @@ def unwritable(slots):
     return all(holds for holds, _ in seen), seen
 
 
+CASES_AT_ONCE = 4  # more cases at once on a loaded machine start a run too late for the waits a case times
 CASES = {"overlap": ("2", overlap), "killed": ("1", killed), "default": (None, default), "nested": ("1", nested), "waiting": ("8", waiting), "small": (None, small), "turn": ("1", turn), "ordered": ("1", ordered), "siblings": ("1", siblings), "stale": ("1", stale), "patience": ("1", patience), "limit": ("1", limit), "queued": ("1", queued), "sampled": ("1", sampled), "unwritable": (None, unwritable)}
 
 
@@ -358,6 +364,16 @@ def main(args):
     if wrong is not None or len(args) % 2:
         usage_parser.refuse_call(__doc__, "--case: wants its name" if wrong is None else usage_parser.misfit(args[wrong:]))
     began = time.monotonic()
+    if not args:
+        calls = concurrent.futures.ThreadPoolExecutor(CASES_AT_ONCE).map(lambda name: subprocess.run([sys.executable, __file__, "--case", name], capture_output=True, text=True), CASES)
+        failed = []
+        for name, done in zip(CASES, calls):
+            if done.returncode:
+                failed.append(name)
+                print("\n".join((done.stdout + done.stderr).strip().splitlines()[-20:] + [f"FAIL {name}"]))
+        print("FAIL" if failed else "PASS")
+        print(f"run time: {time.monotonic() - began:.0f} s")
+        return 1 if failed else 0
     cases = replay_probe.Cases(only=args[1::2])
     for name, (count, case) in CASES.items():
         if cases.wanted(name):

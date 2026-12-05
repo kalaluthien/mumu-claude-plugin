@@ -22,8 +22,12 @@ Each case is a class of line found in past managers' transcripts (#1202):
 - parked-task-silent: a task the owner parked, by `decide --by owner --holders owner`, gets no `route` line, no `idle` line naming it, and no `rebalance` line,
   in a worker's queue, for the queue that waits on it, or for a file another task shares with it; each returns once the owner's word unparks it
 
-usage: replay-heartbeat-lines.py [--verbose] [parked-task-silent]
-With a case name, only the parked cases run. `--verbose` prints each use-board.py call and its output on stderr."""
+Each group of cases runs at once in a scratch repository of its own, a process each, and each heartbeat of `idle-monitor` in one of its own, so the longest
+alone sets the wall time; then it prints `PASS` or `FAIL`, each failing group's last lines and `FAIL <group>` before it.
+
+usage: replay-heartbeat-lines.py [--verbose] [--case <group>]   (a group: prompts, landing, transcript, notices, feed, parked-task-silent)
+With a group, only its cases run, each printed. `--verbose` prints each use-board.py call and its output on stderr, running the groups one by one."""
+import concurrent.futures
 import json
 import pathlib
 import shlex
@@ -138,13 +142,34 @@ def line_cases(team, cases):
     (sandbox.bin / "herdr").unlink()
     cases.step("answer-stale", not about(out, f"answer #{asks}") and "/" in (team.work / "answered").read_text(), "\n".join(out + [(team.work / "answered").read_text()]))
 
-    transcript = sandbox.config / "projects" / "p" / "sess1.jsonl"
+
+BACKGROUND = replay_probe.agent("b-worker", 2, "idle", agent_session={"value": "sess1"})
+
+
+def tool_records(*pairs):
+    """A transcript's records: a block that answers no tool call, then per pair of PAIRS a call of its tool NAME and its result, CONTENT and RESULT."""
+    written = [{"type": "user", "message": {"content": [{"type": "text", "text": "go on"}]}}]
+    for number, (name, content, result) in enumerate(pairs):
+        written += [{"type": "assistant", "message": {"content": [{"type": "tool_use", "id": f"t{number}", "name": name, "input": {}}]}},
+                    {"type": "user", "toolUseResult": result, "message": {"content": [{"type": "tool_result", "tool_use_id": f"t{number}", "content": content}]}}]
+    return written
+
+
+def harness(team):
+    """The transcript of BACKGROUND, a worker TEAM's board names as a task's holder."""
+    transcript = team.sandbox.config / "projects" / "p" / "sess1.jsonl"
     transcript.parent.mkdir(parents=True)
+    team.file("Probe a task a harness runs", holder="b-worker")
+    return transcript
+
+
+def transcript_cases(team, cases):
+    transcript = harness(team)
+
     started = [{"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "t1", "name": "Bash", "input": {}}]}},
                {"type": "user", "toolUseResult": {"backgroundTaskId": "abc"}, "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "content": "Command running in background with ID: abc"}]}}]
     transcript.write_text("".join(json.dumps(record) + "\n" for record in started))
-    team.file("Probe a task a harness runs", holder="b-worker")
-    background = replay_probe.agent("b-worker", 2, "idle", agent_session={"value": "sess1"})
+    background = BACKGROUND
     running = team.heartbeat(background)
     replayed = {"type": "api-request-blob", "message": {"content": started[0]["message"]["content"] + started[1]["message"]["content"]}}  # a request blob repeats old tool results
     with transcript.open("a") as out:
@@ -163,11 +188,7 @@ def line_cases(team, cases):
     cases.step("idle-moved", not moved and len(printed) == 1, "\n".join(moved + ["--"] + printed))
 
     def records(*pairs):
-        written = [{"type": "user", "message": {"content": [{"type": "text", "text": "go on"}]}}]  # a block that answers no tool call
-        for number, (name, content, result) in enumerate(pairs):
-            written += [{"type": "assistant", "message": {"content": [{"type": "tool_use", "id": f"t{number}", "name": name, "input": {}}]}},
-                        {"type": "user", "toolUseResult": result, "message": {"content": [{"type": "tool_result", "tool_use_id": f"t{number}", "content": content}]}}]
-        transcript.write_text("".join(json.dumps(record) + "\n" for record in written))
+        transcript.write_text("".join(json.dumps(record) + "\n" for record in tool_records(*pairs)))
         return about(team.heartbeat(background), "idle b-worker")
 
     failed = records(("Bash", "Exit code 1", "Error: Exit code 1"))
@@ -176,26 +197,33 @@ def line_cases(team, cases):
     resumed = records(("SendMessage", '{"success": true, "resumedAgentId": "a1"}', {}))
     cases.step("idle-agent", not started_agent and not resumed, "\n".join(started_agent + ["--"] + resumed))
 
-    def notified(tool, *notes):
-        records((tool, "started", {"taskId": "abc"}))
-        with transcript.open("a") as out:
-            out.write("".join(json.dumps({"type": "queue-operation", "content": f"<task-notification>\n<task-id>abc</task-id>\n{note}\n</task-notification>"}) + "\n" for note in notes))
-        return about(team.heartbeat(background), "idle b-worker")
 
+def notified(tool, *notes):
+    """The `idle b-worker` lines of a heartbeat over a transcript in which the worker started TOOL, then NOTES came, in a scratch repository of its own."""
+    with replay_probe.scratch("heartbeat-notice-") as work:
+        team = Team(work)
+        written = tool_records((tool, "started", {"taskId": "abc"}))
+        written += [{"type": "queue-operation", "content": f"<task-notification>\n<task-id>abc</task-id>\n{note}\n</task-notification>"} for note in notes]
+        harness(team).write_text("".join(json.dumps(record) + "\n" for record in written))
+        return about(team.heartbeat(BACKGROUND), "idle b-worker")
+
+
+def notice_cases(cases):
     def told(event, summary="wait"):
         return f'<summary>Monitor event: "{summary}"</summary>\n<event>{event}</event>'
 
     event = told("<status>completed</status> [Monitor expired after 1m] </summary>\n<event>[Monitor expired after 1m]", "<status>completed</status>")
     # an ordinary event may open with a bracket, or quote a notice after its own text
     ordinary = [told(line) for line in ("[binary frame, 9 bytes]", "[info] tick", "tick [Monitor expired after 1m]")]
-    busy = notified("Monitor") + notified("Monitor", event, *ordinary) + notified("Workflow")
-    closed = [notified("Monitor", event, told(f"[{end}]")) for end in (
+    still = [("Monitor",), ("Monitor", event, *ordinary), ("Workflow",)]
+    ended = [("Monitor", event, told(f"[{end}]")) for end in (
         "Monitor expired after 30m", "Monitor timed out", "Monitor stopped", "Monitor stopped \u2014 too much output (2 events suppressed over 30s)",
         "WebSocket closed: 1000", "WebSocket upgrade rejected: HTTP 403", "Dropped 2097152-byte frame (exceeds 1048576); closing")]
-    statuses = [notified("Workflow", f"<status>{status}</status>\n<summary>ended</summary>") for status in ("completed", "failed", "killed", "stopped")]
-    orphaned = notified("Monitor", "<task-id>def</task-id>\n<task-id>__orphan_summary__:shell</task-id>\n<status>stopped</status>")
-    second = notified("Monitor", told("tick") + "\n</task-notification>\n<task-notification>\n<task-id>abc</task-id>\n<status>completed</status>")
-    idle = closed + statuses + [orphaned, second]
+    ended += [("Workflow", f"<status>{status}</status>\n<summary>ended</summary>") for status in ("completed", "failed", "killed", "stopped")]
+    ended += [("Monitor", "<task-id>def</task-id>\n<task-id>__orphan_summary__:shell</task-id>\n<status>stopped</status>"),
+              ("Monitor", told("tick") + "\n</task-notification>\n<task-notification>\n<task-id>abc</task-id>\n<status>completed</status>")]
+    heard = list(concurrent.futures.ThreadPoolExecutor(len(still + ended)).map(lambda call: notified(*call), still + ended))
+    busy, idle = [line for lines in heard[:len(still)] for line in lines], heard[len(still):]
     cases.step("idle-monitor", not busy and all(len(lines) == 1 for lines in idle), "\n".join(busy + ["--"] + [str(lines) for lines in idle]))
 
 
@@ -253,21 +281,25 @@ def parked_cases(team, cases):
                f"route, idle, queue, shared seen before {before} {first_out} parked {parked} {parked_out} behind {behind} after {after} {after_out}")
 
 
+GROUPS = {"prompts": monitor_cases, "landing": line_cases, "transcript": transcript_cases, "notices": notice_cases, "feed": feed_cases, "parked-task-silent": parked_cases}
+
+
 def main(args):
     global VERBOSE
     words = [argument for argument in args if argument != "--verbose"]
-    if words not in ([], ["parked-task-silent"]):
-        usage_parser.refuse_call(__doc__, usage_parser.misfit(words))
+    if words and (words[0] != "--case" or len(words) != 2 or words[1] not in GROUPS):
+        usage_parser.refuse_call(__doc__, f"no group {words[1]}" if words[:1] == ["--case"] and len(words) == 2 else usage_parser.misfit(words))
     VERBOSE = "--verbose" in args
+    # each call printed goes to this process's stderr, so `--verbose` runs the groups one by one here
+    if not words and not VERBOSE:
+        return replay_probe.run_every(__file__, "--case", list(GROUPS))
     cases = replay_probe.Cases()
-    if not words:
-        with replay_probe.scratch("heartbeat-lines-") as work:
-            team = Team(work)
-            monitor_cases(team, cases)
-            line_cases(team, cases)
-            feed_cases(team, cases)
-    with replay_probe.scratch("heartbeat-parked-") as work:
-        parked_cases(Team(work), cases)
+    for name in words[1:] or GROUPS:
+        if name == "notices":
+            notice_cases(cases)
+        else:
+            with replay_probe.scratch("heartbeat-lines-") as work:
+                GROUPS[name](Team(work), cases)
     return cases.finish()
 
 

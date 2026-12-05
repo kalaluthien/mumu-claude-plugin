@@ -26,8 +26,9 @@ of job slots of its own, and print `ok <case>` or `FAIL <case>: <detail>` per ca
 - `unwritable`: a check that cannot make the slot folder, or may not write in it, runs its runner.
 
 usage: replay-job-slots.py [--case <name>]...
-Exits 0 on `PASS`, 1 on `FAIL`, 2 with this text for another argument. Standard library only, Python 3.14."""
+With no case named, the cases run CASES_AT_ONCE at a time, each a call of its own, since each keeps its own Claude config and so its own slots. Exits 0 on `PASS`, 1 on `FAIL`, 2 with this text for another argument. Standard library only, Python 3.14."""
 
+import concurrent.futures
 import os
 import pathlib
 import resource
@@ -273,8 +274,9 @@ def waiting(slots):
     locks = slots.work / "locks"
     check = slots.check(slots.root("root", [RUNNER % str(slots.log)]), {"PATH": f"{stand_ins}{os.pathsep}{os.environ['PATH']}", "PYTHONPATH": str(stand_ins), "LOCKS": str(locks)},
                         preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_NOFILE, (40, 40)))
-    if slots.wait(lambda: slots.notes() or check.poll() is not None, 6):
-        return False, "a runner started, or the check ended, while every slot was held"
+    # the 6 s count from the check's first lock, since a loaded machine may take seconds to start it
+    if not slots.wait(locks.exists, 60) or slots.wait(lambda: slots.notes() or check.poll() is not None, 6):
+        return False, "the check took no lock, or a runner started, or the check ended, while every slot was held"
     taken, calls = len(locks.read_text()), len(listed.read_text().splitlines())
     return 0 < taken < 300 and calls == 1, (taken, calls)
 
@@ -378,6 +380,7 @@ def unwritable(slots):
     return all(holds for holds, _ in seen), seen
 
 
+CASES_AT_ONCE = 4  # more cases at once on a loaded machine start a check too late for the waits a case times
 CASES = {"whole": whole, "together": together, "fresh": fresh, "small": small, "waiting": waiting, "bytes": bytes_replaced, "options": options, "skipped": skipped, "calls": calls, "crowded": crowded, "deep": deep, "queued": queued, "turn": turn, "ordered": ordered, "siblings": siblings, "stale": stale, "default": default, "nested": nested, "unwritable": unwritable}
 
 
@@ -389,7 +392,12 @@ def main(args):
         print(__doc__, file=sys.stderr)
         return 2
     began, failed = time.monotonic(), []
-    for name in args[1::2] or CASES:
+    if not args:
+        calls = concurrent.futures.ThreadPoolExecutor(CASES_AT_ONCE).map(lambda name: subprocess.run([sys.executable, __file__, "--case", name], capture_output=True, text=True), CASES)
+        for name, done in zip(CASES, calls):
+            print(f"ok {name}" if done.returncode == 0 else (done.stdout + done.stderr).strip().splitlines()[0] if done.stdout.strip() else f"FAIL {name}: exit {done.returncode}, {done.stderr.strip()[-600:]}")
+            failed += [] if done.returncode == 0 else [name]
+    for name in args[1::2]:
         with tempfile.TemporaryDirectory() as work:
             slots = Slots(pathlib.Path(work).resolve())
             try:

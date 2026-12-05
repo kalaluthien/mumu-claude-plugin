@@ -14,12 +14,16 @@ checker under `fixtures/` that holds them too. Print `ok <case>` or `fail <case>
 - `old-lines-spared`: neither sweep names a line the change did not add, nor a line of the checker under `fixtures/`;
 - `error-handler`: on a change that adds a script naming error handlers by `errors=` and by place, to `decode`, `encode` and `str`, beside one that is a variable, `None` or `True` and a handler's name given to another call, and that adds a handler on its own line to a
   call of a script that named one already, a check that reads only bytes every handler reads alike makes `--hunks` name each added text handler as a surviving mutant, and one that reads a byte outside UTF-8 names none;
-- `odd-handler`: on a change that adds a script naming as a handler a text holding a NUL, a lone surrogate and a name the registry lacks, and as a codec the first two, and calling `str` on a handler's name alone, `--hunks` ends and names no error handler.
+- `odd-handler`: on a change that adds a script naming as a handler a text holding a NUL, a lone surrogate and a name the registry lacks, and as a codec the first two, and calling `str` on a handler's name alone, `--hunks` ends and names no error handler;
+- `progress-file`: while a `--hunks` sweep whose output is piped still runs, `.teamwork/criteria-progress/repo.log` in the main checkout already holds a `mutant 1 of` line, made by the first sweep, a second sweep leaves only its own stderr progress lines there, a sweep whose data folder is a file prints its progress lines to stderr alone, and a sweep outside a repository ends naming the missing base, with no traceback.
 
 usage: replay-hunk-mutants.py [--case <name>]..."""
 import pathlib
 import re
+import shutil
+import subprocess
 import sys
+import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "lib"))
 import replay_probe  # noqa: E402
@@ -183,6 +187,51 @@ def odd_handler(cases):
         cases.step("odd-handler", "mutants made" in said and "Traceback" not in said and "error handler" not in said and "the codec" not in said, said)
 
 
+SLOW = "import subprocess, sys, time\ntime.sleep(1)\nprint(subprocess.run([sys.executable, 'sum.py'], capture_output=True, text=True).stdout.strip() == '3' and 'ok' or 'no')\n"
+SUMMED = "## Definition of done\n\n1. [check] **The sum prints 3 for the change**: `python3 fixtures/check-sum.py` prints `ok`; on base nothing.\n"
+
+
+def progress_file(cases):
+    with replay_probe.scratch("hunk-progress-") as work:
+        box = replay_probe.Sandbox(work)
+        log = box.repository / ".teamwork" / "criteria-progress" / "repo.log"
+        box.git("checkout", "-qb", "change")
+        (box.repository / "fixtures").mkdir()
+        (box.repository / "sum.py").write_text("print(1 + 2)\n")
+        (box.repository / "fixtures" / "check-sum.py").write_text(SLOW)
+        box.git("add", "sum.py", "fixtures")
+        box.git("commit", "-qm", "change")
+        body = replay_probe.write_text(box.work, "body.md", SUMMED)
+
+        def swept():
+            """(whether the sweep still ran when its progress file first held a mutant line, that file's text then, its stderr's progress lines, all it printed)."""
+            sweep = replay_probe.Group([sys.executable, str(SCRIPT), "--hunks", "--ref", "main", "--jobs", "1", "--fresh", body], cwd=box.repository, env=box.environment,
+                                       stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            seen, until = "", time.monotonic() + 600
+            try:
+                while sweep.poll() is None and time.monotonic() < until and "mutant 1 of" not in seen:
+                    seen = log.read_text() if log.exists() else ""
+                    time.sleep(0.1)
+                running = sweep.poll() is None
+                out, err = sweep.communicate(timeout=max(1, until - time.monotonic()))
+            finally:
+                sweep.kill()
+            return running, seen, [line for line in err.splitlines() if line.startswith("run-criteria: ")], f"read mid-run: {seen!r}\n{out}{err}"
+
+        # the first sweep makes the folder; the second empties what the first left, so the file ends holding its lines alone
+        running, seen, _, said = swept()
+        again, _, lines, said_again = swept()
+        kept = log.read_text().splitlines() if log.exists() else []
+        # a data folder the sweep cannot write in leaves its progress on stderr alone
+        shutil.rmtree(log.parent)
+        log.parent.write_text("")
+        _, _, blocked, said_blocked = swept()
+        outside = box.run([sys.executable, SCRIPT, "--hunks", body], cwd=box.work)
+        cases.step("progress-file", running and again and "mutant 1 of 3 in sum.py" in seen and lines and kept == lines and blocked and "Traceback" not in said_blocked
+                   and outside.returncode == 1 and "Traceback" not in outside.stderr and "name the base with --ref" in outside.stderr,
+                   f"{said}\n--\n{said_again}\n-- unwritable: {said_blocked}\n-- outside a repository: {outside.stdout}{outside.stderr}")
+
+
 def main(args):
     parser = usage_parser.parser(__doc__)
     parser.add_argument("--case", action="append")
@@ -192,6 +241,8 @@ def main(args):
         error_handler(cases)
     if cases.wanted("odd-handler"):
         odd_handler(cases)
+    if cases.wanted("progress-file"):
+        progress_file(cases)
     if not any([cases.wanted(name) for name in ("survivors-named", "all-killed", "old-lines-spared")]):
         return cases.finish()
     with replay_probe.scratch("hunk-mutants-") as work:

@@ -43,7 +43,7 @@ A check run in an export of `--base` or a clone of `--hunks` has every process s
 `--hunks` holds beside the `[check]`s each fixture runner the change adds or edits, a `replay-*.py` or `replay-*.ts` directly in a `fixtures/` folder, run to exit 0,
 so a task of `[score]`s alone is swept too; a runner that fails at the head is not held.
 `--hunks` first runs the `[check]`s at the head and, when one fails there and in the checkout, prints `<n>: fails at the head` for it and judges no hunk, exit 1; it then reverts each hunk of the change from the base (`--ref`, else as `--base`) to the head alone in a clone of the head, which holds the checkout's history and refs,
-runs the `[check]`s there, prints to stderr one progress line per reverted group and per mutant below, its count and the seconds since the run began, and prints `<file>:<line>: unneeded hunk` for each hunk whose revert turns no row that passes at the
+runs the `[check]`s there, prints to stderr one progress line per reverted group and per mutant below, its count and the seconds since the run began, each also appended to `.teamwork/criteria-progress/<checkout folder name>.log` in the main checkout, which the sweep empties as it starts, so `tail -1` of that file reads how far a sweep whose output is piped is, and prints `<file>:<line>: unneeded hunk` for each hunk whose revert turns no row that passes at the
 head into another result: a hunk whose revert fails no criterion is unneeded, or its criterion is vacuous. Exit 1 on any such
 hunk; a check that fails in the clone but passes in the checkout, such as one that reads a file git does not track, never counts:
 `<n>: not swept` is printed for it. A live check the live-run cap stops cannot judge a revert, so the revert counts as needed when every other check passes, and
@@ -156,8 +156,15 @@ def within(limit):
 
 
 def progress(text):
-    """A line to stderr saying how far the run is, so a run that still moves reads apart from one that hangs."""
-    print(f"run-criteria: {text}, {time.monotonic() - started:.0f} s", file=sys.stderr, flush=True)
+    """A line to stderr and to `progress_log`, which a sweep sets, saying how far the run is, so a run that still moves reads apart from one that hangs."""
+    line = f"run-criteria: {text}, {time.monotonic() - started:.0f} s"
+    print(line, file=sys.stderr, flush=True)
+    if progress_log:
+        try:
+            with open(progress_log, "a") as log:
+                log.write(line + "\n")
+        except OSError:
+            pass  # a data folder the run cannot write leaves stderr alone to show progress
 
 
 def call(argv, cwd=None, env=None, text=False):
@@ -1369,6 +1376,21 @@ def run_since(options, task, root):
     return 0
 
 
+def progress_file(root):
+    """The sweep's progress file for the checkout ROOT, emptied, in the main checkout's data folder; None outside a repository, or when that folder cannot be written,
+    which leaves stderr alone to show progress."""
+    folder = data_folder.folder("criteria-progress")
+    if not folder:
+        return None
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        log = folder / f"{pathlib.Path(root).name}.log"
+        log.write_text("")
+        return log
+    except OSError:
+        return None
+
+
 def main(args):
     if {"-h", "--help"} & set(args):
         print(__doc__)
@@ -1400,6 +1422,8 @@ def main(args):
     if options.since and not options.hunks:
         return run_since(options, task, root)
     if options.hunks:
+        global progress_log  # the file a sweep's progress lines also go to, since a pipe after the run holds stderr until it ends
+        progress_log = progress_file(root)
         return run_per_hunk(options, task, root, Live(root, task))
     if options.base:
         return run_against_base(options, task, root, Live(root, task))
