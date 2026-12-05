@@ -4,7 +4,8 @@ and the one table `MAY` of which role may write which kind of record.
   its role by that name's form (None for a session in no team, such as the owner's own), and the prompts a person typed into it and the answers they picked in it
 - `check(verb, number, fields, writer)` why WRITER may not do VERB (a board write verb, or `abandon`) on task or change NUMBER, whose record FIELDS
   holds (for a comment its `text` and fields, for an abandon the change); empty when it may
-- `record(name)` keeps NAME as this session's name, raising ValueError when it would change the role it has"""
+- `record(name)` keeps NAME as this session's name, raising ValueError when it would change the role it has
+- `keep_started(session_id, replace)` keeps the name this process's session was started with as SESSION_ID's, for a later resume without `--name`; a name kept already stays unless REPLACE"""
 import collections
 import json
 import re
@@ -60,6 +61,13 @@ def record(name):
     if session_id:
         folder().mkdir(parents=True, exist_ok=True)
         (folder() / f"{session_id}.json").write_text(json.dumps({"name": name}))
+
+
+def keep_started(session_id, replace):
+    path = folder() / f"{session_id}.json"
+    if session_id and (name := agent.started_name()) and (replace or not path.exists()):
+        folder().mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"name": name}))
 
 
 def kind(verb, fields):

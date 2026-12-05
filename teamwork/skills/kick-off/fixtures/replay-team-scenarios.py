@@ -330,6 +330,40 @@ def startup_context(box):
         and all(re.match(r"You are \S+, a teamwork (worker|sentinel|manager): follow \S+/\1\.md\.", out) for out in followed), "\n".join([*held, *followed])
 
 
+def resumed_without_name(box):
+    """A session started as a worker and resumed without `--name` decides on the board as that worker, one that never started named does not, and of the session starts only a compaction keeps a name recorded since the start."""
+    box.herdr(TEAM)
+    session_id = "00000000-0000-4000-8000-000000000001"
+    named, resumed = ({"claude": words, "CLAUDE_CODE_SESSION_ID": session_id} for words in (["--name", "restored-worker"], ["--resume", session_id]))
+    record = box.config / "teamwork" / "session-names" / f"{session_id}.json"
+
+    def began(session, source, of=session_id):
+        return hook(box, None, {"hook_event_name": "SessionStart", "session_id": of, "source": source}, **session)
+
+    def use(*argv):
+        done = box.python(SCRIPTS / "use-board.py", *argv, **resumed)
+        return done.returncode, done.stdout + done.stderr
+
+    body = replay_probe.write_text(box.work, "body.md", "Probe a resume.\n")
+    filed = box.python(SCRIPTS / "use-board.py", "file", "--title", "Probe a resumed session", "--body", body, **named).stdout.strip()
+    task = filed.rsplit("/", 1)[-1]
+    decide = ("decide", task, "--decision", "keep the probe.", "--by", "restored-worker")
+    before = use(*decide)
+    printed = [began(named, "startup"), began(resumed, "resume")]
+    after = use(*decide)
+    if not record.exists():
+        return False, "\n".join(map(str, [filed, "no name kept", before, after, *printed]))
+    kept = []
+    for source in ("compact", "resume", "startup", "clear"):
+        record.write_text(json.dumps({"name": "renamed-worker"}))
+        printed.append(began(named, source))
+        kept.append(json.loads(record.read_text())["name"])
+    record.unlink()
+    printed += [began(named, "compact"), began(named, "startup", of="")]
+    files = [path.name for path in record.parent.iterdir()]
+    return before[0] != 0 and after[0] == 0 and kept == ["renamed-worker", "restored-worker", "restored-worker", "restored-worker"] and files == [record.name], "\n".join(map(str, [filed, before, after, kept, files, *printed]))
+
+
 def unlimited_calls():
     """Each call in the plugin's own code that waits on a program with no limit, or names `tool_call` without importing it."""
     # a user's own command and the monitor's compile of itself wait as long as they take
@@ -461,6 +495,7 @@ SCENARIOS = {
     "moved-start": moved_start,
     "heartbeat-start": heartbeat_start,
     "startup-context": startup_context,
+    "resumed-without-name": resumed_without_name,
 }
 
 

@@ -18,6 +18,7 @@ sys.path.insert(0, str(ROOT / "lib"))
 import agent  # noqa: E402
 import background_work  # noqa: E402
 import board  # noqa: E402
+import board_writers  # noqa: E402
 import install_line  # noqa: E402
 import record_types  # noqa: E402
 import session  # noqa: E402
@@ -349,6 +350,8 @@ def main(args):
         print(json.dumps({"hookSpecificOutput": {"hookEventName": kind, "permissionDecision": "deny", "permissionDecisionReason":
                           f"{missing[0]} does not exist, so nothing in this command ran; this plugin has that script at {found}."}}))
         return 0
+    if kind == "SessionStart":  # a host that restores the session resumes it without `--name`; a compaction keeps a name given since the start
+        board_writers.keep_started(event.get("session_id"), event.get("source") != "compact")
     # without its host's command no session has a name, so no role matches and the role's SessionStart text never comes to say why
     if kind == "SessionStart" and (missing := next(filter(None, map(install_line.missing, session.NEEDS)), None)):
         print(json.dumps({"systemMessage": missing}))
