@@ -259,16 +259,22 @@ def expanded_path(word):
     return None if "$" in word or "`" in word else word
 
 
+PLUGIN_ROOT = re.compile(r"\$\{CLAUDE_PLUGIN_ROOT\}|\$CLAUDE_PLUGIN_ROOT\b")
+
+
 def missing_script(command, cwd):
-    """The first script of this plugin the command names by a path that does not exist, with the plugin's files of that name, since a remembered path goes stale; a word of a
-    command passes when the command is `mv`, `cp`, `git`, `ls` or another that only names files, when the word follows `-c` or `-m` or another script, and a redirect's target,
-    a quoted message, a heredoc body and a comment are no word of a command."""
+    """(the path Bash runs, the plugin's files of that name, whether it is by `CLAUDE_PLUGIN_ROOT`) of the first script of this plugin the command names by a path that does not
+    exist, since a remembered path goes stale, or by `CLAUDE_PLUGIN_ROOT`, which Bash leaves empty, as only a skill's load fills it; a word of a command passes when the command
+    is `mv`, `cp`, `git`, `ls` or another that only names files, when the word follows `-c` or `-m` or another script, and a redirect's target, a quoted message, a heredoc body
+    and a comment are no word of a command."""
     for words in commands(command):
         for at, word in enumerate(words):
             path = expanded_path(word)
-            if path and path.endswith(".py") and f"/{ROOT.name}/" in path and not re.search(r"\s", path) and not pathlib.Path(cwd or ".", path).exists() \
+            rooted = bool(PLUGIN_ROOT.search(word))
+            if path and path.endswith(".py") and f"/{ROOT.name}/" in path and not re.search(r"\s", path) and (rooted or not pathlib.Path(cwd or ".", path).exists()) \
                     and not (set(map(os.path.basename, words[:at])) & MENTIONS or words[at - 1:at] in (["-c"], ["-m"]) or at and words[at - 1].endswith(".py")):
-                return path, sorted(str(file) for file in ROOT.rglob(pathlib.Path(path).name))
+                found = [path] if rooted and pathlib.Path(path).exists() else sorted(str(file) for file in ROOT.rglob(pathlib.Path(path).name))
+                return (expanded_path(PLUGIN_ROOT.sub("", word)) if rooted else path), found, rooted
     return None
 
 
@@ -312,8 +318,9 @@ def main(args):
     command = command_of(event)
     if kind == "PreToolUse" and (missing := missing_script(command, event.get("cwd"))):  # any session, since the stale path is the caller's, not its role's
         found = " or ".join(f"`{path}`" for path in missing[1]) or "nothing; find it in the playbook that names it"
+        why = "`CLAUDE_PLUGIN_ROOT` is empty in Bash, so this command runs " if missing[2] else ""
         print(json.dumps({"hookSpecificOutput": {"hookEventName": kind, "permissionDecision": "deny", "permissionDecisionReason":
-                          f"{missing[0]} does not exist, so nothing in this command ran; this plugin has that script at {found}."}}))
+                          f"{why}{missing[0]}, which does not exist, so nothing in this command ran; this plugin has that script at {found}."}}))
         return 0
     if kind == "SessionStart":  # a host that restores the session resumes it without `--name`; a compaction keeps a name given since the start
         board_writers.keep_started(event.get("session_id"), event.get("source"))

@@ -7,7 +7,8 @@ case holds, else `FAIL hook guards`, and exit 1 on any failure.
 
 usage: replay-hook-guards.py
 - missing: a script of this plugin that does not exist is denied naming the plugin's script of that name wherever it stands as a word, in any command, `if`, `while`, `else`, `sh -c '...'`, `eval`, a substitution or
-  a backtick included, by `${CLAUDE_PLUGIN_ROOT}`, `$CLAUDE_PLUGIN_ROOT` or `~/`; the same path as the target of `mv`, `cp` or a redirect, an operand of `git` or `ls`, in a quoted message, a heredoc body
+  a backtick included, by `${CLAUDE_PLUGIN_ROOT}`, `$CLAUDE_PLUGIN_ROOT` or `~/`, and any script of this plugin named by `CLAUDE_PLUGIN_ROOT`, which Bash leaves empty,
+  is denied naming the path Bash would run and the script's own; the same path as the target of `mv`, `cp` or a redirect, an operand of `git` or `ls`, in a quoted message, a heredoc body
   or a comment, the code of `python3 -c`, behind another variable or a substitution, or as an existing script, passes; a relative path is read from the event's `cwd`, not the hook's folder
 - github: each spelling of a `gh` issue write, with `gh` quoted, escaped or by its path, or a bundled `-fbody=x` or `-iXPOST`, is denied; reads, a quoted `gh` that is only an
   argument, an empty word, and a write to a pull request pass, with no error on stderr
@@ -45,8 +46,9 @@ MISSING = (
     (f"python3 \"{GONE}\"", True), (f"python3 '{GONE}'", True), (f"\"python3\" \"{GONE}\"", True), (f"python3 \"${{CLAUDE_PLUGIN_ROOT}}/skills/kick-off/scripts/gone-script.py\"", True),
     (f"case x in y) python3 {GONE} ;; esac", True), (f"python3 a.py\npython3 {GONE}", True), (f"ls x.py\n{GONE}", True), ("python3 $HOME/teamwork/gone-script.py", True), ("python3 ${HOME}/teamwork/gone-script.py", True),
     (f"echo \"$(python3 '{GONE}')\"", True), (f"bash -c \"python3 '{GONE}'\"", True), (f"python3 a.py {GONE}", False), (f"echo \"\" {GONE}", False), (f"echo sh -c 'python3 {GONE}'", False), (f": # python3 {GONE}", False), (f"ls x; true # it's python3 {GONE}", False), (f"python3 \"x {GONE}\"", False), (f"echo \"{GONE}\"", False), (f"echo '$(python3 {GONE})'", False),
-    ("python3 ~/teamwork/present-script.py", False), ("python3 $HOME/teamwork/present-script.py", False), ("python3 ${CLAUDE_PLUGIN_ROOT}/skills/kick-off/scripts/use-board.py read 1", False),
-    ("python3 $CLAUDE_PLUGIN_ROOT/skills/kick-off/scripts/use-board.py read 1", False), ("$(pwd)/teamwork/gone-script.py", False),
+    ("python3 ~/teamwork/present-script.py", False), ("python3 $HOME/teamwork/present-script.py", False), ("python3 ${CLAUDE_PLUGIN_ROOT}/skills/kick-off/scripts/use-board.py read 1", True),
+    ("python3 $CLAUDE_PLUGIN_ROOT/skills/kick-off/scripts/use-board.py read 1", True), ('"${CLAUDE_PLUGIN_ROOT}"/skills/kick-off/scripts/use-board.py read 1', True),
+    ("git log -- ${CLAUDE_PLUGIN_ROOT}/skills/kick-off/scripts/use-board.py", False), ("echo '${CLAUDE_PLUGIN_ROOT}/skills/kick-off/scripts/use-board.py'", False), ("$(pwd)/teamwork/gone-script.py", False),
     (f"env FOO=1", False), (f"timeout 5", False), (f"then", False),
     ("python3 ${CLAUDE_PLUGIN_ROOT}/skills/kick-off/scripts/gone-script.py", True), ("python3 $CLAUDE_PLUGIN_ROOT/skills/kick-off/scripts/gone-script.py", True),
     ("python3 ~/teamwork/gone-script.py", True), (f"python3 {STALE}", True),
@@ -116,8 +118,10 @@ def missing(sandbox, work):
     hook = ask(sandbox, f"python3 {STALE}", work)[0]
     named = f"{PLUGIN}/skills/kick-off/scripts/use-board.py"
     only = ask(sandbox, f"python3 {GONE}", work)[0]
+    rooted = ask(sandbox, '"${CLAUDE_PLUGIN_ROOT}"/skills/kick-off/scripts/use-board.py read 1', work)[0].get("permissionDecisionReason", "")
     return None if named in hook.get("permissionDecisionReason", "") and "nothing; find it" in only.get("permissionDecisionReason", "") \
-        else f"the denial named {hook.get('permissionDecisionReason')!r} and {only.get('permissionDecisionReason')!r}"
+        and f"`{named}`" in rooted and "is empty in Bash, so this command runs /skills/kick-off/scripts/use-board.py," in rooted \
+        else f"the denial named {hook.get('permissionDecisionReason')!r}, {only.get('permissionDecisionReason')!r} and {rooted!r}"
 
 
 def github(sandbox, work):
