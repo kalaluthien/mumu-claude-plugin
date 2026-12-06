@@ -9,7 +9,6 @@ usage: check-criteria.py <task> [--repository <folder>]
 usage: check-criteria.py [--task <task>] <body-file | -> [--repository <folder>]
 usage: check-criteria.py --title <title>
 usage: check-criteria.py --reason <what changed>
-usage: check-criteria.py --cut-off
 
 `--repository` names the checkout, main or worktree, whose board a task is read from, with no `cd`; a body-file path is read from that folder. A task is its number, `#n` or url; given alone it is read from the board, body and number. A word that names no file and no task
 on the board prints one line saying which, exit 1.
@@ -17,20 +16,19 @@ on the board prints one line saying which, exit 1.
 It reads the form only, never running a command, since whether a check passes on the base stays the judge's to find.
 After the lines it prints, once per defect named, what the defect means and how to fix it.
 
-A task numbered at or above `CUT_OFF`, or one given with no `--task`, must also hold at most 5 criteria, `[task]` parts
+A body must hold at most 5 criteria, `[task]` parts
 not counted, each `[check]` a scenario that prints `PASS`, on base `FAIL`, none running `check-repository.py`, and none only a text scan, such as a grep, an
 `awk` or inline code that reads a file and runs nothing, and a check that starts a live session (`claude -p`) must run it as its
-first pipe stage and say `watches: <path>...`, so run-criteria.py can replay its transcript. A task below it keeps the rules it was filed under.
-`--cut-off` prints `CUT_OFF`.
+first pipe stage and say `watches: <path>...`, so run-criteria.py can replay its transcript.
 
 `--title` and `--reason` print a `write: <defect>` line for each defect `use-board.py file` or `title` would refuse in the title, or `edit` in its `--reason`
 line, and exit 1; a text they accept prints nothing and exits 0.
 
-Under the same rule it prints a `write: <defect>` line for each defect `use-board.py file` would refuse in the body, its summary line, headings and criterion names
+It also prints a `write: <defect>` line for each defect `use-board.py file` would refuse in the body, its summary line, headings and criterion names
 included, and exits 1; `edit` refuses only the defects the stored body did not already hold, so a `write:` line it keeps is no refusal of an edit.
 `file` and `edit` also refuse each line this lint prints on the new body, by the same `criteria_check.body_refusals`, but post one whose only defect is `no covers`, with its advice on stderr.
 
-A task numbered at or above `criteria_check.GOAL_CUT_OFF`, or one given with no `--task`, whose body holds a `## Goal` must also have in it a `Path:` line
+A body that holds a `## Goal` must also have in it a `Path:` line
 naming the flow of the changed part, as protocol.md's **Scope the path** defines it; the lint prints it as `goal: <defects>`. A body with no Goal, such as a root, is not checked.
 
 A task numbered at or above `criteria_check.COVERS_CUT_OFF`, or one given with no `--task`, must also name in each `[check]` and `[score]` the parts it checks by a `covers:` clause
@@ -52,9 +50,6 @@ def main(args):
         print(__doc__)
         return 0
     args = data_folder.enter(args, __doc__)
-    if args == ["--cut-off"]:
-        print(criteria_check.CUT_OFF)
-        return 0
     if len(args) == 2 and args[0] in ("--title", "--reason"):
         written = task_state.defects("title" if args[0] == "--title" else "reason", args[1])
         for found in written:
@@ -66,8 +61,6 @@ def main(args):
             task, args = board_refs.TaskRef.parse(args[1]).number, args[2:]
         except board_refs.Refused as e:
             sys.exit(f"check-criteria: --task wants a task's number or url, and {args[1]} {e}")
-    if args[:1] == ["--cut-off"]:
-        usage_parser.refuse_call(__doc__, usage_parser.misfit(args[1:]) if len(args) > 1 else "--cut-off: out of place, given with --task")
     if args[:1] in (["--title"], ["--reason"]):
         usage_parser.refuse_call(__doc__, f"{args[0]}: wants its text" if len(args) == 1 else usage_parser.misfit(args[2:]))
     if len(args) != 1 or args[0].startswith("-") and args[0] != "-":
@@ -92,10 +85,9 @@ def main(args):
         body = found["body"] if found else sys.exit(f"check-criteria: the board holds no task #{task}")
     else:
         sys.exit(f"check-criteria: {source} is no file here")
-    new_rules = task is None or task >= criteria_check.CUT_OFF
     flagged = [(position, found) for position, _, found in criteria_check.lint(body, task)]
     # `file` and `edit` refuse a body that breaks the Plain words caps, so a lint that passes it would only move the refusal to the write
-    written = task_state.defects("file", body) if new_rules else []
+    written = task_state.defects("file", body)
     for position, found in flagged:
         print(f"{position}: {', '.join(found)}")
     for name in dict.fromkeys(defect for _, found in flagged for defect in found):

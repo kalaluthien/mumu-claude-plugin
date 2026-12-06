@@ -14,6 +14,8 @@ GRAMMAR = SKILL / "references" / "task-grammar.md"
 SCHEMA = json.loads((SKILL / "assets" / "board-record-schema.json").read_text())
 # the word a comment's text opens with as its writer says it: a question, a decision or an event, a report
 ASK, ANSWER, INFORM = "BLOCKED", "DECIDED", "REPORTED"
+# the line run-criteria.py opens its table with after `REPORTED: `, which the owner's gap lines leave out as a step of the worker's own work
+CRITERIA_REPORT = "criteria at "
 KEYWORDS = (ASK, ANSWER, INFORM)
 SECTIONS = {"Goal": "goal", "Definition of done": "done"}
 ITEM = re.compile(r"^(?:\d+\.|[-*])\s+(.*)$", re.M)

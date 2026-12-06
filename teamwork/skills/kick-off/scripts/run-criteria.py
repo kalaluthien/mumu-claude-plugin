@@ -16,9 +16,9 @@ CPU count of them, or the number in `check-job-slots/count` under `CLAUDE_CONFIG
 or ps call too: one past it is killed the same way, and the run exits 1 naming it. `--run-timeout` is the whole run's limit, 7200 s unless
 given, not counting the time the run waits for a slot while none of its jobs holds one: the check or call running at it is killed the same way, and the run exits 1 naming that limit.
 
-A row is `pass` or `fail` by the output the criterion says it `prints`, or the status it `exits`; `unclear` when the
-script cannot decide it, such as a `<placeholder>`, two commands or an expected text found inside other output, which the
-judge runs; `judged` for a `[score]`. An output cell over 160 characters is cut and ends with `…` and a hash of the whole output. A timeout is a `fail`. Exit 1 on any `fail`. Each row's `sha-256` is the
+A row is `pass` or `fail` by the output the criterion says it `prints`: a scenario, which prints `PASS`, passes when it exits 0,
+its last line is `PASS` and no line is `FAIL` or opens `fail `, any other text when it is the whole output; `unclear` when the
+script cannot decide it, such as a `<placeholder>` or two commands, which the judge runs; `judged` for a `[score]`. An output cell over 160 characters is cut and ends with `…` and a hash of the whole output. A timeout is a `fail`. Exit 1 on any `fail`. Each row's `sha-256` is the
 first 16 hex digits of the hash of the criterion's kind, name and details, so a judge sees a criterion reworded after
 its first judged table. A `[check]` that passed on the same files, not counting ignored ones, and the same commit, branch and index (or with `--base` the base's files), and on the same files outside the repository that it names by an absolute or `~/` path (it always runs when it names such a folder), is not run again by any session of the
 repository: its row is its earlier output, and `cached: <n> checks replayed` follows the table. `--fresh` runs every check again; a failed check always runs. A `BLOCKED due: <name>` line follows
@@ -26,8 +26,8 @@ when a criterion, known by its `sha-256`, fails with the output it had in an ear
 it has failed twice the same way.
 
 `--base` runs each `[check]` in an export of the base instead, `--ref` or else the first of `origin/HEAD`, `origin/main` and `main` that exists, and prints `base ok` when
-its output equals the text quoted after `on base` (or `on main`, in tasks filed before), `wrong base` when it differs,
-`text scan` when the quote matches only because a grep, `awk`, `sed` or another file read alone fails it, the rest of the command printing the passing output on base (a scan that reads a pipe, even one a scan feeds, or a file the check wrote is kept, so it is not named), `unclear` when the quote is not one value; a check whose every output line says a file is missing that the export lacks, such as a fixture the change adds, reads as `FAIL` when `FAIL` is quoted; exit 1 on any `wrong base` or `text scan`; an `exits` or `more` check, a git check (the
+its output equals the text quoted after `on base`, `wrong base` when it differs,
+`text scan` when the quote matches only because a grep, `awk`, `sed` or another file read alone fails it, the rest of the command printing the passing output on base (a scan that reads a pipe, even one a scan feeds, or a file the check wrote is kept, so it is not named), `unclear` when the quote is not one value; a check whose every output line says a file is missing that the export lacks, such as a fixture the change adds, reads as `FAIL` when `FAIL` is quoted; exit 1 on any `wrong base` or `text scan`; a git check (the
 export has no `.git`) and a check with a placeholder are `unclear`. The output is compared whole. It never fetches: run `git fetch` first. A body file reads criteria before the task exists, so run it before the first judge.
 A body file alone runs its criteria at the head.
 
@@ -91,7 +91,7 @@ A changed file whose name holds a `"`, a tab or a backslash counts as changed wh
 
 `--pass <n>=<sample-file>` (once per criterion, with a body file) runs criterion `n` at the head with its first pipe stage
 replaced by `cat <sample-file>`, so the stages after it meet the input the pass would give. It prints `pass ok` when the
-output equals the text after `prints` (or meets `exits` or `more`), `wrong pass` when it differs, `unclear` for a criterion with no sample or whose first
+output meets the text after `prints` as a row at the head does, `wrong pass` when it does not, `unclear` for a criterion with no sample or whose first
 stage it cannot split surely: before its first pipe, outside quotes, only words, blanks and `. / = : , + @ % ~ < -`
 may stand, and the first word is no `if`, `while`, `for` or other compound keyword; inside double quotes no `$(`, `${`, backtick
 or backslash; exit 1 on any
@@ -130,7 +130,7 @@ import data_folder  # noqa: E402
 import task_state  # noqa: E402
 import usage_parser  # noqa: E402
 
-REPORT = "criteria at "  # the line of the report that holds a table
+REPORT = task_state.CRITERIA_REPORT
 HEADER = f"{task_state.INFORM}: {REPORT}"
 CELL = 160
 LIVE_RUNS = 4
@@ -747,9 +747,9 @@ def base_row(label, kind, name, detail, archive, timeout, live, memory, exported
         return label, name, "unclear", "not run: not a `[check]`"
     if test[0] is None:
         return label, name, "unclear", f"not run: {test[1]}"
-    # an `exits` or `more` check is decided by status or count, which the quoted text is not
+    # an `exits` check is decided by status, which the quoted text is not
     if test[0] != "prints":
-        return label, name, "unclear", "not run: an `exits` or `more` check has no quoted output"
+        return label, name, "unclear", "not run: an `exits` check has no quoted output"
     if quoted is None:
         return label, name, "unclear", "not run: no one value after `on base`"
     status, out = recalled(memory, detail, command, archive, timeout, live, lambda status, out: status is not None and out == quoted)
@@ -773,7 +773,7 @@ def pass_row(label, kind, name, detail, sample, cwd, timeout):
     if sample is None or rest is None:
         return label, name, "unclear", "not run: no sample, or no pipe to put it before"
     status, out = run(f"cat {shlex.quote(sample)} |{rest}", cwd, timeout)
-    return label, name, {"pass": "pass ok", "fail": "wrong pass", "unclear": "unclear"}[criteria_check.verdict(test, status, out)], cell(out)
+    return label, name, {"pass": "pass ok", "fail": "wrong pass"}[criteria_check.verdict(test, status, out)], cell(out)
 
 
 def base_ref(ref):

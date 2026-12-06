@@ -25,7 +25,7 @@ SLOW_SECONDS = float(os.environ.get("TEAMWORK_SLOW_SECONDS", 3600))  # a check r
 CLOSE_WAIT_SECONDS = float(os.environ.get("TEAMWORK_CLOSE_WAIT_SECONDS", 3600))  # a session woken after its prompt cache lapsed, an hour, rereads its whole context, which a fresh one need not
 
 # the reports a worker posts as steps of its own work, which the owner need not follow: [run-criteria.py](../skills/kick-off/scripts/run-criteria.py)'s table and a filed task
-STEP_REPORTS = ("criteria at ", "task filed")
+STEP_REPORTS = (task_state.CRITERIA_REPORT, "task filed")
 MANAGER_GONE = ("manager gone: no manager lives in your workspace, so no one reads your reports or answers your asks; finish the step at hand, "
                 "then tell the owner in your tab and wait for the next manager, or, as a sentinel, do as your playbook's Manager ends says")
 

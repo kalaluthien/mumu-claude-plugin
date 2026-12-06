@@ -2,7 +2,7 @@
 # /// script
 # requires-python = ">=3.14"
 # ///
-"""Check that `use-board.py file` and `edit` refuse a body check-criteria.py refuses, on a scratch git board whose tasks take numbers past both rule
+"""Check that `use-board.py file` and `edit` refuse a body check-criteria.py refuses, on a scratch git board whose tasks take numbers past the warning
 cut-offs, and print `ok <case>` or `fail <case>: <what it saw>` per case, then `PASS` or `FAIL`, and exit 1 on any failure:
 - `file <row>`, `edit <row>`: for each row of BAD, a filing of the bad body, and an edit of a filed task to it, exits 2 naming the row's message
   and leaves the board ref where it was;
@@ -12,7 +12,7 @@ cut-offs, and print `ok <case>` or `fail <case>: <what it saw>` per case, then `
 - `shown`: the pane's list shows the filed task's criterion sentence on its `☐` line;
 - `shared`: the Goal fix a refused filing prints is the one check-criteria.py prints for the same body, and no script holds a second copy of the rule;
 - `held <row>`: an edit of another line of a body written straight to the board with the row's defect, as a body filed before the rule was, is stored;
-- `other`: a body with no Goal is filed, a decision on a task whose Goal lacks a path is stored, and a task below the Goal cut-off is edited to a Goal with no path;
+- `other`: a body with no Goal is filed, a decision on a task whose Goal lacks a path is stored, and an edit of an early task, numbered 1, to a Goal with no path is refused as any task's;
 - `skipped-forms`: a filing of a body holding an indented criterion, with or without a box, an unknown heading, a body with no Goal under a wrong heading,
   a `## ` line in a fence, or a criterion in a backtick or tilde fence in Definition of done exits 2 naming that line by its number, as check-criteria.py names it, and leaves the board ref where it was, while a filing whose
   summary and Definition of done show a fenced sample output and whose Goal shows an indented and a fenced criterion as examples is posted.
@@ -80,7 +80,7 @@ def replay(box):
         code = "import board, sys; print(board.file('Probe a held body', open(sys.argv[1]).read()))"
         return box.evaluate(code, body(name, text), cwd=cwd)
 
-    floor(box, max(criteria_check.CUT_OFF, criteria_check.GOAL_CUT_OFF, criteria_check.COVERS_CUT_OFF, criteria_check.NOISE_CUT_OFF) - 1)
+    floor(box, max(criteria_check.COVERS_CUT_OFF, criteria_check.NOISE_CUT_OFF) - 1)
     filed = use("file", "--title", "Probe the gate", "--body", body("good", GOOD))
     task = number(filed.stdout) if filed.returncode == 0 else None
     refusals = {}
@@ -150,7 +150,7 @@ def replay(box):
     if examples.returncode or "## Definition of done" not in shown:
         missed.append(("examples", examples.returncode, examples.stderr))
     step("skipped-forms", not missed, missed)
-    step("other", no_goal.returncode == 0 and decided.returncode == 0 and below < criteria_check.GOAL_CUT_OFF and reworded.returncode == 0,
+    step("other", no_goal.returncode == 0 and decided.returncode == 0 and below < 1305 and reworded.returncode == 2 and "no path in the Goal" in reworded.stderr,
          [(done.returncode, done.stderr) for done in (no_goal, decided, reworded)])
     return cases.finish()
 

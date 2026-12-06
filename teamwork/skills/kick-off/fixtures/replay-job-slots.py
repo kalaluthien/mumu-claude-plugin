@@ -85,8 +85,8 @@ class Slots:
         self.job = replay_probe.write_text(self.work, "job.py", JOB)
         self.started = []
 
-    def body(self, name, command):
-        return replay_probe.write_text(self.work, f"{name}.md", f"## Definition of done\n\n1. [check] **The job {name} prints ok**: `{command}` prints `ok`; on base nothing.\n")
+    def body(self, name, command, expect="ok"):
+        return replay_probe.write_text(self.work, f"{name}.md", f"## Definition of done\n\n1. [check] **The job {name} prints {expect}**: `{command}` prints `{expect}`; on base nothing.\n")
 
     def check(self, name, seconds):
         """A task body whose one check is a job recording in `<name>.log`."""
@@ -200,7 +200,7 @@ def default(slots):
 def nested(slots):
     folder = slots.changed("repo-inner")
     inner = slots.check("inner", 0.5)
-    outer = slots.body("outer", f"cd {folder} && {sys.executable} {SCRIPT} --hunks --fresh --jobs 3 --ref main {inner} | grep -c 'unneeded hunk:' | sed s/2/ok/")
+    outer = slots.body("outer", f"cd {folder} && {sys.executable} {SCRIPT} --hunks --fresh --jobs 3 --ref main {inner} | grep -c 'unneeded hunk:' | sed s/2/PASS/", "PASS")
     run = slots.start(outer)
     out = run.communicate(timeout=40)
     notes = slots.notes("inner")

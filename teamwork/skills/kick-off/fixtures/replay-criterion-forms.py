@@ -1,0 +1,121 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
+"""Read criteria the way a worker writes them with check-criteria.py, and run them with run-criteria.py on a scratch git repository, and print
+`ok <case>` or `fail <case>: <what it saw>` per case, then `PASS` or `FAIL`, and exit 1 on any failure:
+- `substitution`: a scenario whose test runs the system inside `$(...)`, one holding parentheses, or backticks is no text scan, while a grep of a
+  single-quoted `'$(...)'`, which is literal text, is one;
+- `live-forms`: a check that starts `claude -p` inside a substitution, after a quoted `)`, a nested substitution or an escaped quote there, or inside backticks, or behind `npx`, `sudo` or a brace group, with no replayable
+  first stage, is named `live stage not replayable`;
+- `many`: an early task's body of six criteria is named `more than 5 criteria`;
+- `quoted-words`: a scenario that greps a single- or double-quoted `<div>`, runs inline code holding a quoted `...`, hands a script a quoted `...` word or a double-quoted `<div>` behind an escaped quote, or
+  hands a prompt naming `claude -p` to a script, is no placeholder, elided command or live session;
+- `unquoted-elision`: a `...` or `…` standing as a word outside quotes is an elided command, named once;
+- `once`: a check with no `on base` value is named `not a scenario` alone, and one that quotes `PASS` on base too;
+- `one-grammar`: an early task's check that quotes the base after `prints`, or `on main`, is `not a scenario`, as a new task's is;
+- `early-write`: an early task's body whose criterion name is one word prints the `write:` line `use-board.py edit` would refuse it by;
+- `last-line`: a scenario that prints a case's `PASS` and then fails another case, exit 1, is a `fail` row and the run exits 1, while one that prints
+  its cases' lines and then `PASS`, exit 0, is a `pass` row, while one whose `FAIL` line a later stage sorted before its `PASS`, one that prints a line after its `PASS`, and one that prints a
+  `fail <case>` line before its `PASS`, each exit 0, are `fail` rows;
+- `status`: a scenario that prints `PASS` alone but exits 1 is a `fail` row, and one that prints nothing and exits 0 is a `fail` row with no traceback.
+
+usage: replay-criterion-forms.py"""
+import pathlib
+import sys
+
+SKILL = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(SKILL.parents[1] / "lib"))
+import replay_probe  # noqa: E402
+import usage_parser  # noqa: E402
+
+CHECKER = SKILL / "scripts" / "check-criteria.py"
+RUNNER = SKILL / "scripts" / "run-criteria.py"
+GOAL = "A summary.\n\n## Goal\n\nDo it.\n\nPath: caller: the probe run; meets: the owner\n\n## Definition of done\n\n"
+
+
+def criterion(command, base="on base `FAIL`", name="The probe prints PASS when it runs"):
+    span = f"`` {command} ``" if "`" in command else f"`{command}`"  # a backtick in the command needs a longer fence, as Markdown writes it
+    return f"1. [check] **{name}**: {span} prints `PASS`; {base}; covers: `probe.py`.\n"
+
+
+def main(args):
+    if args:
+        usage_parser.refuse_call(__doc__, usage_parser.misfit(args))
+    with replay_probe.scratch("criterion-forms-") as work:
+        return replay(replay_probe.Sandbox(work, commit=False))
+
+
+def replay(box):
+    cases = replay_probe.Cases()
+    step = cases.step
+    (box.repository / "probe.py").write_text("print('PASS')\n")
+    box.git("add", ".")
+    box.git("commit", "-q", "-m", "base")
+
+    def lint(text, task=None):
+        path = replay_probe.write_text(box.work, "body.md", GOAL + text)
+        return box.python(CHECKER, *(["--task", str(task)] if task else []), path)
+
+    def lines(done):
+        return [line for line in done.stdout.splitlines() if line.startswith("1:")]
+
+    run_forms = [lint(criterion(command)) for command in ('[ "$(python3 probe.py)" = PASS ] && echo PASS || echo FAIL',
+                                                          "[ \"$(python3 probe.py '(x)')\" = PASS ] && echo PASS || echo FAIL",
+                                                          '[ "`python3 probe.py`" = PASS ] && echo PASS || echo FAIL')]
+    literal = lint(criterion("grep -q '$(python3 probe.py)' probe.py && echo PASS || echo FAIL"))
+    step("substitution", all(done.returncode == 0 and not lines(done) for done in run_forms) and lines(literal) == ["1: text scan"],
+         [done.stdout for done in run_forms + [literal]])
+
+    live = [lint(criterion(command)) for command in ("""echo "$(claude -p 'say hi')" | grep -q hi && python3 probe.py""", "echo `claude -p hi` | grep -q hi && python3 probe.py",
+                                                     "npx claude -p hi | grep -q hi && python3 probe.py", "sudo claude -p hi | grep -q hi && python3 probe.py",
+                                                     "{ claude -p hi; } | grep -q hi && python3 probe.py",
+                                                     """echo "$(printf ')'; claude -p hi)" | grep -q hi && python3 probe.py""",
+                                                     'echo "$(echo $(claude -p hi))" | grep -q hi && python3 probe.py',
+                                                     'echo "$(printf \\"x\\"; claude -p hi)" | grep -q hi && python3 probe.py')]
+    step("live-forms", all(lines(done) == ["1: live stage not replayable"] for done in live), [done.stdout for done in live])
+
+    many = lint("".join(criterion("python3 probe.py", name=f"The probe prints PASS on run {n}").replace("1. ", f"{n}. ", 1) for n in range(1, 7)), task=1000)
+    step("many", "body: more than 5 criteria" in many.stdout, many.stdout)
+
+    quoted = [lint(criterion(command)) for command in ("python3 probe.py > out.html; grep -q '<div>' out.html || python3 probe.py",
+                                                       'python3 probe.py > out.html; grep -q "<div>" out.html || python3 probe.py',
+                                                       'python3 probe.py "..."',
+                                                       'python3 probe.py "a \\"<div>\\" b"',
+                                                       "python3 -c 'import subprocess; print(\"...\")' && python3 probe.py",
+                                                       "python3 probe.py 'now run claude -p on it'")]
+    step("quoted-words", all(done.returncode == 0 and not lines(done) for done in quoted), [done.stdout for done in quoted])
+
+    elided = [lint(criterion(command)) for command in ("python3 probe.py ...", "python3 probe.py …")]
+    step("unquoted-elision", all(lines(done) == ["1: elided command"] for done in elided), [done.stdout for done in elided])
+
+    bare = lint(criterion("python3 probe.py", base="it runs"))
+    passing = lint(criterion("python3 probe.py", base="on base `PASS`"))
+    step("once", lines(bare) == ["1: not a scenario"] and lines(passing) == ["1: not a scenario"], (bare.stdout, passing.stdout))
+
+    early = [lint(criterion("python3 probe.py", base=base).replace("prints `PASS`", "prints ok"), task=1000) for base in ("on base prints ok", "on main nothing")]
+    step("one-grammar", all(lines(done) == ["1: not a scenario"] for done in early), [done.stdout for done in early])
+
+    done = lint(criterion("python3 probe.py", name="Probe"), task=1000)
+    step("early-write", done.returncode == 1 and any(line.startswith("write: ") for line in done.stdout.splitlines()), done.stdout)
+
+    def run(command):
+        path = replay_probe.write_text(box.work, "run.md", GOAL + criterion(command))
+        return box.python(RUNNER, "--fresh", path, cwd=box.repository)
+
+    failed = run("printf 'case a: PASS\\ncase b: FAIL\\nFAIL\\n'; exit 1")
+    passed = run("printf 'case a: PASS\\ncase b: PASS\\nPASS\\n'")
+    sorted_out = run("printf 'PASS\\nFAIL\\n' | sort")
+    trailing, case_failed = run("printf 'PASS\\nok x\\n'"), run("printf 'fail x\\nPASS\\n'")
+    step("last-line", failed.returncode == 1 and "| fail |" in failed.stdout and passed.returncode == 0 and "| pass |" in passed.stdout
+         and all(done.returncode == 1 and "| fail |" in done.stdout for done in (sorted_out, trailing, case_failed)),
+         (failed.returncode, failed.stdout, passed.returncode, passed.stdout, sorted_out.stdout, trailing.stdout, case_failed.stdout))
+
+    done, empty = run("echo PASS; exit 1"), run("true")
+    step("status", done.returncode == 1 and "| fail | PASS |" in done.stdout and empty.returncode == 1 and "| fail |" in empty.stdout and "Traceback" not in empty.stderr,
+         (done.returncode, done.stdout, empty.returncode, empty.stdout, empty.stderr))
+    return cases.finish()
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -6,8 +6,6 @@ import shlex
 
 import task_state
 
-# the number of the task that added the Goal path check, so every Goal written before it keeps its old rules
-GOAL_CUT_OFF = 1305
 PATH_LINE = re.compile(r"^[ \t]*(?:[-*][ \t]+)?(?:\*\*)?Path(?:\*\*)?:(?:\*\*)?[ \t]*(.*)$", re.M | re.I)
 # the blanks of the form FIX prints, which a writer who copies it unfilled has not answered
 BLANK = re.compile(r"<(?:caller|step before|step after|who sees the result)>")
@@ -68,7 +66,7 @@ def is_remark(text):
 def clause_of(rest):
     """(first clause of text after `prints` or `on base` with a remark in parentheses cut, the hidden text after it, the hidden spans)."""
     hidden, kept = hide(rest)
-    clause, *parts = re.split(r"([;.](?:\s|$)|,\s+(?!\0)|\bwhen\b|\bon (?:base|main)\b)", hidden)
+    clause, *parts = re.split(r"([;.](?:\s|$)|,\s+(?!\0)|\bwhen\b|\bon base\b)", hidden)
     clause = clause.strip()
     while (note := NOTE.search(clause)) and is_remark(kept[int(note.group(1))]):
         clause = clause[:note.start()]
@@ -76,7 +74,8 @@ def clause_of(rest):
 
 
 def expectation(detail):
-    """(command, test) of a `[check]`'s details, test ('prints', text), ('more', n), ('exits', n) or (None, why) when undecidable."""
+    """(command, test) of a `[check]`'s details, test ('prints', text), ('exits', n) or (None, why) when undecidable; only run-criteria.py's own
+    row for a fixture runner says `exits`, since a task's check is a scenario that prints `PASS`."""
     spans = list(SPANS.finditer(detail))
     if not spans or spans[0].group(2) is None:
         return None, (None, "no command")
@@ -85,14 +84,16 @@ def expectation(detail):
         return command, (None, "words before the command")
     verb = re.search(r"\b(prints|exits)\b", after)
     if not verb or any(other.start() < spans[0].end() + verb.start() for other in spans[1:]):
-        return command, (None, "two commands" if verb else "no prints or exits")
-    if PLACEHOLDER.search(command) or "..." in command or "…" in command:
+        return command, (None, "two commands" if verb else "no prints")
+    if elided(command):
+        return command, (None, "elided command")
+    if PLACEHOLDER.search(unquoted(command)):
         return command, (None, "placeholder in the command")
     rest = after[verb.end():]
     # the expected text runs to the clause's end, so a second value such as `a` then `b` or `a`, `b` reads as undecidable
     clause, after_clause, kept = clause_of(rest)
     # a further command before the base's output is a second condition, which this value alone would pass; a `when` explains
-    tail = re.split(r"\bon (?:base|main)\b", after_clause)[0]
+    tail = re.split(r"\bon base\b", after_clause)[0]
     tail = show(re.sub(r"\bwhen\b.*?(?:[;.](?:\s|$)|$)", "", tail, flags=re.S), kept)
     if re.match(r"[,;]\s*and\b", tail) or any(re.search(r"\s", match.group(2)) for match in task_state.SPAN.finditer(tail)):
         return command, (None, "more than one condition")
@@ -101,13 +102,6 @@ def expectation(detail):
         return command, ("exits", int(code.group(1))) if code else (None, "expected status not one value")
     found = list(task_state.SPAN.finditer(clause))
     span = found[0] if len(found) == 1 and found[0].span() == (0, len(clause)) else None
-    more = re.fullmatch(r"`?(\d+)`? or more", clause)
-    if clause == "nothing":
-        return command, ("prints", "")
-    if more:
-        return command, ("more", int(more.group(1)))
-    if clause == "``":
-        return command, ("prints", "")
     if span and not PLACEHOLDER.search(span.group(2)):
         return command, ("prints", span.group(2))
     if re.fullmatch(r"[\w-]+", clause):
@@ -117,16 +111,13 @@ def expectation(detail):
 
 def base_quote(detail):
     """The one value quoted after `on base` in a `[check]`'s details, or None when it is not one value."""
-    # tasks filed before the base was named quote `on main`
     hidden, kept = hide(detail)
-    _, found, rest = (re.split(r"\b(on (?:base|main))\b", hidden, maxsplit=1) + ["", ""])[:3]
+    _, found, rest = (re.split(r"\b(on base)\b", hidden, maxsplit=1) + ["", ""])[:3]
     clause = clause_of(show(rest, kept))[0]
     clause = re.sub(r"^(?:it\s+)?prints\s+", "", clause)
     spans = list(task_state.SPAN.finditer(clause))
     if len(spans) == 1 and spans[0].span() == (0, len(clause)):
         return spans[0].group(2)
-    if clause in ("nothing", "``"):
-        return ""
     return clause if found and re.fullmatch(r"[\w-]+", clause) else None
 
 
@@ -135,24 +126,25 @@ def unreadable(detail):
     _, test = expectation(detail)
     if test[0] is None:
         return test[1]
-    if test[0] == "prints" and base_quote(detail) is None:
+    if base_quote(detail) is None:
         return "no one value after `on base`"
     return None
 
 
 def verdict(test, status, out):
-    """`pass`, `fail`, or `unclear` for a `prints` text found only among other lines, which a judge reads, of a run's STATUS and OUT against TEST."""
+    """`pass` or `fail` of a run's STATUS and OUT against TEST: a scenario, which prints `PASS`, passes only when it exits 0, its last line is `PASS`,
+    as the scenario form defines it, and no line is `FAIL` or opens `fail `, so a runner that fails one case after printing another's `PASS`, or whose
+    lines a later stage reordered, fails; any other text must be the whole output."""
     kind, want = test
     if status is None:
         return "fail"
     if kind == "exits":
         return "pass" if status == want else "fail"
-    if kind == "more":
-        first = out.split(maxsplit=1)[:1]
-        return "pass" if first and first[0].isdigit() and int(first[0]) >= want else "fail"
-    if out == want:
-        return "pass"
-    return "unclear" if want and re.search(rf"(?<!\w){re.escape(want)}(?!\w)", out) else "fail"
+    if want == "PASS":
+        lines = [line.strip() for line in out.strip().splitlines()]
+        failed = any(line == "FAIL" or line.startswith("fail ") for line in lines)
+        return "pass" if status == 0 and lines and lines[-1] == "PASS" and not failed else "fail"
+    return "pass" if out == want else "fail"
 
 
 # outside quotes only these may precede the first pipe; anything else (`;`, `&`, `{`, `(`, `#`, a backslash, ...) might hide a pipe or a stage
@@ -189,13 +181,64 @@ def after_first_pipe(command):
     return None
 
 
-# a program `claude` run with `-p` or `--print` starts a live session
+WATCHES = re.compile(r"\bwatches:\s*([^;`]*?)(?=\s+on base\b|;|\.(?:\s|$)|$)")
+# a quoted word, whose `<word>`, `...` or `claude -p` is text the command handles, not part of the command
+QUOTED = re.compile(r"'[^']*'|\"(?:[^\"\\]|\\.)*\"")
+
+
+def unquoted(command):
+    return QUOTED.sub(" ", command)
+
+
+def elided(command):
+    """True when `...` or `…` stands as a word of COMMAND outside quotes, where it can only mean a part left out; inside a quoted word it is text."""
+    return bool(re.search(r"(?<!\S)(?:\.\.\.|…)(?!\S)", unquoted(command)))
+
+
+def program_words(words):
+    """WORDS from the program a simple command runs, past its variable assignments and the wrappers that run the command after them."""
+    while words and (re.fullmatch(r"\w+=.*|-\w.*|\d+[smhd]?", words[0]) or pathlib.PurePath(words[0]).name in WRAPPERS):
+        words = words[1:]
+    return words
+
+
+# a program `claude` run with `-p` or `--print` starts a live session, behind whatever wrapper or brace runs it
 SESSION = re.compile(r"(?<![\w\"'.-])claude(?![\w-])[^|;&\n]*?\s(?:-p|--print)\b")
-WATCHES = re.compile(r"\bwatches:\s*([^;`]*?)(?=\s+on (?:base|main)\b|;|\.(?:\s|$)|$)")
+
+
+def substitutions(command):
+    """The command of each `$(...)` or backtick substitution in COMMAND outside single quotes, where it is literal text, its parentheses matched."""
+    found, i, quote = [], 0, None
+    while i < len(command):
+        char = command[i]
+        if quote == "'":
+            quote = None if char == "'" else quote
+        elif char == "\\":
+            i += 1
+        elif char == "'" and quote is None:
+            quote = "'"
+        elif char == '"':
+            quote = None if quote == '"' else '"'
+        elif command.startswith("$(", i):
+            depth, end, inner = 1, i + 2, None
+            while end < len(command) and depth:
+                if command[end] in "'\"" and (close := command.find(command[end], end + 1)) > 0:
+                    end = close
+                depth += {"(": 1, ")": -1}.get(command[end], 0)
+                end += 1
+            found.append(command[i + 2:end - 1])
+            i = end - 1
+        elif char == "`" and (close := command.find("`", i + 1)) > 0:
+            found.append(command[i + 1:close])
+            i = close
+        i += 1
+    return found
 
 
 def starts_session(command):
-    return bool(SESSION.search(command))
+    """True when COMMAND runs the program `claude` with `-p` or `--print` outside quotes, or inside a command substitution, which starts a live session;
+    those words inside a quoted argument, such as a prompt, start none."""
+    return bool(SESSION.search(unquoted(command))) or any(starts_session(inner) for inner in substitutions(command))
 
 
 # flags of `claude` that take several values, so a prompt after one is read as one more value
@@ -251,9 +294,6 @@ def live_stage(detail):
     return (first.strip(), rest) if starts_session(first) else None
 
 
-NEXT_WORD = r"[^A-Za-z0-9-]+([A-Za-z0-9-]+)"  # the word after a marker such as `prints`
-# the first task number filed after the commit that wrote this line, so every task filed before keeps its old rules
-CUT_OFF = 1195
 MOST = 5
 # the number of the task that added the covers check, so every criterion written before it keeps its old rules
 COVERS_CUT_OFF = 1610
@@ -287,19 +327,15 @@ FIX = {
     "no kind": "open the criterion with `[check]` or `[score]` before its name",
     "no name": "put a bold name after the kind: `[check] **<name>**: <details>`",
     "no command": "write the command that decides in a code span; a `[check]` is a command whose output decides",
-    "no base output": "quote, after `on base`, the failing output of the same command on the base, as in "
-                      "`prints ok; on base nothing`",
-    "passes on base": "the word after `prints` equals the word after `on base`, so the check passes on the base; "
-                      "quote the output it gives there, which must differ",
     "words before the command": "start the details with the command in a code span; move any note after the expected output",
     "two commands": "keep one command in a code span before `prints`; a second code span there makes it ambiguous",
-    "no prints or exits": "say `prints <output>` or `exits <status>` after the command",
+    "no prints": "say `prints PASS` after the command",
     "placeholder in the command": "write the command as run, with no `<word>` in it",
     "more than one condition": "split a second condition into its own criterion",
-    "expected status not one value": "write one status number after `exits`",
+    "expected status not one value": "write one status number after `exits`, or make the check a scenario that prints `PASS`",
     "expected output not one value": "write one value after `prints`, in a code span or one word",
-    "no one value after `on base`": "quote one value after `on base`, in a code span or one word",
-    "elided command": "write the whole command; `...` or `…` in the code span cannot be run",
+    "no one value after `on base`": "quote, after `on base`, the one value the same command prints on the base: `on base FAIL`",
+    "elided command": "write the whole command; `...` or `…` standing as a word outside quotes cannot be run",
     "no sample": "name the sample with `sample:`",
     "unmatched time": "measure base and head in the same conditions, saying `same conditions` in the criterion, and a gain under 2x 3 runs each, counted beyond their spread, since a time taken under other load or once is noise",
     "no rubric": "name the rubric with `rubric:`",
@@ -337,10 +373,11 @@ def stages(command):
 
 
 def scans_only(command):
-    """True when every simple command in COMMAND only reads text, so the check runs nothing of the system."""
+    """True when every simple command in COMMAND, and in each command substitution it holds, only reads text, so the check runs nothing of the system."""
+    if any(not scans_only(inner) for inner in substitutions(command)):
+        return False
     for words in stages(command):
-        while words and (re.fullmatch(r"\w+=.*|-\w.*|\d+[smhd]?", words[0]) or pathlib.PurePath(words[0]).name in WRAPPERS):
-            words = words[1:]
+        words = program_words(words)
         if not words:
             continue
         program = pathlib.PurePath(words[0]).name
@@ -383,13 +420,14 @@ def runs_whole_check(command):
 
 
 def scenario_defects(kind, detail):
-    """The defects a task at or above the cut-off adds: a `[check]` that is no PASS/FAIL scenario, runs the whole repository check, or is only a text scan."""
+    """The defects of a `[check]` that is no PASS/FAIL scenario, runs the whole repository check, or is only a text scan."""
     if kind != "check":
         return []
     command, test = expectation(detail)
     if command is None:
         return []
-    found = [] if test == ("prints", "PASS") and base_quote(detail) == "FAIL" else ["not a scenario"]
+    # a check whose command or value cannot be read already names that, with its own fix
+    found = [] if test[0] is None or test == ("prints", "PASS") and base_quote(detail) == "FAIL" else ["not a scenario"]
     found += ["whole repository check"] if runs_whole_check(command) else []
     return found + (["text scan"] if scans_only(command) else [])
 
@@ -416,20 +454,13 @@ def defects(kind, name, detail):
     span = task_state.SPAN.search(detail)
     rest = detail[:span.start()] + detail[span.end():] if span else detail
     if kind == "check":
-        # tasks filed before the base was named quote `on main`
-        passes, base = re.search(r"\bprints" + NEXT_WORD, rest), re.search(r"\bon (?:base|main)" + NEXT_WORD, rest)
         found += [] if span else ["no command"]
-        found += ["no base output"] if not base else ["passes on base"] if passes and passes.group(1) == base.group(1) else []
-    # what run-criteria.py cannot read; lint already names an elided command, and a missing base output covers the quote
+    # what run-criteria.py cannot read
     why = unreadable(detail) if kind == "check" and span else None
-    elided = bool(span) and ("..." in span.group(2) or "…" in span.group(2))
-    covered = why in found or elided and why == "placeholder in the command" or "no base output" in found and why and why.endswith("`on base`")
-    found += [why] if why and not covered else []
-    if elided:
-        found.append("elided command")
+    found += [why] if why else []
     if kind == "score":
         found += [f"no {word}" for word in ("sample", "rubric") if f"{word}:" not in rest]
-        found += [] if re.search(r"\b(?:base|main)\b", rest) else ["no base measure"]
+        found += [] if re.search(r"\bbase\b", rest) else ["no base measure"]
     return found
 
 
@@ -444,24 +475,32 @@ def unmatched(detail, task):
     return (task is None or task >= NOISE_CUT_OFF) and bool(TIMED.search(rest)) and not SAME.search(rest)
 
 
+# a base value run-criteria.py cannot read, which `not a scenario` already names with the one fix that settles both
+SCENARIO_COVERS = {"no one value after `on base`"}
+
+
+def scenario_first(found, scenario):
+    """FOUND then SCENARIO, each defect once: `not a scenario` names a missing or wrong `prints` or `on base` value with the fix that settles it, so the other name drops."""
+    return [name for name in found if not ("not a scenario" in scenario and name in SCENARIO_COVERS)] + scenario
+
+
 def lint(body, task=None):
     """[(position, key, defects)] of BODY's Goal and criteria, as check-criteria.py prints them, key naming what holds the defects so an old body's can be told from a new one's."""
     lines = task_state.ITEM.findall(task_state.sections(body).get("done", ""))
-    new_rules = task is None or task >= CUT_OFF
     goal = task_state.sections(body).get("goal")
-    goal_found = goal_defects(goal) if goal is not None and (task is None or task >= GOAL_CUT_OFF) else []
-    goal_found += ["no Definition of done"] if goal is not None and "done" not in task_state.sections(body) and (task is None or task >= GOAL_CUT_OFF) else []
+    goal_found = goal_defects(goal) if goal is not None else []
+    goal_found += ["no Definition of done"] if goal is not None and "done" not in task_state.sections(body) else []
     # a part, `[task] #n`, is no criterion, so its form is the graph's to check
     matched = [(line_number, line, task_state.CRITERION.match(line).groups()[1:]) for line_number, line in enumerate(lines, 1)]
     criteria = [(line_number, line, groups) for line_number, line, groups in matched if groups[0] != "task"]
     flagged = [(line_number, " ".join(line.split()), found) for line_number, line, groups in criteria
-               for found in [defects(*groups) + (scenario_defects(groups[0], groups[2]) + live_defects(groups[0], groups[2]) + order_defects(groups[0], groups[2]) if new_rules else [])] if found]
+               for found in [scenario_first(defects(*groups), scenario_defects(groups[0], groups[2])) + live_defects(groups[0], groups[2]) + order_defects(groups[0], groups[2])] if found]
     held = {line_number: found for line_number, _, found in flagged}
     bare = {line_number for line_number, _, groups in criteria if uncovered(groups[2], task)}
     timed = {line_number for line_number, _, groups in criteria if unmatched(groups[2], task)}
     flagged = [(line_number, " ".join(line.split()), held.get(line_number, []) + ["no covers"] * (line_number in bare) + ["unmatched time"] * (line_number in timed))
                for line_number, line, _ in criteria if line_number in held.keys() | bare | timed]
-    if new_rules and len(criteria) > MOST:
+    if len(criteria) > MOST:
         flagged.insert(0, ("body", "body", ["more than 5 criteria"]))
     form = [(f"line {number}", f"form {' '.join(line.split())}", [name]) for number, line, name in task_state.form_defects(body)]
     return form + ([("goal", "goal", goal_found)] if goal_found else []) + flagged
