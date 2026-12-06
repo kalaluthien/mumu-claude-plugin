@@ -100,9 +100,9 @@ def replay(folder):
     (work / "g.py").write_text("def (:\nif ready: pass\n")
     git("add", "-A")
     git("commit", "-qm", "lines")
-    code, out, error = call("python3 c.py | grep -q new && test -s d.txt && test -s g.py && test ! -e e.py && echo ok", "--hunks", "--ref", "lines~1")
+    code, out, error = call("python3 c.py | grep -q new && test -s d.txt && test -s g.py && test ! -e e.py && echo ok", "--hunks", "--each", "--ref", "lines~1")
     cases.step("line-in-needed-hunk", code == 1 and "c.py:6: unneeded condition" in out and "c.py:4" not in out and "c.py:2" not in out and "g.py" not in out and "unneeded hunk" not in out and "d.txt" not in out, (code, out, error))
-    code, out, error = call("python3 c.py | grep -q new && test -s d.txt && test -s g.py && test ! -e e.py && python3 c.py x 2>&1 | grep -q refused && echo ok", "--hunks", "--ref", "lines~1")
+    code, out, error = call("python3 c.py | grep -q new && test -s d.txt && test -s g.py && test ! -e e.py && python3 c.py x 2>&1 | grep -q refused && echo ok", "--hunks", "--each", "--ref", "lines~1")
     cases.step("condition-needed", code == 0 and "0 unneeded" in out and "1 conditions made False, 2 mutants made" in out, (code, out, error))
     git("checkout", "-q", "-b", "bound")
     (work / "h.py").write_text("import sys\nLIMIT = 7 if len(sys.argv) > 0 else 8\n")
@@ -115,11 +115,11 @@ def replay(folder):
                                                   "sys.exit(0 if out == 'big\\n' else 1)\n")
     git("add", "h.py", "fixtures")
     git("commit", "-qm", "bound")
-    code, out, error = call("python3 fixtures/check-h.py 30 && echo ok", "--hunks", "--ref", "bound~1")
+    code, out, error = call("python3 fixtures/check-h.py 30 && echo ok", "--hunks", "--each", "--ref", "bound~1")
     cases.step("mutant-survives", code == 1 and "h.py:3: surviving mutant: no criterion fails when the number `10` becomes `0`" in out
          and "the number `2.0` becomes `0`" in out and "h.py:3: surviving mutant: no criterion fails when the number `0` becomes `1`" in out
          and "comparison" not in out and "fixtures/" not in out and "h.py:2" not in out and "6 mutants made" in out, (code, out, error))
-    code, out, error = call("python3 fixtures/check-h.py 30 && python3 h.py 15 > out.txt && grep -qx small out.txt && echo ok", "--hunks", "--ref", "bound~1")
+    code, out, error = call("python3 fixtures/check-h.py 30 && python3 h.py 15 > out.txt && grep -qx small out.txt && echo ok", "--hunks", "--each", "--ref", "bound~1")
     cases.step("mutant-killed", code == 0 and "0 unneeded" in out and "6 mutants made" in out, (code, out, error))
     git("checkout", "-q", "change")
     runs = folder / "runs"
@@ -151,7 +151,7 @@ def replay(folder):
     git("add", "-A")
     git("commit", "-qm", "scored")
     body.write_text(BODY.split("1. [check]")[0] + "1. [score] **The probe reads well**: sample: p/tool.py; rubric: yes 2, no 0.\n")
-    done = sandbox.python(SCRIPT, "--hunks", "--ref", "scored~1", body, timeout=RUN_SECONDS)
+    done = sandbox.python(SCRIPT, "--hunks", "--each", "--ref", "scored~1", body, timeout=RUN_SECONDS)
     cases.step("score-held-by-runner", done.returncode == 1 and "p/other.txt:1: unneeded hunk" in done.stdout and "p/fixtures/replay-broken.py:1: unneeded hunk" in done.stdout
          and all(f"p/{file}:1: unneeded hunk" in done.stdout for file in ("lib.py", "fixtures/helper.py", "fixtures/replay-deep/replay-deep.py"))
          and "p/tool.py" not in done.stdout and "notes" not in done.stdout and "fails at the head" not in done.stdout and "3 mutants made, 5 unneeded" in done.stdout, (done.returncode, done.stdout, done.stderr))
@@ -178,9 +178,9 @@ def replay(folder):
     (work / "w.py").write_text("import sys\nwhile len(sys.argv) > 9: sys.exit('many')\nprint('new')\n")
     git("add", "w.py")
     git("commit", "-qm", "loop")
-    code, out, error = call("python3 w.py | grep -q new && echo ok", "--hunks", "--ref", "main")
+    code, out, error = call("python3 w.py | grep -q new && echo ok", "--hunks", "--each", "--ref", "main")
     unreached = code == 1 and "w.py:2: unneeded condition" in out and "1 conditions made False, 2 mutants made" in out
-    code, out, error = call("python3 w.py | grep -q new && python3 w.py 1 2 3 4 5 6 7 8 9 2>&1 | grep -q many && echo ok", "--hunks", "--ref", "main")
+    code, out, error = call("python3 w.py | grep -q new && python3 w.py 1 2 3 4 5 6 7 8 9 2>&1 | grep -q many && echo ok", "--hunks", "--each", "--ref", "main")
     cases.step("while-condition", unreached and "w.py:2: unneeded condition" not in out, (code, out, error))
     git("checkout", "-q", "change")
     claude = replay_probe.write_text(sandbox.bin, "claude", "#!/bin/sh\ncat a.txt\n")

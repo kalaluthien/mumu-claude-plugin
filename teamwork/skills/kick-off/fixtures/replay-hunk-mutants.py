@@ -5,12 +5,14 @@
 """Run run-criteria.py `--hunks` on a temporary git repository whose change adds a script that calls git with an argument list, decodes
 its output, writes it by two codecs and joins two tests by `and`, adds a line to a script that held all three kinds already, and adds the
 checker under `fixtures/` that holds them too. Print `ok <case>` or `fail <case>: <detail>` per case, then `PASS` or `FAIL`, and exit 1 on any failure:
-- `survivors-named`: a check that needs only the scripts' last lines makes `--hunks` name, as surviving mutants with what each becomes, the
+- `survivors-named`: with `--each`, a check that needs only the scripts' last lines makes `--hunks` name, as surviving mutants with what each becomes, the
   argument list without its second and without its third element, a subscript's tuple without its slice, each of the three codecs swapped, and
   the `and` without each operand, beside the argument's index, and the two lines that print what it does not read as unneeded lines, exit 1; fourteen mutants are made, each script raising at its first line, the list without `git` and a pair without
   either word among them, which stop the script, and none for the tuple without its last element, which is no Python, a pair that is
   assigned to, a codec no Python knows or its second argument, one that is no text, or a word that names a codec given to another call;
 - `all-killed`: a check that reads what the script prints and writes for a name outside ASCII, an empty one and a refused one names none, fourteen made, exit 0;
+- `one-per-line`: the same sweep without `--each` makes one mutant per line, the kind of highest yield, so it names the number of the git call's line, not its list, and the `and` without its second operand and the tuple without its slice, not their other mutants or their lines' removal: nine made, six named;
+- `yield-order`: on a change whose lines each hold two kinds next to each other in that order, the sweep names, in line order, the earlier kind of each line;
 - `old-lines-spared`: neither sweep names a line the change did not add, nor a line of the checker under `fixtures/`;
 - `error-handler`: on a change that adds a script naming error handlers by `errors=` and by place, to `decode`, `encode` and `str`, beside one that is a variable, `None` or `True` and a handler's name given to another call, and that adds a handler on its own line to a
   call of a script that named one already, a check that reads only bytes every handler reads alike makes `--hunks` name each added text handler as a surviving mutant, and one that reads a byte outside UTF-8 names none;
@@ -90,9 +92,9 @@ SURVIVORS = {
 }
 
 
-def sweep(box, mode):
-    """(exit code, the summary's counts of mutants made and unneeded, the lines naming a finding, all it printed) of a `--hunks` sweep whose check runs in MODE."""
-    done = box.python(SCRIPT, "--hunks", "--ref", "main", replay_probe.write_text(box.work, "body.md", BODY.format(mode=mode)), timeout=900)
+def sweep(box, mode, *each):
+    """(exit code, the summary's counts of mutants made and unneeded, the lines naming a finding, all it printed) of a `--hunks` sweep whose check runs in MODE, with EACH's flags."""
+    done = box.python(SCRIPT, "--hunks", *each, "--ref", "main", replay_probe.write_text(box.work, "body.md", BODY.format(mode=mode)), timeout=900)
     text = done.stdout + done.stderr
     summary = re.search(r"^hunks: 3 reverted against main, 0 conditions made False, (\d+) mutants made, (\d+) unneeded$", text, re.M)
     return done.returncode, summary and [int(count) for count in summary.groups()], {line for line in text.splitlines() if ": surviving mutant" in line or ": unneeded" in line}, text
@@ -156,7 +158,7 @@ def error_handler(cases):
         box.git("commit", "-qm", "change")
         said = {}
         for mode in ("weak", "strong"):
-            done = box.python(SCRIPT, "--hunks", "--ref", "main", replay_probe.write_text(box.work, "body.md", READ.format(mode=mode)), timeout=900)
+            done = box.python(SCRIPT, "--hunks", "--each", "--ref", "main", replay_probe.write_text(box.work, "body.md", READ.format(mode=mode)), timeout=900)
             said[mode] = {line for line in (done.stdout + done.stderr).splitlines() if "surviving mutant" in line and "error handler" in line}, done.stdout + done.stderr
         named = [("read.py", 5, "replace"), ("read.py", 6, "ignore"), ("read.py", 7, "replace"), ("read.py", 8, "replace"), ("read.py", 9, "ignore"), ("old.py", 6, "replace")]
         other = {"replace": "ignore", "ignore": "replace"}
@@ -182,9 +184,45 @@ def odd_handler(cases):
         (box.repository / "odd.py").write_text(ODD)
         box.git("add", "-A")
         box.git("commit", "-qm", "change")
-        done = box.python(SCRIPT, "--hunks", "--ref", "main", replay_probe.write_text(box.work, "body.md", PRINTED), timeout=900)
+        done = box.python(SCRIPT, "--hunks", "--each", "--ref", "main", replay_probe.write_text(box.work, "body.md", PRINTED), timeout=900)
         said = done.stdout + done.stderr
         cases.step("odd-handler", "mutants made" in said and "Traceback" not in said and "error handler" not in said and "the codec" not in said, said)
+
+
+# each line from the third, but the eighth, gets the two kinds next to each other in YIELD_ORDER, so a swap of any two shows in which one is made;
+# the eighth gets only its removal, made after every other kind's mutants, so the findings keep line order only once sorted
+PAIRS = '''import os
+NAME, FLAG, PATH, COUNT = "a", True, ".", 5
+print(sorted(b"ab".decode("latin-1"), key=str))
+print(sorted(NAME, key=str), NAME == "a")
+print(NAME == "a" or FLAG)
+print(FLAG or 2)
+if COUNT > 3: print(FLAG)
+print(PATH)
+if os.path.exists(PATH):
+    print(os.path.abspath(str(b"a", errors="replace")))
+print((str(b"a", errors="replace"), NAME))
+print((NAME, [NAME, FLAG]))
+print([NAME, NAME < "b"])
+print(NAME < "b")
+'''
+PAIRED = "## Definition of done\n\n1. [check] **The pairs run**: `python3 pairs.py > /dev/null && echo ok` prints `ok`; on base nothing.\n"
+MADE = {2: "number", 8: "line", 3: "codec", 4: "sort", 5: "equality", 6: "operands", 7: "number", 9: "condition", 10: "path call", 11: "error handler", 12: "tuple", 13: "list", 14: "comparison"}
+
+
+def yield_order(cases):
+    with replay_probe.scratch("hunk-order-") as work:
+        box = replay_probe.Sandbox(work)
+        box.git("checkout", "-qb", "change")
+        (box.repository / "pairs.py").write_text(PAIRS)
+        box.git("add", "-A")
+        box.git("commit", "-qm", "change")
+        done = box.python(SCRIPT, "--hunks", "--ref", "main", replay_probe.write_text(box.work, "body.md", PAIRED), timeout=900)
+        said = done.stdout + done.stderr
+        named = []
+        for line, mutant, unneeded in re.findall(r"^pairs.py:(\d+): (?:surviving mutant: no criterion fails when the ([a-z ]+?) `|unneeded (condition|line))", said, re.M):
+            named.append((int(line), mutant or unneeded))
+        cases.step("yield-order", named == sorted(named) and dict(named) == MADE and len(named) == len(MADE), said)
 
 
 SLOW = "import subprocess, sys, time\ntime.sleep(1)\nprint(subprocess.run([sys.executable, 'sum.py'], capture_output=True, text=True).stdout.strip() == '3' and 'ok' or 'no')\n"
@@ -206,7 +244,7 @@ def progress_file(cases):
         def swept(broken=False):
             """(whether the sweep still ran when its progress file first held a mutant line, that file's text then, its stderr's progress lines, all it printed);
             BROKEN puts a folder where the file was at that moment, so each later write of it fails."""
-            sweep = replay_probe.Group([sys.executable, str(SCRIPT), "--hunks", "--ref", "main", "--jobs", "1", "--fresh", body], cwd=box.repository, env=box.environment,
+            sweep = replay_probe.Group([sys.executable, str(SCRIPT), "--hunks", "--each", "--ref", "main", "--jobs", "1", "--fresh", body], cwd=box.repository, env=box.environment,
                                        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
             seen, until = "", time.monotonic() + 600
             try:
@@ -249,9 +287,11 @@ def main(args):
         error_handler(cases)
     if cases.wanted("odd-handler"):
         odd_handler(cases)
+    if cases.wanted("yield-order"):
+        yield_order(cases)
     if cases.wanted("progress-file"):
         progress_file(cases)
-    if not any([cases.wanted(name) for name in ("survivors-named", "all-killed", "old-lines-spared")]):
+    if not any([cases.wanted(name) for name in ("survivors-named", "all-killed", "old-lines-spared", "one-per-line")]):
         return cases.finish()
     with replay_probe.scratch("hunk-mutants-") as work:
         box = replay_probe.Sandbox(work, commit=False)
@@ -265,14 +305,17 @@ def main(args):
             (box.repository / name).write_text(text)
         box.git("add", "-A")
         box.git("commit", "-qm", "change")
-        code, counts, weak, text = sweep(box, "weak")
+        code, counts, weak, text = sweep(box, "weak", "--each")
         if cases.wanted("survivors-named"):
             cases.step("survivors-named", (code, counts, weak) == (1, [14, 11], SURVIVORS), text)
-        code, counts, strong, text = sweep(box, "strong")
+        code, counts, strong, text = sweep(box, "strong", "--each")
         if cases.wanted("all-killed"):
             cases.step("all-killed", (code, counts, strong) == (0, [14, 0], set()), text)
         if cases.wanted("old-lines-spared"):
             cases.step("old-lines-spared", not any("old.py" in line or "fixtures/" in line for line in weak | strong) and len(weak | strong) == len(SURVIVORS), sorted(weak | strong))
+        if cases.wanted("one-per-line"):
+            code, counts, single, text = sweep(box, "weak")
+            cases.step("one-per-line", (code, counts, single) == (1, [9, 6], {line for line in SURVIVORS if re.match(r"tool.py:(14: .*number|15|16|19|20: .*`name`|21: .*tuple)", line)}), text)
     return cases.finish()
 
 

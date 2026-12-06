@@ -76,7 +76,7 @@ def sweep(box, counter, *flags, tests=TESTS):
     """(exit code, summary and finding lines, checks run, all it printed) of a `--hunks` sweep whose checks run TESTS."""
     counter.write_text("")
     body = "## Definition of done\n\n" + "".join(CHECK.format(n=n, counter=counter, test=test) for n, test in enumerate(tests, 1))
-    done = box.python(SCRIPT, "--hunks", "--ref", "main", *flags, replay_probe.write_text(box.work, "body.md", body), timeout=900)
+    done = box.python(SCRIPT, "--hunks", "--each", "--ref", "main", *flags, replay_probe.write_text(box.work, "body.md", body), timeout=900)
     text = done.stdout + done.stderr
     return done.returncode, sorted(match[0] for match in FINDING.finditer(text)), len(counter.read_text().split()), text
 
@@ -547,7 +547,7 @@ def swept_again(cases):
         runs = []
         for _ in range(2):
             counter.write_text("")
-            done = slow.python(SCRIPT, "--hunks", "--timeout", "3", "--ref", "main", body, timeout=300)
+            done = slow.python(SCRIPT, "--hunks", "--each", "--timeout", "3", "--ref", "main", body, timeout=300)
             runs.append((done.returncode, len(counter.read_text().split()), done.stdout + done.stderr))
         cases.step("timeout-not-kept", runs[0][0] == runs[1][0] and runs[1][1] == 2 and "cached: 3 reverts and mutants replayed" in runs[1][2],
                    f"checks run: {[run[1] for run in runs]}\n{runs[1][2]}")

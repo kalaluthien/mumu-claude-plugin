@@ -54,7 +54,7 @@ see, such as a `version` bump, a usage line, a docstring or a document, is alway
 that is needed, the test of each `if`, `elif` or `while` statement it adds to a Python file is then made `False` alone, and `<file>:<line>: unneeded condition` is printed
 for each whose branch no criterion reaches; each other comparison it adds is then negated alone, each number made 0, or 1 when it is 0, each codec
 name given to `decode`, `encode` or `encoding=` made `latin-1`, or `utf-8` when it is that, each error handler given to `decode`, `encode`, `str` or `errors=` made `ignore`, or `replace` when it is `ignore`, and each element of a list or tuple and each operand of `and` or `or` dropped, each path call swapped for its sibling (`resolve` and `absolute` for each other, `realpath` for `abspath`,
-`abspath` and `normpath` for each other, `is_dir` or `is_file` for `exists`, `exists` for `is_dir`) each `<side> == <text>` widened to `<text> in <side>` and each `sorted(<items>, ...)` made `list(<items>)`; once per Python file it sweeps, the file is
+`abspath` and `normpath` for each other, `is_dir` or `is_file` for `exists`, `exists` for `is_dir`) each `<side> == <text>` widened to `<text> in <side>` and each `sorted(<items>, ...)` made `list(<items>)`, and of the mutants of one line, the line removal below among them, only the first by `YIELD_ORDER` is made, every one with `--each`, the order that keeps the most lines a recorded survivor led to a code fix on, since over the 100 changes landed up to 133e3c5a5 one per line makes 1475 of 3247 mutants and still makes a kind that survived on 511 of the 584 such lines, 501 when the order is chosen on half of them and tried on the other; once per Python file it sweeps, the file is
 made to raise at its first line, which a criterion that only finds two runs equal lets survive, so make a criterion read what a run prints; and
 `<file>:<line>: surviving mutant` is printed for each that fails no criterion; in a needed hunk that adds two or more lines to a code file (`.py`, `.sh`, `.ts`, `.tsx`, `.js`, `.cjs` or `.mjs`) outside `fixtures/`, each added line that is not blank, a comment alone, a Python text standing alone, such as a docstring, or a later line of a Python text is then removed alone, a Python removal that is no Python left out, and `<file>:<line>: unneeded line` is printed for each whose removal fails no criterion; a hunk of more than 20 such lines prints `<file>:<line>: <n> lines not judged one by one` instead, and `--each` removes each; exit 1 on any of these, since a refusal, a bound, a weight, an argument or a codec no check
 reaches hides inside a hunk a check needs, and a judge would find each in a round of its own; a file under a `fixtures/` folder
@@ -1006,6 +1006,19 @@ def added_mutants(line, patch, text):
     return valid
 
 
+# the order of mutant kinds that keeps, one mutant per line, the most lines a recorded survivor led to a code fix on (task 1725)
+YIELD_ORDER = ("codec", "sort", "equality", "operands", "number", "condition", "path call", "error handler", "tuple", "list", "comparison", "line")
+
+
+def one_per_line(mutants):
+    """Of MUTANTS, the first of each line by YIELD_ORDER, in line order, since a second mutant of a line rarely finds a gap the first misses."""
+    best = {}
+    for mutant in mutants:
+        if mutant[0] not in best or YIELD_ORDER.index(mutant[4]) < YIELD_ORDER.index(best[mutant[0]][4]):
+            best[mutant[0]] = mutant
+    return sorted(best.values())
+
+
 def removed_lines(file, line, patch, text):
     """(line, start, end, replacement, kind) of each mutant that removes alone one line the hunk PATCH adds to the code file FILE of TEXT, its first
     added line being LINE, as byte spans: each line that is not blank, a comment alone, a Python text standing alone, such as a docstring, or after the first line of a Python text;
@@ -1478,7 +1491,7 @@ def run_per_hunk(options, task, root, live):
                     elif len(removals) >= 2:
                         needed.append(removals)
                 # a file whose every hunk is unneeded is named already, so only one a criterion needs is made to raise
-                made = [mutant for each in needed + [raised_at_start(text if python else "")] * bool(kept_hunks) for mutant in each]
+                made = (list if options.each else one_per_line)([mutant for each in needed for mutant in each]) + raised_at_start(text if python else "") * bool(kept_hunks)
                 tried[file] = [(number, start, end, replacement, kind, text,
                                 pool.submit(gate.run, in_a_copy, mutant_survives, file, text, start, end, replacement, f" of {len(made)} in {file}, file {place} of {len(by_file)}",
                                             functools.partial(reach.narrowed, file, number, kind) if file in swept else None))
