@@ -580,7 +580,7 @@ class Memory:
             except (OSError, ValueError):
                 continue
             match entry:
-                case [int() as status, str() as out]:
+                case [int() as status, str() as out] if not isinstance(status, bool):
                     self.replayed += 1
                     return status, out
 

@@ -17,6 +17,8 @@ Print `ok <case>` or `fail <case>: <detail>` per case, then `PASS` or `FAIL`, th
 - `small`: on a machine of one CPU, with no count file, a run runs its check;
 - `limit`: a run that waits for a slot past `--run-timeout` starts no check while it waits, and runs it once the slot is free, since its limit leaves out that wait;
 - `queued`: while another process holds a ticket in the slot folder's queue older than any a waiting run takes, a run starts no check though a slot is free, and removes that ticket once its holder is killed;
+- `own-wait`: with 1 slot, a sweep's job that waits while another job of the same sweep holds the slot counts that wait toward `--run-timeout`, so the
+  sweep ends naming its limit, while a sweep whose job waits for another process's hold that began as its own job ended leaves that wait out and finishes;
 - `sampled`: a `--pass` run waiting for a held slot past `--run-timeout` runs its check the same way;
 - `unwritable`: a run that cannot make the slot folder, or may not write in it, runs its check.
 
@@ -334,6 +336,28 @@ def queued(slots):
     return not ran and run.returncode == 0 and not (slots.folder / "queue" / "0").exists(), (ran, out)
 
 
+# once per marker, starts a process of its own session that holds the slot file it names for SECONDS once it can, so the slot passes to it as the job ends
+SPAWN = """import os, pathlib, subprocess, sys
+marker, slot, seconds = sys.argv[1:]
+if not os.path.exists(marker):
+    pathlib.Path(marker).touch()
+    hold = "import fcntl, os, sys, time; handle = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT, 0o600); fcntl.flock(handle, fcntl.LOCK_EX); time.sleep(float(sys.argv[2]))"
+    subprocess.Popen([sys.executable, "-c", hold, slot, seconds], start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+print("ok")
+"""
+
+
+def own_wait(slots):
+    own = slots.start("--hunks", "--fresh", "--jobs", "2", "--run-timeout", "10", "--ref", "main", slots.check("own", 4), cwd=slots.changed("repo-own"))
+    own_out = own.communicate(timeout=120)
+    spawn = replay_probe.write_text(slots.work, "spawn.py", SPAWN)
+    body = slots.body("foreign", f"python3 {spawn} {slots.work / 'spawned'} {slots.folder / '0'} 8")
+    foreign = slots.start("--hunks", "--fresh", "--jobs", "1", "--run-timeout", "5", "--ref", "main", body, cwd=slots.changed("repo-foreign", files=1))
+    foreign_out = foreign.communicate(timeout=120)
+    return own.returncode == 1 and "passed its whole limit of 10 s" in own_out[1] and foreign.returncode == 1 and "passed its whole limit" not in foreign_out[1] \
+        and "1 unneeded" in foreign_out[0], (own_out, foreign_out)
+
+
 def sampled(slots):
     holder = slots.hold(1)
     body = slots.check("sampled", 0)
@@ -357,7 +381,7 @@ def unwritable(slots):
 
 
 CASES_AT_ONCE = 4  # more cases at once on a loaded machine start a run too late for the waits a case times
-CASES = {"overlap": ("2", overlap), "killed": ("1", killed), "default": (None, default), "nested": ("1", nested), "waiting": ("8", waiting), "small": (None, small), "turn": ("1", turn), "ordered": ("1", ordered), "siblings": ("1", siblings), "stale": ("1", stale), "patience": ("1", patience), "limit": ("1", limit), "queued": ("1", queued), "sampled": ("1", sampled), "unwritable": (None, unwritable)}
+CASES = {"overlap": ("2", overlap), "killed": ("1", killed), "default": (None, default), "nested": ("1", nested), "waiting": ("8", waiting), "small": (None, small), "turn": ("1", turn), "ordered": ("1", ordered), "siblings": ("1", siblings), "stale": ("1", stale), "patience": ("1", patience), "limit": ("1", limit), "queued": ("1", queued), "own-wait": ("1", own_wait), "sampled": ("1", sampled), "unwritable": (None, unwritable)}
 
 
 def main(args):

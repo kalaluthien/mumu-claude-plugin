@@ -167,7 +167,7 @@ def replay(work):
     (repository / "a.txt").write_text("one\n")
     seen = []
     # the others are JSON of another shape than the [exit status, output] pair a pass keeps
-    for broken in ("{", "[0, 5]", '[null, "ok"]'):
+    for broken in ("{", "[0, 5]", '[null, "ok"]', '[true, "ok"]'):
         call(passing)
         for kept in (repository / ".git" / "teamwork-passes").iterdir():
             kept.write_text(broken)

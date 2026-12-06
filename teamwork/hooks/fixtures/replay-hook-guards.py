@@ -12,7 +12,7 @@ usage: replay-hook-guards.py
   or a comment, the code of `python3 -c`, behind another variable or a substitution, or as an existing script, passes; a relative path is read from the event's `cwd`, not the hook's folder
 - rooted: the denial of a stale plain path says nothing of `CLAUDE_PLUGIN_ROOT`, one of a missing script by `${CLAUDE_PLUGIN_ROOT}` says the variable is
   empty and names no script, and a call by the variable after a command that exports it or sets it alone passes, while one after a prefix that sets it for
-  another command's run alone, after one that exports or sets another variable or sets it empty, after an `unset` of it, or after a command whose name only holds `export` is denied
+  another command's run alone, after one that exports or sets another variable or sets it empty, after an `unset` of it, after a command whose name only holds `export`, after `export` as another command's argument, or after another variable's value naming it is denied, while one after a command whose name only holds `unset` passes; an export by `declare -x`, `readonly`, a subshell, a pipeline stage or a compound command is read by its first word alone
 - github: each spelling of a `gh` issue write, with `gh` quoted, escaped or by its path, or a bundled `-fbody=x` or `-iXPOST`, is denied; reads, a quoted `gh` that is only an
   argument, an empty word, and a write to a pull request pass, with no error on stderr
 - quotes: a call with no command, a null one or a command of 30000 quotes, and a command with an escaped quote inside quotes, or any of fifty generated from quotes, escapes, heredocs and joiners, ends 0 with nothing on stderr, never raises or hangs
@@ -139,7 +139,9 @@ def rooted(sandbox, work):
                                                                  (f"CLAUDE_PLUGIN_ROOT={PLUGIN} echo hi; {ROOTED}", True), (f"CLAUDE_PLUGIN_ROOT={PLUGIN} {ROOTED}", True),
                                                                  (f"export OTHER=1; {ROOTED}", True), (f"OTHER=1\n{ROOTED}", True), (f"reexport CLAUDE_PLUGIN_ROOT={PLUGIN}; {ROOTED}", True),
                                                                  (f"export CLAUDE_PLUGIN_DATA={PLUGIN}; {ROOTED}", True), (f"export X=${{CLAUDE_PLUGIN_ROOT}}; {ROOTED}", True),
-                                                                 (f"export CLAUDE_PLUGIN_ROOT=; {ROOTED}", True), (f"export CLAUDE_PLUGIN_ROOT={PLUGIN}; unset CLAUDE_PLUGIN_ROOT; {ROOTED}", True)])
+                                                                 (f"export CLAUDE_PLUGIN_ROOT=; {ROOTED}", True), (f"export CLAUDE_PLUGIN_ROOT={PLUGIN}; unset CLAUDE_PLUGIN_ROOT; {ROOTED}", True),
+                                                                 (f"export CLAUDE_PLUGIN_ROOT={PLUGIN}; myunset CLAUDE_PLUGIN_ROOT; {ROOTED}", False),
+                                                                 (f"echo export CLAUDE_PLUGIN_ROOT={PLUGIN}; {ROOTED}", True), (f"X=CLAUDE_PLUGIN_ROOT=a\n{ROOTED}", True)])
 
 
 def github(sandbox, work):
