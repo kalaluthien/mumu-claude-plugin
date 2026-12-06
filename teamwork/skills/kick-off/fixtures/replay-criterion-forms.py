@@ -20,15 +20,20 @@
 - `one-reading`: a part named twice counts once, and the criteria count of a closed task counts its `[check]` and its `[score]`, never a `[check]` its
   summary names or a fence shows;
 - `score-base`: a `[score]` that names the base with no number before the next `;` or names only a `baseline`, is named `no base measure`, and one whose base scores a number, after a
-  file name's dot or written `Base`, is not;
+  file name's dot, written `Base` or in a code span, is not;
 - `last-line`: a scenario that prints a case's `PASS` and then fails another case, exit 1, is a `fail` row and the run exits 1, while one that prints
   its cases' lines and then `PASS`, exit 0, is a `pass` row, while one whose `FAIL` line a later stage sorted before its `PASS`, one that prints a line after its `PASS`, and one that prints a
   `fail <case>` line before its `PASS`, each exit 0, are `fail` rows;
+- `stray-kept`: a run at the head in a folder under the temporary folder leaves alive a process that names a file of that folder, since only the copies a
+  run makes have their leftover processes killed, while a `--base` run kills the process a check left naming a file of the base copy it made;
 - `status`: a scenario that prints `PASS` alone but exits 1 is a `fail` row, and one that prints nothing and exits 0 is a `fail` row with no traceback.
 
 usage: replay-criterion-forms.py"""
+import os
 import pathlib
+import subprocess
 import sys
+import tempfile
 
 SKILL = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SKILL.parents[1] / "lib"))
@@ -121,7 +126,7 @@ def replay(box):
 
     score = "1. [score] **The probe reads well to the owner**: sample: three probe runs; rubric: yes 2, no 0 for each clear line; {base}; covers: `probe.py`.\n"
     vague = [lint(score.format(base=base)) for base in ("better than the base", "better than the base; 3 runs", "baseline 3")]
-    measured = [lint(score.format(base=base)) for base in ("base scores 2 of 6", "base: draw.tsx scores 0 of 6", "Base measured 3.67 of 6")]
+    measured = [lint(score.format(base=base)) for base in ("base scores 2 of 6", "base: draw.tsx scores 0 of 6", "Base measured 3.67 of 6", "base scores `0 of 6`")]
     step("score-base", all(lines(done) == ["1: no base measure"] for done in vague) and not any(lines(done) for done in measured),
          [done.stdout for done in vague + measured])
 
@@ -140,6 +145,29 @@ def replay(box):
     done, empty = run("echo PASS; exit 1"), run("true")
     step("status", done.returncode == 1 and "| fail | PASS |" in done.stdout and empty.returncode == 1 and "| fail |" in empty.stdout and "Traceback" not in empty.stderr,
          (done.returncode, done.stdout, empty.returncode, empty.stdout, empty.stderr))
+    sleeper = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", str(box.repository / "probe.py")], start_new_session=True)
+    try:
+        run("echo PASS")
+        alive = sleeper.poll() is None
+    finally:
+        sleeper.kill()
+    replay_probe.write_text(box.repository, "spawn.py", "import os, subprocess, sys\n"
+                            "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)', os.path.abspath('spawn.py')], start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n"
+                            "open(sys.argv[1], 'w').write(str(child.pid))\nprint('PASS')\n")
+    box.git("add", "spawn.py")
+    box.git("commit", "-q", "-m", "spawn")
+    pid_file = box.work / "spawned.pid"
+    box.python(RUNNER, "--fresh", "--base", "--ref", "HEAD", replay_probe.write_text(box.work, "spawn.md", GOAL + criterion(f"python3 spawn.py {pid_file}")), cwd=box.repository)
+    pid = int(pid_file.read_text()) if pid_file.exists() else None
+    try:
+        os.kill(pid, 0) if pid else None
+        copy_alive = bool(pid)
+    except ProcessLookupError:
+        copy_alive = False
+    finally:
+        os.kill(pid, 9) if pid and copy_alive else None
+    step("stray-kept", alive and str(box.repository.resolve()).startswith(str(pathlib.Path(tempfile.gettempdir()).resolve())) and pid and not copy_alive,
+         (alive, box.repository, pid, copy_alive))
     return cases.finish()
 
 

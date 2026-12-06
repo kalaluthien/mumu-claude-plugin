@@ -2,12 +2,12 @@
 # /// script
 # requires-python = ">=3.14"
 # ///
-"""Run each `[check]` of a task's Definition of done at the head, in the worktree's root, then each `[check]` of an
-optional `.teamwork/default-criteria.md` there as `standing`, and print a table to comment on the task, which the
+"""Run each `[check]` of a task's Definition of done at the head, in the worktree's root, and print a table to comment on the task, which the
 judge reads instead of running each check again.
 
 usage: run-criteria.py [--timeout <s>] [--run-timeout <s>] [--fresh] [--base [--ref <ref>] | --hunks [--each] [--jobs <n>] [--ref <ref>] [--since <sha>] | --since <sha> | --pass <n>=<sample-file>...] [--repository <folder>] <task | body-file | ->
 
+An option the chosen mode never reads, such as `--each` without `--hunks` or `--ref` at the head, is refused, exit 2, since the run would be another mode than the one typed.
 `--repository` names the checkout, main or worktree, whose root the checks run in and whose board the task is read from, with no `cd`; a body-file path is read from that folder. A task is its number, `#n` or url; `-` reads the task as JSON, its `body` and `comments`, each comment
 as the board reads it, `kind`, `line` and `text`. A word that names no file and no task on the board prints one line saying which, exit 1.
 Each check, at the head, on the base or in a sweep, runs once it holds one of the machine's job slots, which every run on the machine shares: half the
@@ -50,8 +50,9 @@ hunk; a check that fails in the clone but passes in the checkout, such as one th
 `<n>: not swept` is printed for it. A live check the live-run cap stops cannot judge a revert, so the revert counts as needed when every other check passes, and
 `<file>: not swept by <n>` is printed for each such file. A file of more than 4 hunks is reverted whole, then by
 halves, and a half whose revert fails a criterion is not judged hunk by hunk: `<file>: <n> hunks not judged one by one` is
-printed, and `--each` reverts each hunk alone as every file of 4 hunks or fewer is. A hunk no check can
-see, such as a `version` bump, a usage line, a docstring or a document, is always named: the judge reads it as needed. In a hunk
+printed, and `--each` reverts each hunk alone as every file of 4 hunks or fewer is. A hunk of a Markdown
+document, or of a JSON file that changes only a `version` line, whose revert fails no criterion prints `<file>:<line>: unseen hunk` instead, which
+exits 0, since no check reads such a line and the judge reads it; a usage line or a docstring no check sees is still named unneeded. In a hunk
 that is needed, the test of each `if`, `elif` or `while` statement it adds to a Python file is then made `False` alone, and `<file>:<line>: unneeded condition` is printed
 for each whose branch no criterion reaches; each other comparison it adds is then negated alone, each number made 0, or 1 when it is 0, each codec
 name given to `decode`, `encode` or `encoding=` made `latin-1`, or `utf-8` when it is that, each error handler given to `decode`, `encode`, `str` or `errors=` made `ignore`, or `replace` when it is `ignore`, and each element of a list or tuple and each operand of `and` or `or` dropped, each path call swapped for its sibling (`resolve` and `absolute` for each other, `realpath` for `abspath`,
@@ -70,6 +71,7 @@ such as git or a shell, with whatever it starts, a Python child whose command li
 a Python check that only stats the file or opens it relative to a folder's descriptor, and a line a check runs only under a load or at a time unlike the
 trace's, so a mutant only one of these would fail is wrongly named surviving. Each mutant's run stops at the first that fails, the checks that failed most so far first,
 in parallel, each job in its own clone of the head, as many as `--jobs`, a count of 1 or more, or else the CPU count, a job starting while the machine's 1-minute load is below its CPU count or none of the sweep's jobs runs, and a waiting start waking when any check job on the machine ends, as LoadGate says, and a live check starts one session at a time; give a long check time with `--timeout`; it never fetches.
+Each run removes a kept pass, transcript or sweep result written more than 14 days ago.
 A revert's or mutant's result is kept in the git common dir's `teamwork-clone-sweeps/` and replayed, by any session, while the head's files, that file's text, the
 passing criteria, the timeout and the files outside the repository they name are the same, unless the check that killed it timed out, met the live-run cap or a missing watched path, or was a live check: `cached: <n> reverts and
 mutants replayed` follows, and `--fresh` sweeps them again. When the change touches a Python file it sweeps, a revert's or Python mutant's result is kept too under the files of the merge base
@@ -785,12 +787,18 @@ def base_ref(ref):
 def run_on_base(root, ref, rows, timeout, live, memory):
     """Rows of every criterion run in a `git archive` copy of the base, so the head's files never answer."""
     with tempfile.TemporaryDirectory(prefix="run-criteria-base-") as folder:
+        made_copies.add(pathlib.Path(folder).resolve())
         copy = export(root, ref, folder) or sys.exit(f"run-criteria: could not export {ref}; fetch it first")
         # the list is made before any check runs, so a file a check writes is not taken for one the base holds
         with tempfile.NamedTemporaryFile("w", prefix="run-criteria-files-") as exported_files:
             exported_files.write("".join(f"./{path.relative_to(copy)}\n" for path in pathlib.Path(copy).rglob("*") if path.is_file()))
             exported_files.flush()
             return [base_row(str(n), *criterion, copy, timeout, live, memory, exported_files.name) for n, criterion in enumerate(rows, 1)]
+
+
+# the base exports and sweep clones this run made, whose checks' leftover processes it kills; a check in any other folder under the temporary
+# folder, such as a judge's copy, is no copy of this run's, so a process naming that folder is not its to kill
+made_copies = set()
 
 
 def end_strays(folder):
@@ -846,7 +854,7 @@ def run_in_slot(command, cwd, timeout):
         within(timeout)
         return None, f"timed out after {timeout} s; give a longer limit with --timeout <s>"
     finally:
-        if pathlib.Path(cwd).resolve().is_relative_to(pathlib.Path(tempfile.gettempdir()).resolve()):
+        if any(pathlib.Path(cwd).resolve().is_relative_to(copy) for copy in made_copies):
             end_strays(pathlib.Path(cwd).resolve())
 
 
@@ -1342,6 +1350,14 @@ def left_to_scores(found, files):
                   and any(covers(detail, file) for kind, _, detail in found if kind == "score"))
 
 
+def unseen_hunk(file, patch):
+    """Whether a hunk is one no check reads: a Markdown document's, or a JSON file's that changes only `version` lines, such as the bump every release asks."""
+    if file.endswith(".md"):
+        return True
+    changed = [line[1:] for line in patch.splitlines() if line[:1] in "+-" and not line.startswith(("+++", "---"))]
+    return file.endswith(".json") and bool(changed) and all(re.match(r'\s*"version"\s*:', line) for line in changed)
+
+
 def run_per_hunk(options, task, root, live):
     """Names each hunk of the change whose revert alone turns no passing row into another result; exit 1 on one."""
     ref = base_ref(options.ref)
@@ -1375,6 +1391,7 @@ def run_per_hunk(options, task, root, live):
         return {label: row(label, *criterion, copy, options.timeout, live, memory)[2] for label, criterion in found}
 
     with tempfile.TemporaryDirectory(prefix="run-criteria-hunks-") as folder:
+        made_copies.add(pathlib.Path(folder).resolve())
         # the head's clone is never changed once its checks ran, so each job's copy is made from it while other jobs change theirs
         first = clone(root, folder) or sys.exit("run-criteria: could not clone HEAD")
         at_head = results(first)
@@ -1469,7 +1486,7 @@ def run_per_hunk(options, task, root, live):
         by_file = {}
         for hunk in hunks:
             by_file.setdefault(hunk[0], []).append(hunk)
-        unneeded, conditions, mutants, unjudged, crowded = [], 0, 0, [], []
+        unneeded, unseen, conditions, mutants, unjudged, crowded = [], [], 0, 0, [], []
         gate = LoadGate()
         swept = {file: pathlib.Path(first, file).read_bytes() for file in by_file
                  if file.endswith(".py") and pathlib.Path(first, file).is_file() and "fixtures" not in pathlib.PurePosixPath(file).parts}
@@ -1518,7 +1535,8 @@ def run_per_hunk(options, task, root, live):
                                             functools.partial(reach.narrowed, file, number, kind) if file in swept else None))
                                for number, start, end, replacement, kind in made]
             for file in by_file:
-                unneeded += [f"{file}:{line}: unneeded hunk: a hunk whose revert fails no criterion is unneeded, or its criterion is vacuous" for _, line, _ in alone[file]]
+                unneeded += [f"{file}:{line}: unneeded hunk: a hunk whose revert fails no criterion is unneeded, or its criterion is vacuous" for _, line, patch in alone[file] if not unseen_hunk(file, patch)]
+                unseen += [f"{file}:{line}: unseen hunk: no check reads a document or a version line, so the judge reads it" for _, line, patch in alone[file] if unseen_hunk(file, patch)]
                 for number, start, end, replacement, kind, text, alive in tried[file]:
                     data = text.encode()
                     if kind == "condition":
@@ -1531,11 +1549,11 @@ def run_per_hunk(options, task, root, live):
                         unneeded.append(f"{file}:{number}: unneeded condition: no criterion reaches this branch, so drop it or make a criterion refuse through it")
                     elif alive.result():
                         unneeded.append(f"{file}:{number}: surviving mutant: no criterion fails when the {kind} `{' '.join(data[start:end].decode().split())[:80]}` becomes `{replacement.decode().strip()}`, so make a criterion fail on it or drop it")
-    print(f"hunks: {len(hunks)} reverted against {ref}, {conditions} conditions made False, {mutants} mutants made, {len(unneeded)} unneeded"
+    print(f"hunks: {len(hunks)} reverted against {ref}, {conditions} conditions made False, {mutants} mutants made, {len(unneeded)} unneeded" + (f", {len(unseen)} unseen" if unseen else "")
           + (f", {len(kept)} unchanged since {options.since}, not swept" if options.since else ""))
     if left:
         print(f"left to the judge's [score]: {', '.join(left)}: only a [score] covers them by `covers:`, so their hunks are not reverted")
-    print(*unneeded, sep="\n")
+    print(*unneeded, *unseen, sep="\n")
     print(*[f"{file}: {count} hunks not judged one by one, since reverting them together fails a criterion; --each judges each" for file, count in unjudged]
           + [f"{file}:{line}: {count} lines not judged one by one; --each judges each" for file, line, count in crowded]
           + [f"{file}: not swept by {label}: it reached the live-run cap of {live.cap}, so its reverts count as needed; ask your manager to raise the cap" for file, label in sweep.unswept],
@@ -1586,10 +1604,8 @@ def run_against_base(options, task, root, live):
 
 
 def run_at_head(options, task, root, live):
-    """The table of the criteria, then the standing ones, run at the head; exit 1 on any `fail`."""
-    standing = pathlib.Path(root, ".teamwork", "default-criteria.md")
+    """The table of the criteria run at the head; exit 1 on any `fail`."""
     found = [(str(n), criterion) for n, criterion in enumerate(task_criteria(task), 1)]
-    found += [("standing", criterion) for criterion in criteria(standing.read_text())] if standing.exists() else []
     def files():
         return Memory(root, tree_of_files(root), f"{root}\0{git_state(root)}", options.fresh)
 
@@ -1698,7 +1714,6 @@ def run_since(options, task, root):
     """Names each criterion whose covered parts changed between `--since` and the head, to be judged again, and each changed line no criterion covers."""
     changed = changed_lines(root, options.since)
     found = task_criteria(task)
-    standing = pathlib.Path(root, ".teamwork", "default-criteria.md")
     wholes, sections, missing, touched = set(), {}, [], {}
     for n, (_, _, detail) in enumerate(found, 1):
         for part in covered_parts(detail):
@@ -1730,8 +1745,6 @@ def run_since(options, task, root):
             print(f"{n}: judge again: {', '.join(f'`{part}`' for part in dict.fromkeys(touched[n]))} changed")
         else:
             print(f"{n}: unchanged since {short}: keep its verdict")
-    for n, _ in enumerate(criteria(standing.read_text()) if standing.exists() else [], 1):
-        print(f"standing {n}: judge again: a standing criterion of the repository runs every round")
     for line in missing:
         print(line)
     if not whole:
@@ -1759,6 +1772,24 @@ def progress_file(root):
         return None
 
 
+KEPT_FOLDERS = ("teamwork-passes", "teamwork-live", "teamwork-clone-sweeps")
+KEPT_DAYS = 14  # a kept pass, transcript or sweep result older than this is of a tree long since changed
+
+
+def prune_kept(root):
+    """Remove each file of the folders the runs keep in the git common dir that was written more than KEPT_DAYS ago, since every run adds to them and none
+    else removes; a file another run removes first, or one the run may not remove, is left."""
+    common = git_output("rev-parse", "--path-format=absolute", "--git-common-dir", cwd=root)
+    oldest = time.time() - KEPT_DAYS * 86400
+    for name in KEPT_FOLDERS if common else ():
+        for path in pathlib.Path(common, name).rglob("*"):
+            try:
+                if path.is_file() and path.stat().st_mtime < oldest:
+                    path.unlink()
+            except OSError:
+                pass
+
+
 def main(args):
     if {"-h", "--help"} & set(args):
         print(__doc__)
@@ -1781,10 +1812,18 @@ def main(args):
     file = pathlib.Path(options.task)
     task = {"body": read_file(file), "comments": []} if file.is_file() else read_task(options.task)
     root = git_output("rev-parse", "--show-toplevel") or "."
+    # an option the chosen mode never reads would run another mode than the one typed, so each is refused outside its mode
+    refused = (["base", "hunks", "each", "jobs", "ref", "since", "fresh"] if options.samples else
+               ["hunks", "since", "each", "jobs"] if options.base else
+               [] if options.hunks else
+               ["each", "jobs", "ref", "fresh"] if options.since else ["each", "jobs", "ref"])
+    wrong = [name for name in refused if getattr(options, name) != parser.get_default(name)]
+    if wrong:
+        mode = "--pass" if options.samples else "--base" if options.base else "--since" if options.since else "a run at the head"
+        usage_parser.refuse(__doc__, f"run-criteria.py: --{wrong[0].replace('_', '-')}: {mode} never reads it")
+    prune_kept(root)
     if options.samples:
         return run_with_samples(options, task, root)
-    if options.base and (options.hunks or options.since):
-        usage_parser.refuse(__doc__, "run-criteria.py: --base goes with neither --hunks nor --since")
     if options.jobs is not None and options.jobs < 1:
         usage_parser.refuse(__doc__, f"run-criteria.py: --jobs {options.jobs}: pass 1 or more")
     if options.since and not options.hunks:

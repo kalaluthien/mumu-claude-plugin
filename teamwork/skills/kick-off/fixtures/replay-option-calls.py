@@ -120,6 +120,10 @@ GAPS, SCOPE = "skills/kick-off/references/judge/scripts/test-gap-features.py", "
 NAMED = ((K + "run-criteria.py", ["--jobs", "0", "--hunks", "body"], "--jobs 0"),
          (K + "run-criteria.py", ["--hunks", "--base", "body"], "--base"),
          (K + "run-criteria.py", ["--since", "abc", "--base", "body"], "--base"),
+         (K + "run-criteria.py", ["--each", "--ref", "nosuch", "body"], "--each"),
+         (K + "run-criteria.py", ["--pass", "1=body", "--hunks", "body"], "--hunks"),
+         (K + "run-criteria.py", ["--jobs", "2", "--base", "body"], "--jobs"),
+         (K + "run-criteria.py", ["--ref", "main", "body"], "--ref"),
          (K + "use-board.py", ["read", "1", "--repository"], "--repository: names no folder"),
          (K + "use-board.py", ["--repository", ".", "--repository", ".", "read", "1"], "--repository: given twice"),
          ("hooks/list-task-board.py", [], "missing <project>"),
@@ -238,6 +242,13 @@ NAMED = ((K + "run-criteria.py", ["--jobs", "0", "--hunks", "body"], "--jobs 0")
          ("skills/kick-off/fixtures/replay-local-task.py", ["--case", "whole", "y"], "unexpected argument y"),
          ("skills/kick-off/fixtures/replay-local-landing.py", ["x"], "unexpected argument x"),
          ("skills/kick-off/fixtures/replay-landing-scenario.py", ["--verbose", "y"], "unexpected argument y"))
+# run-criteria.py refuses each option its mode never reads, one call per refused cell of its mode table, the option named first on stderr
+RUN_MODES = {"--pass": ["--pass", "1=body"], "--base": ["--base"], "--since": ["--since", "abc"], "a run at the head": []}
+RUN_REFUSED = {"--pass": ["--base", "--hunks", "--each", "--jobs", "--ref", "--since", "--fresh"], "--base": ["--hunks", "--since", "--each", "--jobs"],
+               "--since": ["--each", "--jobs", "--ref", "--fresh"], "a run at the head": ["--each", "--jobs", "--ref"]}
+RUN_VALUES = {"--jobs": ["2"], "--ref": ["main"], "--since": ["abc"]}
+NAMED += tuple((K + "run-criteria.py", [*RUN_MODES[mode], option, *RUN_VALUES.get(option, []), "body"], f"{option}: {mode} never reads it")
+               for mode, options in RUN_REFUSED.items() for option in options if not (mode == "--base" and option == "--hunks"))
 # a call whose input cannot be used ends in one line naming it, exit 1
 ENDED = ((ESTIMATION + "backtest-estimate.py", ["--from-json", "nonexist"], "backtest-estimate.py: cannot read nonexist"),
          (ESTIMATION + "estimate-task-time.py", ["--from-json", "body"], "cannot read body"),
@@ -255,7 +266,10 @@ READ = ((ESTIMATION + "backtest-estimate.py", [], "too few closed tasks"),
 STARTS = (("a-manager", "hi", "sonnet", "low", "opus", "low"), ("b-manager", "hi", "opus", "high", "opus", "low"), ("c-manager", "hi", "opus", "low", "opus", "low"),
           ("d-worker", "worker d-worker manager a-manager https://example.com/1", "sonnet", "high", "sonnet", "high"))
 # calls near a refused one that are read
-TAKEN = ((K + "run-criteria.py", ["--base", "body"]), (K + "run-criteria.py", ["--jobs", "2", "--base", "body"]),
+TAKEN = ((K + "run-criteria.py", ["--base", "body"]), (K + "run-criteria.py", ["--ref", "main", "--base", "body"]),
+         # a cell each mode reads, beside the refused ones, so a refusal grown too wide fails
+         (K + "run-criteria.py", ["--since", "abc", "--timeout", "5", "--run-timeout", "50", "body"]), (K + "run-criteria.py", ["--base", "--timeout", "5", "body"]),
+         (K + "run-criteria.py", ["--hunks", "--since", "abc", "body"]),
          (ESTIMATION + "estimate-task-time.py", ["--from-json", "empty"]), (ESTIMATION + "backtest-estimate.py", ["--from-json", "history"]))
 
 

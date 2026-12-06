@@ -22,8 +22,9 @@ per case, then `PASS` or `FAIL`, and exit 1 on any failure:
 - `failure-runs`: a check that fails runs on every call;
 - `base-once`: `--base` twice runs the check once;
 - `base-moves-runs`: after a commit on the base ref, `--base` runs the check again;
-- `fail-reset`: on a scratch board, a criterion that failed, then passed, then fails with the first output asks nothing, and, after another output and a table that left it `unclear`, the first output again prints `BLOCKED due`, an output only an `unclear` row held does not, nor does a row passing with an output an earlier row failed with, and a table passing one of a criterion's two rows resets nothing, while another criterion that keeps failing is asked each time, and a standing criterion of the same name neither resets the count nor shares it;
+- `fail-reset`: on a scratch board, a criterion that failed, then passed, then fails with the first output asks nothing, and, after another output and a table that left it `unclear`, the first output again prints `BLOCKED due`, an output only an `unclear` row held does not, nor does a row passing with an output an earlier row failed with, and a table passing one of a criterion's two rows resets nothing, while another criterion that keeps failing is asked each time;
 - `long-differs`: two failures that differ only on a line far past the cut of the output cell are not a repeat, and the first one again is, its cell cut to 160 characters, while an output of 160 stays whole;
+- `old-pruned`: a kept pass, live transcript and sweep result written 14.5 days ago are removed by the next run, while a pass written today or 13 days ago stays;
 - `reworded`: a table after the task's criterion is reworded names it by `added or reworded since the first table: 1`, and one before names none; once a
   table holds the rewording and a criterion is inserted above it, the next names the new one and the reworded one against the first table, never a
   criterion only moved down, and names the first table's row whose text is gone by `dropped since the first table: 1`, a report with no table before
@@ -32,10 +33,12 @@ per case, then `PASS` or `FAIL`, and exit 1 on any failure:
 - `outside-file-runs`: a check that reads a file outside the repository by its absolute path runs again once that file changed, and is replayed while it did not.
 
 usage: replay-criteria-cache.py"""
+import os
 import pathlib
 import re
 import subprocess
 import sys
+import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "lib"))
 import replay_probe  # noqa: E402
@@ -150,6 +153,18 @@ def replay(work):
     plain.mkdir()
     (plain / "a.txt").write_text("one\n")
     runs = [call(passing, cwd=plain)[2] for _ in range(2)]
+    kept = git("rev-parse", "--path-format=absolute", "--git-common-dir").strip()
+    olds = [pathlib.Path(kept, folder, "old-entry") for folder in ("teamwork-passes", "teamwork-live", "teamwork-clone-sweeps")]
+    new, recent = pathlib.Path(kept, "teamwork-passes", "new-entry"), pathlib.Path(kept, "teamwork-passes", "recent-entry")
+    for old in olds:
+        old.parent.mkdir(exist_ok=True)
+        old.write_text("[0, \"ok\"]")
+        os.utime(old, (time.time() - 14.5 * 86400,) * 2)
+    new.write_text("[0, \"ok\"]")
+    recent.write_text("[0, \"ok\"]")
+    os.utime(recent, (time.time() - 13 * 86400,) * 2)
+    call(passing)
+    step("old-pruned", not any(old.exists() for old in olds) and new.exists() and recent.exists(), ([old.exists() for old in olds], new.exists(), recent.exists()))
     step("no-git-runs", runs == [1, 1] and not list(plain.rglob("teamwork-passes")), runs)
     locked = work / "locked"
     locked.mkdir()
@@ -175,10 +190,7 @@ def replay(work):
     (repository / "a.txt").write_text(held)
     step("corrupt-pass-runs", all(runs == 1 and "| pass | ok |" in out and "Traceback" not in error for out, error, runs in seen), seen)
     replay_probe.write_text(repository, "probe.sh", "grep -q good a.txt && echo PASS || cat a.txt\n")
-    # a standing criterion of the same name passes or fails on its own, and the task's other criterion always fails
-    (repository / ".teamwork").mkdir(exist_ok=True)
-    replay_probe.write_text(repository, ".teamwork/default-criteria.md", "1. [check] **The probe prints ok when it runs**: `sh standing.sh` prints `PASS`; on base `FAIL`.\n")
-    replay_probe.write_text(repository, "standing.sh", "cat s.txt\n")
+    # the task's other criterion always fails
     replay_probe.write_text(repository, "other.sh", "echo FAIL\n")
     scenario = BODY.replace("1. [check]", "1. [check] **The other probe keeps failing**: `sh other.sh` prints `PASS`; on base `FAIL`.\n2. [check]") \
         .replace("`{command}` prints `ok`; on base nothing.", "`sh probe.sh` prints `PASS`; on base `FAIL`.")
@@ -190,11 +202,10 @@ def replay(work):
     def post(name, text):
         return box.python(BOARD, "comment", task, "--reported", "--text", replay_probe.write_text(work, name, text.removeprefix("REPORTED: ")), claude=author)
 
-    # the task criterion's output and the standing one's, per run
-    runs = (("FAIL", "PASS"), ("good", "FAIL"), ("FAIL", "ELSE"), ("OTHER", "PASS"), ("FAIL", "PASS"), ("NEW", "PASS"))
-    for number, (text, standing) in enumerate(runs if task else ()):
+    # the task criterion's output, per run
+    runs = ("FAIL", "good", "FAIL", "OTHER", "FAIL", "NEW")
+    for number, text in enumerate(runs if task else ()):
         (repository / "a.txt").write_text(f"{text}\n")
-        (repository / "s.txt").write_text(f"{standing}\n")
         if number == 4:  # a table that passes only one of a criterion's two rows, then one that decides nothing, keep the count
             twin = next(line for line in table.splitlines() if "| fail | OTHER |" in line).replace("| fail | OTHER |", "| pass | PASS |")
             post("mixed.md", f"{table}\n{twin}\n")
@@ -208,7 +219,6 @@ def replay(work):
         passed = box.python(SCRIPT, task).stdout
         asked.append((passed.count("BLOCKED due: The probe prints ok when it runs "), "BLOCKED due: The other probe keeps failing " in passed))
     step("fail-reset", asked == [(0, False), (0, True), (0, True), (0, True), (1, True), (0, True), (0, True)], (task, asked, posted.stderr, table))
-    (repository / ".teamwork" / "default-criteria.md").unlink()
     replay_probe.write_text(repository, "long.sh", f"printf '%s\\n' {'x' * 1200}; cat a.txt\n")
     body = BODY.replace("`{command}` prints `ok`; on base nothing.", "`sh long.sh` prints `PASS`; on base `FAIL`.")
     filed = box.python(BOARD, "file", "--title", "Probe a long failure", "--body", replay_probe.write_text(work, "long.md", body), claude=author)

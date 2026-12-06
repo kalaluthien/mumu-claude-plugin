@@ -463,7 +463,8 @@ def defects(kind, name, detail):
     found += [why] if why else []
     if kind == "score":
         found += [f"no {word}" for word in ("sample", "rubric") if f"{word}:" not in rest]
-        found += [] if re.search(r"\bbase\b[^;]*?\d", rest, re.IGNORECASE) else ["no base measure"]
+        # a score runs no command, so its first code span may be the base's number itself, as in `0 of 4`
+        found += [] if re.search(r"\bbase\b[^;]*?\d", detail, re.IGNORECASE) else ["no base measure"]
     return found
 
 

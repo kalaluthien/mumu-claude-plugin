@@ -6,6 +6,8 @@
 `fail <case>: <detail>` per case, then `PASS` or `FAIL`, and exit 1 on any failure:
 - `one-needed`: a sole check that needs only the first hunk, beside a score, makes `--hunks` name the second hunk's file and line and exit 1;
 - `both-needed`: a check that needs both hunks makes it name none and exit 0;
+- `unseen`: a change to a Markdown document and to a JSON file's `version` line alone, which no check reads, makes `--hunks` name each as an unseen hunk,
+  none unneeded, counts them in its summary line, and exits 0, while a JSON hunk that changes a line beside `version` too, which no check reads, is an unneeded hunk;
 - `table-same`: the call without `--hunks` prints the criteria table alone, its five columns and no hunk line;
 - `line-in-needed-hunk`: a later commit deletes a Python file the check needs gone, adds a Python template that does not
   parse, and adds to a Python file with a condition of its own one hunk holding a print the sole check needs, a one-line refusal it does not and an `if` line inside a
@@ -90,6 +92,22 @@ def replay(folder):
     lines = out.splitlines()
     cases.step("table-same", code == 0 and lines[0].startswith("REPORTED: criteria at ") and lines[2] == "| # | criterion | result | output | sha-256 |"
          and lines[4].startswith("| 1 | The probe prints ok when it runs | pass | ok | ") and len(lines) == 5, (code, out, error))
+    git("checkout", "-q", "-b", "docs")
+    (work / "notes.md").write_text("# Notes\n\nOld words.\n")
+    (work / "plugin.json").write_text('{\n  "name": "probe",\n  "version": "1.0.0"\n}\n')
+    git("add", ".")
+    git("commit", "-qm", "docs")
+    (work / "notes.md").write_text("# Notes\n\nNew words.\n")
+    (work / "plugin.json").write_text('{\n  "name": "probe",\n  "version": "1.0.1"\n}\n')
+    git("commit", "-qam", "bump")
+    code, out, error = call("grep -q new a.txt && echo ok", "--hunks", "--ref", "docs~1")
+    unseen = (code, out)
+    (work / "plugin.json").write_text('{\n  "name": "probe-two",\n  "version": "1.0.2"\n}\n')
+    git("commit", "-qam", "rename")
+    code, out, error = call("grep -q new a.txt && echo ok", "--hunks", "--ref", "docs~1")
+    cases.step("unseen", unseen[0] == 0 and "notes.md:3: unseen hunk" in unseen[1] and "plugin.json:3: unseen hunk" in unseen[1] and "unneeded hunk" not in unseen[1]
+               and ", 2 unseen" in unseen[1] and code == 1 and "plugin.json:2: unneeded hunk" in out, (unseen, code, out, error))
+    git("checkout", "-q", "change")
     git("checkout", "-q", "-b", "lines")
     (work / "e.py").write_text("print('gone')\n")
     (work / "c.py").write_text("import sys\nif True: pass\nprint('old')\n")
