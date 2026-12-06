@@ -14,7 +14,7 @@ Each check, at the head, on the base or in a sweep, runs once it holds one of th
 CPU count of them, or the number in `check-job-slots/count` under `CLAUDE_CONFIG_DIR`, else under `~/.claude`.
 `--timeout` is each check's limit, 900 s unless given; a check past it is killed with every process it started. It bounds each git, tar
 or ps call too: one past it is killed the same way, and the run exits 1 naming it. `--run-timeout` is the whole run's limit, 7200 s unless
-given: the check or call running at it is killed the same way, and the run exits 1 naming that limit.
+given, not counting the time the run waits for a slot while none of its jobs holds one: the check or call running at it is killed the same way, and the run exits 1 naming that limit.
 
 A row is `pass` or `fail` by the output the criterion says it `prints`, or the status it `exits`; `unclear` when the
 script cannot decide it, such as a `<placeholder>`, two commands or an expected text found inside other output, which the
@@ -159,11 +159,13 @@ To fix a `wrong pass` row, run the criterion's command on the sample by hand and
 
 call_limit = None  # `--timeout`, which main sets before any call
 run_limit, started = None, time.monotonic()  # `--run-timeout`, which main sets, and when the run began
+# seconds the run spent with a job waiting for a slot and none holding one, which its limit does not count, since other runs' checks took that time
+queued, holders, holders_lock = 0.0, 0, threading.Lock()
 
 
 def within(limit):
     """LIMIT cut to what is left of the whole run's limit; past that the run exits 1 naming it, since a limit per check never bounds a run of many checks."""
-    left = run_limit - (time.monotonic() - started)
+    left = run_limit - (time.monotonic() - started - queued)
     if left <= 0:
         sys.exit(f"run-criteria: the run passed its whole limit of {run_limit} s; give a longer one with --run-timeout <s>, or run fewer checks, such as by --since <sha>")
     return min(limit, left)
@@ -344,6 +346,7 @@ def job_slot(waiting):
     """Hold a slot for the block, once one is free, calling WAITING before each wait; a block inside another
     of its thread shares that one's slot, and a run that cannot write JOB_SLOTS holds none. A waiting job keeps a ticket in the
     queue until it has a slot, and a numbered slot goes to the job of the oldest ticket, so each waiting run gets a slot in the order it asked."""
+    global queued, holders
     if getattr(holding, "slot", False):
         yield
         return
@@ -360,17 +363,25 @@ def job_slot(waiting):
                 if free:
                     break
                 waiting()
+                before = time.monotonic()
                 time.sleep(SLOT_SECONDS)
+                with holders_lock:
+                    if not holders:
+                        queued += time.monotonic() - before
         finally:
             if place is not None:
                 with contextlib.suppress(OSError):
                     os.unlink(os.path.join(JOB_SLOTS, "queue", place[1]))
                 os.close(place[0])
     holding.slot = True
+    with holders_lock:
+        holders += 1
     try:
         yield
     finally:
         holding.slot = False
+        with holders_lock:
+            holders -= 1
         free()
 
 

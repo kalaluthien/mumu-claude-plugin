@@ -13,6 +13,7 @@ checker under `fixtures/` that holds them too. Print `ok <case>` or `fail <case>
 - `all-killed`: a check that reads what the script prints and writes for a name outside ASCII, an empty one and a refused one names none, fourteen made, exit 0;
 - `one-per-line`: the same sweep without `--each` makes one mutant per line, the kind of highest yield, so it names the number of the git call's line, not its list, and the `and` without its second operand and the tuple without its slice, not their other mutants or their lines' removal: nine made, six named;
 - `yield-order`: on a change whose lines each hold two kinds next to each other in that order, the sweep names, in line order, the earlier kind of each line;
+- `spare-file`: a Python file whose one hunk no criterion needs is named an unneeded hunk and gets no mutant, not even its raise at its first line;
 - `old-lines-spared`: neither sweep names a line the change did not add, nor a line of the checker under `fixtures/`;
 - `error-handler`: on a change that adds a script naming error handlers by `errors=` and by place, to `decode`, `encode` and `str`, beside one that is a variable, `None` or `True` and a handler's name given to another call, and that adds a handler on its own line to a
   call of a script that named one already, a check that reads only bytes every handler reads alike makes `--hunks` name each added text handler as a surviving mutant, and one that reads a byte outside UTF-8 names none;
@@ -225,6 +226,21 @@ def yield_order(cases):
         cases.step("yield-order", named == sorted(named) and dict(named) == MADE and len(named) == len(MADE), said)
 
 
+SPARE = "## Definition of done\n\n1. [check] **The change is there**: `echo ok` prints `ok`; on base nothing.\n"
+
+
+def spare_file(cases):
+    with replay_probe.scratch("hunk-spare-") as work:
+        box = replay_probe.Sandbox(work)
+        box.git("checkout", "-qb", "change")
+        (box.repository / "spare.py").write_text("print('spare')\nprint('more')\n")
+        box.git("add", "-A")
+        box.git("commit", "-qm", "change")
+        done = box.python(SCRIPT, "--hunks", "--ref", "main", replay_probe.write_text(box.work, "body.md", SPARE), timeout=900)
+        said = done.stdout + done.stderr
+        cases.step("spare-file", re.search(r"^hunks: 1 reverted against main, 0 conditions made False, 0 mutants made, 1 unneeded$", said, re.M) is not None and "spare.py:1: unneeded hunk" in said, said)
+
+
 SLOW = "import subprocess, sys, time\ntime.sleep(1)\nprint(subprocess.run([sys.executable, 'sum.py'], capture_output=True, text=True).stdout.strip() == '3' and 'ok' or 'no')\n"
 SUMMED = "## Definition of done\n\n1. [check] **The sum prints 3 for the change**: `python3 fixtures/check-sum.py` prints `ok`; on base nothing.\n"
 
@@ -289,6 +305,8 @@ def main(args):
         odd_handler(cases)
     if cases.wanted("yield-order"):
         yield_order(cases)
+    if cases.wanted("spare-file"):
+        spare_file(cases)
     if cases.wanted("progress-file"):
         progress_file(cases)
     if not any([cases.wanted(name) for name in ("survivors-named", "all-killed", "old-lines-spared", "one-per-line")]):

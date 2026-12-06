@@ -15,9 +15,9 @@ Print `ok <case>` or `fail <case>: <detail>` per case, then `PASS` or `FAIL`, th
 - `stale`: a check that passed on a file changed while it waited for its slot, in the checkout or outside it, runs again once the file is changed back, that pass is replayed for the files it ran on and a failure is not, and no pass is kept for a check naming a folder outside;
 - `patience`: a wait for a slot longer than `--timeout` fails no check, at the head or on a `--pass` sample;
 - `small`: on a machine of one CPU, with no count file, a run runs its check;
-- `limit`: a run that waits for a slot past `--run-timeout` exits 1 naming that limit, starting no check;
+- `limit`: a run that waits for a slot past `--run-timeout` starts no check while it waits, and runs it once the slot is free, since its limit leaves out that wait;
 - `queued`: while another process holds a ticket in the slot folder's queue older than any a waiting run takes, a run starts no check though a slot is free, and removes that ticket once its holder is killed;
-- `sampled`: a `--pass` run waiting for a held slot past `--run-timeout` exits 1 naming that limit;
+- `sampled`: a `--pass` run waiting for a held slot past `--run-timeout` runs its check the same way;
 - `unwritable`: a run that cannot make the slot folder, or may not write in it, runs its check.
 
 With no case named, the cases run CASES_AT_ONCE at a time, each a call of its own, since each keeps its own scratch folder and so its own slots; then it
@@ -311,11 +311,17 @@ def small(slots):
     return run.returncode == 0 and len(slots.notes("one")) == 2, out
 
 
-def limit(slots):
-    slots.hold(1)
-    run = slots.start("--run-timeout", "3", slots.check("late", 0))
+def outwaited(slots, holder, run, name):
+    """Whether RUN, waiting for the slot HOLDER holds past its 3 s limit, starts no check while it waits and runs NAME's check once the slot is free, with what it printed."""
+    early = slots.wait(lambda: slots.notes(name) or run.poll() is not None, 5)
+    holder.kill()
     out, said = run.communicate(timeout=20)
-    return run.returncode == 1 and "whole limit of 3 s" in said and not slots.notes("late"), (run.returncode, out, said)
+    return not early and run.returncode == 0 and len(slots.notes(name)) == 2, (early, run.returncode, out, said)
+
+
+def limit(slots):
+    holder = slots.hold(1)
+    return outwaited(slots, holder, slots.start("--run-timeout", "3", slots.check("late", 0)), "late")
 
 
 def queued(slots):
@@ -329,12 +335,10 @@ def queued(slots):
 
 
 def sampled(slots):
-    slots.hold(1)
+    holder = slots.hold(1)
     body = slots.check("sampled", 0)
     body.write_text(body.read_text().replace("`python3", "`true | python3"))
-    run = slots.start("--run-timeout", "3", "--pass", f"1={replay_probe.write_text(slots.work, 'sample', 'ok')}", body)
-    out, said = run.communicate(timeout=20)
-    return run.returncode == 1 and "whole limit of 3 s" in said and not slots.notes("sampled"), (run.returncode, out, said)
+    return outwaited(slots, holder, slots.start("--run-timeout", "3", "--pass", f"1={replay_probe.write_text(slots.work, 'sample', 'ok')}", body), "sampled")
 
 
 def unwritable(slots):
