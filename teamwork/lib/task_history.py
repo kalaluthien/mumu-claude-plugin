@@ -7,7 +7,7 @@ import landing
 import task_links
 from session_restarts import parse_time
 
-CRITERION = ("[check]", "[score]")
+CRITERION = ("check", "score")
 
 
 def own_repository():
@@ -36,6 +36,6 @@ def rows(tasks):
             continue
         source, start = ("change", task["changeStart"]) if task.get("changeStart") else ("created", task["createdAt"])
         hours = (parse_time(task["closedAt"]) - parse_time(start)).total_seconds() / 3600
-        out.append({"number": task["number"], "labels": task["labels"], "criteria": sum(task["body"].count(marker) for marker in CRITERION),
+        out.append({"number": task["number"], "labels": task["labels"], "criteria": sum(groups[1] in CRITERION for groups in task_links.criteria(task["body"])),
                     "start": start, "end": task["closedAt"], "hours": hours, "source": source})
     return sorted(out, key=lambda row: row["end"])

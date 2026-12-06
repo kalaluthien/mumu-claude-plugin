@@ -45,7 +45,7 @@ A task's sections, each a `## <section>` heading in the body, which holds their 
 | `Goal` | the owner's intent, in detail, with its purpose and each guess marked `(guess)`, and a `Path:` line naming the flow of the changed part ([check-criteria.py](../scripts/check-criteria.py) and the board writes `file` and `edit` of [use-board.py](../scripts/use-board.py) refuse a Goal without one); the title sums it up |
 | `Definition of done` | criteria, one per numbered or bulleted line |
 
-A body holds no other `## ` line, not even in a fence, and a criterion starts at its line's start, outside any fence; check-criteria.py and the board writes refuse each other form, naming its line, since the readers would drop or misread it.
+A body holds no other `## ` line, and in `Definition of done` each item starts at its line's start with `N.` or `-`, on one line, a part written `N. [task] #n <title>`, with at least one criterion or part; every reader skips a fenced line, so a fence shows an example and is closed; check-criteria.py and the board writes refuse each other form, naming its line (`unknown heading`, `indented criterion`, `unread list item`, `continuation line`, `malformed part`, `unclosed fence`, `no criterion`), since the readers would drop or misread it.
 
 ### Criteria
 

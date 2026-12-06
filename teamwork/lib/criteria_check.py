@@ -320,8 +320,11 @@ WRAPPERS = {"env", "command", "exec", "nice", "nohup", "time", "timeout", "xargs
 FIX = {
     "unknown heading": "name it `## Goal` or `## Definition of done`, or fold its text into one of them, since every other section is dropped unread",
     "indented criterion": "start the criterion at the line's start, since an indented one is never linted or run",
-    "fenced heading": "drop the line's `## ` or indent it, since a section ends at it though the fence holds it, and the lines after it are dropped",
-    "fenced criterion": "move the example out of Definition of done, since a list line in a fence there is read as a criterion",
+    "unread list item": "start the item with `N.` or `-`, since a `+` or `N)` item is never read as a criterion",
+    "continuation line": "join the line to its criterion's, or make it a criterion of its own, since a criterion is read from its own line only",
+    "unclosed fence": "close the fence, since every line after an open one is read as its example, a criterion among them",
+    "malformed part": "write a part as `N. [task] #n <title>`, since no reader counts another form as a part",
+    "no criterion": "write a criterion or a `N. [task] #n <title>` part under `## Definition of done`, since a task with neither passes with an empty table",
     "prompt swallowed": "put the prompt first or after `--`, since a flag that takes several values reads the prompt as one more value and `claude` exits with Input must be provided",
     "no prompt after --": "put the prompt after the `--`, since a `--` that ends the command leaves `claude` no prompt and it exits with Input must be provided",
     "no kind": "open the criterion with `[check]` or `[score]` before its name",
@@ -502,6 +505,8 @@ def lint(body, task=None):
                for line_number, line, _ in criteria if line_number in held.keys() | bare | timed]
     if len(criteria) > MOST:
         flagged.insert(0, ("body", "body", ["more than 5 criteria"]))
+    if "done" in task_state.sections(body) and task_state.done_items(body) == ([], []):
+        flagged.insert(0, ("body", "body", ["no criterion"]))
     form = [(f"line {number}", f"form {' '.join(line.split())}", [name]) for number, line, name in task_state.form_defects(body)]
     return form + ([("goal", "goal", goal_found)] if goal_found else []) + flagged
 

@@ -1,16 +1,11 @@
 """Links between tasks: the tasks a task waits on, its record's `depends`, and its parts, the
 `N. [task] #n` lines of its body's Definition of done. A task waits on what it depends on and on its parts, so a cycle is
 looked for over both kinds together."""
-import re
-
 import task_state
-
-PART = re.compile(r"^\s*(?:\d+\.|[-*])\s+\[task\]\s+#(\d+)\b", re.M)
-
 
 def parts(body):
     """The numbers its Definition of done names as parts, in order, each once."""
-    return list(dict.fromkeys(int(n) for n in PART.findall(task_state.sections(body).get("done", ""))))
+    return task_state.done_items(body)[1]
 
 
 def depends(record):
@@ -19,8 +14,8 @@ def depends(record):
 
 
 def criteria(body):
-    """Its Definition of done lines that are not parts."""
-    return [line for line in task_state.ITEM.findall(task_state.sections(body).get("done", "")) if not line.lstrip().startswith("[task]")]
+    """Its Definition of done criteria, each its CRITERION groups, parts left out."""
+    return task_state.done_items(body)[0]
 
 
 def completed(task):

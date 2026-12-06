@@ -15,6 +15,10 @@
 - `once`: a check with no `on base` value is named `not a scenario` alone, and one that quotes `PASS` on base too;
 - `one-grammar`: an early task's check that quotes the base after `prints`, or `on main`, is `not a scenario`, as a new task's is;
 - `early-write`: an early task's body whose criterion name is one word prints the `write:` line `use-board.py edit` would refuse it by;
+- `fenced-path`: a Goal whose only `Path:` line sits in a fence has no path;
+- `empty`: a Definition of done with no criterion and no part is named `no criterion`;
+- `one-reading`: a part named twice counts once, and the criteria count of a closed task counts its `[check]` and its `[score]`, never a `[check]` its
+  summary names or a fence shows;
 - `last-line`: a scenario that prints a case's `PASS` and then fails another case, exit 1, is a `fail` row and the run exits 1, while one that prints
   its cases' lines and then `PASS`, exit 0, is a `pass` row, while one whose `FAIL` line a later stage sorted before its `PASS`, one that prints a line after its `PASS`, and one that prints a
   `fail <case>` line before its `PASS`, each exit 0, are `fail` rows;
@@ -98,6 +102,20 @@ def replay(box):
 
     done = lint(criterion("python3 probe.py", name="Probe"), task=1000)
     step("early-write", done.returncode == 1 and any(line.startswith("write: ") for line in done.stdout.splitlines()), done.stdout)
+
+    done = box.python(CHECKER, replay_probe.write_text(box.work, "fenced.md", GOAL.replace("Path: caller: the probe run; meets: the owner", "```\nPath: caller: the probe run; meets: the owner\n```") + criterion("python3 probe.py")))
+    step("fenced-path", "goal: no path in the Goal" in done.stdout, done.stdout)
+
+    done = lint("")
+    step("empty", "body: no criterion" in done.stdout and done.returncode == 1, done.stdout)
+
+    two = GOAL.replace("A summary.", "A summary of a [check] and a [score].") + criterion("python3 probe.py") + "```\n9. [check] **An example**: `true` prints `PASS`.\n```\n" + "2. [score] **The probe reads well**: sample: a run; rubric: yes 2, no 0; base scores 0; covers: `probe.py`.\n" \
+        + "3. [task] #7 a child\n4. [task] #7 the same child\n"
+    code = ("import json, sys, task_history, task_links; body = open(sys.argv[1]).read(); "
+            "row = task_history.rows([dict(number=9, labels=[], body=body.replace('3. [task] #7 a child\\n4. [task] #7 the same child\\n', ''), createdAt='2026-01-01T00:00:00Z', closedAt='2026-01-02T00:00:00Z')]); "
+            "print(json.dumps([task_links.parts(body), row[0]['criteria']]))")
+    read = box.evaluate(code, replay_probe.write_text(box.work, "two.md", two))
+    step("one-reading", read == [[7], 2], read)
 
     def run(command):
         path = replay_probe.write_text(box.work, "run.md", GOAL + criterion(command))

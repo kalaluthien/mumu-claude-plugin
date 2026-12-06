@@ -25,6 +25,10 @@ HEADING = re.compile(r"^## (.*)$")
 # a criterion ITEM cannot read, since it starts past the line's start
 INDENTED = re.compile(r"^\s+(?:\d+\.|[-*])\s+(?:\[[ xX]\]\s+)?\[\w+\]")
 CODE_FENCE = re.compile(r"^\s*(?:```|~~~)")
+# a part, as the grammar writes it: `N. [task] #n <title>` at the line's start
+PART = re.compile(r"^\d+\.\s+\[task\]\s+#(\d+)\s+\S", re.M)
+# in Definition of done, a list marker ITEM does not read, so its line would be dropped unread
+UNREAD_MARKER = re.compile(r"^\s*(?:\+|\d+\))\s+\S")
 # a run of n backticks closes only on a run of exactly n, so a ``…`` span may hold single backticks
 SPAN = re.compile(r"(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)")
 EXACT_KEYWORD = re.compile(r"^\s*(" + "|".join(KEYWORDS) + r"):")
@@ -190,32 +194,54 @@ def sentence(what, text):
     return [(f"sentence {what} {text}", f"the {what} `{text}` has {words} word{'' if words == 1 else 's'}, a label and no complete sentence; write what holds, with a subject, a verb and what it acts on, in at least {SENTENCE_MIN_WORDS} words, as Complete sentence says")]
 
 
+def unfenced(text):
+    """TEXT with each line of a code fence, its fence lines too, left blank, so an example a fence shows is never read as a heading, an item or a `Path:` line."""
+    lines, fenced = [], False
+    for line in (text or "").split("\n"):
+        fence = bool(CODE_FENCE.match(line))
+        lines.append("" if fenced or fence else line)
+        fenced ^= fence
+    return "\n".join(lines)
+
+
 def sections(text):
-    """{role: text} of the sections it carries, by the heading the grammar names."""
-    found = re.findall(r"^## ([^\n]+)\n(.*?)(?=^## |\Z)", text or "", re.M | re.S)
+    """{role: text} of the sections it carries, by the heading the grammar names, read outside fences."""
+    found = re.findall(r"^## ([^\n]+)\n(.*?)(?=^## |\Z)", unfenced(text), re.M | re.S)
     return {SECTIONS[heading.strip()]: body for heading, body in found if heading.strip() in SECTIONS}
 
 
 def form_defects(text):
     """[(line number, line, defect)] of each line of TEXT that sections and ITEM would skip or misread: a `## ` heading the grammar does not name,
-    whose section is dropped, a `## ` line inside a fence, where sections ends a section though the fence holds it, and in Definition of done a criterion
-    indented, which ITEM never reads, or inside a fence, which it reads as one."""
-    found, section, fenced = [], None, False
+    whose section is dropped, and in Definition of done a criterion indented, which ITEM never reads, a list item under a marker ITEM does not read, another indented line, which no criterion holds since each is read from its own line, and a
+    `[task]` item not written `N. [task] #n <title>`, which no reader counts as a part; and a fence never closed, which hides every line after it."""
+    found, section, fenced, opened = [], None, False, None
     for number, line in enumerate(text.splitlines(), 1):
         if CODE_FENCE.match(line):
-            fenced = not fenced
+            fenced, opened = not fenced, (number, line)
         elif fenced:
-            if HEADING.match(line):
-                found.append((number, line, "fenced heading"))
-            elif section == "done" and ITEM.match(line):
-                found.append((number, line, "fenced criterion"))
+            continue  # sections reads outside fences, so a fence's example is no structure
         elif heading := HEADING.match(line):
             section = SECTIONS.get(heading[1].strip())
             if section is None:
                 found.append((number, line, "unknown heading"))
         elif section == "done" and INDENTED.match(line):
             found.append((number, line, "indented criterion"))
-    return found
+        elif section == "done" and UNREAD_MARKER.match(line):
+            found.append((number, line, "unread list item"))
+        elif section == "done" and re.match(r"\s+\S", line):
+            found.append((number, line, "continuation line"))
+        elif section == "done" and (item := ITEM.match(line)) and CRITERION.match(item[1]).group(2) == "task" and not PART.match(line):
+            found.append((number, line, "malformed part"))
+    # a fence never closed hides every line after it, a criterion among them, so nothing tells an example from a swallowed criterion
+    return found + ([(*opened, "unclosed fence")] if fenced else [])
+
+
+def done_items(text):
+    """(criteria, parts) of TEXT's Definition of done, read once: each criterion's CRITERION groups, a `[task]` item never among them, and the numbers of
+    its parts, each once."""
+    done = sections(text).get("done", "")
+    criteria = [CRITERION.match(item).groups() for item in ITEM.findall(done)]
+    return [groups for groups in criteria if groups[1] != "task"], list(dict.fromkeys(int(n) for n in PART.findall(done)))
 
 
 def fields(comment):

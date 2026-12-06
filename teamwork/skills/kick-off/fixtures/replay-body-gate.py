@@ -14,8 +14,9 @@ cut-offs, and print `ok <case>` or `fail <case>: <what it saw>` per case, then `
 - `held <row>`: an edit of another line of a body written straight to the board with the row's defect, as a body filed before the rule was, is stored;
 - `other`: a body with no Goal is filed, a decision on a task whose Goal lacks a path is stored, and an edit of an early task, numbered 1, to a Goal with no path is refused as any task's;
 - `skipped-forms`: a filing of a body holding an indented criterion, with or without a box, an unknown heading, a body with no Goal under a wrong heading,
-  a `## ` line in a fence, or a criterion in a backtick or tilde fence in Definition of done exits 2 naming that line by its number, as check-criteria.py names it, and leaves the board ref where it was, while a filing whose
-  summary and Definition of done show a fenced sample output and whose Goal shows an indented and a fenced criterion as examples is posted.
+  or in Definition of done a `+` or `N)` item, a line continuing a criterion, a part in a box, with no title or indented, or a fence never closed exits 2 naming that line by its number, as check-criteria.py names it,
+  and leaves the board ref where it was, while a filing whose summary and Definition of done show a fenced sample output, whose Goal shows an indented
+  and a fenced criterion as examples, and whose Definition of done shows in a backtick and a tilde fence a `## ` heading and a part naming a task that does not exist, is posted.
 
 usage: replay-body-gate.py"""
 import pathlib
@@ -133,10 +134,14 @@ def replay(box):
     forms = (("indented", GOOD + "  2. [check] **The probe prints PASS twice**: `basename PASS` prints `PASS`; on base `FAIL`.\n", "indented criterion", "  2."),
              ("heading", GOOD + "\n## Notes\n\nA note.\n", "unknown heading", "## Notes"),
              ("rootless", "Root intent of the owner.\n\n## Criteria\n\n" + replay_probe.CHECK, "unknown heading", "## Criteria"),
-             ("fenced", GOOD + "\n```\n2. [chek] **An example of a criterion**\n```\n", "fenced criterion", "2. [chek]"),
-             ("tilde", GOOD + "\n~~~\n2. [chek] **An example of a criterion**\n~~~\n", "fenced criterion", "2. [chek]"),
-             ("boxed", GOOD + "  - [ ] [check] **The probe prints PASS twice**: `basename PASS` prints `PASS`; on base `FAIL`.\n", "indented criterion", "  - [ ]"),
-             ("fenced-heading", GOOD + "\n```\n## Example\n```\n\n" + replay_probe.CHECK.replace("1. ", "2. ", 1), "fenced heading", "## Example"))
+             ("plus", GOOD + "+ [check] **The probe prints PASS twice**: `basename PASS` prints `PASS`; on base `FAIL`.\n", "unread list item", "+ [check]"),
+             ("paren", GOOD + "2) [check] **The probe prints PASS twice**: `basename PASS` prints `PASS`; on base `FAIL`.\n", "unread list item", "2) [check]"),
+             ("continued", GOOD + "   and the probe exits 0\n", "continuation line", "   and"),
+             ("boxed-part", GOOD + "- [ ] [task] #1 a child\n", "malformed part", "- [ ] [task]"),
+             ("untitled-part", GOOD + "2. [task] #1\n", "malformed part", "2. [task]"),
+             ("indented-part", GOOD + "  2. [task] #1 a child\n", "indented criterion", "  2. [task]"),
+             ("unclosed", GOOD + "\n```\n2. [check] **The probe prints PASS twice**: `basename PASS` prints `PASS`; on base `FAIL`.\n", "unclosed fence", "```"),
+             ("boxed", GOOD + "  - [ ] [check] **The probe prints PASS twice**: `basename PASS` prints `PASS`; on base `FAIL`.\n", "indented criterion", "  - [ ]"))
     missed = []
     for name, text, defect, marker in forms:
         before = ref()
@@ -145,7 +150,8 @@ def replay(box):
         line = next(number for number, held in enumerate(text.splitlines(), 1) if held.startswith(marker))
         if not (done.returncode == 2 and f"line {line}: {defect}" in linted.stdout and f"line {line}: {defect}:" in done.stderr and ref() == before):
             missed.append((name, line, done.returncode, done.stderr, linted.stdout))
-    shown = "```\nPASS\n```\n\n" + GOOD.replace("\n## Definition of done", "\n```\n1. [check] **An example**\n```\n\n  - [check] an indented example\n\n## Definition of done") + "\n```\nPASS\n```\n"
+    shown = "```\nPASS\n```\n\n" + GOOD.replace("\n## Definition of done", "\n```\n1. [check] **An example**\n```\n\n  - [check] an indented example\n\n## Definition of done") + "\n```\nPASS\n```\n" \
+        + "\n```\n## Example\n2. [task] #9999 an example part\n```\n\n~~~\n3. [task] #9998 another example\n~~~\n"
     examples = use("file", "--title", "Probe shown examples", "--body", body("form-examples", shown))
     if examples.returncode or "## Definition of done" not in shown:
         missed.append(("examples", examples.returncode, examples.stderr))
