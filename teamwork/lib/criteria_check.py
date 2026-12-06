@@ -342,7 +342,7 @@ FIX = {
     "no sample": "name the sample with `sample:`",
     "unmatched time": "measure base and head in the same conditions, saying `same conditions` in the criterion, and a gain under 2x 3 runs each, counted beyond their spread, since a time taken under other load or once is noise",
     "no rubric": "name the rubric with `rubric:`",
-    "no base measure": "state the base's measure on the sample, with the word `base`",
+    "no base measure": "state the base's measure on the sample as a number, as in `base scores 0 of 4`, since the judge scores the head against it",
     "no covers": "a warning, posted anyway: name the parts the criterion checks, after its other clauses: `covers: `<path>`, `<folder>` or `<path>#<section>``, "
                  "as task-grammar.md says, since a fix re-judges every criterion that names none; one that checks a whole plugin names its folder, "
                  "and one that truly checks the whole repository may leave it out",
@@ -463,7 +463,7 @@ def defects(kind, name, detail):
     found += [why] if why else []
     if kind == "score":
         found += [f"no {word}" for word in ("sample", "rubric") if f"{word}:" not in rest]
-        found += [] if re.search(r"\bbase\b", rest) else ["no base measure"]
+        found += [] if re.search(r"\bbase\b[^;]*?\d", rest, re.IGNORECASE) else ["no base measure"]
     return found
 
 

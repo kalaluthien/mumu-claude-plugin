@@ -21,7 +21,8 @@ its last line is `PASS` and no line is `FAIL` or opens `fail `, any other text w
 script cannot decide it, such as a `<placeholder>` or two commands, which the judge runs; `judged` for a `[score]`. An output cell over 160 characters is cut and ends with `…` and a hash of the whole output. A timeout is a `fail`. Exit 1 on any `fail`. Each row's `sha-256` is the
 first 16 hex digits of the hash of the criterion's kind, name and details, so a judge sees a criterion reworded after
 its first judged table. A `[check]` that passed on the same files, not counting ignored ones, and the same commit, branch and index (or with `--base` the base's files), and on the same files outside the repository that it names by an absolute or `~/` path (it always runs when it names such a folder), is not run again by any session of the
-repository: its row is its earlier output, and `cached: <n> checks replayed` follows the table. `--fresh` runs every check again; a failed check always runs. A `BLOCKED due: <name>` line follows
+repository: its row is its earlier output, and `cached: <n> checks replayed` follows the table. `--fresh` runs every check again; a failed check always runs. An `added or reworded since the first table: <n>` line follows for each criterion whose `sha-256` no row of the task's first table holds, and a
+`dropped since the first table: <n>` line for each row of that table whose `sha-256` no criterion holds now, `<n>` its number there; the judge holds those criteria frozen unless a manager's or owner's `DECIDED:` changed it. A `BLOCKED due: <name>` line follows
 when a criterion, known by its `sha-256`, fails with the output it had in an earlier table on the task, unless a table since that one passed it: ask your manager by `BLOCKED:`, since
 it has failed twice the same way.
 
@@ -891,14 +892,28 @@ def task_criteria(task):
     return list(criteria(task_state.sections(task.get("body")).get("done", "")))
 
 
+def table_rows(comment):
+    """The cells of each row of a table report, five per row."""
+    rows = [[part.strip() for part in re.split(r"(?<!\\)\|", line)[1:-1]] for line in comment["text"].splitlines()]
+    return [cells for cells in rows if len(cells) == 5]
+
+
+def first_marks(task):
+    """{sha-256: label} of the first table on the task, the criteria as first judged, which only a manager's or owner's `DECIDED:` changes;
+    keyed by text, so a criterion inserted or removed above another leaves that one unchanged."""
+    for comment in task.get("comments", []):
+        if comment["kind"] == "report" and comment["line"].startswith(REPORT):
+            return {cells[4]: cells[0] for cells in table_rows(comment) if cells[0] != "#" and not set(cells[0]) <= set("- ")}
+    return None
+
+
 def earlier_fails(task):
     """{sha-256: {output, ...}} of the `fail` rows in earlier tables on the task, dropped by a later table whose every row of that criterion passes;
     the `sha-256` tells apart criteria that share a name."""
     found = {}
     for comment in task.get("comments", []):
         if comment["kind"] == "report" and comment["line"].startswith(REPORT):
-            rows = [[part.strip() for part in re.split(r"(?<!\\)\|", line)[1:-1]] for line in comment["text"].splitlines()]
-            rows = [cells for cells in rows if len(cells) == 5]
+            rows = table_rows(comment)
             for mark in {cells[4] for cells in rows} - {cells[4] for cells in rows if cells[2] != "pass"}:
                 found.pop(mark, None)
             for cells in rows:
@@ -1590,10 +1605,18 @@ def run_at_head(options, task, root, live):
     print("\n| # | criterion | result | output | sha-256 |\n| --- | --- | --- | --- | --- |")
     for table_row in rows:
         print(table_line(table_row))
-    before = earlier_fails(task)
-    for _, name, result, out, mark in rows:
+    before, first = earlier_fails(task), first_marks(task)
+    for label, name, result, out, mark in rows:
         if result == "fail" and out in before.get(mark, ()):
             print(f"\nBLOCKED due: {name} failed with the same output as in an earlier table; ask your manager by `BLOCKED:`.")
+    if first is not None:
+        marks = {mark for *_, mark in rows}
+        for label, *_, mark in rows:
+            if mark not in first:
+                print(f"\nadded or reworded since the first table: {label}")
+        for mark, label in first.items():
+            if mark not in marks:
+                print(f"\ndropped since the first table: {label}")
     print(live.report() + memory.report(), end="")
     return 1 if any(table_row[2] == "fail" for table_row in rows) else 0
 
