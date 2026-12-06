@@ -71,7 +71,7 @@ a Python check that only stats the file or opens it relative to a folder's descr
 trace's, so a mutant only one of these would fail is wrongly named surviving. Each mutant's run stops at the first that fails, the checks that failed most so far first,
 in parallel, each job in its own clone of the head, as many as `--jobs`, a count of 1 or more, or else the CPU count, a job starting while the machine's 1-minute load is below its CPU count or none of the sweep's jobs runs, and a waiting start waking when any check job on the machine ends, as LoadGate says, and a live check starts one session at a time; give a long check time with `--timeout`; it never fetches.
 A revert's or mutant's result is kept in the git common dir's `teamwork-clone-sweeps/` and replayed, by any session, while the head's files, that file's text, the
-passing criteria, the timeout and the files outside the repository they name are the same, unless a check timed out, met the live-run cap or a missing watched path, or failed a live check: `cached: <n> reverts and
+passing criteria, the timeout and the files outside the repository they name are the same, unless the check that killed it timed out, met the live-run cap or a missing watched path, or was a live check: `cached: <n> reverts and
 mutants replayed` follows, and `--fresh` sweeps them again. When the change touches a Python file it sweeps, a revert's or Python mutant's result is kept too under the files of the merge base
 and the files the change touches but those, Python or data, that none of its checks or cases, traced at the head, runs or reads, so a later head that changed only such files replays it; a file of another code
 or one with its executable bit counts as read, as does every file when a check's own command reads a data file the change touches as text, while a read the trace
@@ -576,12 +576,13 @@ class Memory:
             return None
         for prefix in self.recalled:
             try:
-                status, out = json.loads(self.entry(detail, prefix).read_text())
+                entry = json.loads(self.entry(detail, prefix).read_text())
             except (OSError, ValueError):
                 continue
-            self.replayed += 1
-            return status, out
-        return None
+            match entry:
+                case [int() as status, str() as out]:
+                    self.replayed += 1
+                    return status, out
 
     def keep(self, detail, status, out):
         if self.prefix is not None:
@@ -625,12 +626,11 @@ class Sweep:
                 with self.lock:
                     self.replayed += 1
                 return entry.read_text() == "alive"
-        return None
 
     def alive(self, copy, file, state, change, undo, narrow=None):
         """True when every row NARROW() names, every held row by default, passes in COPY with FILE made STATE by CHANGE, which UNDO takes back; kept
         under the head's files, and for a narrowed mutant also under the base's files and those of the change its rows reach, so a later head that
-        changed only files they do not reach replays it."""
+        changed only files they do not reach replays it; a result killed by a check that is not settled is not kept, so a later sweep runs it again."""
         entries = [self.entry(self.prefix, file, state)] if self.prefix else []
         found = self.replay(entries)
         if found is not None:
@@ -652,11 +652,10 @@ class Sweep:
                 shutil.rmtree(cache, ignore_errors=True)
             for label, criterion in order:
                 result, done = self.judged(criterion, copy)
-                settled = settled and done
                 if result == "capped":
                     capped = label
                 elif result != "pass":
-                    killer = label
+                    killer, settled = label, done
                     break
         finally:
             undo()
@@ -667,7 +666,7 @@ class Sweep:
         if killer:
             with self.lock:
                 self.kills[killer] += 1
-        if entries and settled:
+        if settled:
             try:
                 self.folder.mkdir(parents=True, exist_ok=True)
                 for entry in entries:
@@ -677,15 +676,14 @@ class Sweep:
         return killer is None
 
     def judged(self, criterion, copy):
-        """(result, settled) of one held row in COPY; a timeout, the live-run cap or a missing watched path, whose status is None, and a live check
-        that failed, whose session may have failed for a rate limit or a login, are not settled, so a later sweep runs them again instead of replaying them."""
+        """(result, settled) of one held row in COPY; a timeout, the live-run cap or a missing watched path, whose status is None, and a live check,
+        whose session may fail for a rate limit or a login, are not settled, so a mutant one of them kills is run again by a later sweep instead of replayed."""
         detail = criterion[2]  # a held row passed, so it is a `[check]` with a test
         command, test = criteria_check.expectation(detail)
         status, out = execute(command, detail, copy, self.options.timeout, self.live)
         if out == CAPPED.format(self.live.cap):
             return "capped", False
-        result = criteria_check.verdict(test, status, out)
-        return result, status is not None and (result == "pass" or not criteria_check.live_stage(detail))
+        return criteria_check.verdict(test, status, out), status is not None and not criteria_check.live_stage(detail)
 
     def report(self):
         return f"\ncached: {self.replayed} reverts and mutants replayed from an earlier sweep of the same files; --fresh sweeps them again" if self.replayed else ""
@@ -1323,13 +1321,11 @@ class Reach:
             met = [name for name, found in cases.items() if found is None or found.get(sha, set()) & (found.get(sha, set()) if lines is None else lines | {0})]
             if len(met) == len(cases) or None in met:
                 kept.append((label, criterion))
-                runs += cases.values()
             elif met:
                 command = criteria_check.expectation(criterion[2])[0]
-                # sorted, since the trace names the cases in the order they ran, which differs between runs
-                chosen = f"export TEAMWORK_CASES={shlex.quote(' '.join(sorted(met)))}; {command}"
+                chosen = f"export TEAMWORK_CASES={shlex.quote(' '.join(met))}; {command}"
                 kept.append((label, (*criterion[:2], criterion[2].replace(f"`{command}`", f"`{chosen}`", 1))))
-                runs += [cases[name] for name in met] + [cases[None]] * (None in cases)  # the runner's own process runs beside its cases
+            runs += cases.values() if met else []  # every case's reads, since the runner's own process may pass what it read to the cases it runs
         return kept, self.unreached(kept, runs)
 
 
@@ -1364,15 +1360,15 @@ def run_per_hunk(options, task, root, live):
         hunks = [hunk for hunk in hunks if hunk not in kept]
     found += [(file, ("check", file, f"`{'bun' if file.endswith('.ts') else 'python3'} {file}` exits 0")) for file in runners]
 
-    # a check that passed on the head's files is replayed, so a second sweep of the same head runs none; a clean checkout at the head's tree held
-    # the files the clone holds, so its pass in `run-criteria.py <task>` stands for the clone's
+    # a check that passed on the head's files is replayed, so a second sweep of the same head runs none; a pass of `run-criteria.py <task>` in a
+    # checkout with no uncommitted change, kept under the tree of its files, ran on the files the clone holds, so it stands for the clone's
     tree = git_output("rev-parse", "HEAD^{tree}", cwd=root)
-    clean = not git_output("status", "--porcelain", cwd=root) and tree_of_files(root) == tree
+    clean = not git_output("status", "--porcelain", cwd=root)  # an index that differs from the files, as after `git rm --cached`, is in no tree
     memory = Memory(root, tree, "hunks in a clone", options.fresh, [f"{root}\0{git_state(root)}"] * clean)
-    names = call(["git", "-c", "core.quotepath=false", "diff", "--no-renames", "--name-only", "-z", f"{ref}...HEAD"], cwd=root, text=True).stdout.split("\0")
-    listed = call(["git", "--literal-pathspecs", "ls-tree", "-r", "-z", "HEAD", "--", *filter(None, names)], cwd=root, text=True).stdout.split("\0") if any(names) else []
+    # `-z` names each path as it is, never quoted
+    listed = call(["git", "ls-tree", "-r", "-z", "HEAD"], cwd=root, text=True).stdout.split("\0")
     blobs = dict(reversed(entry.split(" ", 2)[2].split("\t", 1)) for entry in listed if entry)
-    changed = {name: blobs.get(name) for name in names if name}
+    changed = {name: blobs.get(name) for name in call(["git", "diff", "--name-only", "-z", f"{ref}...HEAD"], cwd=root, text=True).stdout.split("\0") if name}
 
     def results(copy):
         """Label to result of each row in COPY."""
@@ -1481,9 +1477,8 @@ def run_per_hunk(options, task, root, live):
             # in a clone of its own, since a traced check may leave files behind
             shutil.copytree(first, os.path.join(folder, "reach"), symlinks=True)
             # a file of another code, or one run by its own mode, runs where no Python trace sees, so it stays in every key
-            watched = {name: pathlib.Path(first, name).read_bytes() for name, blob in changed.items() if blob and pathlib.Path(first, name).is_file()
-                       and not pathlib.Path(first, name).is_symlink() and (name.endswith(".py") or pathlib.PurePosixPath(name).suffix not in COMMENTS
-                                                                            and not os.access(pathlib.Path(first, name), os.X_OK))}
+            watched = {name: pathlib.Path(first, name).read_bytes() for name in changed if pathlib.Path(first, name).is_file()
+                       and (name.endswith(".py") or pathlib.PurePosixPath(name).suffix not in COMMENTS and not os.access(pathlib.Path(first, name), os.X_OK))}
             reach = Reach(sweep, runners, os.path.join(folder, "reach"), swept, watched)
         with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
             reverts = {}

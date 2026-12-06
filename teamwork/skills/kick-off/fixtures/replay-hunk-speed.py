@@ -20,8 +20,14 @@ exit 1 on any failure:
 - `reach-kept`: on a change adding two Python files, each run by one check, and a note no check reads, a sweep after a committed edit to the second
   and the note replays every mutant of the first and sweeps the rest again, and one after an edit to the note alone, which no revert reads, replays
   every revert and mutant, each printing the findings a `--fresh` sweep prints.
+- `key-inputs`: on a change adding a module that imports one of a package, a second module, a note, a shell script and a program with its executable
+  bit, each run or read by a check, a later sweep replays no revert or mutant after it runs with another timeout, after the change moves onto a base with a
+  new file, after an edit to the shell script or the program, with a check naming a folder outside the repository, even of the same head, or after an edit to a file outside it that a check reads; after an
+  edit to the package's module it replays the second module's mutants alone, and with a check reading a data file of the change by `grep` it replays
+  the mutants but no revert after an edit to the note.
 - `checkout-pass-kept`: a sweep after `run-criteria.py <task>` passed in a clean checkout runs no check at the head, replaying both, and one after it
   passed with an untracked file there runs them.
+- `index-pass-runs`: a sweep after `run-criteria.py <task>` passed with a file taken out of the index but kept, as `git rm --cached` leaves it, runs both.
 
 usage: replay-hunk-speed.py [--case <name>]..."""
 import pathlib
@@ -463,8 +469,10 @@ def main(args):
     cases = replay_probe.Cases(only=options.case or ())
     if cases.wanted("reached-lines"):
         reached_lines(cases)
-    if any([cases.wanted(name) for name in ("reach-kept", "checkout-pass-kept")]):
+    if any([cases.wanted(name) for name in ("reach-kept", "checkout-pass-kept", "index-pass-runs")]):
         reach_kept(cases)
+    if cases.wanted("key-inputs"):
+        key_inputs(cases)
     if any([cases.wanted(name) for name in ("same-findings-fewer-checks", "second-sweep-replayed", "timeout-not-kept")]):
         swept_again(cases)
     return cases.finish()
@@ -503,6 +511,80 @@ def reach_kept(cases):
                    f"a.py mutants: {made}; runs {again[2]} against fresh {fresh[2]}\n{again[3]}\n-- fresh:\n{fresh[3]}\n-- after a note's edit:\n{noted[3]}")
         cases.step("checkout-pass-kept", at_head.returncode == dirty.returncode == 0 and "cached: 2 checks replayed" in first[3] and "checks replayed" not in again[3],
                    f"{at_head.stdout}\n{first[3]}\n-- after an untracked file:\n{again[3]}")
+        (box.repository / "scratch.txt").unlink()
+        (box.repository / "notes.md").write_text("Two helpers, kept.\n")
+        box.git("commit", "-qam", "again")
+        box.git("rm", "-q", "--cached", "notes.md")
+        staged = box.python(SCRIPT, body, timeout=300)
+        unstaged = sweep(box, counter, tests=KEPT_TESTS)
+        box.git("reset", "-q")
+        cases.step("index-pass-runs", staged.returncode == 0 and "checks replayed" not in unstaged[3], f"{staged.stdout}\n-- after `git rm --cached`:\n{unstaged[3]}")
+
+
+# a check outside the change that runs the shell script and the program from Python, so the trace follows it and sees they run by programs it does not trace
+CALLER = "import subprocess, sys\nruns = [subprocess.run(argv, capture_output=True, text=True).stdout for argv in ([\"sh\", \"run.sh\"], [\"./program\"])]\nsys.exit(runs != [\"ok\\n\", \"yes\\n\"])\n"
+
+
+def replayed(text):
+    """The reverts and mutants a sweep's output says it replayed."""
+    found = re.search(r"cached: (\d+) reverts and mutants replayed", text)
+    return int(found[1]) if found else 0
+
+
+def key_inputs(cases):
+    with replay_probe.scratch("hunk-key-inputs-") as work:
+        box = replay_probe.Sandbox(work)
+        box.git("checkout", "-qb", "change")
+        files = {"pkg/__init__.py": "", "pkg/c.py": "BASE = 1\n", "a.py": "from pkg.c import BASE\n\n\ndef one(number):\n    return number + BASE\n",
+                 "b.py": "def two(number):\n    return number * 2\n", "notes.md": "Two helpers.\n", "words.txt": "one\n", "run.sh": "echo ok\n",
+                 "program": "#!/bin/sh\necho yes\n"}
+        for name, text in files.items():
+            (box.repository / name).parent.mkdir(parents=True, exist_ok=True)
+            (box.repository / name).write_text(text)
+        (box.repository / "program").chmod(0o755)
+        box.git("add", "-A")
+        box.git("commit", "-qm", "change")
+        counter = work / "runs.txt"
+        outside = work / "outside"
+        outside.mkdir()
+        caller = replay_probe.write_text(work, "caller.py", CALLER)
+        tests = [*KEPT_TESTS, f"python3 {caller}"]
+
+        def edited(name, text, *flags, tests=tests):
+            """The sweep's output after a commit that makes NAME hold TEXT."""
+            (box.repository / name).write_text(text)
+            box.git("commit", "-qam", f"edit {name}")
+            return sweep(box, counter, *flags, tests=tests)[3]
+
+        first = sweep(box, counter, tests=tests)[3]
+        b_mutants = int(re.findall(r"mutant \d+ of (\d+) in b\.py", first)[0])
+        seen = {"timeout": edited("notes.md", "Two small helpers.\n", "--timeout", "901")}
+        box.git("checkout", "-q", "main")
+        (box.repository / "extra.txt").write_text("more\n")
+        box.git("add", "extra.txt")
+        box.git("commit", "-qm", "base")
+        box.git("checkout", "-q", "change")
+        box.git("rebase", "-q", "main")
+        seen["base"] = sweep(box, counter, tests=tests)[3]
+        seen["package"] = edited("pkg/c.py", "BASE = 1  # one\n")
+        seen["shell script"] = edited("run.sh", "echo ok  # same\n")
+        seen["program"] = edited("program", "#!/bin/sh\necho yes  # same\n")
+        far = [*tests, f"ls {outside} >/dev/null"]
+        sweep(box, counter, tests=far)
+        seen["outside folder"] = sweep(box, counter, tests=far)[3]
+        far_file = replay_probe.write_text(work, "far.txt", "one\n")
+        read_far = [*tests, f"cat {far_file} >/dev/null"]
+        sweep(box, counter, tests=read_far)
+        far_file.write_text("two\n")
+        seen["outside file"] = sweep(box, counter, tests=read_far)[3]
+        read = [*tests, "python3 -c pass && grep -qx one words.txt"]
+        before = sweep(box, counter, tests=read)[3]
+        seen["data read"] = edited("notes.md", "Two tiny helpers.\n", tests=read)
+        reverts = len(re.findall(r"run-criteria: reverting ", before))
+        swept = len(re.findall(r"run-criteria: (?:reverting|mutant) ", before))
+        wanted = {"timeout": 0, "base": 0, "package": b_mutants, "shell script": 0, "program": 0, "outside folder": 0, "outside file": 0, "data read": swept - reverts}
+        got = {name: replayed(text) for name, text in seen.items()}
+        cases.step("key-inputs", got == wanted, f"replayed {got}, not {wanted}\n" + "\n".join(f"-- {name}:\n{text}" for name, text in seen.items()))
 
 
 def swept_again(cases):

@@ -10,6 +10,9 @@ usage: replay-hook-guards.py
   a backtick included, by `${CLAUDE_PLUGIN_ROOT}`, `$CLAUDE_PLUGIN_ROOT` or `~/`, and any script of this plugin named by `CLAUDE_PLUGIN_ROOT`, which Bash leaves empty,
   is denied naming the path Bash would run and the script's own; the same path as the target of `mv`, `cp` or a redirect, an operand of `git` or `ls`, in a quoted message, a heredoc body
   or a comment, the code of `python3 -c`, behind another variable or a substitution, or as an existing script, passes; a relative path is read from the event's `cwd`, not the hook's folder
+- rooted: the denial of a stale plain path says nothing of `CLAUDE_PLUGIN_ROOT`, one of a missing script by `${CLAUDE_PLUGIN_ROOT}` says the variable is
+  empty and names no script, and a call by the variable after a command that exports it or sets it alone passes, while one after a prefix that sets it for
+  another command's run alone, after one that exports or sets another variable or sets it empty, after an `unset` of it, or after a command whose name only holds `export` is denied
 - github: each spelling of a `gh` issue write, with `gh` quoted, escaped or by its path, or a bundled `-fbody=x` or `-iXPOST`, is denied; reads, a quoted `gh` that is only an
   argument, an empty word, and a write to a pull request pass, with no error on stderr
 - quotes: a call with no command, a null one or a command of 30000 quotes, and a command with an escaped quote inside quotes, or any of fifty generated from quotes, escapes, heredocs and joiners, ends 0 with nothing on stderr, never raises or hangs
@@ -124,6 +127,21 @@ def missing(sandbox, work):
         else f"the denial named {hook.get('permissionDecisionReason')!r}, {only.get('permissionDecisionReason')!r} and {rooted!r}"
 
 
+ROOTED = "python3 ${CLAUDE_PLUGIN_ROOT}/skills/kick-off/scripts/use-board.py read 1"
+
+
+def rooted(sandbox, work):
+    stale = ask(sandbox, f"python3 {GONE}", work)[0].get("permissionDecisionReason", "")
+    gone = ask(sandbox, "python3 ${CLAUDE_PLUGIN_ROOT}/skills/kick-off/scripts/gone-script.py", work)[0].get("permissionDecisionReason", "")
+    if "CLAUDE_PLUGIN_ROOT" in stale or "is empty in Bash" not in gone or "nothing; find it" not in gone:
+        return f"the stale path's denial said {stale!r} and the missing rooted script's {gone!r}"
+    return first(lambda entry: verdict(sandbox, *entry, work), [(f"export CLAUDE_PLUGIN_ROOT={PLUGIN}; {ROOTED}", False), (f"CLAUDE_PLUGIN_ROOT={PLUGIN}\n{ROOTED}", False),
+                                                                 (f"CLAUDE_PLUGIN_ROOT={PLUGIN} echo hi; {ROOTED}", True), (f"CLAUDE_PLUGIN_ROOT={PLUGIN} {ROOTED}", True),
+                                                                 (f"export OTHER=1; {ROOTED}", True), (f"OTHER=1\n{ROOTED}", True), (f"reexport CLAUDE_PLUGIN_ROOT={PLUGIN}; {ROOTED}", True),
+                                                                 (f"export CLAUDE_PLUGIN_DATA={PLUGIN}; {ROOTED}", True), (f"export X=${{CLAUDE_PLUGIN_ROOT}}; {ROOTED}", True),
+                                                                 (f"export CLAUDE_PLUGIN_ROOT=; {ROOTED}", True), (f"export CLAUDE_PLUGIN_ROOT={PLUGIN}; unset CLAUDE_PLUGIN_ROOT; {ROOTED}", True)])
+
+
 def github(sandbox, work):
     return first(lambda entry: verdict(sandbox, *entry, work), [(command, True) for command in WRITES] + [(command, False) for command in READS])
 
@@ -186,7 +204,7 @@ def main(args):
     cases = replay_probe.Cases("hook guards")
     with replay_probe.scratch("hook-guards-") as work:
         sandbox = setup(work)
-        for name, case in (("missing", missing), ("github", github), ("quotes", quotes), ("order", order), ("install", install)):
+        for name, case in (("missing", missing), ("rooted", rooted), ("github", github), ("quotes", quotes), ("order", order), ("install", install)):
             problem = case(sandbox, work)
             cases.step(name, not problem, problem)
     return cases.finish()

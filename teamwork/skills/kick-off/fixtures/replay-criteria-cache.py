@@ -18,6 +18,7 @@ per case, then `PASS` or `FAIL`, and exit 1 on any failure:
 - `branch-runs`: another branch on the same commit runs a check that reads the branch again;
 - `no-git-runs`: a folder that is no git checkout runs the check on every call and keeps no memory;
 - `locked-git-dir-runs`: a git dir the run cannot write still prints the table, exits 0 and keeps no memory;
+- `corrupt-pass-runs`: a kept pass that no longer reads as JSON, or reads as JSON of another shape than an exit status and output, runs the check again, with no traceback;
 - `failure-runs`: a check that fails runs on every call;
 - `base-once`: `--base` twice runs the check once;
 - `base-moves-runs`: after a commit on the base ref, `--base` runs the check again;
@@ -162,6 +163,17 @@ def replay(work):
     done = box.python(SCRIPT, body, cwd=locked)
     subprocess.run(["chmod", "-R", "u+w", str(locked / ".git")], check=True)
     step("locked-git-dir-runs", done.returncode == 0 and "| pass | ok |" in done.stdout and "Traceback" not in done.stderr, (done.returncode, done.stdout, done.stderr))
+    held = (repository / "a.txt").read_text()
+    (repository / "a.txt").write_text("one\n")
+    seen = []
+    # the others are JSON of another shape than the [exit status, output] pair a pass keeps
+    for broken in ("{", "[0, 5]", '[null, "ok"]'):
+        call(passing)
+        for kept in (repository / ".git" / "teamwork-passes").iterdir():
+            kept.write_text(broken)
+        seen.append(call(passing))
+    (repository / "a.txt").write_text(held)
+    step("corrupt-pass-runs", all(runs == 1 and "| pass | ok |" in out and "Traceback" not in error for out, error, runs in seen), seen)
     replay_probe.write_text(repository, "probe.sh", "grep -q good a.txt && echo PASS || cat a.txt\n")
     # a standing criterion of the same name passes or fails on its own, and the task's other criterion always fails
     (repository / ".teamwork").mkdir(exist_ok=True)

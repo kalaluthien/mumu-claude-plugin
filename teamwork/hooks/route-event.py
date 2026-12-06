@@ -259,18 +259,27 @@ def expanded_path(word):
     return None if "$" in word or "`" in word else word
 
 
+ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 PLUGIN_ROOT = re.compile(r"\$\{CLAUDE_PLUGIN_ROOT\}|\$CLAUDE_PLUGIN_ROOT\b")
 
 
 def missing_script(command, cwd):
     """(the path Bash runs, the plugin's files of that name, whether it is by `CLAUDE_PLUGIN_ROOT`) of the first script of this plugin the command names by a path that does not
-    exist, since a remembered path goes stale, or by `CLAUDE_PLUGIN_ROOT`, which Bash leaves empty, as only a skill's load fills it; a word of a command passes when the command
+    exist, since a remembered path goes stale, or by `CLAUDE_PLUGIN_ROOT`, which Bash leaves empty, as only a skill's load fills it, unless the command sets it; a word of a command passes when the command
     is `mv`, `cp`, `git`, `ls` or another that only names files, when the word follows `-c` or `-m` or another script, and a redirect's target, a quoted message, a heredoc body
     and a comment are no word of a command."""
+    assigned = False
     for words in commands(command):
+        # an assignment standing alone or exported fills the variable for the commands after it, one before a command's name only for that command's own run
+        if words[0] == "unset" and "CLAUDE_PLUGIN_ROOT" in words[1:]:
+            assigned = False
+        elif words[0] == "export" or all(ASSIGNMENT.match(word) for word in words):
+            for word in words:
+                if word.startswith("CLAUDE_PLUGIN_ROOT="):
+                    assigned = word != "CLAUDE_PLUGIN_ROOT="
         for at, word in enumerate(words):
             path = expanded_path(word)
-            rooted = bool(PLUGIN_ROOT.search(word))
+            rooted = bool(PLUGIN_ROOT.search(word)) and not assigned
             if path and path.endswith(".py") and f"/{ROOT.name}/" in path and not re.search(r"\s", path) and (rooted or not pathlib.Path(cwd or ".", path).exists()) \
                     and not (set(map(os.path.basename, words[:at])) & MENTIONS or words[at - 1:at] in (["-c"], ["-m"]) or at and words[at - 1].endswith(".py")):
                 found = [path] if rooted and pathlib.Path(path).exists() else sorted(str(file) for file in ROOT.rglob(pathlib.Path(path).name))

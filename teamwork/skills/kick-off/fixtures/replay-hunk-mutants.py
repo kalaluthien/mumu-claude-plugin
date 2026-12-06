@@ -18,7 +18,8 @@ checker under `fixtures/` that holds them too. Print `ok <case>` or `fail <case>
 - `error-handler`: on a change that adds a script naming error handlers by `errors=` and by place, to `decode`, `encode` and `str`, beside one that is a variable, `None` or `True` and a handler's name given to another call, and that adds a handler on its own line to a
   call of a script that named one already, a check that reads only bytes every handler reads alike makes `--hunks` name each added text handler as a surviving mutant, and one that reads a byte outside UTF-8 names none;
 - `odd-handler`: on a change that adds a script naming as a handler a text holding a NUL, a lone surrogate and a name the registry lacks, and as a codec the first two, and calling `str` on a handler's name alone, `--hunks` ends and names no error handler;
-- `progress-file`: while a `--hunks` sweep whose output is piped still runs, `.teamwork/criteria-progress/repo.log` in the main checkout already holds a `mutant 1 of` line, made by the first sweep, a second sweep leaves only its own stderr progress lines there, a sweep whose progress file turns into a folder mid-run and one whose data folder is a file print their progress lines to stderr alone, and a sweep outside a repository ends naming the missing base, with no traceback.
+- `progress-file`: while a `--hunks` sweep whose output is piped still runs, `.teamwork/criteria-progress/repo.log` in the main checkout already holds a `mutant 1 of` line, made by the first sweep, a second sweep leaves only its own stderr progress lines there, a sweep whose data folder is a file prints its progress lines to stderr alone, and a sweep outside a repository ends naming the missing base, with no traceback.
+- `progress-broken`: a sweep whose progress file turns into a folder mid-run prints the rest of its progress lines to stderr alone and ends with no traceback.
 
 usage: replay-hunk-mutants.py [--case <name>]..."""
 import pathlib
@@ -288,10 +289,10 @@ def progress_file(cases):
         log.parent.write_text("")
         _, _, blocked, said_blocked = swept()
         outside = box.run([sys.executable, SCRIPT, "--hunks", body], cwd=box.work)
+        cases.step("progress-broken", cut and "Traceback" not in said_cut and any("mutant 3 of 3 in sum.py" in line for line in after), f"made a folder mid-run: {said_cut}")
         cases.step("progress-file", running and again and "mutant 1 of 3 in sum.py" in seen and lines and kept == lines and blocked and "Traceback" not in said_blocked
-                   and cut and "Traceback" not in said_cut and any("mutant 3 of 3 in sum.py" in line for line in after)
                    and outside.returncode == 1 and "Traceback" not in outside.stderr and "name the base with --ref" in outside.stderr,
-                   f"{said}\n--\n{said_again}\n-- made a folder mid-run: {said_cut}\n-- unwritable: {said_blocked}\n-- outside a repository: {outside.stdout}{outside.stderr}")
+                   f"{said}\n--\n{said_again}\n-- unwritable: {said_blocked}\n-- outside a repository: {outside.stdout}{outside.stderr}")
 
 
 def main(args):
@@ -307,7 +308,7 @@ def main(args):
         yield_order(cases)
     if cases.wanted("spare-file"):
         spare_file(cases)
-    if cases.wanted("progress-file"):
+    if any([cases.wanted(name) for name in ("progress-file", "progress-broken")]):
         progress_file(cases)
     if not any([cases.wanted(name) for name in ("survivors-named", "all-killed", "old-lines-spared", "one-per-line")]):
         return cases.finish()

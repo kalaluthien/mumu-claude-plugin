@@ -38,6 +38,7 @@
   runs again the revert of the first, which the live check fails, printing the same findings;
 - `score-left`: a check covering the second file by `covers:` beside a score covering the first makes `--hunks` name the first file as left to the
   score and revert it not, while the third, which no criterion covers, is reverted; with a check that names no `covers:` it reverts the first too.
+- `score-left-parts`: a score covering the first file by a section and a folder by its name and a trailing `/` leaves the first file and the folder's file to the score.
 
 usage: replay-hunk-revert.py"""
 import pathlib
@@ -219,6 +220,15 @@ def replay(folder):
     cases.step("score-left", "left to the judge's [score]: a.txt, c.txt" not in swept[2].stdout and "left to the judge's [score]: a.txt:" in swept[2].stdout
                and "hunks: 2 reverted" in swept[2].stdout and "a.txt:1: unneeded hunk" not in swept[2].stdout and "c.txt:1: unneeded hunk" in swept[2].stdout
                and "left to" not in swept[3].stdout and "a.txt:1: unneeded hunk" in swept[3].stdout, "\n--\n".join(done.stdout + done.stderr for done in swept[2:]))
+    git("checkout", "-q", "-b", "parts", "kept")
+    (work / "sub").mkdir()
+    (work / "sub" / "d.txt").write_text("new\n")
+    git("add", "sub")
+    git("commit", "-qm", "parts")
+    body.write_text(BODY.format(command="grep -q new b.txt && echo ok").replace("on base nothing.", "on base nothing; covers: `b.txt`.")
+                    + "2. [score] **The other files read well**: sample: a.txt; rubric: yes 2, no 0; covers: `a.txt#intro`, `sub/`\n")
+    parts = sandbox.python(SCRIPT, "--hunks", "--ref", "main", body, timeout=RUN_SECONDS)
+    cases.step("score-left-parts", "left to the judge's [score]: a.txt, sub/d.txt:" in parts.stdout and "c.txt:1: unneeded hunk" in parts.stdout, parts.stdout + parts.stderr)
     return cases.finish()
 
 
