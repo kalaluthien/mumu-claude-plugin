@@ -181,7 +181,8 @@ def after_first_pipe(command):
     return None
 
 
-WATCHES = re.compile(r"\bwatches:\s*([^;`]*?)(?=\s+on base\b|;|\.(?:\s|$)|$)")
+# the paths end where the clause does, or where `prints` or `on base` starts one, written after them with no `;`
+WATCHES = re.compile(r"\bwatches:\s*([^;`]*?)(?=\s+(?:on base|prints)(?=\s)|;|\.(?:\s|$)|$)")
 # a quoted word, whose `<word>`, `...` or `claude -p` is text the command handles, not part of the command
 QUOTED = re.compile(r"'[^']*'|\"(?:[^\"\\]|\\.)*\"")
 

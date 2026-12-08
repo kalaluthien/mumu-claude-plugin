@@ -4,7 +4,7 @@
 # ///
 """Start sessions with `--channel` against a fake herdr and print `PASS` when a sentinel started with two channels runs `--channels` followed by both, a channel named twice is passed once, an empty one exits 2, a sentinel without one runs no `--channels`,
 a tier word as `--model` of a sentinel, a manager or a successor exits 2 naming its model,
-a worker and a manager started with a channel exit 2 saying why with no agent started, and each started with none runs with its tools off, else `FAIL: <what differed>`.
+a worker started on a task url of the board, a root task's included, starts, one started on words or on a url not on the board, such as an issue page, exits 2, a worker and a manager started with a channel exit 2 saying why with no agent started, and each started with none runs with its tools off, else `FAIL: <what differed>`.
 
 usage: replay-start-channel.py"""
 import sys
@@ -46,6 +46,8 @@ def check(box):
         if done.returncode != 2 or words or "names no task" not in done.stderr:
             problems.append(f"{name} given {url} exited {done.returncode}, said {done.stderr.strip()[:200]!r} and ran {words}")
     for name, kickoff in (("a-worker", f"worker a-worker manager teamwork-manager {board}/12"), ("a-worker", f"worker a-worker manager teamwork-manager {board}/12#comment-1"),
+                          ("a-worker", "worker a-worker manager teamwork-manager git+file:///repository/.git/refs/teamwork-blackboard/12"),
+                          ("a-worker", "worker a-worker manager teamwork-manager git+file:///repository/.git/refs/teamwork-blackboard/paperwork/12"),
                           ("a-sentinel", f"sentinel a-sentinel manager teamwork-manager {board}/1, report each change"),
                           ("a-sentinel", "sentinel a-sentinel manager teamwork-manager refs/teamwork-blackboard/ changes, watch them"),
                           ("a-sentinel", "sentinel a-sentinel manager teamwork-manager git+file:///repository/notes watch them"),
@@ -53,7 +55,9 @@ def check(box):
         done, words = run(box, name, kickoff)
         if done.returncode:
             problems.append(f"{kickoff!r} exited {done.returncode} and said {done.stderr.strip()[:200]!r}")
-    for kickoff in ("worker a-worker manager teamwork-manager fix the export", "worker a-worker manager teamwork-manager", f"worker a-worker manager teamwork-manager {board}/12 and the export"):
+    for kickoff in ("worker a-worker manager teamwork-manager fix the export", "worker a-worker manager teamwork-manager", f"worker a-worker manager teamwork-manager {board}/12 and the export",
+                    "worker a-worker manager teamwork-manager https://github.com/owner/repo/issues/12", "worker a-worker manager teamwork-manager git+file:///repository/12",
+                    "worker a-worker manager teamwork-manager https://example.com/.git/refs/teamwork-blackboard/teamwork/12"):
         done, words = run(box, "a-worker", kickoff)
         if done.returncode != 2 or words or "starts on its task" not in done.stderr:
             problems.append(f"{kickoff!r} exited {done.returncode}, said {done.stderr.strip()[:200]!r} and ran {words}")
@@ -74,7 +78,7 @@ def check(box):
     done, words = run(box, "a-sentinel", "sentinel a-sentinel manager teamwork-manager the duty")
     if "--channels" in words:
         problems.append(f"a sentinel with no channel ran {words}")
-    for name, kickoff in (("a-worker", "worker a-worker manager teamwork-manager https://example.com/1"), ("new-manager", "new")):
+    for name, kickoff in (("a-worker", "worker a-worker manager teamwork-manager git+file:///tmp/board/.git/refs/teamwork-blackboard/teamwork/1"), ("new-manager", "new")):
         done, words = run(box, name, kickoff, CHANNELS[0])
         if done.returncode != 2 or words or "only a sentinel listens on a channel" not in done.stderr:
             problems.append(f"{name} with a channel exited {done.returncode}, said {done.stderr.strip()!r} and ran {words}")

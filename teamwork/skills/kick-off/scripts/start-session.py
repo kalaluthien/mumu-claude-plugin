@@ -141,8 +141,9 @@ def main(args):
         print(f"start-session.py: a manager runs at opus, low: using that, not {options.model}, {options.effort}.", file=sys.stderr)
         options.model, options.effort = "opus", "low"
     off = [tool for tool in role_off if tool not in options.allow]
-    if role == "worker" and not re.fullmatch(r"worker \S+ manager \S+ \S*://\S*/\d+(#comment-\d+)?", options.args):  # a worker started on words has no task to read, hold or be judged by
-        print("start-session.py: a worker starts on its task: its kick-off arguments are exactly `worker <name> manager <manager> <task url>`; file the task first.", file=sys.stderr)
+    # a worker started on words has no task to read, hold or be judged by, and one on a url typed by hand, such as an issue page, reads no task on the board
+    if role == "worker" and not re.fullmatch(r"worker \S+ manager \S+ git\+file://\S*/refs/teamwork-blackboard/(\S+/)?\d+(#comment-\d+)?", options.args):
+        print("start-session.py: a worker starts on its task: its kick-off arguments are exactly `worker <name> manager <manager> <task url>`, the url copied from the board; file the task first.", file=sys.stderr)
         return 2
     listed = session.sessions()[0]
     if any(listed_agent.get("name") == options.name for listed_agent in listed):

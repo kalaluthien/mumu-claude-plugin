@@ -262,7 +262,7 @@ READ = ((ESTIMATION + "backtest-estimate.py", [], "too few closed tasks"),
         (ESTIMATION + "backtest-estimate.py", ["--from-json", "repos"], "o/r\ttoo few closed tasks"))
 # a start, the model and effort it is asked for, and those it launches; only a manager asked for others is told so
 STARTS = (("a-manager", "hi", "sonnet", "low", "opus", "low"), ("b-manager", "hi", "opus", "high", "opus", "low"), ("c-manager", "hi", "opus", "low", "opus", "low"),
-          ("d-worker", "worker d-worker manager a-manager https://example.com/1", "sonnet", "high", "sonnet", "high"))
+          ("d-worker", "worker d-worker manager a-manager git+file:///tmp/board/.git/refs/teamwork-blackboard/teamwork/1", "sonnet", "high", "sonnet", "high"))
 # calls near a refused one that are read
 TAKEN = ((K + "run-criteria.py", ["--base", "body"]), (K + "run-criteria.py", ["--ref", "main", "--base", "body"]),
          # a cell each mode reads, beside the refused ones, so a refusal grown too wide fails

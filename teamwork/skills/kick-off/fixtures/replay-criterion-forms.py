@@ -21,6 +21,7 @@
   summary names or a fence shows;
 - `score-base`: a `[score]` that names the base with no number before the next `;` or names only a `baseline`, is named `no base measure`, and one whose base scores a number, after a
   file name's dot, written `Base` or in a code span that holds only the measure, is not, while digits in a command's code span measure nothing;
+- `watched-before-prints`: the paths after `watches:` end where `prints` starts, written before it with no `;`, as they end at the clause's end after it, and a path named `prints.py` stays a path;
 - `last-line`: a scenario that prints a case's `PASS` and then fails another case, exit 1, is a `fail` row and the run exits 1, while one that prints
   its cases' lines and then `PASS`, exit 0, is a `pass` row, while one whose `FAIL` line a later stage sorted before its `PASS`, one that prints a line after its `PASS`, and one that prints a
   `fail <case>` line before its `PASS`, each exit 0, are `fail` rows;
@@ -129,6 +130,13 @@ def replay(box):
     measured = [lint(score.format(base=base)) for base in ("base scores 2 of 6", "base: draw.tsx scores 0 of 6", "Base measured 3.67 of 6", "base scores `0 of 6`")]
     step("score-base", all(lines(done) == ["1: no base measure"] for done in vague) and not any(lines(done) for done in measured),
          [done.stdout for done in vague + measured])
+
+    watched = box.evaluate("import json, sys, criteria_check; print(json.dumps([criteria_check.watched(detail) for detail in sys.argv[1:]]))",
+                           "`claude -p hi | grep -q hi` watches: probe.py prints `PASS`; on base `FAIL`.",
+                           "`claude -p hi | grep -q hi` prints `PASS`; on base `FAIL`; watches: probe.py notes.md.",
+                           "`claude -p hi | grep -q hi` watches: prints.py probe.py prints `PASS`; on base `FAIL`.",
+                           "`claude -p hi | grep -q hi` watches: probe.py prints.py prints `PASS`; on base `FAIL`.")
+    step("watched-before-prints", watched == [["probe.py"], ["probe.py", "notes.md"], ["prints.py", "probe.py"], ["probe.py", "prints.py"]], watched)
 
     def run(command):
         path = replay_probe.write_text(box.work, "run.md", GOAL + criterion(command))

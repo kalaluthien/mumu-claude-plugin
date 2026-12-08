@@ -10,9 +10,9 @@ Build and judge a change to a skill, rule or document.
 
 1. Build: `git grep` every file that states the rule; past 5 files, a `light`, `low` subagent lists them.
 2. Build: edit the rule where it lives; check any size cap with `git diff --numstat origin/<base>`.
-3. Build: run each criterion over the rule lines.
+3. Build: run each criterion over the rule lines; bound a pattern for a banned word by `\b` and run it over every file it will meet, planned citations too.
 4. Build: finish every `decide` and criteria edit before `judge`, since a change mid-review returns stale findings.
-5. Judge: try each outcome yourself at the head, as the role that reads the lines would, delegating no probe.
+5. Judge: try each outcome yourself at the head, as the role that reads the lines would, delegating no probe; diff a reworded rule clause by clause against the text it replaced, and `git grep` each clause a rule cut to a pointer dropped in the file it now names.
 
 ## Rules
 
