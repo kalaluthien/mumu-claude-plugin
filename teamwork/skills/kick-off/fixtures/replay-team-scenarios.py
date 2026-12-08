@@ -399,7 +399,7 @@ def resumed_without_name(box):
 def unlimited_calls():
     """Each call in the plugin's own code that waits on a program with no limit, or names `tool_call` without importing it."""
     # a user's own command and the monitor's compile of itself wait as long as they take
-    own = {("print-team-gaps.py", "loads")}
+    own = {("print-team-gaps.py", "loads"), ("watch-job.py", "[shell if os.path.isfile(shell) else 'bash', '-c', command]")}
     found = []
     for path in sorted(ROOT.rglob("*.py")):
         if "fixtures" in path.parts or path.name == "replay_probe.py":
@@ -409,7 +409,7 @@ def unlimited_calls():
         for node in ast.walk(tree):
             if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "tool_call" and "tool_call" not in imported:
                 found.append(f"{path.name}:{node.lineno} tool_call not imported")
-            if isinstance(node, ast.Call) and ast.unparse(node.func) == "subprocess.Popen" and path.name not in ("run-criteria.py", "close-session.py", "tool_call.py"):
+            if isinstance(node, ast.Call) and ast.unparse(node.func) == "subprocess.Popen" and path.name not in ("run-criteria.py", "close-session.py", "tool_call.py") and (path.name, ast.unparse(node.args[0]) if node.args else "") not in own:
                 found.append(f"{path.name}:{node.lineno} Popen")  # nothing here limits its wait
             if not (isinstance(node, ast.Call) and ast.unparse(node.func) in ("subprocess.run", "subprocess.call", "subprocess.check_call", "subprocess.check_output")):
                 continue
