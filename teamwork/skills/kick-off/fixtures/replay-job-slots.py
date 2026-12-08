@@ -348,13 +348,13 @@ print("ok")
 
 
 def own_wait(slots):
-    own = slots.start("--hunks", "--fresh", "--jobs", "2", "--run-timeout", "10", "--ref", "main", slots.check("own", 4), cwd=slots.changed("repo-own"))
+    own = slots.start("--hunks", "--fresh", "--jobs", "2", "--run-timeout", "16", "--ref", "main", slots.check("own", 6), cwd=slots.changed("repo-own"))
     own_out = own.communicate(timeout=120)
     spawn = replay_probe.write_text(slots.work, "spawn.py", SPAWN)
     body = slots.body("foreign", f"python3 {spawn} {slots.work / 'spawned'} {slots.folder / '0'} 8")
     foreign = slots.start("--hunks", "--fresh", "--jobs", "1", "--run-timeout", "5", "--ref", "main", body, cwd=slots.changed("repo-foreign", files=1))
     foreign_out = foreign.communicate(timeout=120)
-    return own.returncode == 1 and "passed its whole limit of 10 s" in own_out[1] and foreign.returncode == 1 and "passed its whole limit" not in foreign_out[1] \
+    return own.returncode == 1 and "passed its whole limit of 16 s" in own_out[1] and foreign.returncode == 1 and "passed its whole limit" not in foreign_out[1] \
         and "1 unneeded" in foreign_out[0], (own_out, foreign_out)
 
 

@@ -6,6 +6,8 @@
 case holds, else `FAIL hook guards`, and exit 1 on any failure.
 
 usage: replay-hook-guards.py
+- zsh-loop: a background wait loop written for zsh, run by a session whose shell is zsh, waits as written and runs to its end, and one run by a session whose
+  shell is missing runs under bash
 - orphan: a background wait loop, waiting on a file in a folder that is then removed or under a session process already gone, or by a relative path in a folder then removed, ends within seconds naming what is gone,
   leaving no child, while one whose session lives, or that has none, runs to its end with its own exit status, as does one whose folder is made again within two seconds or
   made only after it starts, or that waits for a folder to go; a plain background command and a foreground loop run as written, and a guard's denial of a background loop wins
@@ -15,7 +17,10 @@ usage: replay-hook-guards.py
   or a comment, the code of `python3 -c`, behind another variable or a substitution, or as an existing script, passes; a relative path is read from the event's `cwd`, not the hook's folder
 - rooted: the denial of a stale plain path says nothing of `CLAUDE_PLUGIN_ROOT`, one of a missing script by `${CLAUDE_PLUGIN_ROOT}` says the variable is
   empty and names no script, and a call by the variable after a command that exports it or sets it alone passes, while one after a prefix that sets it for
-  another command's run alone, after one that exports or sets another variable or sets it empty, after an `unset` of it, after a command whose name only holds `export`, after `export` as another command's argument, or after another variable's value naming it is denied, while one after a command whose name only holds `unset` passes; an export by `declare -x`, `readonly`, a subshell, a pipeline stage or a compound command is read by its first word alone
+  another command's run alone, after one that exports or sets another variable or sets it empty, after an `unset` of it, after a command whose name only holds `export`, after `export` as another command's argument, or after another variable's value naming it is denied, while one after a command whose name only holds `unset` passes
+- wrapped: a call by `CLAUDE_PLUGIN_ROOT` after an `unset` or empty export of it in any form, as by `builtin`, `command` with options, stacked runners or
+  quoted `eval` text, after an export by `builtin`, or after an export of plain variables alone, is denied, while one after an export of a path after a variable,
+  a substitution or a default, quoted or not, passes, as does one after a bare `builtin`, `command` or `eval` ; an empty quoted export, and any `unset` in the command, whatever it names, are denied
 - github: each spelling of a `gh` issue write, with `gh` quoted, escaped or by its path, or a bundled `-fbody=x` or `-iXPOST`, is denied; reads, a quoted `gh` that is only an
   argument, an empty word, and a write to a pull request pass, with no error on stderr
 - quotes: a call with no command, a null one or a command of 30000 quotes, and a command with an escaped quote inside quotes, or any of fifty generated from quotes, escapes, heredocs and joiners, ends 0 with nothing on stderr, never raises or hangs
@@ -150,6 +155,25 @@ def rooted(sandbox, work):
                                                                  (f"echo export CLAUDE_PLUGIN_ROOT={PLUGIN}; {ROOTED}", True), (f"X=CLAUDE_PLUGIN_ROOT=a\n{ROOTED}", True)])
 
 
+def wrapped(sandbox, work):
+    return first(lambda entry: verdict(sandbox, *entry, work),
+                 [*((f"export CLAUDE_PLUGIN_ROOT={PLUGIN}; {runner} CLAUDE_PLUGIN_ROOT; {ROOTED}", True)
+                    for runner in ("builtin unset", "command unset", "eval unset", "command -p unset", "command -- unset", "builtin builtin unset", "command builtin unset")),
+                  *((f"export CLAUDE_PLUGIN_ROOT={PLUGIN}; eval {quote}{text}{quote}; {ROOTED}", True) for quote in "'\"" for text in ("unset CLAUDE_PLUGIN_ROOT", "export CLAUDE_PLUGIN_ROOT=")),
+                  (f"builtin export CLAUDE_PLUGIN_ROOT={PLUGIN}; {ROOTED}", True), (f"export CLAUDE_PLUGIN_ROOT=$UNKNOWN; {ROOTED}", True),
+                  (f"export CLAUDE_PLUGIN_ROOT=${{UNKNOWN}}; {ROOTED}", True), (f"export CLAUDE_PLUGIN_ROOT=$HOME/x; {ROOTED}", False),
+                  (f"export CLAUDE_PLUGIN_ROOT=$(echo {PLUGIN}); {ROOTED}", False), (f"export CLAUDE_PLUGIN_ROOT=`echo {PLUGIN}`; {ROOTED}", False),
+                  (f"export CLAUDE_PLUGIN_ROOT=${{X:-{PLUGIN}}}; {ROOTED}", False), (f"export CLAUDE_PLUGIN_ROOT=$(pwd); {ROOTED}", False),
+                  (f"export CLAUDE_PLUGIN_ROOT={PLUGIN}; builtin; command; eval; {ROOTED}", False),
+                  *((f"export CLAUDE_PLUGIN_ROOT={quote}{PLUGIN}{quote}; {ROOTED}", False) for quote in "'\""),
+                  (f"CLAUDE_PLUGIN_ROOT=\"{PLUGIN}\"\n{ROOTED}", False), (f"export CLAUDE_PLUGIN_ROOT=\"$(echo {PLUGIN})\"; {ROOTED}", False),
+                  (f"unset OLD; export CLAUDE_PLUGIN_ROOT={PLUGIN}; {ROOTED}", True), (f"command -v unset; export CLAUDE_PLUGIN_ROOT={PLUGIN}; {ROOTED}", True),
+                  *((f"export CLAUDE_PLUGIN_ROOT={quote}{quote}; {ROOTED}", True) for quote in "'\""),
+                  *((f"export CLAUDE_PLUGIN_ROOT={PLUGIN}; unset A {middle} CLAUDE_PLUGIN_ROOT; {ROOTED}", True)
+                    for middle in ('"B;C"', "'B|C'", "$(echo B | cat)", "`echo B;`", "\\\n", "';'", "'|'", "\\;", "'&&'", "'('", "'>'")),
+                  *((f"export CLAUDE_PLUGIN_ROOT={PLUGIN}; unset {name}; {ROOTED}", True) for name in ("$X", "$(echo CLAUDE_PLUGIN_ROOT)"))])
+
+
 def github(sandbox, work):
     return first(lambda entry: verdict(sandbox, *entry, work), [(command, True) for command in WRITES] + [(command, False) for command in READS])
 
@@ -217,10 +241,10 @@ def rewritten(sandbox, work, command, run_in_background=True):
     return (background(sandbox, work, command, run_in_background).get("updatedInput") or {}).get("command", command)
 
 
-def ended(command, owner, seconds, change=None, cwd=None):
+def ended(command, owner, seconds, change=None, cwd=None, shell="/bin/zsh"):
     """(exit status or None when still running after SECONDS, output and stderr) of COMMAND run under the session process OWNER, none when OWNER is None,
-    with CHANGE called after a second."""
-    environment = {name: value for name, value in os.environ.items() if name != "CLAUDE_PID"} | ({"CLAUDE_PID": str(owner)} if owner else {})
+    and SHELL, zsh by default as Claude Code's background shell on macOS, with CHANGE called after a second."""
+    environment = {name: value for name, value in os.environ.items() if name != "CLAUDE_PID"} | {"SHELL": shell} | ({"CLAUDE_PID": str(owner)} if owner else {})
     job = subprocess.Popen(["bash", "-c", command], cwd=cwd, env=environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
     if change:
         time.sleep(1)
@@ -236,8 +260,9 @@ def orphan(sandbox, work):
     judge, fresh, later, leaving, here = (work / name for name in ("judge", "fresh", "later", "leaving", "here"))
     for folder in (judge, fresh, leaving, here):
         folder.mkdir()
-    # a pause no other process sleeps, so a child the ended loop left is found by it
-    loop = f"until grep -q '^real' {judge}/sweep.log 2>/dev/null; do sleep 1.31; done"
+    # a pause no other process sleeps, not even another run of this case, so a child the ended loop left is found by it
+    pause = f"1.{os.getpid()}"
+    loop = f"until grep -q '^real' {judge}/sweep.log 2>/dev/null; do sleep {pause}; done"
     left = subprocess.Popen(["true"])
     left.wait()
 
@@ -269,7 +294,7 @@ def orphan(sandbox, work):
     with concurrent.futures.ThreadPoolExecutor(len(runs)) as pool:
         got = dict(zip(runs, pool.map(lambda run: ended(*run[:4], cwd=run[6] if len(run) > 6 else None), runs.values())))
     wrong = [f"{name}: {got[name][0]}, {got[name][1].strip()[-160:]!r}" for name, run in runs.items() if got[name][0] != run[4] or run[5] not in got[name][1]]
-    stray = subprocess.run(["pgrep", "-f", "sleep 1.31"], capture_output=True, text=True).stdout.split()
+    stray = subprocess.run(["pgrep", "-fx", f"sleep {pause}"], capture_output=True, text=True).stdout.split()
     wrong += [f"the ended loop left its child {stray}"] if stray else []
     kept = {"plain": (rewritten(sandbox, work, "sleep 1"), "sleep 1"), "foreground": (rewritten(sandbox, work, loop, run_in_background=False), loop)}
     wrong += [f"{name} was rewritten to {got!r}" for name, (got, want) in kept.items() if got != want]
@@ -278,13 +303,25 @@ def orphan(sandbox, work):
     return "; ".join(wrong) or None
 
 
+def zsh_loop(sandbox, work):
+    note = work / "zsh" / "note"
+    note.parent.mkdir()
+    status, out = ended(rewritten(sandbox, work, f"until [[ -n ${{(f)\"$(cat {note} 2>/dev/null)\"}} ]]; do sleep 1; done; echo zsh"), os.getpid(), 12,
+                        lambda: (time.sleep(1), note.write_text("x\n")))
+    if status != 0 or "zsh" not in out:
+        return f"the zsh loop ended {status}: {out.strip()[-200:]!r}"
+    # a shell that is gone, as after an uninstall, falls back to bash rather than failing the loop
+    status, out = ended(rewritten(sandbox, work, f"until [ -n \"$BASH_VERSION\" ]; do sleep 1; done; echo bash"), os.getpid(), 12, shell=str(work / "no-shell"))
+    return None if status == 0 and "bash" in out else f"the loop under a missing shell ended {status}: {out.strip()[-200:]!r}"
+
+
 def main(args):
     if args:
         usage_parser.refuse_call(__doc__, usage_parser.misfit(args))
     cases = replay_probe.Cases("hook guards")
     with replay_probe.scratch("hook-guards-") as work:
         sandbox = setup(work)
-        for name, case in (("missing", missing), ("rooted", rooted), ("github", github), ("quotes", quotes), ("order", order), ("install", install), ("orphan", orphan)):
+        for name, case in (("missing", missing), ("rooted", rooted), ("github", github), ("quotes", quotes), ("order", order), ("install", install), ("orphan", orphan), ("wrapped", wrapped), ("zsh-loop", zsh_loop)):
             problem = case(sandbox, work)
             cases.step(name, not problem, problem)
     return cases.finish()

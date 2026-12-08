@@ -2,14 +2,15 @@
 # /// script
 # requires-python = ">=3.14"
 # ///
-"""Run a background wait loop by bash in the watcher's own process group, and end that group once nothing can still want what it waits for.
+"""Run a background wait loop by the caller's shell in the watcher's own process group, and end that group once nothing can still want what it waits for.
 
 usage: watch-job.py <command>
 
 The loop's roots are the session that started it, the `CLAUDE_PID` process, the folder it runs in and the folder holding each path its command names,
 each as it is when the loop starts;
 once the session is gone, or a root folder stays gone for GRACE_SECONDS, it prints why to stderr and ends its process group, as a supervisor
-reaps an orphan, which ends the background shell that ran it. Otherwise it passes the loop's output through and exits with its status."""
+reaps an orphan, which ends the background shell that ran it, so a job that removes a root folder itself and runs on past the grace is ended
+too. Otherwise it passes the loop's output through and exits with its status."""
 
 import os
 import pathlib
@@ -58,7 +59,9 @@ def main(args):
     folders = roots(command)
     session = int(os.environ["CLAUDE_PID"]) if os.environ.get("CLAUDE_PID", "").isdigit() else None
     # the loop stays in this group, which a stop of the background task ends whole, so the watcher never leaves an orphan of its own
-    job = subprocess.Popen(["bash", "-c", command])
+    # the shell Bash ran the call in, since a loop written for zsh fails under bash; bash when that shell is unset or missing
+    shell = os.environ.get("SHELL") or ""
+    job = subprocess.Popen([shell if os.path.isfile(shell) else "bash", "-c", command])
     missing = {}
     while job.poll() is None:
         time.sleep(POLL_SECONDS)

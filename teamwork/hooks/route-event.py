@@ -260,6 +260,10 @@ def expanded_path(word):
 
 
 ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
+# a plain variable, which may be empty; `$S` stands in for a substitution, and `${X:-default}` has a default, so neither is
+VARIABLE = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*\}|\$(?!S\b)[A-Za-z_][A-Za-z0-9_]*")
+# an empty assignment, bare or quoted, in any form a shell may run it, as by `eval '...'`
+EMPTY = re.compile(r"\bCLAUDE_PLUGIN_ROOT=['\"]*(?=$|[\s;&|)])")
 PLUGIN_ROOT = re.compile(r"\$\{CLAUDE_PLUGIN_ROOT\}|\$CLAUDE_PLUGIN_ROOT\b")
 
 
@@ -269,14 +273,17 @@ def missing_script(command, cwd):
     is `mv`, `cp`, `git`, `ls` or another that only names files, when the word follows `-c` or `-m` or another script, and a redirect's target, a quoted message, a heredoc body
     and a comment are no word of a command."""
     assigned = False
-    for words in commands(command):
+    rows = list(commands(command))
+    # a command that may unset or empty the variable is trusted with no assignment, since its order is the shell's to read; any `unset` at all
+    # counts, since the tokenizer drops quotes and cannot tell a quoted `;` among its words, or a name a variable holds, from what it names
+    trusted = not EMPTY.search(command) and not any("unset" in words for words in rows)
+    for words in rows:
         # an assignment standing alone or exported fills the variable for the commands after it, one before a command's name only for that command's own run
-        if words[0] == "unset" and "CLAUDE_PLUGIN_ROOT" in words[1:]:
-            assigned = False
-        elif words[0] == "export" or all(ASSIGNMENT.match(word) for word in words):
+        if trusted and (words[0] == "export" or all(ASSIGNMENT.match(word) for word in words)):
             for word in words:
                 if word.startswith("CLAUDE_PLUGIN_ROOT="):
-                    assigned = word != "CLAUDE_PLUGIN_ROOT="
+                    # a value that is only other variables may be empty, as an unset one is
+                    assigned = bool(VARIABLE.sub("", word.removeprefix("CLAUDE_PLUGIN_ROOT=")))
         for at, word in enumerate(words):
             path = expanded_path(word)
             rooted = bool(PLUGIN_ROOT.search(word)) and not assigned
