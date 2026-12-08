@@ -6,6 +6,9 @@
 case holds, else `FAIL hook guards`, and exit 1 on any failure.
 
 usage: replay-hook-guards.py
+- orphan: a background wait loop, waiting on a file in a folder that is then removed or under a session process already gone, or by a relative path in a folder then removed, ends within seconds naming what is gone,
+  leaving no child, while one whose session lives, or that has none, runs to its end with its own exit status, as does one whose folder is made again within two seconds or
+  made only after it starts, or that waits for a folder to go; a plain background command and a foreground loop run as written, and a guard's denial of a background loop wins
 - missing: a script of this plugin that does not exist is denied naming the plugin's script of that name wherever it stands as a word, in any command, `if`, `while`, `else`, `sh -c '...'`, `eval`, a substitution or
   a backtick included, by `${CLAUDE_PLUGIN_ROOT}`, `$CLAUDE_PLUGIN_ROOT` or `~/`, and any script of this plugin named by `CLAUDE_PLUGIN_ROOT`, which Bash leaves empty,
   is denied naming the path Bash would run and the script's own; the same path as the target of `mv`, `cp` or a redirect, an operand of `git` or `ls`, in a quoted message, a heredoc body
@@ -24,7 +27,10 @@ import os
 import random
 import pathlib
 import shutil
+import signal
+import subprocess
 import sys
+import time
 
 TIMEOUT = 20  # seconds a hook call may take, since a hook that loops must fail the runner, not hang it
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "lib"))
@@ -200,13 +206,85 @@ def install(sandbox, work):
     return None if "`herdr` is not installed" in said[0] and not said[1] else f"with no herdr and with herdr on PATH the SessionStart said {said}"
 
 
+def background(sandbox, work, command, run_in_background=True):
+    """The hook's answer to COMMAND as a Bash call, background unless RUN_IN_BACKGROUND is false."""
+    event = {"hook_event_name": "PreToolUse", "cwd": str(work), "tool_input": {"command": command, "run_in_background": run_in_background, "description": "wait"}}
+    return ask(sandbox, command, work, event)[0]
+
+
+def rewritten(sandbox, work, command, run_in_background=True):
+    """The command the hook has Bash run for COMMAND, the same when the hook leaves it be."""
+    return (background(sandbox, work, command, run_in_background).get("updatedInput") or {}).get("command", command)
+
+
+def ended(command, owner, seconds, change=None, cwd=None):
+    """(exit status or None when still running after SECONDS, output and stderr) of COMMAND run under the session process OWNER, none when OWNER is None,
+    with CHANGE called after a second."""
+    environment = {name: value for name, value in os.environ.items() if name != "CLAUDE_PID"} | ({"CLAUDE_PID": str(owner)} if owner else {})
+    job = subprocess.Popen(["bash", "-c", command], cwd=cwd, env=environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
+    if change:
+        time.sleep(1)
+        change()
+    try:
+        return job.wait(seconds), job.stdout.read()
+    except subprocess.TimeoutExpired:
+        os.killpg(job.pid, signal.SIGKILL)
+        return None, job.communicate()[0]
+
+
+def orphan(sandbox, work):
+    judge, fresh, later, leaving, here = (work / name for name in ("judge", "fresh", "later", "leaving", "here"))
+    for folder in (judge, fresh, leaving, here):
+        folder.mkdir()
+    # a pause no other process sleeps, so a child the ended loop left is found by it
+    loop = f"until grep -q '^real' {judge}/sweep.log 2>/dev/null; do sleep 1.31; done"
+    left = subprocess.Popen(["true"])
+    left.wait()
+
+    def remade():
+        shutil.rmtree(fresh)
+        # as long as a `git worktree add` takes to make it again
+        time.sleep(2)
+        fresh.mkdir()
+        (fresh / "done").touch()
+
+    def made_later():
+        # past the grace a folder missing from the start would get
+        time.sleep(6)
+        later.mkdir()
+        time.sleep(1)
+        (later / "x").touch()
+
+    beat = "n=0; while [ $n -lt 3 ]; do n=$((n+1)); sleep 1; done; echo beat; exit 3"
+    # (command, session process, seconds, change, exit status, words its output holds), None for still running
+    runs = {"gone folder": (rewritten(sandbox, work, loop), os.getpid(), 12, lambda: shutil.rmtree(judge), 128 + signal.SIGTERM, f"{judge} is gone"),
+            "gone session": (rewritten(sandbox, work, f"while true; do sleep 1; done; echo {work}"), left.pid, 6, None, 128 + signal.SIGTERM, "is gone"),
+            "made again": (rewritten(sandbox, work, f"until test -e {fresh}/done; do sleep 1; done"), os.getpid(), 12, remade, 0, ""),
+            "made later": (rewritten(sandbox, work, f"until test -e {later}/x; do sleep 1; done"), os.getpid(), 14, made_later, 0, ""),
+            "awaited going": (rewritten(sandbox, work, f"while [ -d {leaving} ]; do sleep 1; done; sleep 6; echo reached"), os.getpid(), 14, lambda: shutil.rmtree(leaving), 0, "reached"),
+            "gone folder it runs in": (rewritten(sandbox, work, "until test -e done; do sleep 1; done"), os.getpid(), 12, lambda: shutil.rmtree(here), 128 + signal.SIGTERM, "is gone", here),
+            "live owner": (rewritten(sandbox, work, beat), os.getpid(), 12, None, 3, "beat"),
+            "no session": (rewritten(sandbox, work, beat), None, 12, None, 3, "beat")}
+    # side by side, since each waits seconds on its own folder
+    with concurrent.futures.ThreadPoolExecutor(len(runs)) as pool:
+        got = dict(zip(runs, pool.map(lambda run: ended(*run[:4], cwd=run[6] if len(run) > 6 else None), runs.values())))
+    wrong = [f"{name}: {got[name][0]}, {got[name][1].strip()[-160:]!r}" for name, run in runs.items() if got[name][0] != run[4] or run[5] not in got[name][1]]
+    stray = subprocess.run(["pgrep", "-f", "sleep 1.31"], capture_output=True, text=True).stdout.split()
+    wrong += [f"the ended loop left its child {stray}"] if stray else []
+    kept = {"plain": (rewritten(sandbox, work, "sleep 1"), "sleep 1"), "foreground": (rewritten(sandbox, work, loop, run_in_background=False), loop)}
+    wrong += [f"{name} was rewritten to {got!r}" for name, (got, want) in kept.items() if got != want]
+    guarded = background(sandbox, work, f"{loop}; gh issue create --title t")
+    wrong += [f"a background wait loop that writes an issue got {guarded}"] if guarded.get("permissionDecision") != "deny" else []
+    return "; ".join(wrong) or None
+
+
 def main(args):
     if args:
         usage_parser.refuse_call(__doc__, usage_parser.misfit(args))
     cases = replay_probe.Cases("hook guards")
     with replay_probe.scratch("hook-guards-") as work:
         sandbox = setup(work)
-        for name, case in (("missing", missing), ("rooted", rooted), ("github", github), ("quotes", quotes), ("order", order), ("install", install)):
+        for name, case in (("missing", missing), ("rooted", rooted), ("github", github), ("quotes", quotes), ("order", order), ("install", install), ("orphan", orphan)):
             problem = case(sandbox, work)
             cases.step(name, not problem, problem)
     return cases.finish()

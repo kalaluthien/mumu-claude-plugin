@@ -287,6 +287,20 @@ def missing_script(command, cwd):
     return None
 
 
+# a loop that sleeps between tries is a wait, whose roots are what it waits on, while any other job is bounded by its own work
+WAIT_LOOP = re.compile(r"\b(?:until|while)\b.*\bsleep\b", re.DOTALL)
+WATCH_JOB = ROOT / "hooks" / "watch-job.py"
+
+
+def watched_wait(event):
+    """The Bash input that runs a background wait loop under watch-job.py, which ends it once its session or a folder it names is gone, or None."""
+    tool_input = event.get("tool_input") or {}
+    command = tool_input.get("command") or ""
+    if tool_input.get("run_in_background") and WAIT_LOOP.search(command):
+        return {**tool_input, "command": f"{shlex.quote(str(WATCH_JOB))} {shlex.quote(command)}"}
+    return None
+
+
 def command_of(event):
     return (event.get("tool_input") or {}).get("command") or ""
 
@@ -343,9 +357,14 @@ def main(args):
         try:
             if role and agent.named(me.get("name"), event.get("transcript_path")) and (out := route(kind, event, role, me, listed)):
                 print(json.dumps(out))
+                return 0
         except record_types.OldRecord as old:
             # an exit 2 would block the stop or the call that runs the migration, so a board not yet converted is only said
             print(json.dumps({"systemMessage": old.message}))
+            return 0
+    # last, so a guard's denial wins; any session or subagent, since an orphan wait outlives whoever started it
+    if kind == "PreToolUse" and (watched := watched_wait(event)):
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": kind, "updatedInput": watched}}))
     return 0
 
 

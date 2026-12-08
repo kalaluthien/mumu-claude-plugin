@@ -23,6 +23,7 @@ UNKNOWN = ("--help", "--x")
 CALLS = {
     "hooks/list-task-board.py": [["project", "--width", "80"], ["--nodes", "body", "--json"]],
     "hooks/print-task-markdown.py": [["1"], ["--nodes", "body", "1"]],
+    "hooks/watch-job.py": [["true"]],
     "skills/kick-off/scripts/add-worktree.py": [["name", "main", "branch"]],
     "skills/kick-off/scripts/answer-prompt.py": [["name", "1"]],
     "skills/kick-off/references/estimation/scripts/backtest-estimate.py": [["--from-json", "history"]],
