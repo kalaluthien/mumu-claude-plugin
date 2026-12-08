@@ -399,7 +399,7 @@ def resumed_without_name(box):
 def unlimited_calls():
     """Each call in the plugin's own code that waits on a program with no limit, or names `tool_call` without importing it."""
     # a user's own command and the monitor's compile of itself wait as long as they take
-    own = {("run-on-refs.py", "sh"), ("print-team-gaps.py", "loads")}
+    own = {("print-team-gaps.py", "loads")}
     found = []
     for path in sorted(ROOT.rglob("*.py")):
         if "fixtures" in path.parts or path.name == "replay_probe.py":
@@ -456,8 +456,7 @@ def hung_herdr(box):
     strategy = [SCRIPTS / "pick-check-strategy.py", "--ref", "main"]
     calls = (("herdr", "", listing), ("herdr", "", telling), ("herdr", "", closing), ("herdr", "agent prompt", [TELL, "receiver-codex", note]),
              ("git", "--git-common-dir", [SCRIPTS / "add-worktree.py", "name", "main"]), ("git", "merge-base", strategy), ("git", "--numstat", strategy), ("git", "ls-files", strategy),
-             ("git", "--show-toplevel", [SCRIPTS / "pick-verdict.py", "--since", "abc"]), ("git", "rev-parse --short", [SCRIPTS / "run-on-refs.py", "true", "main", "main"]),
-             ("git", "archive", [SCRIPTS / "run-on-refs.py", "true", "main", "main"]), ("git", "--git-dir", [SCRIPTS / "convert-records.py"]), ("git", "--git-dir", [SCRIPTS / "use-board.py", "read", "1"]),
+             ("git", "--show-toplevel", [SCRIPTS / "pick-verdict.py", "--since", "abc"]), ("git", "--git-dir", [SCRIPTS / "convert-records.py"]), ("git", "--git-dir", [SCRIPTS / "use-board.py", "read", "1"]),
              ("herdr", "agent start", [SCRIPTS / "start-session.py", "a-worker", box.repository, "worker a-worker manager teamwork-manager https://example.com/1", "--model", "haiku", "--effort", "low"]))
 
     def here(own, argv):
@@ -515,8 +514,9 @@ def hung_herdr(box):
         replay_probe.write_text(own.repository, "probe.txt", "x\n")
         own.git("add", "probe.txt")
         own.git("commit", "-q", "-m", "a probe")
-        code, out = run(own, [SCRIPTS / "run-on-refs.py", "cat probe.txt", "HEAD~1", "HEAD"])
-        if code or "fails on HEAD~1, passes on HEAD" not in out:
+        body = replay_probe.write_text(own.work, "probe-body.md", "## Definition of done\n\n1. [check] **The probe file is there**: `test -f probe.txt && echo PASS || echo FAIL` prints `PASS`; on base `FAIL`.\n")
+        code, out = run(own, [SCRIPTS / "run-criteria.py", "--base", "--ref", "HEAD~1", body])
+        if code or "| base ok | FAIL |" not in out:
             return False, out
         beat = stalled(own, "ps", "-A", [SCRIPTS.parent.parent.parent / "monitors" / "print-team-gaps.py", "--polls", "1"], TEAMWORK_MONITOR_POLL="0")
         if not re.search(r"^error heartbeat: NoAnswer: ps .*no answer within 1s", beat[1], re.M):

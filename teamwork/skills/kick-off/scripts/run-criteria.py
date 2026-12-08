@@ -5,7 +5,7 @@
 """Run each `[check]` of a task's Definition of done at the head, in the worktree's root, and print a table to comment on the task, which the
 judge reads instead of running each check again.
 
-usage: run-criteria.py [--timeout <s>] [--run-timeout <s>] [--fresh] [--base [--ref <ref>] | --hunks [--each] [--jobs <n>] [--ref <ref>] [--since <sha>] | --since <sha> | --pass <n>=<sample-file>...] [--repository <folder>] <task | body-file | ->
+usage: run-criteria.py [--timeout <s>] [--run-timeout <s>] [[--fresh] [--base [--ref <ref>] | --hunks [--each] [--jobs <n>] [--ref <ref>] [--since <sha>]] | --since <sha> | --pass <n>=<sample-file>...] [--repository <folder>] <task | body-file | ->
 
 An option the chosen mode never reads, such as `--each` without `--hunks` or `--ref` at the head, is refused, exit 2, since the run would be another mode than the one typed.
 `--repository` names the checkout, main or worktree, whose root the checks run in and whose board the task is read from, with no `cd`; a body-file path is read from that folder. A task is its number, `#n` or url; `-` reads the task as JSON, its `body` and `comments`, each comment
@@ -1564,8 +1564,6 @@ def run_per_hunk(options, task, root, live):
 
 def run_with_samples(options, task, root):
     """The table of the criteria run at the head with a sample for the first stage of each; exit 1 on any `wrong pass`."""
-    if options.base:
-        sys.exit("run-criteria: --pass and --base cannot run together")
     given = {}
     for sample in options.samples:
         position, _, sample_file = sample.partition("=")

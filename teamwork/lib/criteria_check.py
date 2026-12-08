@@ -463,8 +463,9 @@ def defects(kind, name, detail):
     found += [why] if why else []
     if kind == "score":
         found += [f"no {word}" for word in ("sample", "rubric") if f"{word}:" not in rest]
-        # a score runs no command, so its first code span may be the base's number itself, as in `0 of 4`
-        found += [] if re.search(r"\bbase\b[^;]*?\d", detail, re.IGNORECASE) else ["no base measure"]
+        # a code span counts only when it is a measure itself, as in `0 of 4`, since a command's or path's digits measure nothing
+        measures = re.sub(r"`([^`]*)`", lambda span: span[1] if re.fullmatch(r"[\d\s.,/%:]*(?:of[\d\s.,/%:]*)?", span[1]) else " ", detail)
+        found += [] if re.search(r"\bbase\b[^;]*?\d", measures, re.IGNORECASE) else ["no base measure"]
     return found
 
 

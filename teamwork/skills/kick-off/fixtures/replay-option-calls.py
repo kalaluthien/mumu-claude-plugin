@@ -42,7 +42,6 @@ CALLS = {
     "skills/kick-off/scripts/remove-worktree.py": [["name", "other"]],
     "skills/kick-off/references/adapters/session-herdr/scripts/rename-session.py": [["name"]],
     "skills/kick-off/scripts/run-criteria.py": [["--timeout", "5", "--base", "--ref", "main", "1"], ["--pass", "1=body", "1"]],
-    "skills/kick-off/scripts/run-on-refs.py": [["true", "main", "main"]],
     "skills/kick-off/scripts/pick-check-strategy.py": [["--ref", "main"]],
     "skills/kick-off/scripts/start-session.py": [["name", ".", "worker name", "--model", "m", "--effort", "low", "--allow", "Bash", "--steer", "key"]],
     "skills/kick-off/references/judge/scripts/test-gap-features.py": [["table"]],
@@ -193,8 +192,6 @@ NAMED = ((K + "run-criteria.py", ["--jobs", "0", "--hunks", "body"], "--jobs 0")
          (K + "raise-task-pane.py", ["x"], "unexpected argument x"),
          (K + "remove-worktree.py", [], "missing <name>"),
          (K + "remove-worktree.py", ["a", "-y"], "unknown option -y"),
-         (K + "run-on-refs.py", ["true", "main"], "missing <ref>"),
-         (K + "run-on-refs.py", ["true", "main", "main", "--y"], "unknown option --y"),
          (K + "start-session.py", ["x-manager", ".", "hi", "--model", "sonnet", "--effort", "high", "--allow", "Nope"], "--allow Nope"),
          ("skills/kick-off/fixtures/replay-body-gate.py", ["x", "y", "z"], "unexpected argument"),
          ("skills/kick-off/fixtures/replay-branch-owner.py", ["x", "y", "z"], "unexpected argument"),
@@ -319,9 +316,7 @@ def replay_failures(root):
     return unread + [f"option {PLUGIN}/{path}: {said} outside a repository gave exit {answered.returncode}, {answered.stderr[-200:]!r}" for path, said, text, answered in answers
             if answered.returncode is None or "Traceback" in answered.stderr or (text is not None and not answered.returncode)
             or (said == "bare" and path in needing and (answered.returncode != 1 or "git repository" not in answered.stderr))
-            or (answered.returncode not in (0, 2) and len((answered.stderr or answered.stdout).splitlines()) != 1)
-            # a failed git's own words are the cause
-            or (path.endswith("run-on-refs.py") and answered.returncode == 1 and "not a git repository" not in answered.stderr)]
+            or (answered.returncode not in (0, 2) and len((answered.stderr or answered.stdout).splitlines()) != 1)]
 
 
 def replay_call(root, path, words):

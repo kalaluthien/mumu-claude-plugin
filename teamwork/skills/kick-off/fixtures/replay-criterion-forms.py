@@ -20,7 +20,7 @@
 - `one-reading`: a part named twice counts once, and the criteria count of a closed task counts its `[check]` and its `[score]`, never a `[check]` its
   summary names or a fence shows;
 - `score-base`: a `[score]` that names the base with no number before the next `;` or names only a `baseline`, is named `no base measure`, and one whose base scores a number, after a
-  file name's dot, written `Base` or in a code span, is not;
+  file name's dot, written `Base` or in a code span that holds only the measure, is not, while digits in a command's code span measure nothing;
 - `last-line`: a scenario that prints a case's `PASS` and then fails another case, exit 1, is a `fail` row and the run exits 1, while one that prints
   its cases' lines and then `PASS`, exit 0, is a `pass` row, while one whose `FAIL` line a later stage sorted before its `PASS`, one that prints a line after its `PASS`, and one that prints a
   `fail <case>` line before its `PASS`, each exit 0, are `fail` rows;
@@ -125,7 +125,7 @@ def replay(box):
     step("one-reading", read == [[7], 2], read)
 
     score = "1. [score] **The probe reads well to the owner**: sample: three probe runs; rubric: yes 2, no 0 for each clear line; {base}; covers: `probe.py`.\n"
-    vague = [lint(score.format(base=base)) for base in ("better than the base", "better than the base; 3 runs", "baseline 3")]
+    vague = [lint(score.format(base=base)) for base in ("better than the base", "better than the base; 3 runs", "baseline 3", "better than the base on `run-criteria.py --base 3`")]
     measured = [lint(score.format(base=base)) for base in ("base scores 2 of 6", "base: draw.tsx scores 0 of 6", "Base measured 3.67 of 6", "base scores `0 of 6`")]
     step("score-base", all(lines(done) == ["1: no base measure"] for done in vague) and not any(lines(done) for done in measured),
          [done.stdout for done in vague + measured])
