@@ -61,7 +61,7 @@ made to raise at its first line, which a criterion that only finds two runs equa
 `<file>:<line>: surviving mutant` is printed for each that fails no criterion; in a needed hunk that adds two or more lines to a code file (`.py`, `.sh`, `.ts`, `.tsx`, `.js`, `.cjs` or `.mjs`) outside `fixtures/`, each added line that is not blank, a comment alone, a Python text standing alone, such as a docstring, or a later line of a Python text is then removed alone, a Python removal that is no Python left out, and `<file>:<line>: unneeded line` is printed for each whose removal fails no criterion; a hunk of more than 20 such lines prints `<file>:<line>: <n> lines not judged one by one` instead, and `--each` removes each; exit 1 on any of these, since a refusal, a bound, a weight, an argument or a codec no check
 reaches hides inside a hunk a check needs, and a judge would find each in a round of its own; a file under a `fixtures/` folder
 gets no mutant, since it is the check, not the change. It runs
-the checks once per reverted group and per such mutant, a Python mutant only the checks, and of a held runner that runs its cases by `run_every` only the cases,
+the checks once per reverted group and per such mutant; a group that rewrites in place a Python or data file of the change runs only the checks, and of a held runner only the cases, that run or read it at the head, as the trace below shows, with every check that starts a text reader such as grep or cat, which no trace sees into; a Python mutant only the checks, and of a held runner that runs its cases by `run_every` only the cases,
 picked by `TEAMWORK_CASES` and run all at once, that run its statement at the head, as a `sitecustomize` traces with one more run of each, so a mutant none runs
 survives with no run; a mutant that drops line ends gets blank lines in their place where the file still compiles, so no later line moves; every check that
 runs or reads the file runs for a mutant that may act outside its statement, one that no longer compiles, still moves later lines or changes a `yield`, `await` or `:=`,
@@ -1099,12 +1099,13 @@ def raised_at_start(text):
 
 
 # a `sitecustomize` every Python process of a check traced for its lines loads first: it appends to LOG, under the case its process runs for, its own start,
-# each line it first runs of a file holding one of TARGETS' bytes, a read of such a file other than an import or a copy, and `unseen` for a child that may run
-# Python without this file
+# each line it first runs of a file holding one of TARGETS' bytes, a read of such a file other than an import or a copy, `unseen` for a child that may run
+# Python without this file, and `reader` for a child that may read any file as text
 TRACER = """import hashlib, json, os, re, sys, _thread
 
 LOG, TARGETS, FOLDER, NAMES = %r, %r, %r, %r
 UNTRACED, TEXT_READERS = re.compile(%r), re.compile(%r)
+SHELLS = {"sh", "bash", "zsh", "dash"}
 CASE = os.environ.get("TEAMWORK_CASE")
 _open, _write, _close = os.open, os.write, os.close
 
@@ -1179,6 +1180,12 @@ def _hook(event, args):
             words = [os.fsdecode(word) for word in (args[1] if isinstance(args[1], (list, tuple)) else [args[1]])]
             environment = args[3] if event == "subprocess.Popen" else args[2]
         said = " ".join(words) if words else os.fsdecode(args[0])
+        # the program a child runs, not a word it is handed, such as `diff` given to `--body`
+        program = os.path.basename(words[0]) if words else ""
+        # a shell's script, or the words of a program that starts another, such as `env grep` or `find -exec cat`
+        script = " ".join(words[1:]) if program in SHELLS | {"env", "xargs", "find", "nice", "timeout", "time"} else ""
+        if TEXT_READERS.fullmatch(program) or TEXT_READERS.search(script) or event == "os.system" and TEXT_READERS.search(said):
+            _note("reader")
         read = TEXT_READERS.search(said) and any(name in said for name in NAMES)
         if read or UNTRACED.search(said) or not _traced(os.environ if environment is None else environment):
             _note("unseen")
@@ -1205,10 +1212,11 @@ TEXT_READERS = re.compile(r"(?<![\w-])(?:grep|rg|cat|sed|awk|diff|cmp|wc|head|ta
 
 def traced(command, detail, copy, options, live, targets):
     """(status, {the case a process ran for, as `TEAMWORK_CASE` names it, or None: {sha-256 of a target: the lines run of it, 0 among them when it was read
-    as text}} or None when the trace cannot be trusted, output) of the check COMMAND run in COPY; one no trace can follow is not run."""
+    as text}} or None when the trace cannot be trusted, output, whether a process of it started a text reader such as grep or cat) of the check COMMAND
+    run in COPY; one no trace can follow is not run."""
     sizes, names = targets
     if criteria_check.live_stage(detail) or UNTRACED.search(command) or TEXT_READERS.search(command) and any(name in command for name in names):
-        return None, None, ""
+        return None, None, "", True
     with tempfile.TemporaryDirectory(prefix="run-criteria-reach-") as folder:
         log = pathlib.Path(folder, "reach.log")
         log.touch()
@@ -1219,13 +1227,13 @@ def traced(command, detail, copy, options, live, targets):
         entries = [json.loads(line) for line in log.read_text().splitlines()]
     kinds = {kind for _, kind, *_ in entries}
     if "start" not in kinds or "unseen" in kinds:
-        return status, None, out
+        return status, None, out, True
     found = {}
     for case, kind, *reached in entries:
         lines = found.setdefault(case, {})
         if kind == "line":
             lines.setdefault(reached[0], set()).add(reached[1])
-    return status, found, out
+    return status, found, out, "reader" in kinds
 
 
 def reach_lines(text, line, removed):
@@ -1279,13 +1287,20 @@ class Reach:
         self.sweep, self.runners, self.copy, self.texts, self.watched = sweep, runners, copy, texts, watched
         self.targets = ({hashlib.sha256(data).hexdigest(): len(data) for data in (watched | texts).values()}, {os.path.basename(file) for file in texts})
         self.rows = {}  # label to {case name or None for the whole row: what `traced` found}
+        self.readers = set()  # the rows a text reader of theirs, which no trace sees into, may read any file of
         self.lock = threading.Lock()
 
-    def row(self, label, criterion):
+    def row(self, label, criterion, copy=None):
         detail = criterion[2]
         command, test = criteria_check.expectation(detail)
+        if TEXT_READERS.search(command) and not self.texts:
+            # a revert keeps this row whatever its trace shows, and no Python mutant asks it
+            self.readers.add(label)
+            return {None: None}
         progress(f"tracing the lines {label} runs")
-        status, found, out = traced(command, detail, self.copy, self.sweep.options, self.sweep.live, self.targets)
+        status, found, out, reader = traced(command, detail, copy or self.copy, self.sweep.options, self.sweep.live, self.targets)
+        if reader or TEXT_READERS.search(command):
+            self.readers.add(label)
         if criteria_check.verdict(test, status, out) != "pass" or found is None:
             return {None: None}
         if label in self.runners:
@@ -1298,9 +1313,8 @@ class Reach:
 
     def traced_rows(self):
         with self.lock:
-            for label, criterion in self.sweep.held:
-                if label not in self.rows:
-                    self.rows[label] = self.row(label, criterion)
+            missing = [(label, criterion) for label, criterion in self.sweep.held if label not in self.rows]
+            self.rows.update(at_once(missing, self.runners, self.row, self.copy))
 
     def unreached(self, kept, runs):
         """The files of the change that none of RUNS, the traces of the rows KEPT, runs or reads at the head; none when one of them cannot be traced."""
@@ -1316,6 +1330,26 @@ class Reach:
         """(every held row, the files of the change none of them runs or reads at the head), for a revert, which every held row judges."""
         self.traced_rows()
         return self.sweep.held, self.unreached(self.sweep.held, [found for cases in self.rows.values() for found in cases.values()])
+
+    def reverted(self, file):
+        """(the held rows, and a runner's cases, that run or read FILE at the head, so that only they may judge a revert that rewrites it in place, every
+        row whose trace cannot be trusted or that starts a text reader among them; the files of the change none of them runs or reads at the head)."""
+        self.traced_rows()
+        sha = hashlib.sha256((self.watched | self.texts)[file]).hexdigest()
+        kept, runs = [], []
+        for label, criterion in self.sweep.held:
+            cases = self.rows[label]
+            met = [name for name, found in cases.items() if found is None or found.get(sha)]
+            if label in self.readers or len(met) == len(cases) or None in met:
+                kept.append((label, criterion))
+            elif met:
+                command = criteria_check.expectation(criterion[2])[0]
+                chosen = f"export TEAMWORK_CASES={shlex.quote(' '.join(met))}; {command}"
+                kept.append((label, (*criterion[:2], criterion[2].replace(f"`{command}`", f"`{chosen}`", 1))))
+            else:
+                continue
+            runs += cases.values()
+        return kept, self.unreached(kept, runs)
 
     def narrowed(self, file, line, kind, mutated, cut):
         """(the held rows, and a runner's cases, that may meet the mutant of KIND at LINE of the swept FILE, which makes it MUTATED by changing its bytes CUT,
@@ -1358,6 +1392,22 @@ def unseen_hunk(file, patch):
     return file.endswith(".json") and bool(changed) and all(re.match(r'\s*"version"\s*:', line) for line in changed)
 
 
+def at_once(rows, runners, work, copy):
+    """Label to WORK(label, criterion, folder) of each of ROWS: those of RUNNERS all at once, each in a clone of COPY made for it beside COPY before any
+    row runs, since a runner that passes alone may fail beside another writing the same files, as a revert job owns its clone; then the rest one at a
+    time in COPY, since a task's own check may share files with another; each run still waits for a job slot."""
+    together = [(label, criterion) for label, criterion in rows if label in runners]
+    own = [tempfile.mkdtemp(prefix="runner-", dir=os.path.dirname(copy)) for _ in together]
+    for folder in own:
+        shutil.copytree(copy, os.path.join(folder, "tree"), symlinks=True)
+    with concurrent.futures.ThreadPoolExecutor(max(len(together), 1)) as pool:
+        done = dict(zip((label for label, _ in together), pool.map(lambda item, folder: work(*item, os.path.join(folder, "tree")), together, own)))
+    for folder in own:
+        shutil.rmtree(folder, ignore_errors=True)
+    done.update((label, work(label, criterion, copy)) for label, criterion in rows if label not in runners)
+    return {label: done[label] for label, _ in rows}
+
+
 def run_per_hunk(options, task, root, live):
     """Names each hunk of the change whose revert alone turns no passing row into another result; exit 1 on one."""
     ref = base_ref(options.ref)
@@ -1387,8 +1437,8 @@ def run_per_hunk(options, task, root, live):
     changed = {name: blobs.get(name) for name in call(["git", "diff", "--name-only", "-z", f"{ref}...HEAD"], cwd=root, text=True).stdout.split("\0") if name}
 
     def results(copy):
-        """Label to result of each row in COPY."""
-        return {label: row(label, *criterion, copy, options.timeout, live, memory)[2] for label, criterion in found}
+        """Label to result of each row in COPY, a runner's in a clone of COPY of its own."""
+        return at_once(found, runners, lambda label, criterion, there: row(label, *criterion, there, options.timeout, live, memory)[2], copy)
 
     with tempfile.TemporaryDirectory(prefix="run-criteria-hunks-") as folder:
         made_copies.add(pathlib.Path(folder).resolve())
@@ -1457,7 +1507,10 @@ def run_per_hunk(options, task, root, live):
                     path.chmod(stat.S_IMODE(mode))
 
             state = b"absent" if absent else (b"link\0" if symlink else b"file\0") + text.encode("latin-1")
-            return sweep.alive(copy, group[0][0], state, revert, restore, reach.whole if swept else None)
+            # a file the revert rewrites in place is met only by the rows that run or read it; one it makes, removes or links may change any listing
+            in_place = reach and group[0][0] in reach.watched and kept is not None and link is None and not absent and not symlink
+            narrow = functools.partial(reach.reverted, group[0][0]) if in_place else reach.whole if swept else None
+            return sweep.alive(copy, group[0][0], state, revert, restore, narrow)
 
         def judged_file(copy, group):
             """(hunks needed by no row, hunks not judged one by one) of a file of many hunks, judged whole and by halves."""
@@ -1490,12 +1543,13 @@ def run_per_hunk(options, task, root, live):
         gate = LoadGate()
         swept = {file: pathlib.Path(first, file).read_bytes() for file in by_file
                  if file.endswith(".py") and pathlib.Path(first, file).is_file() and "fixtures" not in pathlib.PurePosixPath(file).parts}
-        if swept:
+        # a file of another code, or one run by its own mode, runs where no Python trace sees, so it stays in every key
+        watched = {name: pathlib.Path(first, name).read_bytes() for name in changed if pathlib.Path(first, name).is_file()
+                   and (name.endswith(".py") or pathlib.PurePosixPath(name).suffix not in COMMENTS and not os.access(pathlib.Path(first, name), os.X_OK))}
+        reach = None
+        if swept or watched:
             # in a clone of its own, since a traced check may leave files behind
             shutil.copytree(first, os.path.join(folder, "reach"), symlinks=True)
-            # a file of another code, or one run by its own mode, runs where no Python trace sees, so it stays in every key
-            watched = {name: pathlib.Path(first, name).read_bytes() for name in changed if pathlib.Path(first, name).is_file()
-                       and (name.endswith(".py") or pathlib.PurePosixPath(name).suffix not in COMMENTS and not os.access(pathlib.Path(first, name), os.X_OK))}
             reach = Reach(sweep, runners, os.path.join(folder, "reach"), swept, watched)
         with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
             reverts = {}

@@ -41,6 +41,8 @@
 - `score-left`: a check covering the second file by `covers:` beside a score covering the first makes `--hunks` name the first file as left to the
   score and revert it not, while the third, which no criterion covers, is reverted; with a check that names no `covers:` it reverts the first too.
 - `score-left-parts`: a score covering the first file by a section and a folder by its name and a trailing `/` leaves the first file and the folder's file to the score.
+- `read-docs`: a change rewording three Markdown files, one a Python check reads, one that a second Python check reads through `cat`, and one that no check reads,
+  makes `--hunks` name the third alone, as an unseen hunk, and exit 0, the first check running only at the head, under the trace and for the first file's revert.
 
 usage: replay-hunk-revert.py"""
 import pathlib
@@ -247,6 +249,22 @@ def replay(folder):
                     + "2. [score] **The other files read well**: sample: a.txt; rubric: yes 2, no 0; covers: `a.txt#intro`, `sub/`\n")
     parts = sandbox.python(SCRIPT, "--hunks", "--ref", "main", body, timeout=RUN_SECONDS)
     cases.step("score-left-parts", "left to the judge's [score]: a.txt, sub/d.txt:" in parts.stdout and "c.txt:1: unneeded hunk" in parts.stdout, parts.stdout + parts.stderr)
+    git("checkout", "-q", "-b", "reads", "main")
+    runs = folder / "runs.log"
+    (work / "show.py").write_text(f"import pathlib\nwith open({str(runs)!r}, 'a') as out:\n    out.write('.')\n"
+                                  "print('ok' if pathlib.Path('guide.md').read_text().splitlines()[2] == 'New guide.' else 'no')\n")
+    (work / "lister.py").write_text("import subprocess\nprint('ok' if 'New other.' in subprocess.run(['cat', 'other.md'], capture_output=True, text=True).stdout else 'no')\n")
+    for name in ("guide", "other", "notes"):
+        (work / f"{name}.md").write_text(f"# {name}\n\nOld {name}.\n")
+    git("add", ".")
+    git("commit", "-qm", "docs")
+    for name in ("guide", "other", "notes"):
+        (work / f"{name}.md").write_text(f"# {name}\n\nNew {name}.\n")
+    git("commit", "-qam", "reworded")
+    body.write_text(BODY.format(command="python3 show.py") + "2. [check] **The lister prints ok**: `python3 lister.py` prints `ok`; on base nothing.\n")
+    reads = sandbox.python(SCRIPT, "--hunks", "--ref", "reads~1", body, timeout=RUN_SECONDS)
+    cases.step("read-docs", reads.returncode == 0 and "hunks: 3 reverted" in reads.stdout and "notes.md:3: unseen hunk" in reads.stdout
+               and "guide.md" not in reads.stdout and "other.md" not in reads.stdout and runs.read_text() == "...", (runs.read_text(), reads.stdout + reads.stderr))
     return cases.finish()
 
 
