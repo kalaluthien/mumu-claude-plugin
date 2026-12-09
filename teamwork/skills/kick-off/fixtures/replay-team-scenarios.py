@@ -655,19 +655,23 @@ def lint_names_span(box):
 
 
 def lint_title_beside_body(box):
-    """check-criteria.py lints a title beside a body in one run: exit 0 on a clean pair, exit 1 with a `write:` line on a title past 40 characters; a clean
-    title alone still exits 0, and a title beside a second title or a reason, before or after it, is refused as a usage error, exit 2, never dropped unread."""
+    """check-criteria.py lints a title beside a body in one run: exit 0 on a clean pair, the body after the title too, read from stdin as `-`, exit 1
+    with a `write:` line on a title past 40 characters; a clean title alone still exits 0, and a title beside a second title or a reason, before or after
+    it, or before a word that is no file, is refused as a usage error, exit 2, never dropped unread."""
     body = replay_probe.write_text(box.work, "clean.md", "## Goal\n\nThe device answers the probe it is sent.\n\nPath: caller: a probe; meets: probe.py; after: nothing.\n\n"
                                    "## Definition of done\n\n1. [check] **The device answers the probe it is sent**: `sh -c \"python3 probe.py && echo PASS || echo FAIL\"` "
                                    "prints `PASS`; on base `FAIL`; covers: `probe.py`\n")
     clean = box.python(SCRIPTS / "check-criteria.py", body, "--title", "Answer the probe a device is sent")
     long = box.python(SCRIPTS / "check-criteria.py", "--title", "Answer every probe each device is sent by the team", body)
     alone = box.python(SCRIPTS / "check-criteria.py", "--title", "Answer the probe a device is sent")
+    piped = box.python(SCRIPTS / "check-criteria.py", "--title", "Answer the probe a device is sent", "-", input=body.read_text())
+    stray = box.python(SCRIPTS / "check-criteria.py", "--title", "Answer the probe a device is sent", "no-such-body")
     long_title = ["--title", "Answer every probe each device is sent by the team"]
     beside_text = [box.python(SCRIPTS / "check-criteria.py", *(long_title + [flag, "Short"] if after else [flag, "Short"] + long_title))
                    for flag in ("--title", "--reason") for after in (True, False)]
     return (clean.returncode == 0 and not clean.stdout and long.returncode == 1 and "write: the title has" in long.stdout
-            and alone.returncode == 0 and not alone.stdout and all(done.returncode == 2 for done in beside_text)), str((clean, long, alone, beside_text))
+            and alone.returncode == 0 and not alone.stdout and piped.returncode == 0 and not piped.stdout and stray.returncode == 2
+            and "unexpected argument no-such-body" in stray.stderr and all(done.returncode == 2 for done in beside_text)), str((clean, long, alone, piped, stray, beside_text))
 
 
 SCENARIOS = {

@@ -52,9 +52,11 @@ def main(args):
     args = data_folder.enter(args, __doc__)
     title = None
     at = args.index("--title") if "--title" in args[:-1] else None
-    # a title beside a body is linted with it, as `use-board.py file` writes both; beside a second text it is refused, never dropped unread
-    if at is not None and len(args) > 2 and not {"--title", "--reason"} & set(args[:at] + args[at + 2:]):
-        title, args = args[at + 1], args[:at] + args[at + 2:]
+    # a title beside a body is linted with it, as `use-board.py file` writes both; beside a second text it is refused, never dropped unread, and a
+    # title first takes only a body file after it, since a word there that is none is a stray argument, not a task to read
+    rest = args[:at] + args[at + 2:] if at is not None else []
+    if at is not None and len(args) > 2 and not {"--title", "--reason"} & set(rest) and (at or rest[-1] == "-" or pathlib.Path(rest[-1]).is_file()):
+        title, args = args[at + 1], rest
     if len(args) == 2 and args[0] in ("--title", "--reason"):
         written = task_state.defects("title" if args[0] == "--title" else "reason", args[1])
         for found in written:

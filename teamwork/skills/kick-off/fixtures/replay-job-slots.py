@@ -4,12 +4,12 @@
 # ///
 """Run run-criteria.py in scratch repositories that share one Claude config, so one folder of job slots, with checks that record when they start and end.
 Print `ok <case>` or `fail <case>: <detail>` per case, then `PASS` or `FAIL`, the seconds the run took, and exit 1 on any failure:
-- `overlap`: of three `--hunks` sweeps started at once with 2 slots, at most 2 of their 9 jobs run at any moment, and each sweep prints its findings;
+- `overlap`: of three `--hunks` sweeps started at once with 2 slots, at most 2 of their 12 jobs run at any moment, and each sweep prints its findings;
 - `killed`: with 1 slot, a second run starts no check while the first holds it, and starts one within 5 s of the first being killed;
 - `default`: with no count file, or one holding no number, half the CPU count of checks run at once, and with `0` one does;
 - `nested`: with 1 slot, a sweep that a check runs finishes, its checks one at a time under the slot its parent holds;
 - `waiting`: a run that waits 6 s for 8 held slots with 40 file descriptors to open starts no check, locks under 300 times and lists the processes once;
-- `turn`: with 1 slot, a run of one check started beside a sweep of eight changed files with 8 jobs that reads the machine as idle, so it starts its jobs at once, gets in before that sweep's fifth job, the second of its revert jobs;
+- `turn`: with 1 slot, a run of one check started beside a sweep of eight changed files with 8 jobs that reads the machine as idle, so it starts its jobs at once, gets in before that sweep's sixth job, the fourth of its revert jobs after its head check and trace;
 - `ordered`: with the 1 slot held, three runs that take their tickets one after another run their checks in that order once it is freed, and none removes a ticket still being made;
 - `siblings`: with 1 slot, three runs one check starts at once run their checks one at a time, and a run below one of those finishes;
 - `stale`: a check that passed on a file changed while it waited for its slot, in the checkout or outside it, runs again once the file is changed back, that pass is replayed for the files it ran on and a failure is not, and no pass is kept for a check naming a folder outside;
@@ -40,8 +40,12 @@ import replay_probe  # noqa: E402
 import usage_parser  # noqa: E402
 
 SCRIPT = pathlib.Path(__file__).resolve().parents[1] / "scripts" / "run-criteria.py"
-# appends `s <time> <pid>`, waits SECONDS or, given a file, until it exists, then appends `e <time> <pid>`
+# appends `s <time> <pid>`, waits SECONDS or, given a file, until it exists, then appends `e <time> <pid>`; it reads each file of the folder it runs
+# in, so a `--hunks` sweep's trace sees it reach each changed file and replays each revert through it
 JOB = """import os, sys, time
+for name in os.listdir("."):
+    if os.path.isfile(name):
+        open(name, "rb").read()
 def note(kind):
     with open(sys.argv[1], "a") as log:
         log.write(f"{kind} {time.time()} {os.getpid()}\\n")
@@ -112,6 +116,13 @@ class Slots:
         self.started.append(process)
         return process
 
+    def idle(self):
+        """The environment of a run that reads the machine as idle, so it starts its jobs at once, each then waiting for a slot alone."""
+        folder = self.work / "idle"
+        folder.mkdir(exist_ok=True)
+        (folder / "sitecustomize.py").write_text(IDLE)
+        return {"PYTHONPATH": str(folder)}
+
     def hold(self, count, *names):
         """A process that is no parent of any run, holding slots 0 to COUNT - 1 and the files NAMES of the slot folder."""
         self.folder.mkdir(parents=True, exist_ok=True)
@@ -163,7 +174,7 @@ def overlap(slots):
     said = [(run.communicate(timeout=50)[0], run.returncode) for run in runs]
     notes = slots.notes(*names)
     found = all(code == 1 and out.count(": unneeded hunk") == 2 for out, code in said)
-    return found and len(notes) == 18 and most(notes) == 2, (most(notes), len(notes), said)
+    return found and len(notes) == 24 and most(notes) == 2, (most(notes), len(notes), said)
 
 
 def killed(slots):
@@ -206,7 +217,7 @@ def nested(slots):
     run = slots.start(outer)
     out = run.communicate(timeout=40)
     notes = slots.notes("inner")
-    return run.returncode == 0 and len(notes) == 6 and most(notes) == 1, (out, notes)
+    return run.returncode == 0 and len(notes) == 8 and most(notes) == 1, (out, notes)
 
 
 def waiting(slots):
@@ -224,18 +235,15 @@ def waiting(slots):
 
 
 def turn(slots):
-    idle = slots.work / "idle"
-    idle.mkdir()
-    (idle / "sitecustomize.py").write_text(IDLE)
-    long = slots.start("--hunks", "--fresh", "--jobs", "8", "--ref", "main", slots.check("long", 0.5), cwd=slots.changed("crowd", 8), environment={"PYTHONPATH": str(idle)})
-    # the sweep runs its head checks alone, then its revert jobs together, so the short run starts once those are waiting
-    if not slots.wait(lambda: sum(kind == "s" for kind, _, _ in slots.notes("long")) >= 2, 30):
+    long = slots.start("--hunks", "--fresh", "--jobs", "8", "--ref", "main", slots.check("long", 0.5), cwd=slots.changed("crowd", 8), environment=slots.idle())
+    # the sweep runs its head check and its trace alone, then its revert jobs together, so the short run starts once those are waiting
+    if not slots.wait(lambda: sum(kind == "s" for kind, _, _ in slots.notes("long")) >= 3, 30):
         return False, "the long sweep's revert jobs never started"
     short = slots.start(slots.check("short", 0))
     codes = short.wait(timeout=60), long.wait(timeout=60)
     moment = slots.notes("short")[0][1] if slots.notes("short") else float("inf")
     before = sum(kind == "s" and when < moment for kind, when, _ in slots.notes("long"))
-    return codes[0] == 0 and codes[1] in (0, 1) and len(slots.notes("long")) >= 2 * 8 and before < 5, (codes, before, len(slots.notes("long")))
+    return codes[0] == 0 and codes[1] in (0, 1) and len(slots.notes("long")) >= 2 * 8 and before < 6, (codes, before, len(slots.notes("long")))
 
 
 def ordered(slots):
@@ -348,13 +356,16 @@ print("ok")
 
 
 def own_wait(slots):
-    own = slots.start("--hunks", "--fresh", "--jobs", "2", "--run-timeout", "16", "--ref", "main", slots.check("own", 6), cwd=slots.changed("repo-own"))
+    # read as idle, since a loaded machine would hold its second revert back before it waits for the slot; its head check, trace and first revert
+    # take 30 s of the 36 s limit, so only the second revert's wait for the first passes it
+    own = slots.start("--hunks", "--fresh", "--jobs", "2", "--run-timeout", "36", "--ref", "main", slots.check("own", 10), cwd=slots.changed("repo-own"),
+                      environment=slots.idle())
     own_out = own.communicate(timeout=120)
     spawn = replay_probe.write_text(slots.work, "spawn.py", SPAWN)
     body = slots.body("foreign", f"python3 {spawn} {slots.work / 'spawned'} {slots.folder / '0'} 8")
     foreign = slots.start("--hunks", "--fresh", "--jobs", "1", "--run-timeout", "5", "--ref", "main", body, cwd=slots.changed("repo-foreign", files=1))
     foreign_out = foreign.communicate(timeout=120)
-    return own.returncode == 1 and "passed its whole limit of 16 s" in own_out[1] and foreign.returncode == 1 and "passed its whole limit" not in foreign_out[1] \
+    return own.returncode == 1 and "passed its whole limit of 36 s" in own_out[1] and foreign.returncode == 1 and "passed its whole limit" not in foreign_out[1] \
         and "1 unneeded" in foreign_out[0], (own_out, foreign_out)
 
 
