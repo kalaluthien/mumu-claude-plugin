@@ -31,6 +31,9 @@ usage: replay-local-landing.py [--case <name>]   (no argument: every one in turn
 - manifest-bytes: with this repository's release hook, a plugin's file name that is no UTF-8 is named in its refusal, a merge leaving a changed plugin's manifest not UTF-8, wide, marked, not JSON, nested too deep or no object is refused naming each such file, and
   nothing moves, while a change that repairs such a manifest of the base merges and tags it, and one beside it, in a folder holding no manifest, merges;
 - release: a merge in a repository with a release hook commits the file the hook writes and pushes the tag it prints;
+- moved-base-breaks: of two changes from one base, one renaming a definition and one adding a caller of the old name in another file, the first merges without
+  running the repository's merge check, as its base did not move, and the second, rebased onto the moved base with no text conflict, is refused naming the check's failure and a byte no UTF-8 reads, the check handed the base first, main unchanged here and on `origin` and only the check's last lines named, while a third, onto the moved base, passes the check, slower than a tool call's limit, run on the merged tree and not its own unrebased one, and merges,
+  leaving no worktree of the merged tree;
 - keeps-ignored: a merge that would write over or remove a file the base's checkout holds and git ignores, at the same path, above it or below it, or in a repository
   nested there, exits 1 naming it and moves nothing, while an ignored file beside what it adds, the change's own renames, a tracked link it turns into a folder and a submodule it drops, refuse nothing;
 - named-causes: a task number no `int` reads, a body file that is not UTF-8, a record that is no change record in each of its ways and a conflict marker on a line that is
@@ -302,6 +305,55 @@ def partly_taken(work):
     sandbox.git("push", "-q", "origin", "main")
     sandbox.git("rebase", "-q", "main", cwd=tree)
     return merged(sandbox, tree, approved), sandbox
+
+
+def case_moved_base_breaks(work):
+    sandbox = setup(work)
+    log = work / "checked.log"
+    (sandbox.repository / ".github").mkdir()
+    # a stand-in whole check, slower than a tool call's limit, printing more lines than a refusal names: every name a `.calls` file calls must be one `defs.txt` defines
+    replay_probe.write_text(sandbox.repository, ".github/check-merge.py",
+                            f"import pathlib, sys, time\nopen({str(log)!r}, 'a').write(sys.argv[1] + '\\n')\ntime.sleep(4)\nprint(*(f'checked part {{n}}' for n in range(12)), sep='\\n')\n"
+                            "sys.stdout.flush()\nsys.stdout.buffer.write(b'byte \\xff\\n')\n"
+                            "defined = set(pathlib.Path('defs.txt').read_text().split())\n"
+                            # each tree the check runs on holds the first change's rename, so a check run in an unrebased change's own worktree fails
+                            "sys.exit('not the merged tree') if 'new' not in defined else None\n"
+                            "missing = sorted({name for path in pathlib.Path('.').glob('*.calls') for name in path.read_text().split()} - defined)\n"
+                            "print(*(f'undefined: {name}' for name in missing), sep='\\n')\nsys.exit(1 if missing else 0)\n")
+    for name, text in (("defs.txt", "old\n"), ("a.calls", "old\n")):
+        replay_probe.write_text(sandbox.repository, name, text)
+    sandbox.git("add", "-A")
+    sandbox.git("commit", "-q", "-m", "a merge check")
+    sandbox.git("push", "-q", "origin", "main")
+    heads = []
+    for number, (name, files) in enumerate((("probe-rename", {"defs.txt": "new\n", "a.calls": "new\n"}), ("probe-caller", {"b.calls": "old\n"}),
+                                                     ("probe-note", {"note.txt": "note\n"})), 1):
+        tree = pathlib.Path(script(sandbox, SCRIPTS / "add-worktree.py", name, "main", check=True).stdout.strip())
+        for path, text in files.items():
+            replay_probe.write_text(tree, path, text)
+        sandbox.git("add", "-A", cwd=tree)
+        sandbox.git("commit", "-q", "-m", name, cwd=tree)
+        replay_probe.write_text(sandbox.work, "body.md", f"Probe change. Closes #{number}.\n")
+        script(sandbox, LANDING, "change", name, name, sandbox.work / "body.md", cwd=tree, check=True)
+        script(sandbox, VERDICT, "--gaps", "--change", str(number), rev(sandbox, tree, "HEAD"), noted(sandbox, str(number)), cwd=tree, check=True)
+        heads.append((tree, rev(sandbox, tree, "HEAD")))
+    sandbox.environment["TEAMWORK_TOOL_TIMEOUT"] = "3"
+    first = merged(sandbox, *heads[0], number="1")
+    checked_first = log.read_text() if log.exists() else ""
+    before = bases(sandbox)
+    # the second change rebased onto the moved base, as after a refused push: the tip then holds the base, yet no judge read its tree
+    sandbox.git("rebase", "-q", "main", cwd=heads[1][0])
+    second = merged(sandbox, *heads[1], number="2")
+    if first.returncode or checked_first:
+        return replay_probe.fail(f"the first change, on an unmoved base, exited {first.returncode} with the check run {checked_first.count(chr(10))} times: {first.stderr.strip()[-300:]}")
+    if (second.returncode != 1 or "check-merge.py" not in second.stderr or "undefined: old" not in second.stderr or "checked part 0\n" in second.stderr
+            or "byte \ufffd" not in second.stderr or log.read_text().split() != [before[0]] or bases(sandbox) != before):
+        return replay_probe.fail(f"the second change, onto the moved base, exited {second.returncode}, main {before} then {bases(sandbox)}: {second.stdout}{second.stderr.strip()[-400:]}")
+    third = merged(sandbox, *heads[2], number="3")
+    worktrees = sandbox.git("worktree", "list").count("\n")
+    if third.returncode or log.read_text().count("\n") != 2 or not (sandbox.repository / "note.txt").exists() or worktrees != 4:
+        return replay_probe.fail(f"the third change, onto the moved base and passing the check, exited {third.returncode}, leaving {worktrees} worktrees: {third.stderr.strip()[-300:]}")
+    return 0
 
 
 def case_rebased(work):
@@ -2158,7 +2210,7 @@ def case_approval_base(work):
 
 CASES = {"approval-base": case_approval_base, "staged-under": case_staged_under, "moved-while-judged": case_moved_while_judged, "since-held": case_since_held, "since-kept": case_since_kept, "multiline-process": case_multiline_process, "half-done": case_half_done, "manifest-bytes": case_manifest_bytes, "keeps-ignored": case_keeps_ignored, "release": case_release, "hung-merge": case_hung_merge, "hung-cleanup": case_hung_cleanup, "retried-merge": case_retried_merge, "refused-move": case_refused_move, "finder": case_finder, "fix-count": case_fix_count, "pushes": case_pushes, "push-refused": case_push_refused, "no-gh": case_no_gh, "no-origin": case_no_origin, "swap-retired": case_swap_retired, "rebased": case_rebased,
          "conflict-marker": case_conflict_marker, "marker-lines": case_marker_lines, "merge-bytes": case_merge_bytes, "dirty-base": case_dirty_base, "owned-branches": case_owned_branches,
-         "closed": case_closed, "named-causes": case_named_causes, "since-bytes": case_since_bytes, "strategy": case_strategy, "approved": case_approved}
+         "moved-base-breaks": case_moved_base_breaks, "closed": case_closed, "named-causes": case_named_causes, "since-bytes": case_since_bytes, "strategy": case_strategy, "approved": case_approved}
 
 
 def main(args):

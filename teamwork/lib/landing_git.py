@@ -2,7 +2,9 @@
 holding its title, body, branch and base, each judge verdict by the head it judged, and once merged the head it took. A merge squashes that head onto the base as one commit, and with an `origin`
 pushes it there as a fast-forward of the base before it moves anything here, so a refused push leaves the change open and the base as it was.
 A repository that tracks `.github/plan-release.py` also releases at the merge: the merge asks that script, taken from the merge commit, for the tags to
-push, commits each file it writes into the folder it is handed, such as a version it sets, as part of the merge, and a refusal by it refuses the merge."""
+push, commits each file it writes into the folder it is handed, such as a version it sets, as part of the merge, and a refusal by it refuses the merge.
+A repository that tracks `.github/check-merge.py` checks a merge onto a base that moved since the judged head: the merge runs that script, taken from the
+merge commit, in a scratch worktree of it, and a failure refuses the merge, since two changes that each passed can break together with no text conflict."""
 import json
 import os
 import pathlib
@@ -18,6 +20,8 @@ import team_signal
 import tool_call
 
 RELEASE_HOOK = ".github/plan-release.py"
+CHECK_HOOK = ".github/check-merge.py"
+CHECK_SECONDS = 3600  # a repository's whole check, which the hook may run, takes far longer than a git call
 # a task number holds at most 18 digits, since `int` refuses a very long one
 CITES = re.compile(r"\((?:#|task )(\d{1,18})\)")
 TASK_URL = re.compile(r"refs/teamwork-blackboard/(?:[^\s#);,]*/)?(\d{1,18})\b")
@@ -414,6 +418,29 @@ def clobbered(holder, base, commit):
     return sorted(lost)
 
 
+def checked(number, base, judged, commit):
+    """Nothing when JUDGED, the head a judge approved, holds BASE, since the merged tree is then the judged one, or when COMMIT tracks no CHECK_HOOK; a tip
+    rebased onto BASE since holds it, yet its tree is one no judge read, so the test is of JUDGED. Else runs that hook as
+    `check-merge.py <base sha> <merge sha>` in a scratch worktree of COMMIT and raises LookupError with its last lines when it fails."""
+    if not git("merge-base", "--is-ancestor", base, judged).returncode or git("cat-file", "-e", f"{commit}:{CHECK_HOOK}").returncode:
+        return
+    with tempfile.TemporaryDirectory() as scratch:
+        tree = pathlib.Path(scratch, "merged")
+        added = git("worktree", "add", "-q", "--detach", str(tree), commit)
+        if added.returncode:
+            raise LookupError(f"change {number}: no worktree of the merged tree for {CHECK_HOOK}, so nothing was merged: {added.stderr.strip()}")
+        try:
+            done = tool_call.run([sys.executable, CHECK_HOOK, base, commit], CHECK_SECONDS, cwd=tree, capture_output=True, text=True, errors="replace")
+        except tool_call.NoAnswer as e:
+            raise LookupError(f"change {number}: {CHECK_HOOK} on the merged tree gave no answer, so nothing was merged: {e}") from e
+        finally:
+            git("worktree", "remove", "--force", str(tree))
+    if done.returncode:
+        said = "\n".join((done.stdout + done.stderr).strip().splitlines()[-10:])
+        raise LookupError(f"change {number}: the base moved since the judged head, and the merged tree fails {CHECK_HOOK} (exit {done.returncode}), so nothing was merged; "
+                          f"rebase onto the base, fix what broke and judge the tip again:\n{said}")
+
+
 def release(number, base, commit):
     """COMMIT with the files the repository's release hook writes when COMMIT lands on BASE folded into its tree, and the tags the hook asks for; COMMIT and
     no tags when the repository tracks no hook. Raises LookupError with the hook's reason when it refuses."""
@@ -541,7 +568,7 @@ def take_back(holder, base, commit, read):
 
 def merge(number, sha):
     """Squashes the change's head onto its base as one commit, only when a judge approved SHA: the branch tip, or the tip when SHA's diff a rebase left the same,
-    or SHA itself when later commits of the branch follow it; commits the files and tags it as the repository's release hook asks, pushes both to
+    or SHA itself when later commits of the branch follow it, once the repository's merge check passes on a base that moved; commits the files and tags it as the repository's release hook asks, pushes both to
     `origin` when there is one, and fast-forwards the worktree that has the base checked out, which refuses rather than overwrites; the new commit's sha.
     The change is merged once `origin` holds the commit, or with no `origin` once the base moved; a failure before `origin` took it or the base's move
     leaves no tag behind, and a failed move keeps its tags and takes its files back out of that worktree. A change whose commit the base already holds is
@@ -574,6 +601,7 @@ def merge(number, sha):
     made = git("commit-tree", tree.stdout.split()[0], "-p", base, "-F", "-", stdin=f"{entry['title']} (change {number})\n\n{entry['body'].rstrip()}\n\n{MERGE_LINE} {number} {head} {named}\n")
     if made.returncode:
         raise LookupError(f"change {number}: no commit made: {made.stderr.strip()}")
+    checked(number, base, named, made.stdout.strip())
     commit, tags = release(number, base, made.stdout.strip())
     holder = worktree_of(entry["base"])
     if holder and (files := clobbered(holder, base, commit)):
