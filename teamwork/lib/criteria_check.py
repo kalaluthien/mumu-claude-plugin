@@ -95,8 +95,10 @@ def expectation(detail):
     # a further command before the base's output is a second condition, which this value alone would pass; a `when` explains
     tail = re.split(r"\bon base\b", after_clause)[0]
     tail = show(re.sub(r"\bwhen\b.*?(?:[;.](?:\s|$)|$)", "", tail, flags=re.S), kept)
-    if re.match(r"[,;]\s*and\b", tail) or any(re.search(r"\s", match.group(2)) for match in task_state.SPAN.finditer(tail)):
-        return command, (None, "more than one condition")
+    # a span of several words reads as a second command, so the refusal names it
+    spoken = next((match.group(0) for match in task_state.SPAN.finditer(tail) if re.search(r"\s", match.group(2))), None)
+    if re.match(r"[,;]\s*and\b", tail) or spoken:
+        return command, (None, "more than one condition" + (f" by {spoken}" if spoken else ""))
     if verb.group(1) == "exits":
         code = re.fullmatch(r"`?(\d+)`?", clause)
         return command, ("exits", int(code.group(1))) if code else (None, "expected status not one value")
@@ -345,7 +347,8 @@ FIX = {
     "two commands": "keep one command in a code span before `prints`; a second code span there makes it ambiguous",
     "no prints": "say `prints PASS` after the command",
     "placeholder in the command": "write the command as run, with no `<word>` in it",
-    "more than one condition": "split a second condition into its own criterion",
+    "more than one condition": "split a second condition into its own criterion; a span named after `by` that is prose, not a command, "
+                               "reads as one too: unquote it or move it after `on base`",
     "expected status not one value": "write one status number after `exits`, or make the check a scenario that prints `PASS`",
     "expected output not one value": "write one value after `prints`, in a code span or one word",
     "no one value after `on base`": "quote, after `on base`, the one value the same command prints on the base: `on base FAIL`",
@@ -362,7 +365,7 @@ FIX = {
     "paid not a number": "write the most runs a hunk sweep may make of the check as a number, `paid: 1`, since a `paid:` without one caps nothing",
     "live stage not replayable": "make the first pipe stage the only `claude -p` run, with no redirect, subshell or `&&` before the pipe, "
                                  "and name the paths it runs against: `watches: <path>...`; the stages after it judge its saved transcript",
-    "watches not runnable": "name each watched path bare, with no backticks, relative to the repository and inside it, as in `watches: docs/guide.md src/`, "
+    "watches not runnable": "name each watched path bare, with no backticks or commas, relative to the repository and inside it, as in `watches: docs/guide.md src/`, "
                             "since run-criteria.py reads a backticked path as none and keys the transcript only by files inside the checkout",
     **GOAL_FIX,
     "text scan": "run the system and judge its behaviour; a grep, `awk` or file read alone checks words, not what works",
@@ -453,9 +456,10 @@ def live_defects(kind, detail):
     """A `[check]` that starts a session anywhere but a first stage that run-criteria.py can save and replay, which would start a session on each run."""
     command, _ = expectation(detail)
     found = ["live stage not replayable"] if kind == "check" and command and starts_session(command) and not live_stage(detail) else []
-    # a backticked path is stripped with the other spans, and one outside the checkout cannot key a transcript
-    if kind == "check" and (re.search(r"\bwatches:\s*`", detail) or any(path.startswith(("/", "~")) or ".." in pathlib.PurePosixPath(path).parts
-                                                                       or not re.search(r"\w", path) for path in watched(detail))):
+    # a backticked path is stripped with the other spans, one outside the checkout cannot key a transcript, and a comma joins two paths into none
+    if kind == "check" and command and starts_session(command) and (
+            re.search(r"\bwatches:\s*`", detail) or any(path.startswith(("/", "~")) or ".." in pathlib.PurePosixPath(path).parts or "," in path
+                                                       or not re.search(r"[\w.]", path) for path in watched(detail))):
         found.append("watches not runnable")
     # a `paid:` the sweep cannot read would run the check uncapped, spending per revert
     return found + (["paid not a number"] if kind == "check" and re.search(r"\bpaid:", re.sub(SPANS, "", detail)) and paid(detail) is None else [])

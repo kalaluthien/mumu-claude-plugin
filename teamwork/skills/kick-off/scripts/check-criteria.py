@@ -6,7 +6,7 @@
 `<position>: <defects>`, and exit 1; a body with none prints nothing and exits 0.
 
 usage: check-criteria.py <task> [--repository <folder>]
-usage: check-criteria.py [--task <task>] <body-file | -> [--repository <folder>]
+usage: check-criteria.py [--task <task>] <body-file | -> [--title <title>] [--repository <folder>]
 usage: check-criteria.py --title <title>
 usage: check-criteria.py --reason <what changed>
 
@@ -22,7 +22,7 @@ not counted, each `[check]` a scenario that prints `PASS`, on base `FAIL`, none 
 first pipe stage and say `watches: <path>...`, so run-criteria.py can replay its transcript.
 
 `--title` and `--reason` print a `write: <defect>` line for each defect `use-board.py file` or `title` would refuse in the title, or `edit` in its `--reason`
-line, and exit 1; a text they accept prints nothing and exits 0.
+line, and exit 1; a text they accept prints nothing and exits 0. `--title` beside a body lints both in one run, as a `file` of the two would.
 
 It also prints a `write: <defect>` line for each defect `use-board.py file` would refuse in the body, its summary line, headings and criterion names
 included, and exits 1; `edit` refuses only the defects the stored body did not already hold, so a `write:` line it keeps is no refusal of an edit.
@@ -50,6 +50,11 @@ def main(args):
         print(__doc__)
         return 0
     args = data_folder.enter(args, __doc__)
+    title = None
+    at = args.index("--title") if "--title" in args[:-1] else None
+    # a title beside a body is linted with it, as `use-board.py file` writes both; beside a second text it is refused, never dropped unread
+    if at is not None and len(args) > 2 and not {"--title", "--reason"} & set(args[:at] + args[at + 2:]):
+        title, args = args[at + 1], args[:at] + args[at + 2:]
     if len(args) == 2 and args[0] in ("--title", "--reason"):
         written = task_state.defects("title" if args[0] == "--title" else "reason", args[1])
         for found in written:
@@ -87,7 +92,7 @@ def main(args):
         sys.exit(f"check-criteria: {source} is no file here")
     flagged = [(position, found) for position, _, found in criteria_check.lint(body, task)]
     # `file` and `edit` refuse a body that breaks the Plain words caps, so a lint that passes it would only move the refusal to the write
-    written = task_state.defects("file", body)
+    written = task_state.defects("file", body) + (task_state.defects("title", title) if title is not None else [])
     for position, found in flagged:
         print(f"{position}: {', '.join(found)}")
     for name in dict.fromkeys(defect for _, found in flagged for defect in found):
@@ -95,7 +100,7 @@ def main(args):
     for found in written:
         print(f"write: {found}")
     if written:
-        print("- write: `use-board.py file` would refuse this body, and `edit` would refuse each defect the stored body does not already hold; fix the line it names")
+        print("- write: `use-board.py file` would refuse this body or title, and `edit` would refuse each defect the stored body does not already hold; fix the line it names")
     return 1 if written or any(set(found) - criteria_check.WARNINGS for _, found in flagged) else 0
 
 

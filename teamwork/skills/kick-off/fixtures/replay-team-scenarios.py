@@ -624,18 +624,50 @@ def route_scripts(box):
 
 def unrunnable_watches(box):
     """check-criteria.py refuses a live check whose `watches:` names a backticked path, an absolute one, one under the home folder, one climbing out by `..`
-    or one of no word, first or after a good one, each exit 1 with a `watches` line and its fix, and passes the same check watching a bare path inside the repository."""
+    or one of no word, or two joined by a comma, first or after a good one, each exit 1 with a `watches` line and its fix, and passes the same check watching a
+    bare path inside the repository or the repository itself, `.`, and a check that starts no session whatever it says it watches."""
     live = ("## Goal\n\nThe guide reads well.\n\nPath: caller: a reader; meets: docs/guide.md; after: nothing.\n\n## Definition of done\n\n"
             "1. [check] **The guide passes a reader's probe**: `claude -p \"Read docs/guide.md and print PASS or FAIL\" | tail -1` prints `PASS`; watches: {paths}; "
             "on base `FAIL`; covers: `docs/guide.md`\n")
     runs = {}
     for name, paths in (("backticked", "`docs/guide.md`"), ("outside", "/tmp/elsewhere/guide.md"), ("home", "~/guide.md"), ("above", "docs/../../guide.md"),
-                        ("wordless", ", ,"), ("second", "docs/guide.md /tmp/elsewhere/guide.md"),
-                        ("bare", "docs/guide.md")):
+                        ("wordless", "- -"), ("second", "docs/guide.md /tmp/elsewhere/guide.md"),
+                        ("comma", "docs/guide.md, src/"), ("bare", "docs/guide.md"), ("root", ".")):
         done = box.python(SCRIPTS / "check-criteria.py", replay_probe.write_text(box.work, f"{name}.md", live.format(paths=paths)))
         runs[name] = (done.returncode, done.stdout + done.stderr)
-    refused = [name for name, (code, out) in runs.items() if code == 1 and re.search(r"^1: .*watches not runnable", out, re.M) and "- watches not runnable: name each watched path bare" in out]
-    return refused == ["backticked", "outside", "home", "above", "wordless", "second"], str(runs)
+    # a check that starts no session keys nothing by its watches, so its paths are never refused
+    session = "claude -p \"Read docs/guide.md and print PASS or FAIL\" | tail -1"
+    plain = box.python(SCRIPTS / "check-criteria.py", replay_probe.write_text(box.work, "plain.md", live.replace(session, "sh -c \"python3 probe.py\"")
+                                                                                  .format(paths="/tmp/elsewhere/guide.md")))
+    runs["plain"] = (plain.returncode, plain.stdout + plain.stderr)
+    refused = [name for name, (code, out) in runs.items() if code == 1 and re.search(r"^1: .*watches not runnable", out, re.M) and "- watches not runnable: name each watched path bare, with no backticks or commas" in out]
+    return refused == ["backticked", "outside", "home", "above", "wordless", "second", "comma"], str(runs)
+
+
+def lint_names_span(box):
+    """check-criteria.py refuses a criterion whose prose span `rmctl probe` stands before `on base`, naming that span and saying to unquote it or move it after `on base`."""
+    body = ("## Goal\n\nThe device answers.\n\nPath: caller: a probe; meets: probe.py; after: nothing.\n\n## Definition of done\n\n"
+            "1. [check] **The device answers the probe it is sent**: `sh -c \"python3 probe.py && echo PASS || echo FAIL\"` prints `PASS`; it drives `rmctl probe`; "
+            "on base `FAIL`; covers: `probe.py`\n")
+    done = box.python(SCRIPTS / "check-criteria.py", replay_probe.write_text(box.work, "body.md", body))
+    out = done.stdout + done.stderr
+    return done.returncode == 1 and bool(re.search(r"^1: .*`rmctl probe`", out, re.M)) and "unquote it or move it after `on base`" in out, out
+
+
+def lint_title_beside_body(box):
+    """check-criteria.py lints a title beside a body in one run: exit 0 on a clean pair, exit 1 with a `write:` line on a title past 40 characters; a clean
+    title alone still exits 0, and a title beside a second title or a reason, before or after it, is refused as a usage error, exit 2, never dropped unread."""
+    body = replay_probe.write_text(box.work, "clean.md", "## Goal\n\nThe device answers the probe it is sent.\n\nPath: caller: a probe; meets: probe.py; after: nothing.\n\n"
+                                   "## Definition of done\n\n1. [check] **The device answers the probe it is sent**: `sh -c \"python3 probe.py && echo PASS || echo FAIL\"` "
+                                   "prints `PASS`; on base `FAIL`; covers: `probe.py`\n")
+    clean = box.python(SCRIPTS / "check-criteria.py", body, "--title", "Answer the probe a device is sent")
+    long = box.python(SCRIPTS / "check-criteria.py", "--title", "Answer every probe each device is sent by the team", body)
+    alone = box.python(SCRIPTS / "check-criteria.py", "--title", "Answer the probe a device is sent")
+    long_title = ["--title", "Answer every probe each device is sent by the team"]
+    beside_text = [box.python(SCRIPTS / "check-criteria.py", *(long_title + [flag, "Short"] if after else [flag, "Short"] + long_title))
+                   for flag in ("--title", "--reason") for after in (True, False)]
+    return (clean.returncode == 0 and not clean.stdout and long.returncode == 1 and "write: the title has" in long.stdout
+            and alone.returncode == 0 and not alone.stdout and all(done.returncode == 2 for done in beside_text)), str((clean, long, alone, beside_text))
 
 
 SCENARIOS = {
@@ -667,6 +699,8 @@ SCENARIOS = {
     "route-compiled": route_compiled,
     "route-scripts": route_scripts,
     "unrunnable-watches": unrunnable_watches,
+    "lint-names-span": lint_names_span,
+    "lint-title-beside-body": lint_title_beside_body,
 }
 
 
