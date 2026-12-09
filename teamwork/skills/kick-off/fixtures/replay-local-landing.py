@@ -1361,13 +1361,14 @@ def case_multiline_process(work):
     # rows shaped as `ps` pads them, a CR, form feed, U+2028 or byte that is no UTF-8 inside a command line, and rests of a command line holding newlines, each no process
     parents = f"  500     1 /usr/local/bin/claude --name probe\fformfeed\rrow\udcff\nb\".encode()),' tail\nx 5 y\n5 x y\n\u00b2 \u00b2 tail\nz 500 1 /usr/bin/claude --name middle\n\u0665\u0660\u0660 1 /usr/bin/claude --name arabic\n9\n"
     timed = f"  600    00:10 python3 probe\fformfeed\rrow{mark}\n601 1:00:10 python3 hour{mark}\n602 00:10 other CLAUDE_CODE_SESSION_ID=probe\udcff-session\nz 603 00:10 middle{mark}\nrest of the line{mark}\n"
-    watched = f"  700     1    00:10   0:00.10 python3 probe\rformfeed{mark}\n\u00b2 \u00b2 00:10 0:00.10 tail{mark}\n702 1 00:10 0:00.10 other CLAUDE_CODE_SESSION_ID=probe\udcff-session\n703 1 00:10 cpu{mark}\n703 1 00:10 none tail{mark}\n704 1 none 0:00.10 tail{mark}\n9\n"
+    watched = (f"  700     1   700    00:10   0:00.10 python3 probe\rformfeed{mark}\n\u00b2 \u00b2 \u00b2 00:10 0:00.10 tail{mark}\n702 1 702 00:10 0:00.10 other CLAUDE_CODE_SESSION_ID=probe\udcff-session\n"
+               f"703 1 703 00:10 cpu{mark}\n703 1 703 00:10 none tail{mark}\n704 1 704 none 0:00.10 tail{mark}\n705 1 \u00b2 00:10 0:00.10 tail{mark}\n9\n")
     beating = (f"800 python3 probe\r\f/x/monitors/print-team-gaps.py \u2028{mark}\n801 python3 other.py CLAUDE_CODE_SESSION_ID=idle-session\n"
                "900 x\u2028901 /probe-folder/run\n\u00b2 /probe-folder/rest\n9\udcff02 /probe-folder/byte\n"
                "803 python3 /x/monitors/print-team-gaps.py CLAUDE_CODE_SESSION_ID=other\udcff-session\n")
     stand_in = sandbox.bin / "ps"
     stand_in.write_text(f"#!/usr/bin/env python3\nimport os, sys\nform = ' '.join(sys.argv[1:])\nown = f'{{os.getppid()}} /probe-folder/own\\n'\nsys.stdout.buffer.write({{'-A -o pid=,ppid=,command=': {parents!r}, '-E -ww -A -o pid=,etime=,command=': {timed!r}, "
-                        f"'-E -ww -A -o pid=,ppid=,etime=,time=,command=': {watched!r}, '-E -ww -A -o pid=,command=': {beating!r}, '-A -o pid=,command=': {beating!r} + own}}[form].encode(errors='surrogateescape'))\n")
+                        f"'-E -ww -A -o pid=,ppid=,pgid=,etime=,time=,command=': {watched!r}, '-E -ww -A -o pid=,command=': {beating!r}, '-A -o pid=,command=': {beating!r} + own}}[form].encode(errors='surrogateescape'))\n")
     stand_in.chmod(0o755)
     read = (f"import importlib.util, json, os, sys; sys.path.insert(0, {str(SCRIPTS.parents[2] / 'lib')!r}); import agent_claude, background_work; os.getppid = lambda: 500; "
             f"spec = importlib.util.spec_from_file_location('criteria', {str(SCRIPTS / 'run-criteria.py')!r}); criteria = importlib.util.module_from_spec(spec); spec.loader.exec_module(criteria); criteria.call_limit = criteria.run_limit = 60; "

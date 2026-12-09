@@ -98,10 +98,10 @@ def young_run_old_shell(cases):
                  ("python-worker", 3000, "01:20:00", "/p/Python.app/Contents/MacOS/Python -u run-criteria.py 9"))
         rows = []
         for name, pid, age, command in trees:
-            rows.append(f"{pid} 1 02:00:00 0:00.10 /bin/zsh -c source snapshot && {command}")
-            rows.append(f"{pid + 1} {pid} {age} 0:00.10 {command} CLAUDE_CODE_SESSION_ID=slow-{name}")
+            rows.append(f"{pid} 1 {pid} 02:00:00 0:00.10 /bin/zsh -c source snapshot && {command}")
+            rows.append(f"{pid + 1} {pid} {pid} {age} 0:00.10 {command} CLAUDE_CODE_SESSION_ID=slow-{name}")
         listing = replay_probe.write_text(work, "ps.txt", "\n".join(rows) + "\n")
-        replay_probe.write_text(sandbox.bin, "ps", f'#!/bin/sh\ncase "$*" in *ppid=,etime=,time=*) exec cat "{listing}";; esac\nexec /bin/ps "$@"\n').chmod(0o755)
+        replay_probe.write_text(sandbox.bin, "ps", f'#!/bin/sh\ncase "$*" in *ppid=,pgid=,etime=,time=*) exec cat "{listing}";; esac\nexec /bin/ps "$@"\n').chmod(0o755)
         with sandbox.monitor("w1:p1", POLLS, work / "slow.log") as live:
             shown = live.until(lambda: live.text().count("slow ") >= 2) and live.polls(2)
             slow = sorted(line.split("`")[0] + line.split("`")[1] for line in live.text().splitlines() if line.startswith("slow "))

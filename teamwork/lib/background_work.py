@@ -115,15 +115,17 @@ CRITERIA_RUN = re.compile(r"(?:\S*/)?(?:uv run|[Pp]ython[\d.]*)(?: -\S+)* (?:\S*
 
 
 def runs(session_ids):
-    """Per session id, each process tree it still runs, as (root pid, root command, the tree's pids and CPU seconds, its oldest `run-criteria.py` run as
+    """Per session id, each process tree it still runs, as (root pid, root command, the CPU seconds of the tree and of every process in its root's process group, its oldest `run-criteria.py` run as
     (seconds, command) or None); a root is a process carrying the id whose parent does not, and its tree is every process under it, the system
     binaries `ps -E` shows no environment for among them. The session's own heartbeat is no run, nor is a server, as `served` says, which waits for requests by design, and a process older than LIMIT_SECONDS with no `run-criteria.py` under it is a left-behind daemon, no run."""
-    listing = tool_call.run(["ps", "-E", "-ww", "-A", "-o", "pid=,ppid=,etime=,time=,command="], capture_output=True).stdout.decode(errors="replace")
-    processes = {}
+    listing = tool_call.run(["ps", "-E", "-ww", "-A", "-o", "pid=,ppid=,pgid=,etime=,time=,command="], capture_output=True).stdout.decode(errors="replace")
+    processes, groups = {}, {}
     for line in listing.split("\n"):
-        fields = line.split(None, 4)
-        if len(fields) == 5 and all(re.fullmatch("[0-9]+", field) for field in fields[:2]) and re.fullmatch(r"(\d+-)?(\d+:)?\d+:\d+", fields[2]) and (cpu := clock_seconds(fields[3])) is not None:
-            processes[int(fields[0])] = (int(fields[1]), seconds(fields[2]), cpu, fields[4])
+        fields = line.split(None, 5)
+        if len(fields) == 6 and all(re.fullmatch("[0-9]+", field) for field in fields[:3]) and re.fullmatch(r"(\d+-)?(\d+:)?\d+:\d+", fields[3]) and (cpu := clock_seconds(fields[4])) is not None:
+            processes[int(fields[0])] = (int(fields[1]), seconds(fields[3]), cpu, fields[5])
+            groups.setdefault(int(fields[2]), []).append(int(fields[0]))
+    group_of = {pid: group for group, members in groups.items() for pid in members}
     children = {}
     for pid, (parent, *_) in processes.items():
         children.setdefault(parent, []).append(pid)
@@ -144,7 +146,8 @@ def runs(session_ids):
         criteria = max(((processes[member][1], shown(processes[member][3])) for member in tree if CRITERIA_RUN.match(processes[member][3])), default=None)
         if processes[pid][1] >= LIMIT_SECONDS and not criteria:  # a daemon a command left behind, which a check run never is
             continue
-        found[owner[pid]].append((pid, shown(command), sum(processes[member][2] for member in tree), criteria))
+        # a pipeline's stages share their tool call's process group, so a stage that waits on a busy one is no stuck run
+        found[owner[pid]].append((pid, shown(command), sum(processes[member][2] for member in set(tree) | set(groups[group_of[pid]])), criteria))
     return found
 
 
