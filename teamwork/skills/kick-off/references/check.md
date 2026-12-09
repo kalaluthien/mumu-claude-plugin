@@ -17,6 +17,6 @@ Route each change to the one playbook that says how the worker builds and checks
 | a hook, monitor, live pane, start script, service, landing or board write | `*/hooks/*`, `*/monitors/*`, `*landing*.py`, `*board*.py`, `*/start-*.py`, `*.plist`, `*.service` | [check/guarded.md](check/guarded.md) |
 | a page or artifact | `*.html`, `*.htm`, `*.css`, `*.svg` | [check/page.md](check/page.md) |
 | a refactor or migration | `--refactor` | [check/refactor.md](check/refactor.md) |
-| a script, module or fixture | `*.py`, `*.ts`, `*.tsx`, `*.js`, `*.cjs`, `*.mjs`, `*.sh`, `*/bin/*`, `*/fixtures/*`, `*/assets/*` | [check/code.md](check/code.md) |
+| a script, module or fixture | `*.py`, `*.ts`, `*.tsx`, `*.js`, `*.cjs`, `*.mjs`, `*.sh`, `*.rs`, `*.go`, `*.lean`, `*.c`, `*.h`, `*.cc`, `*.cpp`, `*.hpp`, `*.java`, `*.kt`, `*.swift`, `*.zig`, `*.hs`, `*.ml`, `#!`, `*/bin/*`, `*/fixtures/*`, `*/assets/*` | [check/code.md](check/code.md) |
 | a skill, rule or document | `*` | [check/instructions.md](check/instructions.md) |
 | a report, with no file changed | none | [check/research.md](check/research.md) |

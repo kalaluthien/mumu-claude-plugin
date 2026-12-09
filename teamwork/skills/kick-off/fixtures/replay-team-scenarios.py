@@ -586,6 +586,42 @@ def paid_check_sweep(box):
             and read == [None, None, 0] and unread.returncode == 1 and "paid not a number: write the most runs" in unread.stdout), str(runs)
 
 
+def routed(box, files):
+    """{each of FILES: the playbook pick-check-strategy.py picks in a repository of its own whose change is that file alone, named to it too}, each FILES value
+    its (text, mode), or (None, mode) for a folder of that mode holding one Markdown file."""
+    picked = {}
+    for n, (name, (text, mode)) in enumerate(files.items()):
+        repository = box.init(box.work / f"route-{n}")
+        path = repository / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if text is None:
+            path.mkdir()
+            (path / "notes.md").write_text("Notes.\n")
+        else:
+            path.write_text(text)
+        path.chmod(mode)
+        done = box.python(SCRIPTS / "pick-check-strategy.py", "--ref", "main", name, cwd=repository)
+        picked[name] = pathlib.Path(done.stdout.split()[1]).name if done.stdout.startswith("playbook: ") else done.stdout + done.stderr
+    return picked
+
+
+def route_compiled(box):
+    """A change of compiled source alone, Rust, Go, Lean, C, C++, Java, Kotlin, Swift, Zig, Haskell or OCaml, gets the code playbook."""
+    picked = routed(box, {"crates/core/src/lib.rs": ("pub fn one() -> u8 { 1 }\n", 0o644), "cmd/main.go": ("package main\n", 0o644),
+                          "Proof/Basic.lean": ("theorem one : 1 = 1 := rfl\n", 0o644),
+                          **{f"src/one.{suffix}": ("one\n", 0o644) for suffix in ("c", "h", "cc", "cpp", "hpp", "java", "kt", "swift", "zig", "hs", "ml")}})
+    return set(picked.values()) == {"code.md"}, str(picked)
+
+
+def route_scripts(box):
+    """A change of a file with no suffix gets the code playbook when it starts with `#!` or has its executable bit, and the document playbook when it has neither,
+    as does a folder with no suffix, whose executable bit only lets it be entered, a Markdown file with the bit and a suffixless file opening `# `."""
+    picked = routed(box, {"tools/rmctl/rmctl": ("#!/usr/bin/env python3\nprint('probe')\n", 0o644), "run": ("echo run\n", 0o755), "NOTES": ("Notes.\n", 0o644),
+                          "drafts": (None, 0o755), "guide.md": ("# Guide\n", 0o755), "TITLE": ("# Title\n", 0o644)})
+    return picked == {"tools/rmctl/rmctl": "code.md", "run": "code.md", "NOTES": "instructions.md", "drafts": "instructions.md", "guide.md": "instructions.md",
+                      "TITLE": "instructions.md"}, str(picked)
+
+
 SCENARIOS = {
     "hung-herdr": hung_herdr,
     "git-team": git_team,
@@ -612,6 +648,8 @@ SCENARIOS = {
     "startup-context": startup_context,
     "resumed-without-name": resumed_without_name,
     "paid-check-sweep": paid_check_sweep,
+    "route-compiled": route_compiled,
+    "route-scripts": route_scripts,
 }
 
 

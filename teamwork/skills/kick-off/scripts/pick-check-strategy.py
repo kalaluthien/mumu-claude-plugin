@@ -8,7 +8,8 @@ usage: pick-check-strategy.py [--ref <base>] [--refactor] [<file>...]
 
 Lists the files the head changes against the merge base with <base> (default `main`), committed or not, with each <file> the task
 will change, named before building when nothing has changed yet, and picks the table's first row one of whose patterns matches one of
-them, `--refactor` matching when given and `none` when no file is changed or named. Prints the playbook's path, the `Strategy:` line
+them, `--refactor` matching when given, `none` when no file is changed or named, and `#!` a file with no suffix that starts with `#!` or has
+its executable bit, as a script such as `tools/rmctl/rmctl` is. Prints the playbook's path, the `Strategy:` line
 naming it from the references folder, for the change's body and the `judge` brief, and the judge's tier the playbook names, the one it
 names for a small change when the change adds and removes fewer lines than the playbook says and no <file> is named, then exits 0;
 exits 1 naming the cause when git cannot read the change or the table names no row that fits.
@@ -51,6 +52,15 @@ def changed(base):
     return files, lines
 
 
+def script(file):
+    """Whether FILE, with no suffix, is a script by its first two bytes or its executable bit; a file not yet written is none."""
+    path = pathlib.Path(file)
+    try:
+        return not path.suffix and path.is_file() and (path.stat().st_mode & 0o111 != 0 or path.open("rb").read(2) == b"#!")
+    except OSError:
+        return False
+
+
 def pick(files, refactor):
     for line in (REFERENCES / "check.md").read_text().splitlines():
         match = ROW.match(line)
@@ -58,7 +68,7 @@ def pick(files, refactor):
             continue
         patterns = re.findall(r"`([^`]+)`", match["patterns"])
         fits = (refactor if patterns == ["--refactor"] else not files if match["patterns"].strip() == "none"
-                else any(fnmatch.fnmatch(file, pattern) for file in files for pattern in patterns))
+                else any(script(file) if pattern == "#!" else fnmatch.fnmatch(file, pattern) for file in files for pattern in patterns))
         if fits:
             return match["playbook"]
     sys.exit("pick-check-strategy: no row of references/check.md fits this change, so the table lacks a case")
