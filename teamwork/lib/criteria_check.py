@@ -284,6 +284,16 @@ def watched(detail):
     return found.group(1).split() if found else []
 
 
+# a check that spends money per run, such as one calling a paid API, says how many runs one hunk sweep may make of it
+PAID = re.compile(r"\bpaid:\s*(\d+)\b")
+
+
+def paid(detail):
+    """The most runs a `[check]` that says `paid: <n>` may make in one hunk sweep, its run at the head among them, else None."""
+    found = PAID.search(re.sub(SPANS, "", detail))
+    return int(found.group(1)) if found else None
+
+
 def live_stage(detail):
     """(first stage, the stages after it) of a `[check]` whose first pipe stage starts a live session and which names what it `watches:`, else None;
     the first stage's output is the transcript the later stages judge, so a fix to them replays it."""
@@ -349,6 +359,7 @@ FIX = {
                  "and one that truly checks the whole repository may leave it out",
     "more than 5 criteria": "keep one criterion per outcome, at most 5; group clauses that one outcome covers",
     "not a scenario": "make the check a scenario that runs the system and prints `PASS`, and quote `FAIL` on base",
+    "paid not a number": "write the most runs a hunk sweep may make of the check as a number, `paid: 1`, since a `paid:` without one caps nothing",
     "live stage not replayable": "make the first pipe stage the only `claude -p` run, with no redirect, subshell or `&&` before the pipe, "
                                  "and name the paths it runs against: `watches: <path>...`; the stages after it judge its saved transcript",
     **GOAL_FIX,
@@ -439,7 +450,9 @@ def scenario_defects(kind, detail):
 def live_defects(kind, detail):
     """A `[check]` that starts a session anywhere but a first stage that run-criteria.py can save and replay, which would start a session on each run."""
     command, _ = expectation(detail)
-    return ["live stage not replayable"] if kind == "check" and command and starts_session(command) and not live_stage(detail) else []
+    found = ["live stage not replayable"] if kind == "check" and command and starts_session(command) and not live_stage(detail) else []
+    # a `paid:` the sweep cannot read would run the check uncapped, spending per revert
+    return found + (["paid not a number"] if kind == "check" and re.search(r"\bpaid:", re.sub(SPANS, "", detail)) and paid(detail) is None else [])
 
 
 def order_defects(kind, detail):

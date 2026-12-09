@@ -43,6 +43,14 @@
 - `score-left-parts`: a score covering the first file by a section and a folder by its name and a trailing `/` leaves the first file and the folder's file to the score.
 - `read-docs`: a change rewording three Markdown files, one a Python check reads, one that a second Python check reads through `cat`, and one that no check reads,
   makes `--hunks` name the third alone, as an unseen hunk, and exit 0, the first check running only at the head, under the trace and for the first file's revert.
+- `read-forms`: a change rewording one Markdown file per way a Python check's child reads it, by `sh -c`, `env`, `xargs`, `find -exec`, `nice`, `timeout`,
+  `time` and `os.system`, one read by `grep` in a check's own command beside a swept Python file, and adding one a check only lists, makes `--hunks` name none unneeded or unseen.
+- `shell-only`: a change adding only a shell script, which no trace follows, makes `--hunks` revert it, name none unneeded and exit 0.
+- `link-typed`: a change turning a text file into a link to another, beside a Python file, under a check that only asks whether it is a link, makes `--hunks`
+  name none unneeded, since a revert that rewrites a link runs every check.
+- `runner-reads`: a runner whose own process reads one file and whose first case reads a second, beside a runner of no cases, makes `--hunks` name none
+  unneeded, run for the second file's revert the first case alone, and run both runners' rows at once at the head
+  and under the trace.
 
 usage: replay-hunk-revert.py"""
 import pathlib
@@ -55,6 +63,7 @@ import usage_parser  # noqa: E402
 SCRIPT = pathlib.Path(__file__).resolve().parents[1] / "scripts" / "run-criteria.py"
 BODY = ("## Goal\n\nThe probe has a flow.\n\nPath: caller: a probe; before: nothing prints; after: it prints ok; meets: the caller's need.\n\n"
         "## Definition of done\n\n1. [check] **The probe prints ok when it runs**: `{command}` prints `ok`; on base nothing.\n")
+LIB = str(pathlib.Path(__file__).resolve().parents[3] / "lib")
 RUN_SECONDS = 600  # a `--hunks` call runs the checks once per revert
 
 
@@ -265,6 +274,84 @@ def replay(folder):
     reads = sandbox.python(SCRIPT, "--hunks", "--ref", "reads~1", body, timeout=RUN_SECONDS)
     cases.step("read-docs", reads.returncode == 0 and "hunks: 3 reverted" in reads.stdout and "notes.md:3: unseen hunk" in reads.stdout
                and "guide.md" not in reads.stdout and "other.md" not in reads.stdout and runs.read_text() == "...", (runs.read_text(), reads.stdout + reads.stderr))
+    git("checkout", "-q", "-b", "forms", "main")
+    ways = {"sh": "['sh', '-c', 'cat sh.md']", "env": "['env', 'cat', 'env.md']", "xargs": "['xargs', 'cat']", "find": "['find', '.', '-name', 'find.md', '-exec', 'cat', '{}', ';']",
+            "nice": "['nice', 'cat', 'nice.md']", "timeout": "['timeout', '60', 'cat', 'timeout.md']", "time": "['time', 'cat', 'time.md']"}
+    (work / "form.py").write_text("import os, subprocess, sys\nway = sys.argv[1]\nWAYS = {" + ", ".join(f"{way!r}: {argv}" for way, argv in ways.items()) + "}\n"
+                                  "if way == 'system':\n    sys.exit(os.system('cat system.md'))\n"
+                                  "subprocess.run(WAYS[way], input=b'xargs.md' if way == 'xargs' else b'', stderr=subprocess.DEVNULL)\n")
+    (work / "listing.py").write_text("import os\nprint('ok' if 'added.md' in os.listdir('.') else 'no')\n")
+    names = [*ways, "system", "grep"]
+    for name in names:
+        (work / f"{name}.md").write_text(f"Old {name}.\n")
+    git("add", ".")
+    git("commit", "-qm", "forms")
+    for name in names:
+        (work / f"{name}.md").write_text(f"New {name}.\n")
+    (work / "added.md").write_text("Added.\n")
+    (work / "tool.py").write_text("import sys\n")
+    git("add", ".")
+    git("commit", "-qm", "reworded")
+    body.write_text("## Definition of done\n\n" + "".join(f"{n}. [check] **The {way} way reads**: `python3 form.py {way}` prints `New {way}.`; on base nothing.\n"
+                                                         for n, way in enumerate([*ways, "system"], 1))
+                    + "9. [check] **The tool and grep read**: `python3 -c \"import tool\" && grep -q 'New grep.' grep.md && echo ok` prints `ok`; on base nothing.\n"
+                    + "10. [check] **The listing holds**: `python3 listing.py` prints `ok`; on base nothing.\n")
+    forms = sandbox.python(SCRIPT, "--hunks", "--ref", "forms~1", body, timeout=RUN_SECONDS)
+    cases.step("read-forms", forms.returncode == 0 and "hunks: 11 reverted" in forms.stdout and "unneeded hunk" not in forms.stdout and "unseen hunk" not in forms.stdout, forms.stdout + forms.stderr)
+    git("checkout", "-q", "-b", "shell", "main")
+    (work / "run.sh").write_text("echo ok\n")
+    git("add", ".")
+    git("commit", "-qm", "shell")
+    body.write_text(BODY.format(command="sh run.sh"))
+    shell = sandbox.python(SCRIPT, "--hunks", "--ref", "main", body, timeout=RUN_SECONDS)
+    cases.step("shell-only", shell.returncode == 0 and "hunks: 1 reverted" in shell.stdout and "unneeded" not in shell.stdout.replace("0 unneeded", ""), shell.stdout + shell.stderr)
+    git("checkout", "-q", "-b", "linked", "main")
+    (work / "current").write_text("v1\n")
+    (work / "v2.txt").write_text("v2\n")
+    git("add", ".")
+    git("commit", "-qm", "unlinked")
+    (work / "current").unlink()
+    (work / "current").symlink_to("v2.txt")
+    (work / "probe.py").write_text("import os\nprint('ok' if os.path.islink('current') else 'no')\n")
+    git("add", "-A")
+    git("commit", "-qm", "linked")
+    body.write_text(BODY.format(command="python3 probe.py"))
+    linked = sandbox.python(SCRIPT, "--hunks", "--ref", "linked~1", body, timeout=RUN_SECONDS)
+    cases.step("link-typed", linked.returncode == 0 and "current" not in linked.stdout.replace("hunks:", ""), linked.stdout + linked.stderr)
+    git("checkout", "-q", "-b", "runners", "main")
+    log = folder / "runner.log"
+    for name in ("own", "one"):
+        (work / f"{name}.md").write_text(f"Old {name}.\n")
+    git("add", ".")
+    git("commit", "-qm", "runners")
+    (work / "own.md").write_text("New own.\n")
+    (work / "one.md").write_text("New one, longer.\n")
+    (work / "fixtures").mkdir(exist_ok=True)
+    # a stat, which no trace sees, tells a run beside the second file's revert, whose old text is shorter, without reading it
+    head = (f"import os, pathlib, sys, time\nsys.path.insert(0, {LIB!r})\nimport replay_probe\nwanted = sys.argv[2::2]\n\n\n"
+            "def note(name):\n    # the trace's sitecustomize names the case it runs, so a run tells the trace from a plain run\n"
+            "    phase = 'trace' if hasattr(sys.modules.get('sitecustomize'), 'CASE') else 'plain'\n    start = time.time()\n    time.sleep(1)\n"
+            f"    with open({str(log)!r}, 'a') as out:\n        out.write(f'{{name}} {{phase}} {{os.stat(\"one.md\").st_size}} {{start}} {{time.time()}}\\n')\n\n\n")
+    (work / "fixtures" / "replay-reads.py").write_text(head + "if not wanted:\n    if pathlib.Path('own.md').read_text() != 'New own.\\n':\n        sys.exit('FAIL own')\n"
+                                                       "    sys.exit(replay_probe.run_every(__file__, '--case', ['one', 'two']))\n"
+                                                       "note(wanted[0])\nif wanted == ['one'] and pathlib.Path('one.md').read_text() != 'New one, longer.\\n':\n    sys.exit(1)\n")
+    (work / "fixtures" / "replay-other.py").write_text(head + "note('other')\nprint('PASS')\n")
+    git("add", ".")
+    git("commit", "-qm", "read")
+    log.write_text("")
+    # a score alone, so the sweep holds the two runners as its rows
+    body.write_text(BODY.split("1. [check]")[0] + "1. [score] **The notes read well**: sample: own.md; rubric: yes 2, no 0.\n")
+    read = sandbox.python(SCRIPT, "--hunks", "--jobs", "1", "--ref", "runners~1", body, timeout=RUN_SECONDS)
+    notes = [line.split() for line in log.read_text().splitlines()]
+    reverted = [name for name, phase, size, _, _ in notes if phase == "plain" and size == "9"]
+
+    def overlapped(phase):
+        spans = [(name, float(start), float(end)) for name, at, _, start, end in notes if at == phase]
+        return any(start < other_end and other_start < end for name, start, end in spans if name == "other"
+                   for other, other_start, other_end in spans if other != "other")
+    cases.step("runner-reads", read.returncode == 0 and "hunks: 4 reverted" in read.stdout and "unneeded hunk" not in read.stdout
+               and reverted == ["one"] and overlapped("plain") and overlapped("trace"),
+               (notes, read.stdout + read.stderr))
     return cases.finish()
 
 

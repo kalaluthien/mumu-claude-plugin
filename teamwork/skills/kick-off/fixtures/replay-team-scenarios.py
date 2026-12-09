@@ -545,6 +545,47 @@ def hung_herdr(box):
                for tool, word, code, out in ran), "\n".join(map(str, ran))
 
 
+def paid_check_sweep(box):
+    """A hunk sweep, one revert at a time in file order, of a change to three files, under a Python check that says `paid: 2` and reads the last two, its API
+    a stub counting its runs, and a free check of the first, runs the paid check at the head and for the second file's revert alone, never under a trace or
+    for the first file's revert, which the free check kills first, and names the third file alone not swept by it; with `paid: 1` or `paid: 0` it runs it at
+    the head alone; with `paid: 3` and three jobs at once it runs it three times, judging every revert. A `paid:` inside a command's span or ending another
+    word is none, and check-criteria.py refuses one with no number, not one inside a span or ending another word."""
+    calls = box.work / "calls.txt"
+    for name in ("a", "b", "c"):
+        (box.repository / f"{name}.txt").write_text("old\n")
+    box.git("add", ".")
+    box.git("commit", "-qm", "base")
+    box.git("checkout", "-qb", "change")
+    for name in ("a", "b", "c"):
+        (box.repository / f"{name}.txt").write_text("new\n")
+    box.git("commit", "-qam", "change")
+    runs = []
+    for cap, jobs in ((2, 1), (1, 1), (0, 1), (3, 3)):
+        calls.unlink(missing_ok=True)
+        # a Python check, which the sweep would trace, not a text reader it never traces
+        body = replay_probe.write_text(box.work, "body.md", "## Definition of done\n\n"
+                                       f"1. [check] **The paid judge reads the new words**: `echo call >> {calls}; python3 -c 'print(sum(open(name).read().strip() == \"new\" for name in (\"b.txt\", \"c.txt\")))'` prints `2`; paid: {cap}; on base `0`.\n"
+                                       "2. [check] **The first file reads new**: `grep -c new a.txt` prints `1`; on base `0`.\n")
+        done = box.python(SCRIPTS / "run-criteria.py", "--hunks", "--jobs", str(jobs), "--fresh", "--ref", "main", body, timeout=600)
+        runs.append((done.returncode, len(calls.read_text().split()) if calls.exists() else 0, done.stdout, done.stderr[-1500:]))
+    (code, ran, out, _), (once_code, once, once_out, _), (none_code, none, none_out, _), (wide_code, wide, wide_out, _) = runs
+    # a `paid:` inside a command's span or ending another word is none, and one with no number is refused at filing
+    read = box.evaluate("import criteria_check, json; print(json.dumps([criteria_check.paid(detail) for detail in "
+                        "['`sh -c \"echo paid: 5\"` prints `PASS`', 'unpaid: 3', 'paid: 0']]))")
+    unread = box.python(SCRIPTS / "check-criteria.py", replay_probe.write_text(box.work, "many.md", "## Definition of done\n\n"
+                        "1. [check] **The paid judge reads the new words**: `sh -c 'python3 judge.py'` prints `PASS`; paid: many; on base `FAIL`\n"))
+    # a `paid:` with no number inside a command's span, or ending another word, is no clause, so the lint names none
+    spoken = box.python(SCRIPTS / "check-criteria.py", replay_probe.write_text(box.work, "spoken.md", "## Definition of done\n\n"
+                        "1. [check] **The paid judge reads the new words**: `sh -c 'echo paid: yes'` prints `paid: yes`; unpaid: many; on base `FAIL`\n"))
+    runs.append((read, unread.returncode, unread.stdout, spoken.stdout))
+    return (code == 0 and ran == 2 and "c.txt: not swept by 1: it ran the 2 runs its `paid:` allows" in out and "b.txt: not swept" not in out and "a.txt: not swept" not in out
+            and "unneeded hunk" not in out and once_code == 0 and once == 1 and "b.txt: not swept by 1: it ran the 1 runs" in once_out
+            and none_code == 0 and none == 1 and "b.txt: not swept by 1: it ran the 0 runs" in none_out
+            and wide_code == 0 and wide == 3 and "not swept" not in wide_out and "paid not a number" not in spoken.stdout
+            and read == [None, None, 0] and unread.returncode == 1 and "paid not a number: write the most runs" in unread.stdout), str(runs)
+
+
 SCENARIOS = {
     "hung-herdr": hung_herdr,
     "git-team": git_team,
@@ -570,6 +611,7 @@ SCENARIOS = {
     "heartbeat-start": heartbeat_start,
     "startup-context": startup_context,
     "resumed-without-name": resumed_without_name,
+    "paid-check-sweep": paid_check_sweep,
 }
 
 

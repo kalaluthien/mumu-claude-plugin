@@ -48,7 +48,8 @@ runs the `[check]`s there, prints to stderr one progress line per reverted group
 head into another result: a hunk whose revert fails no criterion is unneeded, or its criterion is vacuous. Exit 1 on any such
 hunk; a check that fails in the clone but passes in the checkout, such as one that reads a file git does not track, never counts:
 `<n>: not swept` is printed for it. A live check the live-run cap stops cannot judge a revert, so the revert counts as needed when every other check passes, and
-`<file>: not swept by <n>` is printed for each such file. A file of more than 4 hunks is reverted whole, then by
+`<file>: not swept by <n>` is printed for each such file; so too for a check that says `paid: <n>`, which spends money per run, once it ran `<n>` times
+in the sweep, its run at the head the first, it being tried after every other check and never traced. A file of more than 4 hunks is reverted whole, then by
 halves, and a half whose revert fails a criterion is not judged hunk by hunk: `<file>: <n> hunks not judged one by one` is
 printed, and `--each` reverts each hunk alone as every file of 4 hunks or fewer is. A hunk of a Markdown
 document, or of a JSON file that changes only a `version` line, whose revert fails no criterion prints `<file>:<line>: unseen hunk` instead, which
@@ -66,8 +67,8 @@ picked by `TEAMWORK_CASES` and run all at once, that run its statement at the he
 survives with no run; a mutant that drops line ends gets blank lines in their place where the file still compiles, so no later line moves; every check that
 runs or reads the file runs for a mutant that may act outside its statement, one that no longer compiles, still moves later lines or changes a `yield`, `await` or `:=`,
 the whole runner runs for one its own process runs, and every check runs where the trace cannot tell, as with a Python child started untraced, or after the
-check changed its own `PYTHONPATH`, or a command that reads the file as text. Trusted unseen are a child that is no Python,
-such as git or a shell, with whatever it starts, a Python child whose command line does not show it isolated, as by its shebang or `executable=`,
+check changed its own `PYTHONPATH`, or a command that reads the file as text. Trusted unseen are a child that is no Python and no text reader,
+such as git, sort, perl or a shell script, with whatever it starts, so a revert of a file only such a child reads is wrongly named unneeded, a Python child whose command line does not show it isolated, as by its shebang or `executable=`,
 a Python check that only stats the file or opens it relative to a folder's descriptor, and a line a check runs only under a load or at a time unlike the
 trace's, so a mutant only one of these would fail is wrongly named surviving. Each mutant's run stops at the first that fails, the checks that failed most so far first,
 in parallel, each job in its own clone of the head, as many as `--jobs`, a count of 1 or more, or else the CPU count, a job starting while the machine's 1-minute load is below its CPU count or none of the sweep's jobs runs, and a waiting start waking when any check job on the machine ends, as LoadGate says, and a live check starts one session at a time; give a long check time with `--timeout`; it never fetches.
@@ -78,6 +79,7 @@ mutants replayed` follows, and `--fresh` sweeps them again. When the change touc
 and the files the change touches but those, Python or data, that none of its checks or cases, traced at the head, runs or reads, so a later head that changed only such files replays it; a file of another code
 or one with its executable bit counts as read, as does every file when a check's own command reads a data file the change touches as text, while a read the trace
 trusts unseen, as above, is no read here either.
+The head's checks, and their trace, run a fixture runner's rows all at once, each in a clone of its own, and the rest one at a time.
 The checks at the head replay a pass of `run-criteria.py <task>` in the checkout when it has no uncommitted change, since the clone holds the same files.
 When every `[check]` names its parts by `covers:` (below), a file only a `[score]` covers is neither reverted nor mutated, since the score judges it, and
 `left to the judge's [score]: <file>, ...` names those files.
@@ -616,6 +618,9 @@ class Sweep:
         self.prefix = None if None in outside else json.dumps([git_output("rev-parse", "HEAD^{tree}", cwd=root), options.timeout, held, outside])
         self.replayed = 0
         self.unswept = set()
+        # the runs a paid check has left, its run at the head spent, taken without a race by parallel jobs
+        self.budgets = {label: threading.Semaphore(max(criteria_check.paid(criterion[2]) - 1, 0))
+                        for label, criterion in held if criteria_check.paid(criterion[2]) is not None}
         os.environ.pop("PYTHONPYCACHEPREFIX", None)  # bytecode kept outside a clone would outlive the text it was made from
 
     def entry(self, prefix, file, state):
@@ -645,7 +650,8 @@ class Sweep:
             if found is not None:
                 return found
         with self.lock:
-            order = sorted(held, key=lambda held: -self.kills[held[0]])
+            # a paid check last, so a revert another check kills spends nothing
+            order = sorted(held, key=lambda held: (criteria_check.paid(held[1][2]) is not None, -self.kills[held[0]]))
         change()
         killer, settled, capped = None, True, None
         try:
@@ -653,9 +659,9 @@ class Sweep:
             for cache in list(pathlib.Path(copy).rglob("__pycache__")):
                 shutil.rmtree(cache, ignore_errors=True)
             for label, criterion in order:
-                result, done = self.judged(criterion, copy)
-                if result == "capped":
-                    capped = label
+                result, done = self.judged(label, criterion, copy)
+                if result in ("capped", "paid"):
+                    capped = (label, result)
                 elif result != "pass":
                     killer, settled = label, done
                     break
@@ -663,7 +669,7 @@ class Sweep:
             undo()
         if capped and not killer:
             with self.lock:
-                self.unswept.add((file, capped))
+                self.unswept.add((file, *capped))
             return False
         if killer:
             with self.lock:
@@ -677,10 +683,13 @@ class Sweep:
                 pass  # a git dir the run cannot write is no reason to lose the sweep
         return killer is None
 
-    def judged(self, criterion, copy):
-        """(result, settled) of one held row in COPY; a timeout, the live-run cap or a missing watched path, whose status is None, and a live check,
-        whose session may fail for a rate limit or a login, are not settled, so a mutant one of them kills is run again by a later sweep instead of replayed."""
+    def judged(self, label, criterion, copy):
+        """(result, settled) of the held row LABEL in COPY; a timeout, the live-run cap or a missing watched path, whose status is None, and a live check,
+        whose session may fail for a rate limit or a login, are not settled, so a mutant one of them kills is run again by a later sweep instead of replayed;
+        a paid check that used its runs is `paid`, not run."""
         detail = criterion[2]  # a held row passed, so it is a `[check]` with a test
+        if label in self.budgets and not self.budgets[label].acquire(blocking=False):
+            return "paid", False
         command, test = criteria_check.expectation(detail)
         status, out = execute(command, detail, copy, self.options.timeout, self.live)
         if out == CAPPED.format(self.live.cap):
@@ -1215,7 +1224,7 @@ def traced(command, detail, copy, options, live, targets):
     as text}} or None when the trace cannot be trusted, output, whether a process of it started a text reader such as grep or cat) of the check COMMAND
     run in COPY; one no trace can follow is not run."""
     sizes, names = targets
-    if criteria_check.live_stage(detail) or UNTRACED.search(command) or TEXT_READERS.search(command) and any(name in command for name in names):
+    if criteria_check.live_stage(detail) or criteria_check.paid(detail) is not None or UNTRACED.search(command) or TEXT_READERS.search(command) and any(name in command for name in names):
         return None, None, "", True
     with tempfile.TemporaryDirectory(prefix="run-criteria-reach-") as folder:
         log = pathlib.Path(folder, "reach.log")
@@ -1508,7 +1517,7 @@ def run_per_hunk(options, task, root, live):
 
             state = b"absent" if absent else (b"link\0" if symlink else b"file\0") + text.encode("latin-1")
             # a file the revert rewrites in place is met only by the rows that run or read it; one it makes, removes or links may change any listing
-            in_place = reach and group[0][0] in reach.watched and kept is not None and link is None and not absent and not symlink
+            in_place = reach and group[0][0] in reach.watched and not absent and not symlink
             narrow = functools.partial(reach.reverted, group[0][0]) if in_place else reach.whole if swept else None
             return sweep.alive(copy, group[0][0], state, revert, restore, narrow)
 
@@ -1544,7 +1553,8 @@ def run_per_hunk(options, task, root, live):
         swept = {file: pathlib.Path(first, file).read_bytes() for file in by_file
                  if file.endswith(".py") and pathlib.Path(first, file).is_file() and "fixtures" not in pathlib.PurePosixPath(file).parts}
         # a file of another code, or one run by its own mode, runs where no Python trace sees, so it stays in every key
-        watched = {name: pathlib.Path(first, name).read_bytes() for name in changed if pathlib.Path(first, name).is_file()
+        # a link is no file a trace reads, so a revert that rewrites one is met by every check
+        watched = {name: pathlib.Path(first, name).read_bytes() for name in changed if pathlib.Path(first, name).is_file() and not pathlib.Path(first, name).is_symlink()
                    and (name.endswith(".py") or pathlib.PurePosixPath(name).suffix not in COMMENTS and not os.access(pathlib.Path(first, name), os.X_OK))}
         reach = None
         if swept or watched:
@@ -1610,7 +1620,9 @@ def run_per_hunk(options, task, root, live):
     print(*unneeded, *unseen, sep="\n")
     print(*[f"{file}: {count} hunks not judged one by one, since reverting them together fails a criterion; --each judges each" for file, count in unjudged]
           + [f"{file}:{line}: {count} lines not judged one by one; --each judges each" for file, line, count in crowded]
-          + [f"{file}: not swept by {label}: it reached the live-run cap of {live.cap}, so its reverts count as needed; ask your manager to raise the cap" for file, label in sweep.unswept],
+          + [f"{file}: not swept by {label}: " + {"capped": f"it reached the live-run cap of {live.cap}, so its reverts count as needed; ask your manager to raise the cap",
+                                                   "paid": f"it ran the {criteria_check.paid(dict(found)[label][2])} runs its `paid:` allows, so its reverts count as needed"}[why]
+             for file, label, why in sweep.unswept],
           sep="\n")
     print(live.report() + memory.report() + sweep.report(), end="")
     return 1 if unneeded else 0
