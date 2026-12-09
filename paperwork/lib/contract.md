@@ -18,4 +18,4 @@ The records every paperwork contract holds, whatever its skill; each skill's `co
 - **question**: `id`, `asks` (one thing a reader must learn), `answers`: the records that answer it, one at least with evidence, or the claim whose `fault` says why no source does.
 - **part**: a contract of many levels kept as a folder that the skill's `split` call writes: `top.json`, every record no level holds, and `levels/<id>.json`, one level with the records it holds. Every script takes the folder where it takes the file, and a task's criterion names a part by its file's path.
 
-Both checkers check these records by one definition, `contract_core.py`, and word its rules alike in their `rules` call: `unique-ids`, `area-known`, `level-links`, `claim-form`, `claim-paths`, `evidence-source` and `question-answered`.
+Both checkers check these records by one definition, `contract_core.py`, and word its rules alike in their `rules` call: `unique-ids`, `area-known`, `level-links`, `claim-form`, `claim-paths`, `evidence-source`, `evidence-given` and `question-answered`.

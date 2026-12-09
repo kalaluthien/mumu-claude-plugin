@@ -13,7 +13,7 @@ name without its extension as a whole word when that one is code. For each pair 
 `convergent` when an edge joins them and a file of one refers to a file of the other, `divergent` when an edge joins them and no
 file does, and `absent` when a file does and no edge joins them, in either direction; a divergent edge is a relation at run time
 or a wrong one, and an absent one is a relation the contract leaves out, so each is a gap to settle. It first prints
-`missing path` for each mapped source that is no file under the root, and exits 1 on one, 0 otherwise.
+`missing path` for each mapped source that names no file inside the root, and exits 1 on one, 0 otherwise.
 """
 import itertools
 import pathlib
@@ -21,6 +21,7 @@ import re
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "lib"))
+from contract_fields import source_fault  # noqa: E402
 from contract_parts import SYSTEM, load  # noqa: E402
 
 CODE = (".py", ".js", ".cjs", ".mjs", ".ts", ".sh")
@@ -35,10 +36,11 @@ def refers(text, path):
 
 def sorted_edges(contract, root):
     """The missing paths, then the convergent, divergent and absent lines of CONTRACT under ROOT."""
-    paths = {source["id"]: root / source["path"] for source in contract.get("sources", [])}
+    written = {source["id"]: source["path"] for source in contract.get("sources", [])}
+    paths = {name: root / path for name, path in written.items() if not source_fault(path, root)}
     nodes = {node["id"]: node["files"] for node in contract["nodes"] if node.get("files")}
     mapped = sorted({name for files in nodes.values() for name in files})
-    missing = [f"{name}: {paths[name].relative_to(root) if name in paths else 'no such source'}" for name in mapped if name not in paths or not paths[name].is_file()]
+    missing = [f"{name}: {written.get(name, 'no such source')}" for name in mapped if name not in paths or not paths[name].is_file()]
     texts = {name: paths[name].read_text(errors="replace") for name in mapped if name in paths and paths[name].is_file()}
     joined = {}
     for edge in contract.get("edges", []):

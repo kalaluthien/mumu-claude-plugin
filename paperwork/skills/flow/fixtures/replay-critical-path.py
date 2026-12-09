@@ -79,7 +79,8 @@ def contract_of(nodes, tasks, edges, milestones):
         "claims": [{"id": "ordered", "title": "ordered", "kind": "guarantee", "statement": "Each step waits for what it names.", "on": ["work"]}],
         "questions": [{"id": "what-first", "asks": "What runs first?", "answers": ["task-0"]}],
     }
-    next(task for task in tasks if task["id"] == "task-0")["evidence"] = ["notes"]
+    for record in (record for kind in ("areas", "nodes", "tasks", "edges", "milestones") for record in contract[kind]):
+        record["evidence"] = ["notes"]
     return contract
 
 

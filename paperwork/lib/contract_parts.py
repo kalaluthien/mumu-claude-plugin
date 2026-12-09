@@ -7,6 +7,8 @@ import json
 import pathlib
 import re
 
+from contract_core import SLUG
+
 SYSTEM = {"held": {"areas": "level", "nodes": "level", "edges": "from"}, "after": "levels"}
 FLOW = {"held": {"edges": "level", "tasks": "level", "fragments": "level", "milestones": "level"}, "after": "nodes"}
 TOP = "top"
@@ -27,12 +29,20 @@ def homes(contract, shape):
             for kind, how in shape["held"].items()}
 
 
+def slugged(levels):
+    """LEVELS, each a level id that names its part file; ValueError on one that is no slug, since it could name a file outside its folder."""
+    for name in levels:
+        if not SLUG.fullmatch(name):
+            raise ValueError(f"level id `{name}` is not lowercase words joined by `-`")
+    return levels
+
+
 def split(contract, shape):
     """The parts of CONTRACT, in the shape its file holds, by part name in reading order: the top, then each level. ValueError when a
     break could not be told to one part: the contract's form is broken, a record names no level, or two parts hold one id."""
     try:
         home = homes(contract, shape)
-        levels = [level["id"] for level in contract["levels"]]
+        levels = slugged([level["id"] for level in contract["levels"]])
         owners = {}
         for kind, at in home.items():
             for record, level in zip(contract.get(kind, []), at):
@@ -77,7 +87,7 @@ def read(path, shape):
     if not isinstance(top, dict) or not isinstance(top.get("levels"), list) or not all(isinstance(name, str) for name in top["levels"]):
         raise ValueError(f"{path / 'top.json'}: `levels` must list the level ids in order")
     parts = {TOP: top}
-    for name in top["levels"]:
+    for name in slugged(top["levels"]):
         file = path / "levels" / f"{name}.json"
         part = json.loads(file.read_text())
         if not isinstance(part, dict) or not all(isinstance(part.get(kind, []), list) and all(isinstance(record, dict) for record in part.get(kind, []))

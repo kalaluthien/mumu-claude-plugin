@@ -7,7 +7,7 @@ Write the findings as one contract the checker accepts and a blind reader can re
 A contract holds the records every paperwork contract holds, as [contract.md](../../../lib/contract.md) defines them: sources, terms, levels, tags, areas, claims, questions and parts. This skill adds nodes, edges and scenarios.
 
 - **top**: `title`, `purpose`, `sources`, `terms`, `levels`, `areas`, `nodes`, `edges`, `scenarios`, `claims`, `questions`; the nodes, edges and areas are one list each for the whole subject, and a level is a view of them.
-- **evidence**: nodes, edges, areas and claims take `evidence` and `basis`.
+- **evidence**: nodes, edges, areas and claims take `evidence` and `basis`; each of them but a claim cites a source, or a claim `on` it says in `fault` why none settles it.
 - **aliases**: a node, an area or a term may list in `aliases` the words a reader searches it by that its name lacks, such as `아마존` for `AWS`; the page's search finds a node or an area by each as by its name, and takes a term's alias for the term itself; [writing.md](writing.md) says which to write.
 - **level**: shows the nodes and areas whose `level` names it and the edges that leave those nodes, one node at least; a node opens it.
 - **node**: `id`, `label`, `tag`, `level` (the level that shows it), `area` (an area of the node's own level, or left out), `opens` (a level's id), `files` (the ids of the sources that are this node, where it is one or more files), `purpose`, `info`, `aliases`.

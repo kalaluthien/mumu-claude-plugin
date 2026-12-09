@@ -9,7 +9,7 @@ usage: score-contract.py <contract> --root <subject root>
 The contract is a JSON file or a folder of part files that `check-contract.py split` wrote.
 
 Prints `recall <answered> of <asked>` with each question left to a claim whose `fault` says why no source answers it, `precision <found> of <quoted>` with each quote its record's
-sources do not hold, and each source whose path is no file under the root; exit 1 when a quote or a path is missing, 0 otherwise.
+sources do not hold, and each source whose path names no file inside the root; exit 1 when a quote or a path is missing, 0 otherwise.
 A quote is a text between backticks, placeholders such as `<port>` left out of it, or a line of an item of the code form, in a record
 that carries evidence; it is looked for in the whole text of the sources that record cites.
 """
@@ -18,6 +18,7 @@ import re
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "lib"))
+from contract_fields import URL, source_fault  # noqa: E402
 from contract_parts import SYSTEM, load  # noqa: E402
 
 QUOTE = re.compile(r"`([^`]+)`")
@@ -50,9 +51,9 @@ def score(contract, root):
     held, lost = {}, []
     for source in contract.get("sources", []):
         path = root / source["path"]
-        if re.match(r"[a-z]+://", source["path"]):
+        if URL.match(source["path"]):
             continue
-        if path.is_file():
+        if not source_fault(source["path"], root):
             held[source["id"]] = " ".join(path.read_text(errors="replace").split())
         else:
             lost.append(f"{source['id']}: {source['path']}")

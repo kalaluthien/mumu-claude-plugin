@@ -8,7 +8,7 @@ USAGE = """
 
 Either skill's checker also takes:
 usage: check-contract.py check CONTRACT.json [--root DIR]   print each break as `where: rule: message`, then `ok`, or the break count
-                                                            on stderr; with --root, each source path must exist under DIR
+                                                            on stderr; with --root, each source path must name a file inside DIR
 usage: check-contract.py check CONTRACT.json --part PART    the same for the part PART alone, `top` or `levels/<id>`, reading of the
                                                             other parts only what its rules compare; --part may come once per part
 usage: check-contract.py split CONTRACT.json FOLDER         write the contract's parts as files under FOLDER, `top.json` and

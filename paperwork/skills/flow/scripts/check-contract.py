@@ -14,7 +14,7 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "lib"))
 from contract_cli import USAGE, judged, options, shared  # noqa: E402
-from contract_core import FIELDS as CORE_FIELDS, LISTS as CORE_LISTS, RULES as CORE, SLUG, area_breaks, claim_breaks, id_breaks, level_breaks, question_breaks, record_breaks, source_breaks  # noqa: E402
+from contract_core import FIELDS as CORE_FIELDS, LISTS as CORE_LISTS, RULES as CORE, SLUG, area_breaks, claim_breaks, given_breaks, id_breaks, level_breaks, question_breaks, record_breaks, source_breaks  # noqa: E402
 from contract_fields import cited, fits, tag_items  # noqa: E402
 from contract_parts import FLOW  # noqa: E402
 from contract_prose import MARKUP, REFERENCE, text_breaks, wording_breaks  # noqa: E402
@@ -50,6 +50,7 @@ RULES = {
     "claim-form": CORE["claim-form"],
     "claim-paths": CORE["claim-paths"],
     "evidence-source": CORE["evidence-source"],
+    "evidence-given": CORE["evidence-given"],
     "question-answered": CORE["question-answered"],
     "name-form": "a node's, an area's, a task's and a milestone's label opens with a capital, or with the subject's own name, and with no article; a level's and a claim's title is a slug",
     "name-english": "a title, a label and a term are English and hold no Korean letter; only a description may be Korean",
@@ -256,6 +257,8 @@ def breaks(contract, root=None):
             found += [(f"{kind} {record['id']}", "evidence-source", message) for entry in record.get("evidence", []) for message in cited(entry, sources, root)]
     everywhere = seen - set(sources) - {question["id"] for question in records["questions"]}
     stated = {claim["id"]: claim for claim in records["claims"]}
+    found += given_breaks([(f"{kind} {record['id']}", record) for kind in ("nodes", "edges", "areas", "tasks", "fragments", "milestones") for record in records[kind]],
+                          records["claims"])
     found += claim_breaks(records["claims"], sources, root, everywhere - set(stated), {edge["id"]: edge for edge in records["edges"]})
     proven = {record["id"] for kind in LISTED for record in records[kind] if isinstance(record, dict) and record.get("evidence")}
     found += question_breaks(records["questions"], everywhere, proven, stated)

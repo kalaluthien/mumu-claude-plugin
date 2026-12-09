@@ -1073,8 +1073,8 @@ html, body { height: 100%; margin: 0; }
 ],
 "terms": [{"term": "owner record", "meaning": "the account id and the time a name was taken, as the store keeps them", "aliases": ["소유자 기록"]}],
 "areas": [
-{"id": "client-side", "label": "Client side", "purpose": "Runs on the person's device."},
-{"id": "registry", "label": "Registry", "purpose": "Runs in the registry's own data centre."}
+{"id": "client-side", "label": "Client side", "purpose": "Runs on the person's device.", "evidence": ["api-spec"]},
+{"id": "registry", "label": "Registry", "purpose": "Runs in the registry's own data centre.", "evidence": ["api-spec", "runbook"]}
 ],
 "levels": [
 {"id": "lookup", "title": "lookup", "kind": "interaction", "nodes": ["browser-app", "gateway", "name-service", "name-store"], "about": "One lookup from the browser to the store and back."},
@@ -1106,7 +1106,7 @@ html, body { height: 100%; margin: 0; }
 {"id": "on-miss", "level": "inside-resolve", "kind": "opt", "operands": [{"guard": "the cache holds no record", "edges": ["reads-store", "fills-cache"]}], "evidence": ["runbook"]}
 ],
 "milestones": [
-{"id": "name-resolved", "level": "lookup", "label": "Name resolved", "after": ["returns-record"], "purpose": "From here on the gateway holds the owner record and only sends it on."}
+{"id": "name-resolved", "level": "lookup", "label": "Name resolved", "after": ["returns-record"], "purpose": "From here on the gateway holds the owner record and only sends it on.", "evidence": ["runbook"]}
 ],
 "claims": [
 {"id": "one-owner", "title": "one-owner", "kind": "guarantee", "statement": "A name has at most one owner record in the whole store.", "on": ["name-store"], "evidence": ["runbook"]},
@@ -1126,9 +1126,9 @@ html, body { height: 100%; margin: 0; }
 <script type="application/json" id="page-formulas">{"$t \\le 5": "\u003cmath display=\"inline\">\u003cmrow>\u003cmi>t\u003c/mi>\u003cmo>≤\u003c/mo>\u003cmn>5\u003c/mn>\u003c/mrow>\u003c/math>"}</script>
 <script type="application/json" id="page-order">{}</script>
 <script type="application/json" id="page-parts">{
-"top": "87c980ac1264552f",
-"levels/lookup": "f33bc10602e952e5",
-"levels/inside-resolve": "acc4c38bd0786740"
+"top": "2df9b5039547229c",
+"levels/lookup": "f09ac3bf251503fc",
+"levels/inside-resolve": "d13ffb5be166a0b3"
 }</script>
 <script>
 (() => {

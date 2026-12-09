@@ -77,7 +77,12 @@
    "info": {
     "owner": "whoever asks for {contract}",
     "why": "Set apart what the skill meets and does not make."
-   }
+   },
+   "evidence": [
+    "extract-playbook",
+    "skill-file",
+    "contract-playbook"
+   ]
   },
   {
    "id": "work",
@@ -89,14 +94,24 @@
     "entry": "{subject} and its sources are named",
     "exit": "each open question on {contract} is answered or recorded",
     "why": "Order the jobs of one run as they act: find, place, check."
-   }
+   },
+   "evidence": [
+    "extract-playbook",
+    "contract-playbook",
+    "checker-code"
+   ]
   },
   {
    "id": "kept",
    "label": "Kept files",
    "tag": "module",
    "level": "skill",
-   "purpose": "Hold the two files that outlast a run: {catalogue} and {contract}."
+   "purpose": "Hold the two files that outlast a run: {catalogue} and {contract}.",
+   "evidence": [
+    "tag-file",
+    "tag-survey",
+    "contract-playbook"
+   ]
   },
   {
    "id": "life",
@@ -107,21 +122,32 @@
     "of": "{contract}",
     "initial": "drafted",
     "why": "Tell how far {contract} is from fit for {reader}, one state at a time."
-   }
+   },
+   "evidence": [
+    "contract-playbook",
+    "checker-code"
+   ]
   },
   {
    "id": "drawn",
    "label": "Parts of one level",
    "tag": "module",
    "level": "parts",
-   "purpose": "Draw one level as a graph with four parts."
+   "purpose": "Draw one level as a graph with four parts.",
+   "evidence": [
+    "contract-playbook"
+   ]
   },
   {
    "id": "told",
    "label": "Parts across levels",
    "tag": "module",
    "level": "parts",
-   "purpose": "Hold all levels together with three parts: one fixes items, one walks the graph, one constrains it."
+   "purpose": "Hold all levels together with three parts: one fixes items, one walks the graph, one constrains it.",
+   "evidence": [
+    "tag-file",
+    "contract-playbook"
+   ]
   }
  ],
  "nodes": [

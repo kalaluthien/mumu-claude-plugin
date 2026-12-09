@@ -18,7 +18,7 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "lib"))
 from contract_cli import USAGE, judged, options, shared  # noqa: E402
-from contract_core import FIELDS as CORE_FIELDS, RULES as CORE, SLUG, area_breaks, claim_breaks, id_breaks, level_breaks, question_breaks, record_breaks, source_breaks  # noqa: E402
+from contract_core import FIELDS as CORE_FIELDS, RULES as CORE, SLUG, area_breaks, claim_breaks, given_breaks, id_breaks, level_breaks, question_breaks, record_breaks, source_breaks  # noqa: E402
 from contract_fields import cited, fits, tag_items  # noqa: E402
 from contract_levels import nested  # noqa: E402
 from contract_parts import SYSTEM  # noqa: E402
@@ -51,6 +51,7 @@ RULES = {
     "claim-form": CORE["claim-form"],
     "claim-paths": CORE["claim-paths"],
     "evidence-source": CORE["evidence-source"],
+    "evidence-given": CORE["evidence-given"],
     "files-source": "a node's `files` names sources by their ids",
     "question-answered": CORE["question-answered"],
     "name-english": "a title, a label and a term are English and hold no Korean letter, the contract's, a level's and a scenario's title and an edge's label included; only a description may be Korean: a purpose, a meaning, an item's text, a step's note, a statement, a fault, a question",
@@ -331,6 +332,8 @@ def breaks(contract, root=None):
                             [(f"terms/{k + 1}/term", f"term {entry['term']}", entry) for k, entry in enumerate(contract.get("terms", []))])
     found += alias_breaks(contract)
     stated = {item["id"]: item for item in contract.get("claims", [])}
+    found += given_breaks([(f"{level['id']}/{element['id']}", element) for level in contract["levels"] for kind in ("areas", "nodes", "edges")
+                           for element in level.get(kind, [])], contract.get("claims", []))
     found += claim_breaks(contract.get("claims", []), sources, root, everywhere, {edge["id"]: edge for edge in edges(contract)})
     proven = {element["id"] for element in elements(contract) if element.get("evidence")} | {name for name, item in stated.items() if item.get("evidence")}
     found += question_breaks(contract.get("questions", []), everywhere | set(stated), proven, stated)

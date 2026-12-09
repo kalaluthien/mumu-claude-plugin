@@ -30,7 +30,8 @@
    "id": "box",
    "label": "Box",
    "tag": "module",
-   "level": "locker"
+   "level": "locker",
+   "evidence": ["manual"]
   },
   {
    "id": "lock",
@@ -39,7 +40,8 @@
    "level": "door-life",
    "info": {
     "initial": "empty"
-   }
+   },
+   "evidence": ["manual"]
   }
  ],
  "nodes": [
@@ -48,7 +50,8 @@
    "label": "Courier",
    "tag": "actor",
    "level": "locker",
-   "purpose": "Leave a parcel without meeting its receiver."
+   "purpose": "Leave a parcel without meeting its receiver.",
+   "evidence": ["manual"]
   },
   {
    "id": "door",
@@ -74,21 +77,24 @@
    "label": "Code list",
    "tag": "dataStore",
    "level": "locker",
-   "purpose": "Remember which code opens which door."
+   "purpose": "Remember which code opens which door.",
+   "evidence": ["manual"]
   },
   {
    "id": "empty",
    "label": "Standing empty",
    "tag": "state",
    "level": "door-life",
-   "area": "lock"
+   "area": "lock",
+   "evidence": ["manual"]
   },
   {
    "id": "full",
    "label": "Standing full",
    "tag": "state",
    "level": "door-life",
-   "area": "lock"
+   "area": "lock",
+   "evidence": ["manual"]
   }
  ],
  "edges": [
@@ -97,21 +103,24 @@
    "from": "courier",
    "to": "door",
    "label": "fills",
-   "tag": "call"
+   "tag": "call",
+   "evidence": ["manual"]
   },
   {
    "id": "asks",
    "from": "door",
    "to": "codes",
    "label": "asks",
-   "tag": "access"
+   "tag": "access",
+   "evidence": ["manual"]
   },
   {
    "id": "adds-a",
    "from": "courier",
    "to": "codes",
    "label": "adds a code to",
-   "tag": "access"
+   "tag": "access",
+   "evidence": ["manual"]
   },
   {
    "id": "fill",
@@ -121,7 +130,8 @@
    "tag": "transition",
    "info": {
     "action": "send the code"
-   }
+   },
+   "evidence": ["manual"]
   },
   {
    "id": "take",
@@ -131,7 +141,8 @@
    "tag": "transition",
    "info": {
     "guard": "the code matches"
-   }
+   },
+   "evidence": ["manual"]
   }
  ],
  "scenarios": [

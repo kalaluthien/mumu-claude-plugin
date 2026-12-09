@@ -307,15 +307,15 @@ async function interaction(browser) {
   const crowded = JSON.parse(JSON.stringify(contract)), at = (id) => crowded.edges.findIndex((edge) => edge.id === id);
   const loop = crowded.fragments.find((one) => one.kind === "loop"), stop = crowded.fragments.find((one) => one.kind === "break");
   loop.operands[0].guard += ", and each shard answers in turn while the other one waits";
-  crowded.fragments.push({ id: "if-sharded", level: level.id, kind: "opt", operands: [{ guard: "the names are sharded", edges: [crowded.edges[at(loop.operands[0].edges[0]) - 1].id, ...loop.operands[0].edges] }] });
-  crowded.edges.splice(at(stop.operands[0].edges.slice(-1)[0]) + 1, 0, { id: "logs-failure", level: level.id, from: "name-store", to: "name-store", label: "log(both-shards-timed-out)", tag: "call" });
+  crowded.fragments.push({ evidence: ["runbook"], id: "if-sharded", level: level.id, kind: "opt", operands: [{ guard: "the names are sharded", edges: [crowded.edges[at(loop.operands[0].edges[0]) - 1].id, ...loop.operands[0].edges] }] });
+  crowded.edges.splice(at(stop.operands[0].edges.slice(-1)[0]) + 1, 0, { evidence: ["runbook"], id: "logs-failure", level: level.id, from: "name-store", to: "name-store", label: "log(both-shards-timed-out)", tag: "call" });
   stop.operands[0].edges.push("logs-failure");
-  crowded.edges.splice(at(edges[edges.length - 1].id) + 1, 0, { id: "drops-record", level: level.id, from: "name-store", to: "name-store", label: "drop(the-cached-owner-record-once-the-whole-reply-has-gone-out-to-the-browser)", tag: "call" });
-  crowded.milestones.unshift({ id: "reply-ready", level: level.id, label: "Reply ready", after: [milestones[0].id], purpose: "The reply is whole." });
+  crowded.edges.splice(at(edges[edges.length - 1].id) + 1, 0, { evidence: ["runbook"], id: "drops-record", level: level.id, from: "name-store", to: "name-store", label: "drop(the-cached-owner-record-once-the-whole-reply-has-gone-out-to-the-browser)", tag: "call" });
+  crowded.milestones.unshift({ evidence: ["runbook"], id: "reply-ready", level: level.id, label: "Reply ready", after: [milestones[0].id], purpose: "The reply is whole." });
   const resolves = crowded.edges[at("resolves-name")];
   resolves.info = { ...(resolves.info || {}), work: { columns: ["area", "change", "says"], rows: [["registry", "schema migration and index rebuild", "keep the owner of each name in one indexed table"]] } };
   for (let k = crowded.areas.length; k < 10; k++) { // past the sixth area the colours come round again
-    crowded.areas.push({ id: `extra-${k}`, label: `Extra ${k}`, purpose: `Runs in place ${k}.` });
+    crowded.areas.push({ evidence: ["runbook"], id: `extra-${k}`, label: `Extra ${k}`, purpose: `Runs in place ${k}.` });
     crowded.nodes.push({ id: `extra-node-${k}`, area: `extra-${k}`, label: `Extra node ${k}`, tag: "service", purpose: `Stands by in place ${k}.`, evidence: ["runbook"], basis: "documented" });
     crowded.levels[0].nodes.push(`extra-node-${k}`);
   }

@@ -3,7 +3,7 @@ them, so both checkers hold one definition and word each break alike; a skill ad
 records a claim's `on` and a question's `answers` may name."""
 import re
 
-from contract_fields import cited
+from contract_fields import cited, source_fault
 
 KINDS = ("guarantee", "assumption")  # Zave and Jackson's split: what the subject keeps true, and what it takes the world to be
 STRENGTHS = ("must", "should", "may")
@@ -30,7 +30,8 @@ RULES = {
                   "`source` names the source that set the claim, and each `on` names a record the claim is about, never a source, a claim or a question",
     "claim-paths": "a guarantee alone holds `paths`, two different chains of edges that start at one node and end at one node, none of them marked `many`; "
                    "it writes no status, since the checker settles it from the paths",
-    "evidence-source": "an evidence entry is a source id, `id:line` or `id:line-line`; under --root each source path that is no url exists and holds the lines cited",
+    "evidence-source": "an evidence entry is a source id, `id:line` or `id:line-line`; under --root each source path that is no url is a relative path to a file inside the root, which holds the lines cited",
+    "evidence-given": "a node, edge, area, task, fragment or milestone cites a source in `evidence`, or a claim `on` it says in `fault` why no source settles it",
     "question-answered": "one rebuild question at least is asked; each names in `answers` the records that answer it, one at least with evidence, "
                          "or a claim whose `fault` says why no source does",
 }
@@ -71,9 +72,9 @@ def id_breaks(named):
 
 
 def source_breaks(sources, root):
-    """Breaks of `evidence-source` by a source whose path is not under ROOT."""
-    return [(f"sources {source['id']}", "evidence-source", f"`{source['path']}` is not under {root}") for source in sources.values()
-            if root is not None and "://" not in source["path"] and not (root / source["path"]).exists()]
+    """Breaks of `evidence-source` by a source whose path names no file inside ROOT."""
+    faults = [(source["id"], source_fault(source["path"], root)) for source in sources.values() if root is not None]
+    return [(f"sources {name}", "evidence-source", fault) for name, fault in faults if fault]
 
 
 def area_breaks(areas, nodes, where, beyond=""):
@@ -143,6 +144,13 @@ def claim_breaks(claims, sources, root, about, edges):
         elif any(edges[key].get("many") for path in claim["paths"] for key in path):
             found.append((where, "claim-paths", "a path crosses an edge marked `many`, which leads to several things, so the two paths cannot be said to agree"))
     return found
+
+
+def given_breaks(placed, claims):
+    """Breaks of `evidence-given` among PLACED, each (where, record) of a record that must cite a source, CLAIMS being the claims."""
+    unsettled = {name for claim in claims if "fault" in claim for name in claim.get("on", [])}
+    return [(where, "evidence-given", "cites no source; give it `evidence`, or record a claim `on` it whose `fault` says why no source settles it")
+            for where, record in placed if not record.get("evidence") and record["id"] not in unsettled]
 
 
 def question_breaks(questions, records, proven, claims):

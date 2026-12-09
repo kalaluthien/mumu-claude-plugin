@@ -30,7 +30,8 @@
    "label": "Counter",
    "tag": "module",
    "level": "bakery",
-   "purpose": "takes requests"
+   "purpose": "takes requests",
+   "evidence": ["handbook"]
   },
   {
    "id": "back-room",
@@ -39,13 +40,15 @@
    "level": "bakery",
    "info": {
     "location": "behind the shop"
-   }
+   },
+   "evidence": ["handbook"]
   },
   {
    "id": "staff-only",
    "label": "Staff only",
    "tag": "trustZone",
-   "level": "bakery"
+   "level": "bakery",
+   "evidence": ["handbook"]
   },
   {
    "id": "night-shift",
@@ -54,7 +57,8 @@
    "level": "bakery",
    "info": {
     "owner": "the baker on duty"
-   }
+   },
+   "evidence": ["handbook"]
   },
   {
    "id": "cooling",
@@ -63,7 +67,8 @@
    "level": "bakery",
    "info": {
     "order": 2
-   }
+   },
+   "evidence": ["handbook"]
   },
   {
    "id": "request-states",
@@ -72,7 +77,8 @@
    "level": "order-life",
    "info": {
     "initial": "taken"
-   }
+   },
+   "evidence": ["handbook"]
   },
   {
    "id": "heat-states",
@@ -81,7 +87,8 @@
    "level": "order-life",
    "info": {
     "initial": "kept-hot"
-   }
+   },
+   "evidence": ["handbook"]
   }
  ],
  "nodes": [
@@ -93,7 +100,8 @@
    "purpose": "Ask for loaves to collect in the morning.",
    "info": {
     "goal": "fresh loaves at opening time"
-   }
+   },
+   "evidence": ["handbook"]
   },
   {
    "id": "order-form",
@@ -104,7 +112,8 @@
    "purpose": "Take one request and say it was taken.",
    "info": {
     "address": "POST /orders"
-   }
+   },
+   "evidence": ["handbook"]
   },
   {
    "id": "front-door",
@@ -112,7 +121,8 @@
    "tag": "router",
    "level": "bakery",
    "area": "counter",
-   "purpose": "Send each request to the part that keeps it."
+   "purpose": "Send each request to the part that keeps it.",
+   "evidence": ["handbook"]
   },
   {
    "id": "order-desk",
@@ -153,7 +163,8 @@
      ],
      "rows": []
     }
-   }
+   },
+   "evidence": ["handbook"]
   },
   {
    "id": "bake-list",
@@ -161,7 +172,8 @@
    "tag": "queue",
    "level": "bakery",
    "area": "back-room",
-   "purpose": "Hold the loaves still to bake, oldest first."
+   "purpose": "Hold the loaves still to bake, oldest first.",
+   "evidence": ["handbook"]
   },
   {
    "id": "night-bake",
@@ -190,7 +202,8 @@
      ]
     },
     "why": "baked at night so the loaves are fresh at opening time"
-   }
+   },
+   "evidence": ["handbook"]
   },
   {
    "id": "oven-timer",
@@ -199,7 +212,8 @@
    "level": "bakery",
    "area": "night-shift",
    "purpose": "Start the baking at the same hour each night.",
-   "info": {}
+   "info": {},
+   "evidence": ["handbook"]
   },
   {
    "id": "bread-batch",
@@ -207,7 +221,8 @@
    "tag": "artifact",
    "level": "bakery",
    "area": "cooling",
-   "purpose": "Be the night's finished loaves, counted once."
+   "purpose": "Be the night's finished loaves, counted once.",
+   "evidence": ["handbook"]
   },
   {
    "id": "allergy-rule",
@@ -215,7 +230,8 @@
    "tag": "policy",
    "level": "bakery",
    "area": "staff-only",
-   "purpose": "Keep nut loaves off the trays that plain loaves use."
+   "purpose": "Keep nut loaves off the trays that plain loaves use.",
+   "evidence": ["handbook"]
   },
   {
    "id": "shop-oven",
@@ -223,7 +239,8 @@
    "tag": "host",
    "level": "bakery",
    "area": "back-room",
-   "purpose": "Give the baking its heat and its room."
+   "purpose": "Give the baking its heat and its room.",
+   "evidence": ["handbook"]
   },
   {
    "id": "staff-badge",
@@ -231,28 +248,32 @@
    "tag": "credential",
    "level": "bakery",
    "area": "staff-only",
-   "purpose": "Prove that its holder may change a request."
+   "purpose": "Prove that its holder may change a request.",
+   "evidence": ["handbook"]
   },
   {
    "id": "taken",
    "label": "Request taken",
    "tag": "state",
    "level": "order-life",
-   "area": "request-states"
+   "area": "request-states",
+   "evidence": ["handbook"]
   },
   {
    "id": "baked",
    "label": "Request baked",
    "tag": "state",
    "level": "order-life",
-   "area": "request-states"
+   "area": "request-states",
+   "evidence": ["handbook"]
   },
   {
    "id": "kept-hot",
    "label": "Kept hot",
    "tag": "state",
    "level": "order-life",
-   "area": "heat-states"
+   "area": "heat-states",
+   "evidence": ["handbook"]
   }
  ],
  "edges": [
@@ -261,14 +282,16 @@
    "from": "buyer",
    "to": "order-form",
    "label": "sends a request through",
-   "tag": "call"
+   "tag": "call",
+   "evidence": ["handbook"]
   },
   {
    "id": "hands",
    "from": "order-form",
    "to": "front-door",
    "label": "hands each request to",
-   "tag": "sequence"
+   "tag": "sequence",
+   "evidence": ["handbook"]
   },
   {
    "id": "forwards",
@@ -278,63 +301,72 @@
    "tag": "call",
    "info": {
     "rate": 30
-   }
+   },
+   "evidence": ["handbook"]
   },
   {
    "id": "screen",
    "from": "order-form",
    "to": "order-desk",
    "label": "is one screen of",
-   "tag": "partOf"
+   "tag": "partOf",
+   "evidence": ["handbook"]
   },
   {
    "id": "writes",
    "from": "order-desk",
    "to": "order-book",
    "label": "writes each request into",
-   "tag": "access"
+   "tag": "access",
+   "evidence": ["handbook"]
   },
   {
    "id": "queues",
    "from": "order-desk",
    "to": "bake-list",
    "label": "puts loaves to bake on",
-   "tag": "publish"
+   "tag": "publish",
+   "evidence": ["handbook"]
   },
   {
    "id": "starts",
    "from": "oven-timer",
    "to": "night-bake",
    "label": "starts",
-   "tag": "triggers"
+   "tag": "triggers",
+   "evidence": ["handbook"]
   },
   {
    "id": "works",
    "from": "night-bake",
    "to": "bake-list",
    "label": "works through",
-   "tag": "access"
+   "tag": "access",
+   "evidence": ["handbook"]
   },
   {
    "id": "bakes",
    "from": "night-bake",
    "to": "bread-batch",
    "label": "bakes",
-   "tag": "produces"
+   "tag": "produces",
+   "evidence": ["handbook"]
   },
   {
    "id": "limits",
    "from": "allergy-rule",
    "to": "night-bake",
    "label": "limits",
-   "tag": "governs"
+   "tag": "governs",
+   "evidence": ["handbook"]
   },
   {
    "id": "needs",
    "from": "night-bake",
    "to": "shop-oven",
    "label": "needs",
-   "tag": "dependsOn"
+   "tag": "dependsOn",
+   "evidence": ["handbook"]
   },
   {
    "id": "ready",
@@ -344,7 +376,8 @@
    "tag": "transition",
    "info": {
     "action": "tell the shop"
-   }
+   },
+   "evidence": ["handbook"]
   }
  ],
  "scenarios": [

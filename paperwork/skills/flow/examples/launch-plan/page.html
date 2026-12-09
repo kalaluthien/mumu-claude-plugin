@@ -1072,8 +1072,8 @@ html, body { height: 100%; margin: 0; }
 ],
 "terms": [{"term": "code freeze", "meaning": "the point after which only fixes of review findings may land before the release", "avoid": ["lockdown"]}],
 "areas": [
-{"id": "team", "label": "Team", "purpose": "The people who write and review the change."},
-{"id": "automation", "label": "Automation", "purpose": "The machines that test and publish."}
+{"id": "team", "label": "Team", "purpose": "The people who write and review the change.", "evidence": ["release-guide"]},
+{"id": "automation", "label": "Automation", "purpose": "The machines that test and publish.", "evidence": ["release-guide"]}
 ],
 "levels": [
 {"id": "release", "title": "release", "kind": "plan", "nodes": ["developer", "reviewer", "ci-runner", "package-registry"], "about": "One release from code to a published package."}
@@ -1105,7 +1105,7 @@ html, body { height: 100%; margin: 0; }
 {"id": "waits-notes", "level": "release", "from": "write-notes", "to": "publish-package", "label": "notes are ready", "tag": "wait", "info": {"until": "the notes are merged"}, "evidence": ["release-guide"]}
 ],
 "milestones": [
-{"id": "code-freeze", "level": "release", "label": "Code freeze", "after": ["fix-findings", "run-tests"], "purpose": "After it only the merge and the release steps run."}
+{"id": "code-freeze", "level": "release", "label": "Code freeze", "after": ["fix-findings", "run-tests"], "purpose": "After it only the merge and the release steps run.", "evidence": ["release-guide"]}
 ],
 "claims": [
 {"id": "reviewed-first", "title": "reviewed-first", "kind": "guarantee", "statement": "No change reaches {merge-change} before {review-code} ends.", "on": ["merge-change"], "evidence": ["release-guide"]},
@@ -1121,8 +1121,8 @@ html, body { height: 100%; margin: 0; }
 <script type="application/json" id="page-formulas">{}</script>
 <script type="application/json" id="page-order">{"release": {"ranks": {"write-code": 0, "write-notes": 0, "run-tests": 1, "review-code": 1, "fix-findings": 2, "merge-change": 4, "build-package": 5, "publish-package": 6, "code-freeze": 3}, "critical": ["write-code", "review-code", "fix-findings", "code-freeze", "merge-change", "build-package", "publish-package"]}}</script>
 <script type="application/json" id="page-parts">{
-"top": "81abc508ea067674",
-"levels/release": "66c0a815dea0b560"
+"top": "e9950caa5ab9a170",
+"levels/release": "8930897b4456936f"
 }</script>
 <script>
 (() => {

@@ -8,8 +8,8 @@
     {"term": "code freeze", "meaning": "the point after which only fixes of review findings may land before the release", "avoid": ["lockdown"]}
   ],
   "areas": [
-    {"id": "team", "label": "Team", "purpose": "The people who write and review the change."},
-    {"id": "automation", "label": "Automation", "purpose": "The machines that test and publish."}
+    {"id": "team", "label": "Team", "purpose": "The people who write and review the change.", "evidence": ["release-guide"]},
+    {"id": "automation", "label": "Automation", "purpose": "The machines that test and publish.", "evidence": ["release-guide"]}
   ],
   "levels": [
     {"id": "release", "title": "release", "kind": "plan", "nodes": ["developer", "reviewer", "ci-runner", "package-registry"], "about": "One release from code to a published package."}
@@ -41,7 +41,7 @@
     {"id": "waits-notes", "level": "release", "from": "write-notes", "to": "publish-package", "label": "notes are ready", "tag": "wait", "info": {"until": "the notes are merged"}, "evidence": ["release-guide"]}
   ],
   "milestones": [
-    {"id": "code-freeze", "level": "release", "label": "Code freeze", "after": ["fix-findings", "run-tests"], "purpose": "After it only the merge and the release steps run."}
+    {"id": "code-freeze", "level": "release", "label": "Code freeze", "after": ["fix-findings", "run-tests"], "purpose": "After it only the merge and the release steps run.", "evidence": ["release-guide"]}
   ],
   "claims": [
     {"id": "reviewed-first", "title": "reviewed-first", "kind": "guarantee", "statement": "No change reaches {merge-change} before {review-code} ends.", "on": ["merge-change"], "evidence": ["release-guide"]},

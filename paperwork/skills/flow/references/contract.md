@@ -7,7 +7,7 @@ Write a flow as one contract the checker accepts and a reader who never saw the 
 A contract holds the records every paperwork contract holds, as [contract.md](../../../lib/contract.md) defines them: sources, terms, levels, tags, areas, claims, questions and parts. This skill adds nodes, edges, tasks, fragments and milestones, and gives each level a `kind` and its `nodes`.
 
 - **top**: `title`, `purpose`, `sources`, `terms`, `areas`, `levels`, `nodes`, `edges`, `tasks`, `fragments`, `milestones`, `claims`, `questions`.
-- **evidence**: nodes, edges, tasks, fragments, milestones, areas and claims take `evidence` and `basis`.
+- **evidence**: nodes, edges, tasks, fragments, milestones, areas and claims take `evidence` and `basis`; each of them but a claim cites a source, or a claim `on` it says in `fault` why none settles it.
 - **area**: the side a node belongs to, such as a team or a data centre; the page gives each area one colour and its label.
 - **part**: `${CLAUDE_PLUGIN_ROOT}/skills/flow/scripts/check-contract.py split <contract> <folder>` writes the parts: `top.json`, the areas and nodes included, its `levels` the level ids in order, and `levels/<id>.json`, one level with its edges, tasks, fragments and milestones; an edit goes into the one part file it changes.
 - **level**: `kind` (`interaction` or `plan`) and `nodes` (the ids it draws, in order across the top or down the left); an edge opens it.
