@@ -294,6 +294,125 @@ def missing_script(command, cwd):
     return None
 
 
+# a double-quoted string, whose substitutions keep quotes of their own, so `"$(ls "$f")"` is one string
+DOUBLE_QUOTED = rf"\"(?:\\.|{SUBSTITUTED}|\$(?!\()|[^\"\\$`])*\""
+# one raw token of a command, its quotes kept: a comment where one may start, a word, or an operator; blanks between are skipped
+RAW_TOKEN = re.compile(r"""(?P<comment>(?<![^\s;&|(])\#[^\n]*)|(?P<word>(?:\\.|'[^']*'|""" + DOUBLE_QUOTED + r"""|\$\((?:[^()]|\([^()]*\))*\)|`(?:\\.|[^`\\])*`|\$\{[^}]*\}|[^\s;&|()<>'"\\`$]|\$)+)|(?P<operator>;;|&&|\|\||[;&|()\n]|[0-9]*[<>]+&?)|[ \t\r]+""")
+# within a raw word: a span whose variables the shell never splits (escaped, single-quoted), a double-quoted string, a bare variable, a substitution; `${=f}` matches none
+WORD_PARTS = re.compile(r"""\\.|'[^']*'|""" + DOUBLE_QUOTED + r"""|\$\{(\w+)\}|\$(\w+)|\$\(((?:[^()]|\([^()]*\))*)\)|`((?:\\.|[^`\\])*)`""")
+# a command whose `name=value` arguments set variables, as a lone assignment does
+SETTERS = frozenset("export local typeset declare readonly".split())
+# a word after which the next word still starts a command
+STARTERS = frozenset("then do else elif if while until { ! time".split())
+
+
+def many_words(value):
+    """Whether the assigned VALUE, its substitutions left out, holds a blank the shell keeps, so the variable holds several words in bash's reading."""
+    try:
+        return any(re.search(r"\s", word) for word in shlex.split(SUBSTITUTION.sub("S", value)))
+    except ValueError:
+        return False
+
+
+def unsplit_in_word(word, many):
+    """The first variable of MANY that the raw WORD names unquoted, in it or in a substitution it holds, else None."""
+    for part in WORD_PARTS.finditer(word):
+        if part[1] or part[2]:
+            if (part[1] or part[2]) in many:
+                return part[1] or part[2]
+        elif part[0][0] == '"':
+            for inner in SUBSTITUTION.finditer(part[0]):
+                # a backslash before a quote inside backticks within double quotes only escapes it for the outer string, so the inner command sees a plain quote
+                if (name := unsplit_variable(inner[1] if inner[1] is not None else re.sub(r'\\(["\\$`])', r"\1", inner[2] or ""), many)):
+                    return name
+        elif part[3] is not None or part[4] is not None:
+            if (name := unsplit_variable(part[3] if part[3] is not None else part[4], many)):
+                return name
+    return None
+
+
+def unsplit_variable(command, many=frozenset()):
+    """The first variable COMMAND passes unquoted as a command word or argument after the same call set it to several words, by an assignment standing alone or by
+    `export` and its kin, or as a `for` loop's name over such a word, since zsh hands it on as one word where bash splits it; None when there is none or the command does
+    not read. A prefix assignment, an array, `[[ ]]`, a `case` subject, an assignment's value, a redirect's target, a heredoc body, a comment and quoted text pass, as
+    neither shell splits there."""
+    many, tokens, at = set(many), [], 0
+    text = blanked_bodies(command).replace("\\\n", " ")
+    while at < len(text):
+        found = RAW_TOKEN.match(text, at)
+        if not found or found.end() == at:
+            return None  # an unclosed quote, which the shell itself refuses
+        at = found.end()
+        if found["word"] or found["operator"]:
+            tokens.append((bool(found["word"]), found[0]))
+    start, mode, setter, pending, loop, skip = True, None, False, [], None, False
+    for place, (is_word, token) in enumerate(tokens):
+        if not is_word:
+            if mode == "test":  # `&&`, `||`, `<` and parentheses inside `[[ ]]` are the test's own, never a command's end or a redirect
+                continue
+            if "<" in token or ">" in token:
+                skip = True
+                continue
+            if token == "(" and place and tokens[place - 1][1].endswith("=") and tokens[place - 1][0]:
+                mode = "array"
+                continue
+            if mode == "array":
+                mode = None if token == ")" else mode
+                continue
+            if mode == "list":
+                (many.add if loop[1] else many.discard)(loop[0])
+            for name, value in pending:
+                (many.add if many_words(value) else many.discard)(name)
+            start, mode, setter, pending = True, None, False, []
+            continue
+        if skip:
+            skip = False
+            continue
+        if mode == "array":  # an array's words are split as arguments are, so `a=($f)` differs between the shells too
+            if (name := unsplit_in_word(token, many)):
+                return name
+            continue
+        if mode == "test":
+            mode = None if token == "]]" else mode
+            continue
+        if mode == "case":
+            mode = None if token == "in" else mode
+            continue
+        if mode == "name":
+            loop, mode = [token, False], "in"
+            continue
+        if mode == "in":
+            mode = "list" if token == "in" else None
+            continue
+        if mode == "list":
+            loop[1] = loop[1] or many_words(token)
+        elif start:
+            if token in STARTERS:
+                continue
+            if token in ("for", "select"):
+                mode, start = "name", False
+                continue
+            if token in ("[[", "case"):
+                mode, start = "test" if token == "[[" else "case", False
+                continue
+            if ASSIGNMENT.match(token):
+                pending.append(tuple(token.split("=", 1)))
+                continue
+            start, setter, pending = False, token in SETTERS, []
+        elif setter and ASSIGNMENT.match(token):
+            name, value = token.split("=", 1)
+            (many.add if many_words(value) else many.discard)(name)
+            continue
+        if (name := unsplit_in_word(token, many)):
+            return name
+    return None
+
+
+def runs_zsh():
+    """Whether Bash runs this session's calls in zsh, the shell named by SHELL, which Claude Code's Bash uses."""
+    return os.path.basename(os.environ.get("SHELL") or "") == "zsh"
+
+
 # a loop that sleeps between tries is a wait, whose roots are what it waits on, while any other job is bounded by its own work
 WAIT_LOOP = re.compile(r"\b(?:until|while)\b.*\bsleep\b", re.DOTALL)
 WATCH_JOB = ROOT / "hooks" / "watch-job.py"
@@ -351,6 +470,12 @@ def main(args):
         why = "`CLAUDE_PLUGIN_ROOT` is empty in Bash, so this command runs " if missing[2] else ""
         print(json.dumps({"hookSpecificOutput": {"hookEventName": kind, "permissionDecision": "deny", "permissionDecisionReason":
                           f"{why}{missing[0]}, which does not exist, so nothing in this command ran; this plugin has that script at {found}."}}))
+        return 0
+    if kind == "PreToolUse" and runs_zsh() and (name := unsplit_variable(command)):  # any session, since the bash habit is the caller's
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": kind, "permissionDecision": "deny", "permissionDecisionReason":
+                          f"This session's shell is zsh, which hands an unquoted `${name}` on as one word, where bash splits the several words this command set it to; "
+                          f"nothing in this command ran. Split it by `${{={name}}}`, keep the words in an array `{name}=(a b)` passed as `\"${{{name}[@]}}\"`, "
+                          f"or run each in a loop; for a command prefix, write a function `{name}() {{ a b \"$@\"; }}`."}}))
         return 0
     if kind == "SessionStart":  # a host that restores the session resumes it without `--name`; a compaction keeps a name given since the start
         board_writers.keep_started(event.get("session_id"), event.get("source"))

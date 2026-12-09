@@ -25,7 +25,11 @@ usage: replay-hook-guards.py
   argument, an empty word, and a write to a pull request pass, with no error on stderr
 - quotes: a call with no command, a null one or a command of 30000 quotes, and a command with an escaped quote inside quotes, or any of fifty generated from quotes, escapes, heredocs and joiners, ends 0 with nothing on stderr, never raises or hangs
 - order: a session whose name ends in no role gets no answer and no `ps` run, by the hook or by `list-sessions.py --me`, while the worker's own run does call `ps`
-- install: a SessionStart with no `herdr` on PATH gets a `systemMessage` naming where to install it, and none with herdr on PATH"""
+- install: a SessionStart with no `herdr` on PATH gets a `systemMessage` naming where to install it, and none with herdr on PATH
+- zsh-split: under `SHELL=/bin/zsh`, a call passing unquoted a variable it set to several words, alone, by `export` or `local`, or as a `for` name, as a command, an argument,
+  part of one, an `env` assignment, across a line continuation, or in a substitution, a block, a subshell, an `if` or a loop, or set after any word that starts a command, by `typeset`, `declare` or `readonly`, with a tab, by `select` or in a loop over a list holding such a word, or passed into an array, is denied naming `${=f}` and the variable
+- zsh-kept: under zsh, a quoted variable, also inside a substitution within double quotes, `${=f}`, an array, a one-word or substitution value, a prefix assignment, `[[ ]]` with `&&`, `||` or a group inside, `case`, a quoted substitution value, an array of quoted words, a variable set again to one word by `export` or a loop, a value `shlex` cannot read, an assignment value, a redirect target,
+  `bash -c` code, a heredoc, a comment, an unclosed quote or a variable never set passes, as does every zsh-split call under `SHELL=/bin/bash`, each with nothing on stderr"""
 import concurrent.futures
 import json
 import os
@@ -303,6 +307,42 @@ def orphan(sandbox, work):
     return "; ".join(wrong) or None
 
 
+SPLIT = ('f="a b"; cmd $f', 'M="python3 x.py"; $M --x', 'for s in "cargo fmt --check" "x y"; do mise exec -- $s; done', 'export f="a b"; ls x$f',
+         'f="a b"\necho $(ls ${f})', 'f="a b" && echo "$(ls $f)"', "f='a b'; { cmd $f; }", 'f=a\\ b; cmd $f', 'local f="a b"; cmd $f', 'f="a b"; for x in $f; do :; done',
+         'f="a b"; (cmd $f)', 'f="a b"; if true; then cmd $f; fi', 'f="a b"; echo `ls $f`',
+         'f="a b"; echo "`ls $f`"', 'f="a b"; env g=$f cmd', 'if true; then f="a b"; fi; cmd $f',
+         'f="a b"; cmd \\\n $f', 'for i in 1; do f="a b $i"; cmd $f; done', 'if false; then :; else f="a b"; fi; cmd $f', 'if false; then :; elif f="a b"; then cmd $f; fi',
+         'if f="a b"; then cmd $f; fi', 'while f="a b"; do cmd $f; break; done', 'until f="a b"; do cmd $f; done', '{ f="a b"; }; cmd $f', '! f="a b"; cmd $f', 'time f="a b"; cmd $f',
+         'typeset f="a b"; cmd $f', 'declare f="a b"; cmd $f', 'readonly f="a b"; cmd $f',
+         'f="a\tb"; cmd $f', 'f="a b"; a=($f)', 'for x in "a b" c; do cmd $x; done', 'select s in "a b"; do $s; done')
+KEPT = ('f="a b"; cmd "$f"', 'f="a b"; cmd ${=f}', 'a=(x y); cmd "${a[@]}"', 'f=(a b); cmd $f', 'f=x; cmd $f', 'f=$(ls -l); cmd $f', 'f="a b" cmd $f', 'f="a b"; [[ $f == x ]]',
+        'f="a b"; g=$f', 'bash -c \'f="a b"; ls $f\'', 'f="a b"; cat <<EOF\n$f\nEOF', 'f="a b"; true # cmd $f', 'cmd $f', 'f="a b"; f=x; cmd $f', 'f="a b"; echo > $f',
+        'f="a b"; case $f in x) :;; esac', 'f="a b"; echo \'$f\'', 'f="a b"; echo "unclosed $f', 'f="a b"; echo ${#f}', 'S=$(git rev-parse HEAD); git show $S',
+        'for x in a b; do cmd $x; done', 'f="a b"; export g=$f', 'f="a b"; [[ x]] == $f ]]',
+        'f="a b"; echo "$(ls "$f")"', 'f="a b"; echo "`ls \\"$f\\"`"', 'f="a b"; echo "`ls "$f"`"', 'f="a b"; echo "x $(echo "$f" | tr a b) y"', 'f="a b"; "$(printf %s "$f" | wc -c)"',
+        'f="a b"; [[ -n $f && $f != x ]] && cmd "$f"', 'f="a b"; [[ $f == x || ( $f < y ) ]]', 'f="$(ls -l)"; cmd $f', 'a=("x y" z); cmd $a', 'export f="a b"; export f=x; cmd $f',
+        'f="a b"; for f in x; do :; done; cmd $f', 'f="a b" cmd; cmd2 $f', 'f=${$()"}\\}; cmd $f')
+
+
+def split_answer(sandbox, work, command, shell, denied):
+    """What differs from the expected answer to COMMAND in a session whose shell is SHELL: denied naming `${=` and the variable, or passed; None when nothing."""
+    hook, status, error = ask(sandbox, command, work, SHELL=shell)
+    if status or error:
+        return f"{command!r} under {shell} ended {status}: {error.strip()[-200:]}"
+    reason = hook.get("permissionDecisionReason", "")
+    if (hook.get("permissionDecision") == "deny") != denied:
+        return f"{command!r} under {shell} was {'not ' * denied}denied{': ' + reason[:120] if reason else ''}"
+    return denied and not ("${=" in reason and "zsh" in reason) and f"{command!r} was denied without naming ${{=...}}: {reason[:160]}" or None
+
+
+def zsh_split(sandbox, work):
+    return first(lambda command: split_answer(sandbox, work, command, "/bin/zsh", True), SPLIT)
+
+
+def zsh_kept(sandbox, work):
+    return first(lambda entry: split_answer(sandbox, work, *entry, False), [(command, "/bin/zsh") for command in KEPT] + [(command, "/bin/bash") for command in SPLIT])
+
+
 def zsh_loop(sandbox, work):
     note = work / "zsh" / "note"
     note.parent.mkdir()
@@ -321,7 +361,7 @@ def main(args):
     cases = replay_probe.Cases("hook guards")
     with replay_probe.scratch("hook-guards-") as work:
         sandbox = setup(work)
-        for name, case in (("missing", missing), ("rooted", rooted), ("github", github), ("quotes", quotes), ("order", order), ("install", install), ("orphan", orphan), ("wrapped", wrapped), ("zsh-loop", zsh_loop)):
+        for name, case in (("missing", missing), ("rooted", rooted), ("github", github), ("quotes", quotes), ("order", order), ("install", install), ("orphan", orphan), ("wrapped", wrapped), ("zsh-loop", zsh_loop), ("zsh-split", zsh_split), ("zsh-kept", zsh_kept)):
             problem = case(sandbox, work)
             cases.step(name, not problem, problem)
     return cases.finish()
