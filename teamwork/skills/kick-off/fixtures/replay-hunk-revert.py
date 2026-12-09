@@ -51,9 +51,12 @@
 - `runner-reads`: a runner whose own process reads one file and whose first case reads a second, beside a runner of no cases, makes `--hunks` name none
   unneeded, run for the second file's revert the first case alone, and run both runners' rows at once at the head
   and under the trace.
+- `mise-trust`: with `mise` installed, a repository whose `mise.toml` pins the toolchain, and a check that runs `mise` and needs the first file, makes `--hunks` name the second file's
+  hunk as the one unneeded, not a failure at the head, with an existing `MISE_TRUSTED_CONFIG_PATHS` entry still set in the check, else it prints a `skip` line.
 
 usage: replay-hunk-revert.py"""
 import pathlib
+import shutil
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "lib"))
@@ -352,6 +355,23 @@ def replay(folder):
     cases.step("runner-reads", read.returncode == 0 and "hunks: 4 reverted" in read.stdout and "unneeded hunk" not in read.stdout
                and reverted == ["one"] and overlapped("plain") and overlapped("trace"),
                (notes, read.stdout + read.stderr))
+    if shutil.which("mise"):
+        git("checkout", "-q", "-b", "pinned", "main")
+        (work / "a.txt").write_text("old\n")
+        (work / "b.txt").write_text("one\nold\n")
+        (work / "mise.toml").write_text('[env]\nPROBE = "1"\n')
+        git("add", "-A")
+        git("commit", "-qm", "pin")
+        (work / "a.txt").write_text("new\n")
+        (work / "b.txt").write_text("one\nnew\n")
+        git("commit", "-qam", "change")
+        body = folder / "body.md"
+        body.write_text(BODY.format(command=r"mise -C . env >/dev/null && case $MISE_TRUSTED_CONFIG_PATHS in kept:*) grep -q new a.txt && echo ok;; esac"))
+        done = sandbox.python(SCRIPT, "--hunks", "--ref", "pinned~1", body, timeout=RUN_SECONDS, MISE_TRUSTED_CONFIG_PATHS="kept")
+        cases.step("mise-trust", done.returncode == 1 and "b.txt:2: unneeded hunk" in done.stdout and "a.txt:1" not in done.stdout and "fails at the head" not in done.stdout,
+                   (done.returncode, done.stdout, done.stderr))
+    else:
+        print("skip mise-trust: mise is not installed")
     return cases.finish()
 
 

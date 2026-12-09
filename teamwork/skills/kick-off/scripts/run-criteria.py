@@ -1451,6 +1451,8 @@ def run_per_hunk(options, task, root, live):
 
     with tempfile.TemporaryDirectory(prefix="run-criteria-hunks-") as folder:
         made_copies.add(pathlib.Path(folder).resolve())
+        # mise refuses an untrusted mise.toml, so a pinned toolchain would fail every check in a clone; trust this run's copies alone
+        os.environ["MISE_TRUSTED_CONFIG_PATHS"] = os.pathsep.join(filter(None, [os.environ.get("MISE_TRUSTED_CONFIG_PATHS"), str(pathlib.Path(folder).resolve())]))
         # the head's clone is never changed once its checks ran, so each job's copy is made from it while other jobs change theirs
         first = clone(root, folder) or sys.exit("run-criteria: could not clone HEAD")
         at_head = results(first)
