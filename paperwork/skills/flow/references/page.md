@@ -19,4 +19,5 @@ Show a checked flow contract as one HTML page a person reads and searches withou
 ## Rules
 
 - **Code draws**: a change of look or layout goes into [../assets/page.css](../assets/page.css) or [../assets/page.js](../assets/page.js), or, for the frame, the look of a hovered, kept or named record, the record card with its badges, the search, the level button, the hover and its dimming, the card's place, the level move, the keys, the view's address and every colour, space and type size, into the plugin's shared parts, which `STYLES` and `SCRIPTS` of [page_parts.py](../../../lib/page_parts.py) name; a change of content goes into the contract; no page is edited by hand.
+- **Page code and checks**: before changing the page's style or script, copying in a part of a design system, or driving a page by script, read [page-code.md](../../../lib/page-code.md).
 - **After a change to the page's code**: run `node ${CLAUDE_PLUGIN_ROOT}/skills/flow/scripts/run-page.cjs`, which must print `PASS`.
