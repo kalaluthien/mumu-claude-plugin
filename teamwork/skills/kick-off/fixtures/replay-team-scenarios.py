@@ -622,6 +622,22 @@ def route_scripts(box):
                       "TITLE": "instructions.md"}, str(picked)
 
 
+def unrunnable_watches(box):
+    """check-criteria.py refuses a live check whose `watches:` names a backticked path, an absolute one, one under the home folder, one climbing out by `..`
+    or one of no word, first or after a good one, each exit 1 with a `watches` line and its fix, and passes the same check watching a bare path inside the repository."""
+    live = ("## Goal\n\nThe guide reads well.\n\nPath: caller: a reader; meets: docs/guide.md; after: nothing.\n\n## Definition of done\n\n"
+            "1. [check] **The guide passes a reader's probe**: `claude -p \"Read docs/guide.md and print PASS or FAIL\" | tail -1` prints `PASS`; watches: {paths}; "
+            "on base `FAIL`; covers: `docs/guide.md`\n")
+    runs = {}
+    for name, paths in (("backticked", "`docs/guide.md`"), ("outside", "/tmp/elsewhere/guide.md"), ("home", "~/guide.md"), ("above", "docs/../../guide.md"),
+                        ("wordless", ", ,"), ("second", "docs/guide.md /tmp/elsewhere/guide.md"),
+                        ("bare", "docs/guide.md")):
+        done = box.python(SCRIPTS / "check-criteria.py", replay_probe.write_text(box.work, f"{name}.md", live.format(paths=paths)))
+        runs[name] = (done.returncode, done.stdout + done.stderr)
+    refused = [name for name, (code, out) in runs.items() if code == 1 and re.search(r"^1: .*watches not runnable", out, re.M) and "- watches not runnable: name each watched path bare" in out]
+    return refused == ["backticked", "outside", "home", "above", "wordless", "second"], str(runs)
+
+
 SCENARIOS = {
     "hung-herdr": hung_herdr,
     "git-team": git_team,
@@ -650,6 +666,7 @@ SCENARIOS = {
     "paid-check-sweep": paid_check_sweep,
     "route-compiled": route_compiled,
     "route-scripts": route_scripts,
+    "unrunnable-watches": unrunnable_watches,
 }
 
 

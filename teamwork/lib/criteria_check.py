@@ -362,6 +362,8 @@ FIX = {
     "paid not a number": "write the most runs a hunk sweep may make of the check as a number, `paid: 1`, since a `paid:` without one caps nothing",
     "live stage not replayable": "make the first pipe stage the only `claude -p` run, with no redirect, subshell or `&&` before the pipe, "
                                  "and name the paths it runs against: `watches: <path>...`; the stages after it judge its saved transcript",
+    "watches not runnable": "name each watched path bare, with no backticks, relative to the repository and inside it, as in `watches: docs/guide.md src/`, "
+                            "since run-criteria.py reads a backticked path as none and keys the transcript only by files inside the checkout",
     **GOAL_FIX,
     "text scan": "run the system and judge its behaviour; a grep, `awk` or file read alone checks words, not what works",
     "whole repository check": "run the fixture runners the change touches; no worker or judge runs the whole check, as worker.md's Land says",
@@ -451,6 +453,10 @@ def live_defects(kind, detail):
     """A `[check]` that starts a session anywhere but a first stage that run-criteria.py can save and replay, which would start a session on each run."""
     command, _ = expectation(detail)
     found = ["live stage not replayable"] if kind == "check" and command and starts_session(command) and not live_stage(detail) else []
+    # a backticked path is stripped with the other spans, and one outside the checkout cannot key a transcript
+    if kind == "check" and (re.search(r"\bwatches:\s*`", detail) or any(path.startswith(("/", "~")) or ".." in pathlib.PurePosixPath(path).parts
+                                                                       or not re.search(r"\w", path) for path in watched(detail))):
+        found.append("watches not runnable")
     # a `paid:` the sweep cannot read would run the check uncapped, spending per revert
     return found + (["paid not a number"] if kind == "check" and re.search(r"\bpaid:", re.sub(SPANS, "", detail)) and paid(detail) is None else [])
 
