@@ -27,8 +27,8 @@ usage: replay-hook-guards.py
 - order: a session whose name ends in no role gets no answer and no `ps` run, by the hook or by `list-sessions.py --me`, while the worker's own run does call `ps`
 - install: a SessionStart with no `herdr` on PATH gets a `systemMessage` naming where to install it, and none with herdr on PATH
 - zsh-split: under `SHELL=/bin/zsh`, a call passing unquoted a variable it set to several words, alone, by `export` or `local`, or as a `for` name, as a command, an argument,
-  part of one, an `env` assignment, across a line continuation, or in a substitution, a block, a subshell, an `if` or a loop, or set after any word that starts a command, by `typeset`, `declare` or `readonly`, with a tab, by `select` or in a loop over a list holding such a word, or passed into an array, is denied naming `${=f}` and the variable
-- zsh-kept: under zsh, a quoted variable, also inside a substitution within double quotes, `${=f}`, an array, a one-word or substitution value, a prefix assignment, `[[ ]]` with `&&`, `||` or a group inside, `case`, a quoted substitution value, an array of quoted words, a variable set again to one word by `export` or a loop, a value `shlex` cannot read, an assignment value, a redirect target,
+  part of one, an `env` assignment, across a line continuation, or in a substitution, a block, a subshell, an `if` or a loop, or set after any word that starts a command, by `typeset`, `declare` or `readonly`, with a tab, after a redirect, after a `#` inside a word, behind a modifier such as `${f:-x}`, by `select` or in a loop over a list holding such a word, or passed into an array, is denied naming `${=f}` and the variable
+- zsh-kept: under zsh, a quoted variable, also inside a substitution within double quotes, `${=f}`, an array, a one-word or substitution value, a prefix assignment, `[[ ]]` with `&&`, `||` or a group inside, `case`, a quoted substitution value, an array of quoted words, a variable set again to one word by `export` or a loop, a value `shlex` cannot read, a variable `unset` before, a subscript `${f[1]}`, an assignment value, a redirect target,
   `bash -c` code, a heredoc, a comment, an unclosed quote or a variable never set passes, as does every zsh-split call under `SHELL=/bin/bash`, each with nothing on stderr"""
 import concurrent.futures
 import json
@@ -314,14 +314,15 @@ SPLIT = ('f="a b"; cmd $f', 'M="python3 x.py"; $M --x', 'for s in "cargo fmt --c
          'f="a b"; cmd \\\n $f', 'for i in 1; do f="a b $i"; cmd $f; done', 'if false; then :; else f="a b"; fi; cmd $f', 'if false; then :; elif f="a b"; then cmd $f; fi',
          'if f="a b"; then cmd $f; fi', 'while f="a b"; do cmd $f; break; done', 'until f="a b"; do cmd $f; done', '{ f="a b"; }; cmd $f', '! f="a b"; cmd $f', 'time f="a b"; cmd $f',
          'typeset f="a b"; cmd $f', 'declare f="a b"; cmd $f', 'readonly f="a b"; cmd $f',
-         'f="a\tb"; cmd $f', 'f="a b"; a=($f)', 'for x in "a b" c; do cmd $x; done', 'select s in "a b"; do $s; done')
+         'f="a\tb"; cmd $f', 'f="a b"; a=($f)', 'for x in "a b" c; do cmd $x; done', 'select s in "a b"; do $s; done',
+         'f="a b"; echo > out; cmd $f', 'f="a b"; cmd 2>&1; cmd $f', 'f="a b"; echo a#$f', 'f="a b"; cmd x\\\n$f', 'f="a b"; ls ${f:-x}', 'f="a b"; ls ${f%b}')
 KEPT = ('f="a b"; cmd "$f"', 'f="a b"; cmd ${=f}', 'a=(x y); cmd "${a[@]}"', 'f=(a b); cmd $f', 'f=x; cmd $f', 'f=$(ls -l); cmd $f', 'f="a b" cmd $f', 'f="a b"; [[ $f == x ]]',
         'f="a b"; g=$f', 'bash -c \'f="a b"; ls $f\'', 'f="a b"; cat <<EOF\n$f\nEOF', 'f="a b"; true # cmd $f', 'cmd $f', 'f="a b"; f=x; cmd $f', 'f="a b"; echo > $f',
         'f="a b"; case $f in x) :;; esac', 'f="a b"; echo \'$f\'', 'f="a b"; echo "unclosed $f', 'f="a b"; echo ${#f}', 'S=$(git rev-parse HEAD); git show $S',
         'for x in a b; do cmd $x; done', 'f="a b"; export g=$f', 'f="a b"; [[ x]] == $f ]]',
         'f="a b"; echo "$(ls "$f")"', 'f="a b"; echo "`ls \\"$f\\"`"', 'f="a b"; echo "`ls "$f"`"', 'f="a b"; echo "x $(echo "$f" | tr a b) y"', 'f="a b"; "$(printf %s "$f" | wc -c)"',
         'f="a b"; [[ -n $f && $f != x ]] && cmd "$f"', 'f="a b"; [[ $f == x || ( $f < y ) ]]', 'f="$(ls -l)"; cmd $f', 'a=("x y" z); cmd $a', 'export f="a b"; export f=x; cmd $f',
-        'f="a b"; for f in x; do :; done; cmd $f', 'f="a b" cmd; cmd2 $f', 'f=${$()"}\\}; cmd $f')
+        'f="a b"; for f in x; do :; done; cmd $f', 'f="a b" cmd; cmd2 $f', 'f=${$()"}\\}; cmd $f', 'f="a b"; unset f; ls $f', 'f="a b"; ls ${f[1]}')
 
 
 def split_answer(sandbox, work, command, shell, denied):

@@ -298,8 +298,9 @@ def missing_script(command, cwd):
 DOUBLE_QUOTED = rf"\"(?:\\.|{SUBSTITUTED}|\$(?!\()|[^\"\\$`])*\""
 # one raw token of a command, its quotes kept: a comment where one may start, a word, or an operator; blanks between are skipped
 RAW_TOKEN = re.compile(r"""(?P<comment>(?<![^\s;&|(])\#[^\n]*)|(?P<word>(?:\\.|'[^']*'|""" + DOUBLE_QUOTED + r"""|\$\((?:[^()]|\([^()]*\))*\)|`(?:\\.|[^`\\])*`|\$\{[^}]*\}|[^\s;&|()<>'"\\`$]|\$)+)|(?P<operator>;;|&&|\|\||[;&|()\n]|[0-9]*[<>]+&?)|[ \t\r]+""")
-# within a raw word: a span whose variables the shell never splits (escaped, single-quoted), a double-quoted string, a bare variable, a substitution; `${=f}` matches none
-WORD_PARTS = re.compile(r"""\\.|'[^']*'|""" + DOUBLE_QUOTED + r"""|\$\{(\w+)\}|\$(\w+)|\$\(((?:[^()]|\([^()]*\))*)\)|`((?:\\.|[^`\\])*)`""")
+# within a raw word: a span whose variables the shell never splits (escaped, single-quoted), a double-quoted string, a bare variable, braced alone or with a modifier such as
+# `${f:-x}`, a substitution; `${=f}`, `${#f}` and `${f[1]}` match none
+WORD_PARTS = re.compile(r"""\\.|'[^']*'|""" + DOUBLE_QUOTED + r"""|\$\{(\w+)(?=[^\w\[])[^}]*\}|\$(\w+)|\$\(((?:[^()]|\([^()]*\))*)\)|`((?:\\.|[^`\\])*)`""")
 # a command whose `name=value` arguments set variables, as a lone assignment does
 SETTERS = frozenset("export local typeset declare readonly".split())
 # a word after which the next word still starts a command
@@ -345,7 +346,7 @@ def unsplit_variable(command, many=frozenset()):
         at = found.end()
         if found["word"] or found["operator"]:
             tokens.append((bool(found["word"]), found[0]))
-    start, mode, setter, pending, loop, skip = True, None, False, [], None, False
+    start, mode, setter, pending, loop, skip = True, None, None, [], None, False
     for place, (is_word, token) in enumerate(tokens):
         if not is_word:
             if mode == "test":  # `&&`, `||`, `<` and parentheses inside `[[ ]]` are the test's own, never a command's end or a redirect
@@ -363,7 +364,7 @@ def unsplit_variable(command, many=frozenset()):
                 (many.add if loop[1] else many.discard)(loop[0])
             for name, value in pending:
                 (many.add if many_words(value) else many.discard)(name)
-            start, mode, setter, pending = True, None, False, []
+            start, mode, setter, pending = True, None, None, []
             continue
         if skip:
             skip = False
@@ -398,7 +399,10 @@ def unsplit_variable(command, many=frozenset()):
             if ASSIGNMENT.match(token):
                 pending.append(tuple(token.split("=", 1)))
                 continue
-            start, setter, pending = False, token in SETTERS, []
+            start, setter, pending = False, token if token in SETTERS or token == "unset" else None, []
+        elif setter == "unset":  # an unset variable is empty in both shells
+            many.discard(token)
+            continue
         elif setter and ASSIGNMENT.match(token):
             name, value = token.split("=", 1)
             (many.add if many_words(value) else many.discard)(name)
