@@ -4,22 +4,8 @@
 # ///
 """Check a flow contract against its rules, and print a plan's time order.
 
-usage: check-contract.py check CONTRACT.json [--root DIR]   print each break as `where: rule: message`, then `ok`, or the break count
-                                                            on stderr; with --root, each source path must exist under DIR
-usage: check-contract.py check CONTRACT.json --part PART    the same for the part PART alone, `top` or `levels/<id>`, reading of the
-                                                            other parts only what its rules compare; --part may come once per part
-usage: check-contract.py split CONTRACT.json FOLDER         write the contract's parts as files under FOLDER, `top.json` and
-                                                            `levels/<id>.json`, and print each path
 usage: check-contract.py order CONTRACT.json                print each plan level's critical path as `critical-path <level> <n> tasks: <id> ...`,
                                                             the ids in order, milestones among them, then each of its records' place on the time axis
-usage: check-contract.py tags                               print each tag with its meaning and the items it calls for
-usage: check-contract.py rules                              print each rule and what it asks
-usage: check-contract.py fixtures                           check every contract of fixtures/, a whole one or a copy `contract-copies.json`
-                                                            holds as changes to one, with the skill's folder as its root: one whose name opens
-                                                            with a rule's must break that rule alone, any other must pass; prints `ok <name>`
-                                                            or `refused <name>: <rules>` per contract, `FAIL <reason>` per miss, then PASS or FAIL
-
-CONTRACT.json may be a folder of part files that `split` wrote.
 
 Exit status 0 means ok, 1 a break, 2 a call it cannot read."""
 import pathlib
@@ -27,10 +13,10 @@ import re
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "lib"))
-from contract_copies import copies  # noqa: E402
+from contract_cli import USAGE, judged, options, shared  # noqa: E402
 from contract_core import FIELDS as CORE_FIELDS, LISTS as CORE_LISTS, RULES as CORE, SLUG, area_breaks, claim_breaks, id_breaks, level_breaks, question_breaks, record_breaks, source_breaks  # noqa: E402
 from contract_fields import cited, fits, tag_items  # noqa: E402
-from contract_parts import FLOW, checked, load, split_to  # noqa: E402
+from contract_parts import FLOW  # noqa: E402
 from contract_prose import MARKUP, REFERENCE, text_breaks, wording_breaks  # noqa: E402
 from contract_tags import catalogue  # noqa: E402
 from flow_order import before, critical, cycle, ranks  # noqa: E402
@@ -334,65 +320,16 @@ def order_lines(contract):
 
 
 def main(args):
-    if {"-h", "--help"} & set(args):
-        print(__doc__)
-        return 0
-    if args == ["tags"]:
-        for kind in ("node", "edge", "task"):
-            for tag, entry in TAGS[kind].items():
-                print(f"{kind} {tag}: {entry['meaning']}")
-                for item in entry["items"]:
-                    print(f"    {item['name']} ({item['label']}{', key' if item.get('key') else ''}): {item['form']}, such as {item['example']}")
-            print(f"every {kind}: " + "; ".join(f"{item['name']}: {item['form']}, such as {item['example']}" for item in TAGS["common"][kind]))
-        return 0
-    if args == ["rules"]:
-        for rule, asks in RULES.items():
-            print(f"{rule}: {asks}")
-        return 0
-    if args == ["fixtures"]:
-        failed = 0
-        held = dict(copies(HERE.parent / "fixtures"))
-        for name, contract in held.items():
-            rules = {rule for _, rule, _ in breaks(contract, HERE.parent)}
-            wanted = {rule for rule in RULES if name == rule or name.startswith(rule + "-")}
-            print(f"refused {name}: {', '.join(sorted(rules))}" if rules else f"ok {name}")
-            if rules != wanted:
-                failed += 1
-                print(f"FAIL {name}: broke {', '.join(sorted(rules)) or 'nothing'}, expected {', '.join(sorted(wanted)) or 'nothing'}")
-        missing = sorted(rule for rule in RULES if not any(name == rule or name.startswith(rule + "-") for name in held))
-        for rule in missing:
-            print(f"FAIL no fixture breaks {rule}")
-        print("FAIL" if failed or missing else "PASS")
-        return 1 if failed or missing else 0
-    if len(args) == 3 and args[0] == "split" and not any(arg.startswith("-") for arg in args[1:]):
-        try:
-            print("\n".join(str(path) for path in split_to(args[1], args[2], FLOW)))
-        except (OSError, ValueError, RecursionError) as e:
-            print(f"{args[1]}: {e}", file=sys.stderr)
-            return 1
-        return 0
-    root, chosen = None, []
-    while len(args) >= 4 and args[0] == "check" and args[-2] in ("--root", "--part") and not args[-1].startswith("-"):
-        option, value, args = args[-2], args[-1], args[:-2]
-        if option == "--part":
-            chosen.append(value)
-        elif root is None:
-            root = pathlib.Path(value)
-        else:
-            args = []
-    if len(args) != 2 or args[0] not in ("check", "order") or args[1].startswith("-"):
-        print(__doc__, file=sys.stderr)
+    status = shared(args, __doc__, HERE.parent, TAGS, ("node", "edge", "task"), RULES, breaks, FLOW)
+    if status is not None:
+        return status
+    args, given = options(args, ("--root", "--part")) if args[:1] == ["check"] else (args, [])
+    roots = [value for name, value in given if name == "--root"]
+    if len(args) != 2 or args[0] not in ("check", "order") or args[1].startswith("-") or len(roots) > 1:
+        print(__doc__ + USAGE, file=sys.stderr)
         return 2
-    try:
-        contract = load(args[1], FLOW)
-        found = checked(contract, chosen, FLOW, lambda shown: breaks(shown, root)) if chosen else breaks(contract, root)
-    except (OSError, ValueError, RecursionError) as e:  # a contract nested past Python's depth is refused, not a traceback
-        print(f"{args[1]}: {e}", file=sys.stderr)
-        return 1
-    for where, rule, message in found:
-        print(f"{where}: {rule}: {message}")
-    if found:
-        print(f"{len(found)} breaks; `check-contract.py rules` says what each rule asks", file=sys.stderr)
+    contract = judged(args[1], [value for name, value in given if name == "--part"], FLOW, breaks, pathlib.Path(roots[0]) if roots else None)
+    if contract is None:
         return 1
     print("ok" if args[0] == "check" else "\n".join(order_lines(contract)))
     return 0

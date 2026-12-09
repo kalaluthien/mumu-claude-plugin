@@ -42,19 +42,11 @@ const os = require("os");
 const path = require("path");
 
 const ROOT = path.resolve(__dirname, "..");
-const browsers = require(path.join(__dirname, "..", "..", "..", "lib", "launch-browser.cjs"));
+const shell = require(path.join(__dirname, "..", "..", "..", "lib", "run-steps.cjs"));
 const { check, same, python, tags: catalogue } = require(path.join(__dirname, "..", "..", "..", "lib", "check-step.cjs"));
 const SIZE = [1440, 900];
 const STEPS = ["interaction", "plan"];
-const asked = process.argv.slice(2);
-if (asked.length === 1 && asked[0] === "steps") { // a check that runs each step on its own, so a change reruns only the steps it feeds
-  console.log(STEPS.join("\n"));
-  process.exit(0);
-}
-if (asked.some((word) => !STEPS.includes(word))) {
-  console.error("usage: run-page.cjs " + STEPS.map((word) => `[${word}]`).join(" "));
-  process.exit(2);
-}
+const asked = shell.asked(STEPS);
 
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "flow-page-"));
 
@@ -69,11 +61,7 @@ function make(name) { // the page of one fixture contract, and its contract
 async function open(browser, fixture, at = "") {
   const context = await browser.newContext({ viewport: { width: SIZE[0], height: SIZE[1] }, reducedMotion: "reduce", colorScheme: "light" });
   const page = await context.newPage();
-  page.faults = [];
-  page.asked = [];
-  page.on("console", (message) => message.type() === "error" && page.faults.push(message.text()));
-  page.on("pageerror", (error) => page.faults.push(String(error)));
-  page.on("request", (request) => { if (!request.url().startsWith("file://" + fixture.built)) page.asked.push(request.url()); });
+  shell.watch(page, fixture.built);
   await page.goto("file://" + fixture.built + at);
   return page;
 }
@@ -443,29 +431,4 @@ async function plan(browser) {
   console.log(`${tasks.length} tasks, ${edges.length} edges and ${milestones.length} milestones read on ${level.id}; ${bold.length} tasks bold: ${chain.join(" ")}`);
 }
 
-async function main() {
-  if (browsers.missing()) {
-    console.log(`FAIL setup: ${browsers.missing()}`);
-    return 1;
-  }
-  let failed = 0, browser = null;
-  try {
-    browser = await browsers.launch();
-    const steps = { interaction, plan };
-    for (const name of asked.length ? asked : STEPS) {
-      const started = Date.now(), line = await steps[name](browser).then(() => `PASS ${name}`, (error) => `FAIL ${name}: ${error.message.split("\n")[0]}`);
-      failed += line.startsWith("FAIL");
-      console.log(`${line} (${((Date.now() - started) / 1000).toFixed(1)} s)`);
-    }
-  } catch (error) {
-    failed += 1;
-    console.log(`FAIL setup: ${error.message.split("\n")[0]}`);
-  } finally {
-    if (browser) await browser.close();
-    fs.rmSync(scratch, { recursive: true, force: true });
-  }
-  console.log(`${failed ? "FAIL" : "PASS"} in ${process.uptime().toFixed(1)} s`);
-  return failed ? 1 : 0;
-}
-
-main().then((code) => process.exit(code));
+shell.run(asked, { interaction, plan }, scratch).then((code) => process.exit(code));

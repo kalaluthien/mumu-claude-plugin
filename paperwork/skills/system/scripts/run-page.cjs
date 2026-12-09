@@ -25,19 +25,11 @@ const os = require("os");
 const path = require("path");
 
 const ROOT = path.resolve(__dirname, "..");
-const browsers = require(path.join(__dirname, "..", "..", "..", "lib", "launch-browser.cjs"));
+const shell = require(path.join(__dirname, "..", "..", "..", "lib", "run-steps.cjs"));
 const { check, python } = require(path.join(__dirname, "..", "..", "..", "lib", "check-step.cjs"));
 const SIZES = [[1024, 768], [1440, 900], [1920, 1080]];
 const STEPS = ["diagram"];
-const asked = process.argv.slice(2);
-if (asked.length === 1 && asked[0] === "steps") { // a check that runs each step on its own, so a change reruns only the steps it feeds
-  console.log(STEPS.join("\n"));
-  process.exit(0);
-}
-if (asked.some((word) => !STEPS.includes(word))) {
-  console.error("usage: run-page.cjs " + STEPS.map((word) => `[${word}]`).join(" "));
-  process.exit(2);
-}
+const asked = shell.asked(STEPS);
 
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "system-page-"));
 const examples = fs.readdirSync(path.join(ROOT, "examples")).filter((name) => fs.existsSync(path.join(ROOT, "examples", name, "contract.json"))).sort()
@@ -63,11 +55,7 @@ const build = (wanted) => wanted.forEach(make);
 async function open(browser, example, size, options = {}) {
   const context = await browser.newContext({ viewport: { width: size[0], height: size[1] }, reducedMotion: options.still ? "reduce" : "no-preference", colorScheme: options.scheme || "light" });
   const page = await context.newPage();
-  page.faults = [];
-  page.asked = [];
-  page.on("console", (message) => message.type() === "error" && page.faults.push(message.text()));
-  page.on("pageerror", (error) => page.faults.push(String(error)));
-  page.on("request", (request) => { if (!request.url().startsWith("file://" + example.built)) page.asked.push(request.url()); });
+  shell.watch(page, example.built);
   await page.clock.install(); // the page's timers then run on a clock a step can turn forward, so no step sleeps
   if (options.held) await page.clock.pauseAt(Date.now() + 1000); // and only when it does, so a busy machine that slows the pointer leaves the page's time as it is
   await page.goto("file://" + example.built + (options.at || ""));
@@ -211,31 +199,4 @@ async function spans(browser) { // a copy of the first example whose every node 
   return read;
 }
 
-async function main() {
-  if (browsers.missing()) {
-    console.log(`FAIL setup: ${browsers.missing()}`);
-    return 1;
-  }
-  let failed = 0, browser = null;
-  try {
-    const names = asked.length ? asked : STEPS;
-    build(examples);
-    browser = await browsers.launch();
-    const steps = { diagram };
-    for (const name of names) { // one step at a time, since pages that share a busy machine miss the pointer's timing
-      const started = Date.now(), line = await steps[name](browser).then(() => `PASS ${name}`, (error) => `FAIL ${name}: ${error.message.split("\n")[0]}`);
-      failed += line.startsWith("FAIL");
-      console.log(`${line} (${((Date.now() - started) / 1000).toFixed(1)} s)`);
-    }
-  } catch (error) {
-    failed += 1;
-    console.log(`FAIL setup: ${error.message.split("\n")[0]}`);
-  } finally {
-    if (browser) await browser.close();
-    fs.rmSync(scratch, { recursive: true, force: true });
-  }
-  console.log(`${failed ? "FAIL" : "PASS"} in ${process.uptime().toFixed(1)} s`);
-  return failed ? 1 : 0;
-}
-
-main().then((code) => process.exit(code));
+shell.run(asked, { diagram }, scratch, () => build(examples)).then((code) => process.exit(code));

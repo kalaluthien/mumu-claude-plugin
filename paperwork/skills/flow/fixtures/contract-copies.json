@@ -11,7 +11,7 @@
   "edge-ends": [[["edges", 0, "to"], "name-cache"]],
   "fragment-span": [[["fragments", 0, "kind"], "alt"]],
   "after-known": [[["edges", 6, "after"], ["nowhere"]]],
-  "milestone-order-interaction": [[["edges", 0, "after"], ["name-resolved"]]],
+  "milestone-order": [[["edges", 0, "after"], ["name-resolved"]]],
   "purpose-missing": [[["nodes", 0, "purpose"]]],
   "claim-form": [[["claims", 0, "status"], "fails"]],
   "evidence-source": [[["nodes", 0, "evidence"], ["nowhere"]]],

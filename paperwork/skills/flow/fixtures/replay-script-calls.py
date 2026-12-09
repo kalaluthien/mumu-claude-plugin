@@ -36,7 +36,7 @@ CHECKER = SKILL / "scripts" / "check-contract.py"
 BUILDER = SKILL / "scripts" / "make-page.py"
 BREAKS = {  # each copy and the words of the line it must print: where it broke, and the words the checker builds from the contract
     "text-plain": "/nodes/1/purpose: text-plain: ",
-    "milestone-order-interaction": "level lookup: milestone-order: checks-name then resolves-name then reads-shard then gives-up then returns-record"
+    "milestone-order": "level lookup: milestone-order: checks-name then resolves-name then reads-shard then gives-up then returns-record"
                                    " then name-resolved then asks-owner then checks-name crosses the milestone `name-resolved` backwards",
     "order-acyclic": "level release: order-acyclic: publish-package then write-notes then publish-package come each before the next",
     "fragment-span-overlap": "fragment each-shard: fragment-span: overlaps `store-down` ",

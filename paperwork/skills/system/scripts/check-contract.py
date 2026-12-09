@@ -4,23 +4,12 @@
 # ///
 """Check a system contract against its rules, and print what a reader or a writer asks of it.
 
-usage: check-contract.py check CONTRACT.json [--root DIR]   print each break as `where: rule: message`, then `ok`, or the break
-                                                            count on stderr; with --root, each source path must exist under DIR
-usage: check-contract.py check CONTRACT.json --tags FILE    the same, against the tag catalogue in FILE; --root and --tags go together in
-                                                            either order
-usage: check-contract.py check CONTRACT.json --part PART    the same for the part PART alone, `top` or `levels/<id>`, reading of the
-                                                            other parts only what its rules compare; --part may come once per part
-usage: check-contract.py split CONTRACT.json FOLDER         write the contract's parts as files under FOLDER, `top.json` and
-                                                            `levels/<id>.json`, and print each path
+usage: check-contract.py check CONTRACT.json --tags FILE    check the contract as `check` below does, against the tag catalogue in FILE;
+                                                            --root and --tags go together in either order
 usage: check-contract.py read CONTRACT.json [--tags FILE]   print each level as sentences, transitions and links to read aloud
 usage: check-contract.py outline CONTRACT.json [LEVEL]       print the contract, or one level of it, as leads to read from the top: a level over its areas, an area over its nodes, a node over its items
 usage: check-contract.py gaps CONTRACT.json                 print how much each extraction topic holds, then each open question
-usage: check-contract.py tags                               print each tag with its meaning and the items it calls for
-usage: check-contract.py rules                              print each rule and what it asks
-usage: check-contract.py fixtures                           check every contract of fixtures/, a whole one or a copy `contract-copies.json` holds as changes to one, with the skill's folder as its root: one whose name
-                                                            opens with a rule's must break that rule alone, any other must pass
 
-CONTRACT.json may be a folder of part files that `split` wrote.
 Exit status 0 means ok, 1 a break or an open question, 2 a call it cannot read."""
 import json
 import pathlib
@@ -28,11 +17,11 @@ import re
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "lib"))
-from contract_copies import copies  # noqa: E402
+from contract_cli import USAGE, judged, options, shared  # noqa: E402
 from contract_core import FIELDS as CORE_FIELDS, RULES as CORE, SLUG, area_breaks, claim_breaks, id_breaks, level_breaks, question_breaks, record_breaks, source_breaks  # noqa: E402
 from contract_fields import cited, fits, tag_items  # noqa: E402
 from contract_levels import nested  # noqa: E402
-from contract_parts import SYSTEM, checked, load, split_to  # noqa: E402
+from contract_parts import SYSTEM  # noqa: E402
 from contract_prose import KOREAN, MARKUP, REFERENCE, shown, text_breaks, wording_breaks  # noqa: E402
 from contract_tags import SHARED, catalogue as skill_catalogue, merged  # noqa: E402
 from tex_mathml import SUBSET  # noqa: E402
@@ -552,70 +541,26 @@ def catalogue(path):
 
 
 def main(args):
-    if {"-h", "--help"} & set(args):
-        print(__doc__)
-        return 0
     global TAGS
-    if args == ["tags"]:
-        for kind in ("node", "edge", "area"):
-            for tag, entry in TAGS[kind].items():
-                print(f"{kind} {tag}: {entry['meaning']}")
-                for item in entry["items"]:
-                    print(f"    {item['name']} ({item['label']}{', key' if item.get('key') else ''}): {item['form']}, such as {item['example']}")
-            print(f"every {kind}: " + "; ".join(f"{item['name']}: {item['form']}, such as {item['example']}" for item in TAGS["common"][kind]))
-        return 0
-    if args == ["rules"]:
-        for rule, asks in RULES.items():
-            print(f"{rule}: {asks}")
-        return 0
-    if args == ["fixtures"]:
-        failed = 0
-        held = dict(copies(HERE.parent / "fixtures"))
-        for name, contract in held.items():
-            rules = {rule for _, rule, _ in breaks(contract, HERE.parent)}
-            wanted = {rule for rule in RULES if name == rule or name.startswith(rule + "-")}
-            if rules != wanted:
-                failed += 1
-                print(f"FAIL {name}: broke {', '.join(sorted(rules)) or 'nothing'}, expected {', '.join(wanted) or 'nothing'}")
-        missing = sorted(set(RULES) - set(held))
-        for rule in missing:
-            print(f"FAIL no fixture breaks {rule}")
-        print("FAIL" if failed or missing else "PASS")
-        return 1 if failed or missing else 0
-    if len(args) == 3 and args[0] == "split" and not any(arg.startswith("-") for arg in args[1:]):
-        try:
-            print("\n".join(str(path) for path in split_to(args[1], args[2], SYSTEM)))
-        except (OSError, ValueError, RecursionError) as e:
-            print(f"{args[1]}: {e}", file=sys.stderr)
-            return 1
-        return 0
-    root, unread, chosen = None, "", []
-    while len(args) >= 4 and args[-2] in ("--root", "--tags", "--part") and not args[-1].startswith("-"):
-        option, value, args = args[-2], args[-1], args[:-2]
-        if option == "--root" and root is None and args[0] == "check":
-            root = pathlib.Path(value)
-        elif option == "--part" and args[0] == "check":
-            chosen.append(value)
-        elif option == "--tags" and TAGS is CATALOGUE and args[0] in ("check", "read"):
-            TAGS = catalogue(value) or CATALOGUE
-            if TAGS is CATALOGUE:
-                unread, args = f"{value} holds no tag catalogue\n", []
-        else:
-            args = []
+    status = shared(args, __doc__, HERE.parent, TAGS, ("node", "edge", "area"), RULES, breaks, SYSTEM)
+    if status is not None:
+        return status
+    args, given = options(args, ("--root", "--tags", "--part"))
+    values = {name: [value for option, value in given if option == name] for name in ("--root", "--tags", "--part")}
+    checks, reads = args[:1] == ["check"], args[:1] in (["check"], ["read"])
+    unread = ""
+    if len(values["--root"]) > 1 or len(values["--tags"]) > 1 or ((values["--root"] or values["--part"]) and not checks) or (values["--tags"] and not reads):
+        args = []
+    elif values["--tags"]:
+        TAGS = catalogue(values["--tags"][0]) or CATALOGUE
+        if TAGS is CATALOGUE:
+            unread, args = f"{values['--tags'][0]} holds no tag catalogue\n", []
     only = args.pop() if len(args) == 3 and args[0] == "outline" and not args[2].startswith("-") else None
     if len(args) != 2 or args[0] not in ("check", "read", "outline", "gaps") or args[1].startswith("-"):
-        print(unread + __doc__, file=sys.stderr)
+        print(unread + __doc__ + USAGE, file=sys.stderr)
         return 2
-    try:
-        contract = load(args[1], SYSTEM)
-        found = checked(contract, chosen, SYSTEM, lambda shown: breaks(shown, root)) if chosen else breaks(contract, root)
-    except (OSError, ValueError, RecursionError) as e:
-        print(f"{args[1]}: {e}", file=sys.stderr)
-        return 1
-    for where, rule, message in found:
-        print(f"{where}: {rule}: {message}")
-    if found:
-        print(f"{len(found)} breaks; `check-contract.py rules` says what each rule asks", file=sys.stderr)
+    contract = judged(args[1], values["--part"], SYSTEM, breaks, pathlib.Path(values["--root"][0]) if values["--root"] else None)
+    if contract is None:
         return 1
     if args[0] == "check":
         print("ok")

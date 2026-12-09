@@ -4,13 +4,14 @@ their code and that of the view's address, its keys, the pointer on records and 
 `paperworkFrame(options)` and the other `paperwork…` functions; `frame()` writes it and `page()` builds a
 skill's page with it."""
 import json
+import os
 import pathlib
 import re
 
 HERE = pathlib.Path(__file__).resolve().parent
 BLOCK = re.compile(r'<script type="application/json" id="page-([\w-]+)">(.*?)</script>', re.DOTALL)
-STYLES = ("page-tokens", "page-frame", "record-states", "record-card", "record-search", "level-button", "level-move")
-SCRIPTS = ("record-card", "record-search", "page-frame", "level-button", "view-address", "view-keys", "record-pointer", "card-place", "level-move")
+STYLES = ("page-tokens.css", "page-frame.css", "record-states.css", "record-card.css", "record-search.css", "level-button.css", "level-move.css")
+SCRIPTS = ("record-card.js", "record-search.js", "page-frame.js", "level-button.js", "view-address.js", "view-keys.js", "record-pointer.js", "card-place.js", "level-move.js")
 FRAME_START, FRAME_END = "<!-- page frame -->", "<!-- /page frame -->"
 PAGE = """<!doctype html>
 <html lang="en">
@@ -36,8 +37,8 @@ PAGE = """<!doctype html>
 
 def frame():
     """The frame block, markers included."""
-    style = "\n".join((HERE / f"{name}.css").read_text().strip() for name in STYLES)
-    code = "\n".join((HERE / f"{name}.js").read_text().strip() for name in SCRIPTS)
+    style = "\n".join((HERE / name).read_text().strip() for name in STYLES)
+    code = "\n".join((HERE / name).read_text().strip() for name in SCRIPTS)
     return f"{FRAME_START}\n<style>\n{style}\n</style>\n<script>\n{code}\n</script>\n{FRAME_END}"
 
 
@@ -72,11 +73,23 @@ def block(value, lines=False):
 
 
 def refusal(target):
-    """Why no page may be written at TARGET, or "": its folder is missing, or what is there is no page built here."""
-    if not target.parent.is_dir():
-        return f"{target.parent} is no folder, so no page is written; make it first"
+    """Why no page may be written at TARGET, or "": TARGET is a link that loops, the folder the write would land in is missing, the
+    page there or else that folder cannot be written, or what is there keeps no part keys."""
+    try:
+        target.stat()
+    except FileNotFoundError:
+        pass
+    except OSError as e:  # a link that loops back to itself, which exists() reads as no file, or a path through a file
+        return f"{target} cannot be followed: {e.strerror}, so no page is written; name another page"
+    folder = (target.resolve() if target.is_symlink() else target).parent
+    if not folder.is_dir():
+        return f"{folder} is no folder, so no page is written; make it first"
+    written = target if target.exists() else folder  # a page is rewritten in place, so only a new one needs its folder writable
+    if not os.access(written, os.W_OK):
+        return f"{written} cannot be written, so no page is written; name another page"
     if target.exists() and not earlier(target):
-        return f"{target} is no page make-page.py built, so it stays as it was; name another page"
+        return (f"{target} is no page make-page.py built, or one too old or damaged to read, so it stays as it was; name another page, "
+                "or delete it to build again")
     return ""
 
 

@@ -232,7 +232,7 @@ def main(args):
                 faults.append(f"FAIL the checker takes {min(spent):.2f} seconds of processor time on {larger.parent.name}, 1 second or more")
             STARTS.append("fixtures")
             kept = subprocess.run([sys.executable, str(CHECK), "fixtures"], capture_output=True, text=True).stdout.splitlines()
-            faults += [f"FAIL check-contract.py fixtures: {line}" for line in kept[:-1]] + ([] if kept[-1:] == ["PASS"] else ["FAIL check-contract.py fixtures does not print PASS"])
+            faults += [f"FAIL check-contract.py fixtures: {line}" for line in kept[:-1] if line.startswith("FAIL")] + ([] if kept[-1:] == ["PASS"] else ["FAIL check-contract.py fixtures does not print PASS"])
             contracts = [(name, nested(json.loads(path.read_text()))) for name, path in examples.items()] + [("parcel-locker-korean", korean)]
             faults += [fault for found in pool.map(lambda pair: other_words(*pair, folder, pair[0] == larger.parent.name), contracts) for fault in found]
             bold = [set(re.findall(r"^- \*\*([^*]+)\*\*", (SYSTEM / "references" / name).read_text(), re.MULTILINE)) for name in ("contract.md", "writing.md")]

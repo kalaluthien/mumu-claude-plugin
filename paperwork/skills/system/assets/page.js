@@ -657,6 +657,5 @@
   wire();
   load(read("page-data"));
   document.title = contract.title;
-  $("scenarios").hidden = !(contract.scenarios || []).length;
   begin();
 })();
