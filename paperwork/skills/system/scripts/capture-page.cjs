@@ -235,7 +235,7 @@ async function capture(browser, file, out) {
     job(async (start) => {
       const page = await start(DESK);
       await page.screenshot({ path: path.join(out, "play/start-0.png") });
-      const entry = page.getByRole("button", { name: /scenario/i }).first();
+      const entry = page.getByRole("button", { name: /^scenarios/i }).first();
       if (await entry.count()) {
         await entry.click(); await page.waitForTimeout(700);
         await page.screenshot({ path: path.join(out, "play/start-1.png") });
