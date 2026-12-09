@@ -68,6 +68,8 @@ def overrides(use, result):
     """Questions whose answer is not their recommended option."""
     answers = (result.get("toolUseResult") or {}).get("answers") or {}
     for question in (use.get("input") or {}).get("questions") or []:
+        if not isinstance(question, dict):
+            continue
         picks = [label for label in (option.get("label", "") for option in question.get("options") or [])
                  if any(mark in label for mark in RECOMMENDED)]
         stems = {label for pick in picks for label in (pick, *(pick.replace(mark, "").strip() for mark in RECOMMENDED))}
