@@ -365,7 +365,7 @@ FIX = {
                  "as task-grammar.md says, since a fix re-judges every criterion that names none; one that checks a whole plugin names its folder, "
                  "and one that truly checks the whole repository may leave it out",
     "more than 5 criteria": "keep one criterion per outcome, at most 5; group clauses that one outcome covers",
-    "not a scenario": "make the check a scenario that runs the system and prints `PASS`, and quote `FAIL` on base",
+    "not a scenario": "make the check a scenario that runs the system, written as `` `<command>` prints `PASS`; on base `FAIL`; <details> ``: the lowercase words `on base` then the one quoted value",
     "paid not a number": "write the most runs a hunk sweep may make of the check as a number, `paid: 1`, since a `paid:` without one caps nothing",
     "live stage not replayable": "make the first pipe stage the only `claude -p` run, with no redirect, subshell or `&&` before the pipe, "
                                  "and name the paths it runs against: `watches: <path>...`; the stages after it judge its saved transcript",
