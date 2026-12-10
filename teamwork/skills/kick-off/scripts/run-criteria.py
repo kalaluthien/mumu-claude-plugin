@@ -15,6 +15,8 @@ CPU count of them, or the number in `check-job-slots/count` under `CLAUDE_CONFIG
 `--timeout` is each check's limit, 900 s unless given; a check past it is killed with every process it started. It bounds each git, tar
 or ps call too: one past it is killed the same way, and the run exits 1 naming it. `--run-timeout` is the whole run's limit, 7200 s unless
 given, not counting the time the run waits for a slot while none of its jobs holds one: the check or call running at it is killed the same way, and the run exits 1 naming that limit.
+A run ended by SIGTERM or SIGHUP kills what it started, removes its `run-criteria-*` files in the temporary folder and exits 128 plus the signal's number. Each run
+first removes those whose owning process is gone, and any named with no pid that is older than a day.
 
 A row is `pass` or `fail` by the output the criterion says it `prints`: a scenario, which prints `PASS`, passes when it exits 0,
 its last line is `PASS` and no line is `FAIL` or opens `fail `, any other text when it is the whole output; `unclear` when the
@@ -186,6 +188,57 @@ def progress(text):
                 log.write(line + "\n")
         except OSError:
             pass  # a data folder the run cannot write leaves stderr alone to show progress
+
+
+def temporary_prefix(kind):
+    """The name a temporary file or folder of this run opens with, its pid in it, so a later run tells whether its owner still lives."""
+    return f"run-criteria-{kind}-{os.getpid()}-"
+
+
+def remove_temporary(path):
+    if path.is_dir():
+        shutil.rmtree(path, ignore_errors=True)
+    else:
+        with contextlib.suppress(OSError):
+            path.unlink()
+
+
+def sweep_stale():
+    """Remove each temporary file or folder a run left whose owner is gone, as one ended by SIGKILL leaves gigabytes of clones; one named with no pid,
+    as an earlier version named them, goes once it is older than a day, which is longer than any run lasts."""
+    for path in pathlib.Path(tempfile.gettempdir()).glob("run-criteria-*"):
+        owner = re.match(r"run-criteria-[a-z]+-([0-9]+)-", path.name)
+        try:
+            if owner:
+                os.kill(int(owner[1]), 0)  # signal 0 only asks whether the process lives
+            elif time.time() - path.lstat().st_mtime > 86400:
+                remove_temporary(path)
+        except ProcessLookupError:
+            remove_temporary(path)
+        except OSError:  # another user's process, or a path another run removed first
+            pass
+
+
+def end_on_signal(number, _frame):
+    """Kill what the run started, remove its temporary files and exit. It never unwinds, since leaving a thread pool waits for every queued job; it
+    repeats while a job thread still starts a process or writes into a clone."""
+    signal.signal(number, signal.SIG_IGN)
+    try:
+        for _ in range(5):
+            # `descendants` runs `ps` under the run's limits, which exit past them; the exit is caught so the kill and the sweep still end here
+            with contextlib.suppress(SystemExit):
+                for pid in descendants(os.getpid()):
+                    with contextlib.suppress(ProcessLookupError):
+                        os.kill(pid, signal.SIGKILL)
+            for folder in list(made_copies):
+                end_strays(folder)
+            left = list(pathlib.Path(tempfile.gettempdir()).glob(f"run-criteria-*-{os.getpid()}-*"))
+            if not left:
+                break
+            for path in left:
+                remove_temporary(path)
+    finally:
+        os._exit(128 + number)
 
 
 def call(argv, cwd=None, env=None, text=False):
@@ -708,7 +761,7 @@ def git_state(root):
 
 def tree_of_files(root):
     """The git tree of every file in ROOT not ignored, as a sha, so equal files give an equal tree whoever wrote them; empty when git cannot say."""
-    with tempfile.TemporaryDirectory(prefix="run-criteria-index-") as folder:
+    with tempfile.TemporaryDirectory(prefix=temporary_prefix("index")) as folder:
         environment = {**os.environ, "GIT_INDEX_FILE": str(pathlib.Path(folder, "index"))}
         added = call(["git", "add", "-A"], cwd=root, env=environment)
         written = call(["git", "write-tree"], cwd=root, env=environment, text=True)
@@ -795,11 +848,11 @@ def base_ref(ref):
 
 def run_on_base(root, ref, rows, timeout, live, memory):
     """Rows of every criterion run in a `git archive` copy of the base, so the head's files never answer."""
-    with tempfile.TemporaryDirectory(prefix="run-criteria-base-") as folder:
+    with tempfile.TemporaryDirectory(prefix=temporary_prefix("base")) as folder:
         made_copies.add(pathlib.Path(folder).resolve())
         copy = export(root, ref, folder) or sys.exit(f"run-criteria: could not export {ref}; fetch it first")
         # the list is made before any check runs, so a file a check writes is not taken for one the base holds
-        with tempfile.NamedTemporaryFile("w", prefix="run-criteria-files-") as exported_files:
+        with tempfile.NamedTemporaryFile("w", prefix=temporary_prefix("files")) as exported_files:
             exported_files.write("".join(f"./{path.relative_to(copy)}\n" for path in pathlib.Path(copy).rglob("*") if path.is_file()))
             exported_files.flush()
             return [base_row(str(n), *criterion, copy, timeout, live, memory, exported_files.name) for n, criterion in enumerate(rows, 1)]
@@ -1226,7 +1279,7 @@ def traced(command, detail, copy, options, live, targets):
     sizes, names = targets
     if criteria_check.live_stage(detail) or criteria_check.paid(detail) is not None or UNTRACED.search(command) or TEXT_READERS.search(command) and any(name in command for name in names):
         return None, None, "", True
-    with tempfile.TemporaryDirectory(prefix="run-criteria-reach-") as folder:
+    with tempfile.TemporaryDirectory(prefix=temporary_prefix("reach")) as folder:
         log = pathlib.Path(folder, "reach.log")
         log.touch()
         pathlib.Path(folder, "sitecustomize.py").write_text(TRACER % (str(log), sizes, folder, names, UNTRACED.pattern, TEXT_READERS.pattern))
@@ -1449,7 +1502,7 @@ def run_per_hunk(options, task, root, live):
         """Label to result of each row in COPY, a runner's in a clone of COPY of its own."""
         return at_once(found, runners, lambda label, criterion, there: row(label, *criterion, there, options.timeout, live, memory)[2], copy)
 
-    with tempfile.TemporaryDirectory(prefix="run-criteria-hunks-") as folder:
+    with tempfile.TemporaryDirectory(prefix=temporary_prefix("hunks")) as folder:
         made_copies.add(pathlib.Path(folder).resolve())
         # mise refuses an untrusted mise.toml, so a pinned toolchain would fail every check in a clone; trust this run's copies alone
         os.environ["MISE_TRUSTED_CONFIG_PATHS"] = os.pathsep.join(filter(None, [os.environ.get("MISE_TRUSTED_CONFIG_PATHS"), str(pathlib.Path(folder).resolve())]))
@@ -1888,6 +1941,10 @@ def main(args):
         mode = "--pass" if options.samples else "--base" if options.base else "--since" if options.since else "a run at the head"
         usage_parser.refuse(__doc__, f"run-criteria.py: --{wrong[0].replace('_', '-')}: {mode} never reads it")
     prune_kept(root)
+    sweep_stale()
+    for number in (signal.SIGTERM, signal.SIGHUP):
+        if signal.getsignal(number) != signal.SIG_IGN:  # a run under `nohup` keeps ignoring the hangup
+            signal.signal(number, end_on_signal)
     if options.samples:
         return run_with_samples(options, task, root)
     if options.jobs is not None and options.jobs < 1:

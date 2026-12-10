@@ -11,6 +11,7 @@ usage: replay-hook-guards.py
 - orphan: a background wait loop, waiting on a file in a folder that is then removed or under a session process already gone, or by a relative path in a folder then removed, ends within seconds naming what is gone,
   leaving no child, while one whose session lives, or that has none, runs to its end with its own exit status, as does one whose folder is made again within two seconds or
   made only after it starts, or that waits for a folder to go; a plain background command and a foreground loop run as written, and a guard's denial of a background loop wins
+- uv-free: a background wait loop the hook rewrote runs with no `uv` process beside it, so `uv cache clean` on its uv cache ends while the loop runs, and the loop runs to its end
 - missing: a script of this plugin that does not exist is denied naming the plugin's script of that name wherever it stands as a word, in any command, `if`, `while`, `else`, `sh -c '...'`, `eval`, a substitution or
   a backtick included, by `${CLAUDE_PLUGIN_ROOT}`, `$CLAUDE_PLUGIN_ROOT` or `~/`, and any script of this plugin named by `CLAUDE_PLUGIN_ROOT`, which Bash leaves empty,
   is denied naming the path Bash would run and the script's own; the same path as the target of `mv`, `cp` or a redirect, an operand of `git` or `ls`, in a quoted message, a heredoc body
@@ -307,6 +308,25 @@ def orphan(sandbox, work):
     return "; ".join(wrong) or None
 
 
+def uv_free(sandbox, work):
+    cache, stop = work / "uv-cache", work / "uv-free-stop"
+    hooked = rewritten(sandbox, work, f"until test -e {stop}; do sleep 1; done; echo stopped")
+    environment = {**sandbox.environment, "UV_CACHE_DIR": str(cache), "SHELL": "/bin/bash"}
+    job = subprocess.Popen(["bash", "-c", hooked], cwd=work, env=environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
+    try:
+        time.sleep(2)  # as long as a `uv run` takes to take the cache's lock
+        try:
+            cleaned = subprocess.run(["uv", "cache", "clean"], env=environment, capture_output=True, text=True, timeout=15).returncode
+        except subprocess.TimeoutExpired:
+            cleaned = "still waiting on the cache lock after 15 s"
+        stop.touch()
+        out = job.communicate(timeout=30)[0]
+    finally:
+        if job.poll() is None:
+            os.killpg(job.pid, signal.SIGKILL)
+    return None if cleaned == 0 and "stopped" in out else f"`uv cache clean` beside {hooked!r}: {cleaned}; the loop printed {out.strip()[-200:]!r}"
+
+
 SPLIT = ('f="a b"; cmd $f', 'M="python3 x.py"; $M --x', 'for s in "cargo fmt --check" "x y"; do mise exec -- $s; done', 'export f="a b"; ls x$f',
          'f="a b"\necho $(ls ${f})', 'f="a b" && echo "$(ls $f)"', "f='a b'; { cmd $f; }", 'f=a\\ b; cmd $f', 'local f="a b"; cmd $f', 'f="a b"; for x in $f; do :; done',
          'f="a b"; (cmd $f)', 'f="a b"; if true; then cmd $f; fi', 'f="a b"; echo `ls $f`',
@@ -362,7 +382,7 @@ def main(args):
     cases = replay_probe.Cases("hook guards")
     with replay_probe.scratch("hook-guards-") as work:
         sandbox = setup(work)
-        for name, case in (("missing", missing), ("rooted", rooted), ("github", github), ("quotes", quotes), ("order", order), ("install", install), ("orphan", orphan), ("wrapped", wrapped), ("zsh-loop", zsh_loop), ("zsh-split", zsh_split), ("zsh-kept", zsh_kept)):
+        for name, case in (("missing", missing), ("rooted", rooted), ("github", github), ("quotes", quotes), ("order", order), ("install", install), ("orphan", orphan), ("uv-free", uv_free), ("wrapped", wrapped), ("zsh-loop", zsh_loop), ("zsh-split", zsh_split), ("zsh-kept", zsh_kept)):
             problem = case(sandbox, work)
             cases.step(name, not problem, problem)
     return cases.finish()

@@ -4,11 +4,15 @@
 # ///
 """Close a named session once it stops working: send it its exit, answer the dialogs it shows, then close its tab.
 
-usage: close-session.py <name> [--force] [--repository <folder>]
+usage: close-session.py <name> [--force] [--remove-worktree] [--repository <folder>]
 
 Another session's close is refused, exit 2, while a task it holds has an open `BLOCKED:` no `DECIDED:` answered, printing that task's url and question,
 since its worker waits on that answer; `--force` closes it anyway. `--repository` names the checkout, main or worktree, whose board that wait is read from. A session closing itself runs detached, so it closes once the turn ends. TEAMWORK_CLOSE_SESSION_TIMEOUT (default 3600) bounds the
-wait in seconds."""
+wait in seconds.
+
+`--remove-worktree` then runs remove-worktree.py on `<name>` from the home folder, once the session is closed or was not live, whatever that removal keeps,
+and never while the session lives, since a session whose worktree is gone fails every later call; another session's close prints its output, and a
+session closing itself appends the close's and the removal's output to `.teamwork/close-session/closed.log` in the main checkout."""
 import os
 import pathlib
 import subprocess
@@ -22,6 +26,10 @@ import data_folder  # noqa: E402
 import session  # noqa: E402
 import task_state  # noqa: E402
 import usage_parser  # noqa: E402
+
+REMOVE_WORKTREE = pathlib.Path(__file__).resolve().parent / "remove-worktree.py"
+# the interpreter outside uv's cache, which stays when the `uv run` that started a detached close has exited and removed its environment
+BARE_PYTHON = getattr(sys, "_base_executable", None) or sys.executable
 
 # kept TEAMWORK_CLOSE_SESSION_TIMEOUT as a seam: a replay waits seconds, not the hour a live session gets
 TIMEOUT, POLL = float(os.environ.get("TEAMWORK_CLOSE_SESSION_TIMEOUT", 3600)), 1.0
@@ -52,6 +60,12 @@ def close(name):
     print(f"{name} exited and its {closed} closed." if closed else f"{name} exited; its pane was already closed, so nothing more closed.")
 
 
+def remove_worktree(name, root):
+    """remove-worktree.py's exit code for NAME, its output passed through; run from the home folder, since it refuses a caller standing in the worktree it removes."""
+    sys.stdout.flush()
+    return subprocess.run([BARE_PYTHON, REMOVE_WORKTREE, *(["--repository", str(root)] if root else []), name], cwd=pathlib.Path.home(), timeout=TIMEOUT).returncode
+
+
 def waiting(name):
     """Each open question on an open task whose recorded holders name NAME, as (task url, question line); none when the board cannot be read."""
     try:
@@ -68,11 +82,11 @@ def main(args):
         print(__doc__)
         return 0
     args = data_folder.enter(args, __doc__)
-    force = "--force" in args
-    args = [arg for arg in args if arg != "--force"]
+    force, removing = "--force" in args, "--remove-worktree" in args
+    args = [arg for arg in args if arg not in ("--force", "--remove-worktree")]
     if len(args) != 1 or args[0].startswith("-"):
         usage_parser.refuse_call(__doc__, usage_parser.misfit(args, "name"))
-    name = args[0]
+    name, root = args[0], data_folder.main_checkout()
     own = session.own_name() == name
     if not own and not force and (asked := waiting(name)):
         for url, question in asked:
@@ -80,11 +94,17 @@ def main(args):
         print(f"close-session.py: {name} waits on {len(asked)} open question(s) above; answer each by `decide --answers <url>`, or pass --force; nothing closed.", file=sys.stderr)
         return 2
     if own and not os.environ.get("TEAMWORK_CLOSE_SESSION_DETACHED"):  # detached, so it outlives the Bash call that asked for it
-        subprocess.Popen([sys.executable, __file__, name], env={**os.environ, "TEAMWORK_CLOSE_SESSION_DETACHED": "1"},
-                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-        print(f"{name} closes once this turn ends.")
-    else:
-        close(name)
+        log = subprocess.DEVNULL
+        if removing and root:  # its output is read after the session is gone, so it goes to a file
+            (folder := data_folder.folder("close-session")).mkdir(parents=True, exist_ok=True)
+            log = open(folder / "closed.log", "a")
+        # --force, since a session closing itself was never held by its own open question, and the detached run no longer reads as that session
+        subprocess.Popen([sys.executable, __file__, name, "--force", *(["--remove-worktree"] if removing else [])], env={**os.environ, "TEAMWORK_CLOSE_SESSION_DETACHED": "1"},
+                         stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+        print(f"{name} closes once this turn ends" + (f", then its worktree is removed, the output appended to {log.name}." if removing and root else "."))
+        return 0
+    close(name)  # exits on a session still live, so its worktree is never removed under it
+    return remove_worktree(name, root) if removing else 0
 
 
 if __name__ == "__main__":

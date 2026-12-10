@@ -18,7 +18,10 @@ usage: use-board.py reopen <task>
 `<task>` is a number or url; `--repository <folder>` on any verb names the checkout whose board it acts on, and a relative file path is read from it. The script writes the keyword line, so `--text` holds what follows it; a bare `--blocked` or `--reported`
 takes that line from the first line of `--text`. `<names>` and `<numbers>` split by spaces, `""` for none. A write prints its url; a refused one posts nothing, exits 2 and names the fix. Meanings:
 references/task-grammar.md; `--scope`: references/adapters/board-git.md. `read --since <k>` prints only the records after the task's `comment-<k>`, `<k>` a number or that record's url,
-as a heartbeat `changed` line names them."""
+as a heartbeat `changed` line names them.
+
+Plain words caps, a call that breaks one refused and nothing posted: a `--title` holds at most {TITLE_CHARS} characters; a body's summary line (its first paragraph),
+a `--decision` and a criterion name hold at most {SENTENCE_WORDS} words and {SENTENCE_BREAKS} `,`, `;` or `:`; none names a task by its `#n`."""
 import argparse
 import difflib
 import pathlib
@@ -39,6 +42,9 @@ import task_state  # noqa: E402
 import related_work  # noqa: E402
 import session  # noqa: E402
 import usage_parser  # noqa: E402
+
+# the caps the write path checks, so the usage states the numbers it refuses by
+__doc__ = __doc__.format(TITLE_CHARS=task_state.TITLE_CHARS, SENTENCE_WORDS=task_state.SENTENCE_WORDS, SENTENCE_BREAKS=task_state.SENTENCE_BREAKS)
 
 # the option that carries each keyword's line, so a text file that opens with a keyword is refused naming it
 LINE_OPTIONS = {task_state.ASK: "--blocked", task_state.INFORM: "--reported", task_state.ANSWER: "--decision"}

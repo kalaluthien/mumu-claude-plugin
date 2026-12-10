@@ -28,7 +28,7 @@ CALLS = {
     "skills/kick-off/scripts/answer-prompt.py": [["name", "1"]],
     "skills/kick-off/references/estimation/scripts/backtest-estimate.py": [["--from-json", "history"]],
     "skills/kick-off/scripts/check-criteria.py": [["--task", "1", "body"]],
-    "skills/kick-off/scripts/close-session.py": [["name"]],
+    "skills/kick-off/scripts/close-session.py": [["name"], ["name", "--remove-worktree"]],
     "skills/kick-off/scripts/convert-records.py": [["--repository", "."]],
     "skills/kick-off/references/estimation/scripts/estimate-task-time.py": [["--from-json", "history", "--expect-restarts", "1", "--wait", "name=1", "--seed", "1", "url"]],
     "skills/kick-off/references/worker/scripts/list-additions.py": [["1"]],

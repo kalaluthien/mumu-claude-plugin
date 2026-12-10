@@ -9,12 +9,15 @@ per case, then `PASS remove from inside` or `FAIL remove from inside`; exit 1 on
 - `printed-call`: that printed call, run from the worktree, removes the worktree;
 - `subfolder`: called from a folder under the worktree, it removes nothing and exits 2;
 - `linked`: called from inside the worktree with `--repository` a symbolic link to the main checkout, it removes nothing and exits 2;
-- `outside`: called from the main checkout, it removes the worktree.
+- `outside`: called from the main checkout, it removes the worktree;
+- `close-first`: a worker closing itself from its worktree by `close-session.py <name> --remove-worktree`, its branch holding an unmerged commit, is closed,
+  then its worktree removed and the branch kept, the close's line before the removal's in the log the detached close writes.
 
 usage: replay-remove-from-inside.py"""
 import pathlib
 import shlex
 import sys
+import time
 
 SKILL = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SKILL.parents[1] / "lib"))
@@ -26,6 +29,24 @@ SCRIPTS = SKILL / "scripts"
 
 def worktree(box, name="probe-worker"):
     return pathlib.Path(box.python(SCRIPTS / "add-worktree.py", name, "main").stdout.strip())
+
+
+def close_first(cases, box):
+    box.herdr([replay_probe.agent("probe-closing-worker", 2)])
+    tree = worktree(box, "probe-closing-worker")
+    replay_probe.write_text(tree, "work.txt", "unmerged\n")
+    box.git("add", "work.txt", cwd=tree)
+    box.git("commit", "-qm", "unmerged work", cwd=tree)
+    closing = box.python(SCRIPTS / "close-session.py", "probe-closing-worker", "--remove-worktree", pane="w1:p2", cwd=tree, TEAMWORK_CLOSE_SESSION_TIMEOUT="20")
+    log = box.repository / ".teamwork" / "close-session" / "closed.log"
+    end = time.monotonic() + 40
+    while (tree.exists() or "kept" not in (log.read_text() if log.exists() else "")) and time.monotonic() < end:  # the detached close runs on after the call
+        time.sleep(0.2)
+    text = log.read_text() if log.exists() else ""
+    closed, kept = text.find("probe-closing-worker exited"), text.find("branch probe-closing-worker kept")
+    live = [each["name"] for each in box.herdr_state()["agents"]]
+    cases.step("close-first", closing.returncode == 0 and not live and not tree.exists() and 0 <= closed < kept and box.git("branch", "--list", "probe-closing-worker").strip(),
+               [closing.returncode, closing.stdout, closing.stderr, live, tree.exists(), text])
 
 
 def main(args):
@@ -55,6 +76,7 @@ def main(args):
         tree = worktree(box, "probe-other-worker")
         outside = box.python(SCRIPTS / "remove-worktree.py", "probe-other-worker", cwd=box.repository)
         cases.step("outside", outside.returncode == 0 and not tree.exists(), [outside.returncode, outside.stdout, outside.stderr])
+        close_first(cases, box)
     return cases.finish()
 
 

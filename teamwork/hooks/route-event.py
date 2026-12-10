@@ -420,6 +420,8 @@ def runs_zsh():
 # a loop that sleeps between tries is a wait, whose roots are what it waits on, while any other job is bounded by its own work
 WAIT_LOOP = re.compile(r"\b(?:until|while)\b.*\bsleep\b", re.DOTALL)
 WATCH_JOB = ROOT / "hooks" / "watch-job.py"
+# the interpreter uv ran this hook on, outside uv's cache, since a `uv run` alive beside the loop, as watch-job.py's shebang starts, holds the cache lock and `uv cache clean` waits on it
+BARE_PYTHON = getattr(sys, "_base_executable", None) or sys.executable
 
 
 def watched_wait(event):
@@ -427,7 +429,7 @@ def watched_wait(event):
     tool_input = event.get("tool_input") or {}
     command = tool_input.get("command") or ""
     if tool_input.get("run_in_background") and WAIT_LOOP.search(command):
-        return {**tool_input, "command": f"{shlex.quote(str(WATCH_JOB))} {shlex.quote(command)}"}
+        return {**tool_input, "command": f"{shlex.quote(BARE_PYTHON)} {shlex.quote(str(WATCH_JOB))} {shlex.quote(command)}"}
     return None
 
 

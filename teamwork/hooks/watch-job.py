@@ -72,7 +72,11 @@ def main(args):
         why = f"its session's process {session} is gone" if session and not alive(session) else f"{gone[0]} is gone" if gone else None
         if why and job.poll() is None:
             print(f"watch-job: ended this wait loop, since {why}, so nothing can still want what it waits for", file=sys.stderr, flush=True)
+            # the watcher outlives its own signal and exits as `uv run` did on it, 128 plus its number, since the shell that runs it may exec it in its place
+            signal.signal(signal.SIGTERM, signal.SIG_IGN)
             os.killpg(os.getpgid(0), signal.SIGTERM)
+            job.wait()
+            return 128 + signal.SIGTERM
     return job.returncode
 
 

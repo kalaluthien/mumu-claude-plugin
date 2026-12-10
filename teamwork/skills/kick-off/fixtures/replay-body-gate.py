@@ -9,6 +9,8 @@ cut-offs, and print `ok <case>` or `fail <case>: <what it saw>` per case, then `
 - `warned`: a filing of a body whose criterion names no `covers:`, and an edit of a filed task to it, exits 0, stores it and prints the `no covers` advice on
   stderr, while the same body with a label for a criterion name is refused and stored nowhere; check-criteria.py exits 0 on the first and 1 on the second,
   whose only other defect is a `write:` line;
+- `caps`: `use-board.py --help` and a call it cannot read state the Plain words caps by the numbers the write path refuses by, and a filing whose title is one
+  character past that cap exits 2 and posts nothing;
 - `shown`: the pane's list shows the filed task's criterion sentence on its `☐` line;
 - `shared`: the Goal fix a refused filing prints is the one check-criteria.py prints for the same body, and no script holds a second copy of the rule;
 - `held <row>`: an edit of another line of a body written straight to the board with the row's defect, as a body filed before the rule was, is stored;
@@ -28,6 +30,7 @@ LIB = SKILL.parents[1] / "lib"
 sys.path.insert(0, str(LIB))
 import criteria_check  # noqa: E402
 import replay_probe  # noqa: E402
+import task_state  # noqa: E402
 import usage_parser  # noqa: E402
 
 USE = SKILL / "scripts" / "use-board.py"
@@ -92,6 +95,12 @@ def replay(box):
                                           use("edit", task, "--body", body(row, bad), "--reason", f"adds a {row} defect", "--base", sha(task)))
             step(f"{verb} {row}", task and done.returncode == 2 and message in done.stderr and ref() == before,
                  f"filed: {filed.stderr}; exit {done.returncode}, board moved {ref() != before}, {done.stderr}")
+
+    caps = [f"at most {task_state.TITLE_CHARS} characters", f"at most {task_state.SENTENCE_WORDS} words and {task_state.SENTENCE_BREAKS} `,`, `;` or `:`"]
+    usages = [use("--help").stdout, use("file", "--title").stderr]
+    before = ref()
+    long = use("file", "--title", "P" * (task_state.TITLE_CHARS + 1), "--body", body("good", GOOD))
+    step("caps", all(cap in usage for cap in caps for usage in usages) and long.returncode == 2 and ref() == before, [caps, usages[-1][-400:], long.returncode, long.stderr])
 
     shown = box.python(LISTER, "").stdout
     step("shown", f"☐ {NAME}" in shown and f"○ {NAME}" not in shown, shown)
