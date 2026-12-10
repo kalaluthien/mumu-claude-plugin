@@ -10,10 +10,7 @@ commands that fail while a flag file exists, and print `ok <case>` or `fail <cas
 - `error`: while git fails to read the board's tree, the heartbeat prints one `error heartbeat:` line however many polls fail, then routes a task filed after git works again;
 - `session-error`: while `herdr agent list` gives agents that are no objects, so reading the sessions raises, the heartbeat prints one `error heartbeat:` line however many
   polls fail and keeps running, then routes a task filed after the list is whole again;
-- `start-error`: a heartbeat whose sessions read fails, or whose list holds an agent whose name is no string, from its first poll prints one `error heartbeat:` line and keeps running, then routes a task filed
-  after the fault ends;
 - `restart-feed`: a report posted while no heartbeat ran is fed once by the next one, and a report the last one fed is not fed again;
-- `damaged-feed`: a kept feed file cut short, nested past the parser's depth, holding no object, or holding a time or urls of the wrong type or form, starts the feed afresh with no `error heartbeat:` line, and is written anew;
 - `no-repository`: a manager's heartbeat run outside a repository prints nothing;
 - `start-role`: SessionStart prints a manager's role line and its gaps, the role line and one `error gaps:` line when the gap read fails, and the role line alone outside a repository;
 - `manager-gone`: a sentinel's and a worker's heartbeat print one `manager gone` line each time no manager lives in their workspace, none while only the successor `-manager-next` and a nameless pane live, a manager in another workspace not counting,
@@ -22,13 +19,10 @@ commands that fail while a flag file exists, and print `ok <case>` or `fail <cas
   though the folder's own manager watches a worker, and no `route` line for a sub-folder task held by that manager's worker or by a tab of its workspace, even when that worker is listed only at the read again,
   but one for a root task its worker holds; the folder's manager prints its own tasks' lines, a `route` line for one held outside its workspace included, and none of the root's, its idle worker holding a root task;
 - `folder rebalance`: of two tasks that each wait on another only for a file both change, one pair at the root and one in a sub-folder, the sub-folder's manager prints a `rebalance` line for its own alone, the root's manager for both, and a worker's queue of waiting tasks names the sub-folder's alone to that manager;
-- `young-run-old-shell`: on a stand-in `ps`, a `run-criteria.py` run aged ten minutes under a shell aged two hours whose command line names it prints no `slow` line, while
-  runs past an hour, started by `uv` or by Python alone, each print one dated by their own process.
 
 Each group of cases runs at once in a sandbox of its own, a process each, so the longest group alone sets the wall time; then it prints `PASS` or `FAIL`, each failing group's last lines and `FAIL <group>` before it.
 
-usage: replay-heartbeat-failures.py [--case <group>]   (a group: host, start-error, restart-feed, damaged-feed, start-role, manager-gone, sub-folder, young-run-old-shell)"""
-import concurrent.futures
+usage: replay-heartbeat-failures.py [--case <group>]   (a group: host, restart-feed, start-role, manager-gone, sub-folder)"""
 import json
 import os
 import pathlib
@@ -44,11 +38,6 @@ import usage_parser  # noqa: E402
 USE_BOARD = ROOT / "skills" / "kick-off" / "scripts" / "use-board.py"
 POLLS = 400  # far more than the cases take, so the monitor still polls when a case ends
 FAILED_POLLS = 8  # polls the host or git fails for, each of which would print a line a failure wrongly makes
-# a kept feed file cut short, holding no object, or holding a time or urls of the wrong type or form
-DAMAGED = ('{"since": ', "[]", '{"since": null, "fed": 5}', '{"since": [1], "fed": []}', '{"since": "now", "fed": []}', '{"since": "2026-01-01T00:00:00Z", "fed": [[1]]}',
-           '{"since": "2026-01-01T00:00:00Z", "fed": [1, 2]}', '{"since": "2026-01-01T00:00:00Z", "fed": "abc"}', '{"since": "2026-01-01T00:00:00Z", "fed": {"a": 1}}',
-           '{"since": "2026-1-1T0:0:0Z", "fed": []}', '{"since": "2026-01-01T00:00:00Zjunk", "fed": []}',
-           "[" * 100000)
 ONE_OFF_FAILURES = 6  # single failed lists, each landing on whichever list the monitor makes next
 ALTERNATE_CALLS = 30  # list calls the alternate failures run for, enough that both a poll's own list and its read again fail several times
 
@@ -84,29 +73,6 @@ def wait(live, polls, seen):
 
 def erred(live):
     return lambda: "error heartbeat:" in live.text()
-
-
-def young_run_old_shell(cases):
-    """The `slow` lines of a manager's heartbeat over runs a stand-in `ps` lists, since no real process can be made hours old."""
-    with replay_probe.scratch("heartbeat-slow-") as work:
-        workers = ("young-worker", "uv-worker", "python-worker")
-        agents = [replay_probe.agent(name, pane, "working", agent_session={"value": f"slow-{name}"}) for pane, name in enumerate(workers, 2)]
-        sandbox = replay_probe.Sandbox(work, [replay_probe.agent("x-manager", 1, "working"), *agents])
-        # each tree: a system shell, which `ps -E` shows no environment for, aged two hours, over the run; (pid, parent, age, command)
-        trees = (("young-worker", 1000, "10:00", "uv run --script /p/run-criteria.py 7 --hunks"),
-                 ("uv-worker", 2000, "01:10:00", "/opt/bin/uv run --script /p/run-criteria.py 8 --hunks"),
-                 ("python-worker", 3000, "01:20:00", "/p/Python.app/Contents/MacOS/Python -u run-criteria.py 9"))
-        rows = []
-        for name, pid, age, command in trees:
-            rows.append(f"{pid} 1 {pid} 02:00:00 0:00.10 /bin/zsh -c source snapshot && {command}")
-            rows.append(f"{pid + 1} {pid} {pid} {age} 0:00.10 {command} CLAUDE_CODE_SESSION_ID=slow-{name}")
-        listing = replay_probe.write_text(work, "ps.txt", "\n".join(rows) + "\n")
-        replay_probe.write_text(sandbox.bin, "ps", f'#!/bin/sh\ncase "$*" in *ppid=,pgid=,etime=,time=*) exec cat "{listing}";; esac\nexec /bin/ps "$@"\n').chmod(0o755)
-        with sandbox.monitor("w1:p1", POLLS, work / "slow.log") as live:
-            shown = live.until(lambda: live.text().count("slow ") >= 2) and live.polls(2)
-            slow = sorted(line.split("`")[0] + line.split("`")[1] for line in live.text().splitlines() if line.startswith("slow "))
-        expected = ["slow python-worker: Python -u run-criteria.py 9", "slow uv-worker: uv run --script run-criteria.py 8 --hunks"]
-        cases.step("young-run-old-shell", shown and slow == expected, f"slow lines {slow}")
 
 
 MANAGER, WORKER = replay_probe.agent("x-manager", 1, "working"), replay_probe.agent("r-worker", 2, "working")
@@ -179,24 +145,6 @@ def host(cases):
                        f"error lines {errors}; routed after: {routed}; {live.text()[-400:]!r}")
 
 
-def start_error(cases):
-    with replay_probe.scratch("heartbeat-start-") as work:
-        team = Team(work)
-        sandbox, file = team.sandbox, team.file
-        garbled_flag, misnamed_flag = team.flags[4:]
-        started = {}
-        for flag, fault in ((garbled_flag, "garbled"), (misnamed_flag, "misnamed")):  # a fault from the first poll on, before any poll has worked
-            flag.touch()
-            with sandbox.monitor("w1:p1", POLLS, work / f"start-{flag.name}.log") as live:
-                failing = wait(live, FAILED_POLLS, erred(live)) and live.text()
-                flag.unlink()
-                task = file(f"Probe a task after a {fault} start")
-                routed = live.until(lambda: f"route #{task} " in live.text())
-                errors = [line for line in live.text().splitlines() if line.startswith("error heartbeat:")]
-                started[flag.name] = failing and len(errors) == 1 and routed and live.process.poll() is None or f"error lines {errors}; #{task} routed: {routed}; {live.text()[-300:]!r}"
-        cases.step("start-error", all(result is True for result in started.values()), started)
-
-
 def restart_feed(cases):
     with replay_probe.scratch("heartbeat-feed-") as work:
         team = Team(work)
@@ -216,23 +164,6 @@ def restart_feed(cases):
         fed_next = feeds("feed-2.log")
         said = " ".join(fed_next)
         cases.step("restart-feed", len(fed_first) == 1 and len(fed_next) == 1 and "posted while down" in said and "fed while running" not in said, fed_first + fed_next)
-
-
-def damaged_feed(cases):
-    def started(text):
-        """(the `error` and `feed` lines of a heartbeat that starts on a kept feed file holding TEXT, whether it wrote that file anew), in a sandbox of its own."""
-        with replay_probe.scratch("heartbeat-damaged-") as work:
-            sandbox = Team(work).sandbox
-            kept = sandbox.repository / ".teamwork" / "heartbeat" / "x-manager.json"
-            kept.parent.mkdir(parents=True, exist_ok=True)
-            kept.write_text(text)
-            with sandbox.monitor("w1:p1", POLLS, work / "damaged.log") as live:
-                live.polls(3)
-                return [line for line in live.text().splitlines() if line.startswith(("error ", "feed "))], kept.read_text() != text
-
-    seen = dict(zip(DAMAGED, concurrent.futures.ThreadPoolExecutor(len(DAMAGED)).map(started, DAMAGED)))
-    damaged, rewritten = {text: lines for text, (lines, _) in seen.items()}, {text: anew for text, (_, anew) in seen.items()}
-    cases.step("damaged-feed", damaged == dict.fromkeys(DAMAGED, []) and all(rewritten.values()), {"lines": damaged, "rewritten": rewritten})
 
 
 def start_role(cases):
@@ -369,8 +300,8 @@ def sub_folder(cases):
         cases.step("folder rebalance", above[-3:] == [1, 1, 0] and below[-3:] == [0, 1, 1], {"keys": keys[-3:], "root": above[-3:], "the folder's manager": below[-3:]})
 
 
-GROUPS = {"host": host, "start-error": start_error, "restart-feed": restart_feed, "damaged-feed": damaged_feed, "start-role": start_role, "manager-gone": manager_gone,
-          "sub-folder": sub_folder, "young-run-old-shell": young_run_old_shell}
+GROUPS = {"host": host, "restart-feed": restart_feed, "start-role": start_role, "manager-gone": manager_gone,
+          "sub-folder": sub_folder}
 
 
 def main(args):

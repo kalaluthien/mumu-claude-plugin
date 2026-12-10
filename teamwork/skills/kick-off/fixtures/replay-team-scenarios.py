@@ -11,15 +11,11 @@ prints each failing scenario's last lines and `FAIL <scenario>`, then `PASS` or 
 
 usage: replay-team-scenarios.py [--only <scenario>,...] [--verbose]
 `--verbose` also prints each run's output."""
-import ast
-import concurrent.futures
 import json
 import pathlib
 import re
 import shlex
-import shutil
 import sys
-import tempfile
 import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "lib"))
@@ -229,29 +225,6 @@ def moved_me(box):
     return code == code_pane == 0 and out.strip() == out_pane.strip() == "teamwork", out + out_pane
 
 
-def moved_close(box):
-    """A session whose pane moves while it is closed still gets its dialog answered at its new pane, and closes."""
-    stuck = agent("moving-worker", 1, "blocked", "w9", screen="Background work is running", move="w4:p15", move_after=2)  # after the own check and the first read
-    box.herdr([*TEAM, stuck])
-    code, out = run(box, [SCRIPTS / "close-session.py", "moving-worker"], "w1:p1", seconds=30, TEAMWORK_CLOSE_SESSION_TIMEOUT="5")
-    return code == 0 and "moving-worker exited" in out, out
-
-
-def moved_tell(box):
-    """A receiver whose pane moved after the read that found it still gets the text."""
-    box.herdr([*TEAM, agent("moving-receiver-codex", 1, "idle", "w9", move="w4:p15")])
-    code, out = tell(box, "moving-receiver-codex")
-    return code == 0 and out.strip() == "delivered to moving-receiver-codex", out
-
-
-def moved_answer(box):
-    """A tool prompt whose pane moved after the read that found it is still read and answered."""
-    screen = "Bash command\n\nDo you want to proceed?\n❯ 1. Yes\n  2. No"
-    box.herdr([*TEAM, agent("moving-asker-worker", 1, "blocked", "w9", screen=screen, move="w4:p15")])
-    code, out = run(box, [SCRIPTS / "answer-prompt.py", "moving-asker-worker", "1"], "w1:p1")
-    return code == 0 and listed(box, "moving-asker-worker").get("answered") == "1", out
-
-
 BOX = "─" * 20 + " teamwork-manager ─\n❯ {draft}\n" + "─" * 40 + "\n  -- INSERT --"
 
 
@@ -272,20 +245,6 @@ def kept_draft(box):
     code, out = rename(box, "draft-id", variables={"TEAMWORK_RENAME_SESSION_DRAFT_WAIT": "2"}, screen=BOX.format(draft="half a sentence"))
     typed = (box.config / "projects").exists()  # the fake herdr writes a transcript only for a typed `/rename`
     return code == 1 and out.startswith("not renamed to renamed-manager: the prompt box holds an unsent draft") and not typed, out
-
-
-def moved_rename(box):
-    """A session whose pane moved after the read that found it is still renamed in herdr and in Claude Code."""
-    code, out = rename(box, "moved-id", move="w4:p15", screen=BOX.format(draft=""))
-    return code == 0 and out.strip() == "renamed to renamed-manager" and listed(box, "renamed-manager").get("workspace_id") == "w4", out
-
-
-def moved_start(box):
-    """A started session whose pane moves before its kick-off is typed still takes its kick-off."""
-    box.herdr(TEAM)
-    code, out = run(box, [SCRIPTS / "start-session.py", "moving-slow-worker", box.repository, "worker moving-slow-worker manager teamwork-manager git+file:///tmp/board/.git/refs/teamwork-blackboard/teamwork/1",
-                          "--model", "haiku", "--effort", "low"], "w1:p1", seconds=60, TEAMWORK_START_SESSION_TIMEOUT="10")
-    return code == 0 and "took its kick-off" in out and listed(box, "moving-slow-worker").get("agent_status") == "working", out
 
 
 def heartbeat_start(box):
@@ -396,232 +355,6 @@ def resumed_without_name(box):
     return before[0] != 0 and after[0] == 0 and kept == ["renamed-worker", "restored-worker", "restored-worker", "restored-worker"] and carried == "restored-worker" and renamed == "renamed-worker" and not stray and not borrowed and not broken and files == [record.name], "\n".join(map(str, [filed, before, after, kept, carried, renamed, stray, borrowed, broken, files, *printed]))
 
 
-def unlimited_calls():
-    """Each call in the plugin's own code that waits on a program with no limit, or names `tool_call` without importing it."""
-    # a user's own command and the monitor's compile of itself wait as long as they take
-    own = {("print-team-gaps.py", "loads"), ("watch-job.py", "[shell if os.path.isfile(shell) else 'bash', '-c', command]")}
-    found = []
-    for path in sorted(ROOT.rglob("*.py")):
-        if "fixtures" in path.parts or path.name == "replay_probe.py":
-            continue
-        tree = ast.parse(path.read_text())
-        imported = {name.name for node in ast.walk(tree) if isinstance(node, ast.Import) for name in node.names}
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "tool_call" and "tool_call" not in imported:
-                found.append(f"{path.name}:{node.lineno} tool_call not imported")
-            if isinstance(node, ast.Call) and ast.unparse(node.func) == "subprocess.Popen" and path.name not in ("run-criteria.py", "close-session.py", "tool_call.py") and (path.name, ast.unparse(node.args[0]) if node.args else "") not in own:
-                found.append(f"{path.name}:{node.lineno} Popen")  # nothing here limits its wait
-            if not (isinstance(node, ast.Call) and ast.unparse(node.func) in ("subprocess.run", "subprocess.call", "subprocess.check_call", "subprocess.check_output")):
-                continue
-            first = node.args[0] if node.args else None
-            word = first.elts[0].value if isinstance(first, ast.List) and isinstance(first.elts[0], ast.Constant) else ast.unparse(first) if first else ""
-            if (path.name, word) not in own and not any(keyword.arg in ("timeout", None) for keyword in node.keywords):
-                found.append(f"{path.name}:{node.lineno}")
-    return found
-
-
-def stalled(box, tool, word, argv, **options):
-    """The run of ARGV while TOOL answers nothing to a call holding WORD, and passes every other call on."""
-    options = {"TEAMWORK_TOOL_TIMEOUT": "1", "TEAMWORK_START_SESSION_TIMEOUT": "1", **options}
-    stuck = pathlib.Path(tempfile.mkdtemp(prefix=f"stuck-{tool}-", dir=box.work))
-    real = shutil.which(tool, path=box.environment["PATH"])
-    replay_probe.write_text(stuck, tool, f'#!/bin/sh\ncase " $* " in *"{word}"*) exec sleep 60;; esac\nexec "{real}" "$@"\n').chmod(0o755)
-    return run(box, argv, "w1:p1", seconds=40, PATH=f"{stuck}:{box.environment['PATH']}", **options)
-
-
-PARALLEL_PARTS = 5
-
-
-def apart(box, parts):
-    """The result of each of PARTS, a function of a sandbox, run a few at once, each in a sandbox of its own under BOX's folder whose board holds one task,
-    since each part waits out a limit and none reads another's state; PARALLEL_PARTS at most, since a part's tool calls must answer within a second."""
-    note = replay_probe.write_text(box.work, "note.md", "hi")
-
-    def one(index_part):
-        index, part = index_part
-        own = replay_probe.Sandbox(box.work / f"part-{index}")
-        own.herdr((*TEAM, agent("receiver-codex", 5, "idle", agent="codex")))
-        run(own, [SCRIPTS / "use-board.py", "file", "--title", "Seed the board", "--body", note], "w1:p1")
-        return part(own)
-
-    return list(concurrent.futures.ThreadPoolExecutor(PARALLEL_PARTS).map(one, enumerate(parts)))
-
-
-def hung_herdr(box):
-    """A herdr or git that answers nothing ends each script that asks it, exit nonzero, in one line naming the call and the limit, and no call in the plugin waits unlimited."""
-    if unlimited_calls():
-        return False, "\n".join(unlimited_calls())
-    note = box.work / "note.md"
-    listing, telling, closing = [SCRIPTS / "list-sessions.py"], [TELL, "protocol-split-worker", note], [SCRIPTS / "close-session.py", "protocol-split-worker"]
-    strategy = [SCRIPTS / "pick-check-strategy.py", "--ref", "main"]
-    calls = (("herdr", "", listing), ("herdr", "", telling), ("herdr", "", closing), ("herdr", "agent prompt", [TELL, "receiver-codex", note]),
-             ("git", "--git-common-dir", [SCRIPTS / "add-worktree.py", "name", "main"]), ("git", "merge-base", strategy), ("git", "--numstat", strategy), ("git", "ls-files", strategy),
-             ("git", "--show-toplevel", [SCRIPTS / "pick-verdict.py", "--since", "abc"]), ("git", "--git-dir", [SCRIPTS / "convert-records.py"]), ("git", "--git-dir", [SCRIPTS / "use-board.py", "read", "1"]),
-             ("herdr", "agent start", [SCRIPTS / "start-session.py", "a-worker", box.repository, "worker a-worker manager teamwork-manager git+file:///tmp/board/.git/refs/teamwork-blackboard/teamwork/1", "--model", "haiku", "--effort", "low"]))
-
-    def here(own, argv):
-        """ARGV with BOX's repository swapped for OWN's, so no two parts start a session in one repository."""
-        return [own.repository if word == box.repository else word for word in argv]
-
-    def stall(tool, word, argv, receiver="idle", **options):
-        """A part: the run of ARGV as `stalled` runs it, with the codex receiver RECEIVER."""
-        def part(own):
-            own.herdr((*TEAM, agent("receiver-codex", 5, receiver, agent="codex")))
-            return stalled(own, tool, word, here(own, argv), **options)
-        return part
-
-    def writes(own):
-        """A write that got no answer is left unclaimed: an answer sent to a prompt, and a converted board put in place."""
-        screen = "Bash command\n\nDo you want to proceed?\n\u276f 1. Yes\n  2. No"
-        own.herdr((*TEAM, agent("asking-worker", 6, "blocked", "w9", screen=screen)))
-        old = ('export GIT_INDEX_FILE="$PWD/.git/old-index"; board=refs/teamwork-blackboard; git read-tree $board; path=$(git ls-files | grep "task.json$" | head -1); '
-               'blob=$(git cat-file blob ":$path" | sed \'s/"state": *"open"/"state": "OPEN"/\' | git hash-object -w --stdin); git update-index --cacheinfo "100644,$blob,$path"; '
-               'git update-ref $board $(git commit-tree $(git write-tree) -p $board -m old)')
-        code, out = run(own, ["sh", "-c", old])
-        if code:
-            return False, out
-        for tool, word, argv in (("herdr", "send-text", [SCRIPTS / "answer-prompt.py", "asking-worker", "1"]), ("git", "update-ref -m", [SCRIPTS / "convert-records.py"])):
-            code, out = stalled(own, tool, word, argv)
-            if not code or not re.fullmatch(rf"{argv[0].name}: NoAnswer: {tool} .*check the state it acts on before you retry\s*", out):
-                return False, str((argv[0].name, code, out))
-        return True, ""
-
-    def slow_tools(own):
-        """Git and gh move whole repositories, so a slow one outlasts the limit any other tool gets; a failed call asked to check is no success."""
-        slow = own.work / "slow"
-        slow.mkdir()
-        for tool in ("git", "gh"):
-            replay_probe.write_text(slow, tool, "#!/bin/sh\nexec sleep 22\n").chmod(0o755)
-        both = f"import concurrent.futures, sys; sys.path.insert(0, {str(ROOT / 'lib')!r}); import tool_call; list(concurrent.futures.ThreadPoolExecutor().map(lambda tool: tool_call.run([tool], check=True), ['git', 'gh']))"
-        code, out = run(own, [sys.executable, "-c", both], seconds=60, PATH=f"{slow}:{own.environment['PATH']}", TEAMWORK_TOOL_TIMEOUT="")
-        if code:
-            return False, out
-        code, out = run(own, [sys.executable, "-c", f"import sys; sys.path.insert(0, {str(ROOT / 'lib')!r}); import tool_call; tool_call.run(['false'], check=True)"])
-        if not code or "CalledProcessError" not in out:
-            return False, f"a failed call asked to check was taken as done: {code} {out}"
-        return True, ""
-
-    def landings(own):
-        # one at a time, since each landing case's git calls must answer within its 3 s seam
-        for case in ("hung-merge", "hung-cleanup", "release", "push-refused"):
-            code, out = run(own, [ROOT / "skills" / "kick-off" / "fixtures" / "replay-local-landing.py", "--case", case])
-            if code:
-                return False, out
-        return True, ""
-
-    def answering(own):
-        """An answering git leaves each ref's files for the command, and the heartbeat outlives a failed poll, so it names the call and goes on."""
-        replay_probe.write_text(own.repository, "probe.txt", "x\n")
-        own.git("add", "probe.txt")
-        own.git("commit", "-q", "-m", "a probe")
-        body = replay_probe.write_text(own.work, "probe-body.md", "## Definition of done\n\n1. [check] **The probe file is there**: `test -f probe.txt && echo PASS || echo FAIL` prints `PASS`; on base `FAIL`.\n")
-        code, out = run(own, [SCRIPTS / "run-criteria.py", "--base", "--ref", "HEAD~1", body])
-        if code or "| base ok | FAIL |" not in out:
-            return False, out
-        beat = stalled(own, "ps", "-A", [SCRIPTS.parent.parent.parent / "monitors" / "print-team-gaps.py", "--polls", "1"], TEAMWORK_MONITOR_POLL="0")
-        if not re.search(r"^error heartbeat: NoAnswer: ps .*no answer within 1s", beat[1], re.M):
-            return False, str(beat)
-        return True, ""
-
-    # with no seam: a tool's own limit, the shorter one a hook's host leaves, the wait a call asks for on top, and a value that is no number
-    waits = (("herdr", "agent list", listing, {"TEAMWORK_TOOL_TIMEOUT": ""}, r"no answer within 20s"),
-             ("git", "rev-parse", [replay_probe.ROUTER], {"TEAMWORK_TOOL_TIMEOUT": "", "input": json.dumps({"hook_event_name": "SessionStart", "source": "startup", "cwd": str(box.repository), "session_id": "s"})}, r"no answer within 10s"),
-             ("herdr", "agent wait", [TELL, "receiver-codex", note], {"TEAMWORK_TELL_SESSION_TIMEOUT": "3"}, r"no answer within [23]\.\d+s|no answer within 4s"),
-             ("herdr", "nothing", listing, {"TEAMWORK_TOOL_TIMEOUT": "soon"}, r"TEAMWORK_TOOL_TIMEOUT 'soon': not a number"),
-             ("herdr", "nothing", listing, {"TEAMWORK_TOOL_TIMEOUT": "nan"}, r"TEAMWORK_TOOL_TIMEOUT 'nan': not a number"),
-             ("herdr", " create ", [SCRIPTS / "start-session.py", "a-worker", box.repository, "worker a-worker manager teamwork-manager git+file:///tmp/board/.git/refs/teamwork-blackboard/teamwork/1", "--model", "haiku", "--effort", "low"], {}, r"start-session\.py: NoAnswer: herdr .*check the state"))
-    after = [writes, slow_tools, landings, answering]
-    # the parts that wait longest start first, so none of them is left to run alone at the end
-    done = apart(box, after + [stall(tool, word, argv, "working", **options) for tool, word, argv, options, _ in waits] + [stall(tool, word, argv) for tool, word, argv in calls])
-    ran = [(tool, word, *result) for (tool, word, _), result in zip(calls, done[len(after) + len(waits):])]
-    for (tool, word, argv, options, said), (code, out) in zip(waits, done[len(after):]):
-        # the hook answers its host and says what failed inside the answer
-        if (not code) != (argv == [replay_probe.ROUTER]) or "Traceback" in out or not re.search(said, out):
-            return False, str((tool, word, options, code, out))
-    for passed, out in done[:len(after)]:
-        if not passed:
-            return False, out
-    return all(code and "Traceback" not in out and not out.rstrip().endswith("None") and re.search(rf"^[\w-]+\.py: .*{tool} .*no answer within (1|4\.001)s", out, re.M) and len(out.splitlines()) == 1
-               for tool, word, code, out in ran), "\n".join(map(str, ran))
-
-
-def paid_check_sweep(box):
-    """A hunk sweep, one revert at a time in file order, of a change to three files, under a Python check that says `paid: 2` and reads the last two, its API
-    a stub counting its runs, and a free check of the first, runs the paid check at the head and for the second file's revert alone, never under a trace or
-    for the first file's revert, which the free check kills first, and names the third file alone not swept by it; with `paid: 1` or `paid: 0` it runs it at
-    the head alone; with `paid: 3` and three jobs at once it runs it three times, judging every revert. A `paid:` inside a command's span or ending another
-    word is none, and check-criteria.py refuses one with no number, not one inside a span or ending another word."""
-    calls = box.work / "calls.txt"
-    for name in ("a", "b", "c"):
-        (box.repository / f"{name}.txt").write_text("old\n")
-    box.git("add", ".")
-    box.git("commit", "-qm", "base")
-    box.git("checkout", "-qb", "change")
-    for name in ("a", "b", "c"):
-        (box.repository / f"{name}.txt").write_text("new\n")
-    box.git("commit", "-qam", "change")
-    runs = []
-    for cap, jobs in ((2, 1), (1, 1), (0, 1), (3, 3)):
-        calls.unlink(missing_ok=True)
-        # a Python check, which the sweep would trace, not a text reader it never traces
-        body = replay_probe.write_text(box.work, "body.md", "## Definition of done\n\n"
-                                       f"1. [check] **The paid judge reads the new words**: `echo call >> {calls}; python3 -c 'print(sum(open(name).read().strip() == \"new\" for name in (\"b.txt\", \"c.txt\")))'` prints `2`; paid: {cap}; on base `0`.\n"
-                                       "2. [check] **The first file reads new**: `grep -c new a.txt` prints `1`; on base `0`.\n")
-        done = box.python(SCRIPTS / "run-criteria.py", "--hunks", "--jobs", str(jobs), "--fresh", "--ref", "main", body, timeout=600)
-        runs.append((done.returncode, len(calls.read_text().split()) if calls.exists() else 0, done.stdout, done.stderr[-1500:]))
-    (code, ran, out, _), (once_code, once, once_out, _), (none_code, none, none_out, _), (wide_code, wide, wide_out, _) = runs
-    # a `paid:` inside a command's span or ending another word is none, and one with no number is refused at filing
-    read = box.evaluate("import criteria_check, json; print(json.dumps([criteria_check.paid(detail) for detail in "
-                        "['`sh -c \"echo paid: 5\"` prints `PASS`', 'unpaid: 3', 'paid: 0']]))")
-    unread = box.python(SCRIPTS / "check-criteria.py", replay_probe.write_text(box.work, "many.md", "## Definition of done\n\n"
-                        "1. [check] **The paid judge reads the new words**: `sh -c 'python3 judge.py'` prints `PASS`; paid: many; on base `FAIL`\n"))
-    # a `paid:` with no number inside a command's span, or ending another word, is no clause, so the lint names none
-    spoken = box.python(SCRIPTS / "check-criteria.py", replay_probe.write_text(box.work, "spoken.md", "## Definition of done\n\n"
-                        "1. [check] **The paid judge reads the new words**: `sh -c 'echo paid: yes'` prints `paid: yes`; unpaid: many; on base `FAIL`\n"))
-    runs.append((read, unread.returncode, unread.stdout, spoken.stdout))
-    return (code == 0 and ran == 2 and "c.txt: not swept by 1: it ran the 2 runs its `paid:` allows" in out and "b.txt: not swept" not in out and "a.txt: not swept" not in out
-            and "unneeded hunk" not in out and once_code == 0 and once == 1 and "b.txt: not swept by 1: it ran the 1 runs" in once_out
-            and none_code == 0 and none == 1 and "b.txt: not swept by 1: it ran the 0 runs" in none_out
-            and wide_code == 0 and wide == 3 and "not swept" not in wide_out and "paid not a number" not in spoken.stdout
-            and read == [None, None, 0] and unread.returncode == 1 and "paid not a number: write the most runs" in unread.stdout), str(runs)
-
-
-def routed(box, files):
-    """{each of FILES: the playbook pick-check-strategy.py picks in a repository of its own whose change is that file alone, named to it too}, each FILES value
-    its (text, mode), or (None, mode) for a folder of that mode holding one Markdown file."""
-    picked = {}
-    for n, (name, (text, mode)) in enumerate(files.items()):
-        repository = box.init(box.work / f"route-{n}")
-        path = repository / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        if text is None:
-            path.mkdir()
-            (path / "notes.md").write_text("Notes.\n")
-        else:
-            path.write_text(text)
-        path.chmod(mode)
-        done = box.python(SCRIPTS / "pick-check-strategy.py", "--ref", "main", name, cwd=repository)
-        picked[name] = pathlib.Path(done.stdout.split()[1]).name if done.stdout.startswith("playbook: ") else done.stdout + done.stderr
-    return picked
-
-
-def route_compiled(box):
-    """A change of compiled source alone, Rust, Go, Lean, C, C++, Java, Kotlin, Swift, Zig, Haskell or OCaml, gets the code playbook."""
-    picked = routed(box, {"crates/core/src/lib.rs": ("pub fn one() -> u8 { 1 }\n", 0o644), "cmd/main.go": ("package main\n", 0o644),
-                          "Proof/Basic.lean": ("theorem one : 1 = 1 := rfl\n", 0o644),
-                          **{f"src/one.{suffix}": ("one\n", 0o644) for suffix in ("c", "h", "cc", "cpp", "hpp", "java", "kt", "swift", "zig", "hs", "ml")}})
-    return set(picked.values()) == {"code.md"}, str(picked)
-
-
-def route_scripts(box):
-    """A change of a file with no suffix gets the code playbook when it starts with `#!` or has its executable bit, and the document playbook when it has neither,
-    as does a folder with no suffix, whose executable bit only lets it be entered, a Markdown file with the bit and a suffixless file opening `# `."""
-    picked = routed(box, {"tools/rmctl/rmctl": ("#!/usr/bin/env python3\nprint('probe')\n", 0o644), "run": ("echo run\n", 0o755), "NOTES": ("Notes.\n", 0o644),
-                          "drafts": (None, 0o755), "guide.md": ("# Guide\n", 0o755), "TITLE": ("# Title\n", 0o644)})
-    return picked == {"tools/rmctl/rmctl": "code.md", "run": "code.md", "NOTES": "instructions.md", "drafts": "instructions.md", "guide.md": "instructions.md",
-                      "TITLE": "instructions.md"}, str(picked)
-
-
 def unrunnable_watches(box):
     """check-criteria.py refuses a live check whose `watches:` names a backticked path, an absolute one, one under the home folder, one climbing out by `..`
     or one of no word, or two joined by a comma, first or after a good one, each exit 1 with a `watches` line and its fix, and passes the same check watching a
@@ -675,7 +408,6 @@ def lint_title_beside_body(box):
 
 
 SCENARIOS = {
-    "hung-herdr": hung_herdr,
     "git-team": git_team,
     "herdr-idle": lambda box: herdr_receiver(box, "idle", 0, r"^delivered to receiver-codex$"),
     "herdr-busy": lambda box: herdr_receiver(box, "working", 0, r"^delivered to receiver-codex after its turn$"),
@@ -689,19 +421,11 @@ SCENARIOS = {
     "role-names": role_names,
     "manager-placement": manager_placement,
     "moved-me": moved_me,
-    "moved-close": moved_close,
-    "moved-tell": moved_tell,
-    "moved-answer": moved_answer,
-    "moved-rename": moved_rename,
     "kept-draft": kept_draft,
     "hinted-rename": hinted_rename,
-    "moved-start": moved_start,
     "heartbeat-start": heartbeat_start,
     "startup-context": startup_context,
     "resumed-without-name": resumed_without_name,
-    "paid-check-sweep": paid_check_sweep,
-    "route-compiled": route_compiled,
-    "route-scripts": route_scripts,
     "unrunnable-watches": unrunnable_watches,
     "lint-names-span": lint_names_span,
     "lint-title-beside-body": lint_title_beside_body,

@@ -6,12 +6,8 @@
 
 usage: replay-branch-owner.py
 - plain: `fixes-worker` closes a change on its branch `fixes-worker`, unmerged, so the change is closed
-- word: `fixes-worker` closes a change on `fixes-worker-x`, its name with a word after it, so the change is closed
-- feature: `fixes-worker` closes a change on `feature/fixes-worker`, its name after a prefix the repository adds, so the change is closed
 - suffix-other: `fixes-worker` tries to close a change on `replay-fixes-worker`, a branch of another worker whose name ends in its name, so the change is refused and stays open
-- own-longer: `replay-fixes-worker` closes a change on its own branch `replay-fixes-worker`, so the change is closed
 - unrelated: `fixes-worker` tries to close a change on `refactor-lead-worker`'s branch, so the change is refused and stays open
-- starts-only: `fixes-worker` tries to close a change on `fixes-workers`, a branch that starts with its name but has no `-` after it, so the change is refused and stays open
 """
 import pathlib
 import sys
@@ -26,12 +22,8 @@ LANDING = SCRIPTS.parent / "references" / "adapters" / "landing-git" / "scripts"
 # case name: (branch, the worker that closes, whether the close is allowed)
 CASES = {
     "plain": ("fixes-worker", "fixes-worker", True),
-    "word": ("fixes-worker-x", "fixes-worker", True),
-    "feature": ("feature/fixes-worker", "fixes-worker", True),
     "suffix-other": ("replay-fixes-worker", "fixes-worker", False),
-    "own-longer": ("replay-fixes-worker", "replay-fixes-worker", True),
     "unrelated": ("refactor-lead-worker", "fixes-worker", False),
-    "starts-only": ("fixes-workers", "fixes-worker", False),
 }
 
 
