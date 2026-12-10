@@ -108,6 +108,9 @@ def expectation(detail):
         return command, ("prints", span.group(2))
     if re.fullmatch(r"[\w-]+", clause):
         return command, ("prints", clause)
+    # one span then more words: the value runs to the clause's end, so the fix is a comma after the span
+    if len(found) == 1 and found[0].start() == 0:
+        return command, (None, f"expected output not one value by {found[0].group(0)}")
     return command, (None, "expected output not one value")
 
 
@@ -350,7 +353,8 @@ FIX = {
     "more than one condition": "split a second condition into its own criterion; a span named after `by` that is prose, not a command, "
                                "reads as one too: unquote it or move it after `on base`",
     "expected status not one value": "write one status number after `exits`, or make the check a scenario that prints `PASS`",
-    "expected output not one value": "write one value after `prints`, in a code span or one word",
+    "expected output not one value": "write one value after `prints`, in a code span or one word; when words follow the span named after `by`, "
+                                     "put a comma right after it, as in prints `PASS`, run on the tablet",
     "no one value after `on base`": "quote, after `on base`, the one value the same command prints on the base: `on base FAIL`",
     "elided command": "write the whole command; `...` or `…` standing as a word outside quotes cannot be run",
     "no sample": "name the sample with `sample:`",
