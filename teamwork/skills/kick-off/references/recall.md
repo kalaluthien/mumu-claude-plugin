@@ -4,7 +4,6 @@ Find what earlier tasks and changes tried on the same work.
 
 ## Steps
 
-1. Run [recall-work.py](recall/scripts/recall-work.py) with the work's words and `--path <file>` per file you will change; it follows renames.
-2. A `not planned` task or a `closed` change is an attempt stopped: learn why before you repeat it. A `BLOCKED:` is a question asked: find its answer below it.
-3. `read <task> --as worker` in full only the items that bear on your work; rerun with other words when none does.
-4. Cite each item you build on in your task's Goal, and in your question each decision it would change; done when each bearing item is cited or set aside and no question you ask is settled by a recalled `DECIDED:`.
+1. Run [recall-work.py](recall/scripts/recall-work.py) with the work's words and `--path <file>` per file you will change.
+2. Learn why a `not planned` task or `closed` change stopped before repeating it, and find each `BLOCKED:`'s answer below it.
+3. `read <task> --as worker` only the items that bear on your work, and cite each you build on in the Goal; ask no question a recalled `DECIDED:` settles.

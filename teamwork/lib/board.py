@@ -4,7 +4,7 @@
   `tree(project, nodes)` the open tasks' nodes the task pane draws; each None when a read failed
 - writes, each refused by `task_state.Refused`, nothing written, unless `board_writers` lets the session running this process write it, and signed with its name as each comment's `author`:
   `atomic(change)` runs CHANGE's writes as one, `comment(number, text, fields)`, `file(title, body, scope, depends) -> int` (`scope` the folder), `depend(number, targets)`, `body(number)` and `edit(number, body)`, `resolve(number, summary, completed)`, `reopen(number)`, `retitle(number, title)`;
-  this module's `edit`, `resolve` and `reopen` move the tree as task-grammar.md's States table says
+  this module's `edit`, `resolve` and `reopen` move the tree as task-grammar.md's States section says
 - links: `parent_of(number)` the task whose body names it as a part, `check_links(number, body, depends)` raises LookupError naming why NUMBER cannot have BODY and wait on DEPENDS
 A record has `number`, `title`, `body`, `labels` (names), `state` (`open`, `completed` or `stopped`), `parent` (a number or None),
 `depends` (the numbers of the tasks it waits on) and `comments`, each as `record_types.Comment.view` gives it; a read of a record in the old form
@@ -75,7 +75,7 @@ def edit(number, text):
 
 
 def edit_whole(number, text):
-    """Writes TEXT as NUMBER's body, then moves the tree as task-grammar.md's States table says for an `edit`."""
+    """Writes TEXT as NUMBER's body, then moves the tree as task-grammar.md's States section says for an `edit`."""
     old = board_git.fresh(number, comments=False)
     board_git.edit(number, text)
     gained = set(task_links.parts(text)) - set(task_links.parts(old["body"])) if old else set()
@@ -92,7 +92,7 @@ def resolve(number, summary, completed=True):
 
 
 def resolve_whole(number, summary, completed=True):
-    """Closes NUMBER as task-grammar.md's States table says, its open parts stopped with it named in one `DECIDED:` on it."""
+    """Closes NUMBER as task-grammar.md's States section says, its open parts stopped with it named in one `DECIDED:` on it."""
     record = board_git.fresh(number, comments=False)
     if record and record["state"] != "open":
         raise LookupError(f"#{number} is closed; reopen it first")

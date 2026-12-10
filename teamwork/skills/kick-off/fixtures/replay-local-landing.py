@@ -20,6 +20,8 @@ usage: replay-local-landing.py [--case <name>]   (no argument: every one in turn
 - swap-retired: a swapped-out worker's branch, the ancestor of its successor's merged branch, is removed with its worktree once the successor's change merges, and one branch is left
 - owned-branches: removing a worker removes each merged `<name>-<word>` branch it owns, here and on `origin`, keeps one with unmerged commits and an `origin` one of no worker branch name and says so, and leaves a branch of another name
 - rebased: a sha a judge approved still merges once a rebase onto a moved base left its diff the same, or onto a base that took one of its edits, and is refused once the rebased branch changed its diff, by its text or by whitespace alone
+- merged-base: a sha a judge approved still merges once the base, moved on, was merged into the branch with no conflict, even after the base moved again, and is refused once the merge
+  resolved a conflict, whose resolution no judge read
 - conflict-marker: a change whose file adds a leftover `|||||||` conflict marker line is refused with its file and line, and nothing moves, while one that adds a Markdown `=======` heading underline merges
 - marker-lines: a marker after a line holding a form feed is refused at the line git numbers it, and nothing moves, while a heading underline after a line holding a form feed,
   a lone CR and U+2028, and one ending CRLF, merges; a marker in a file whose name is no UTF-8 is refused by that name
@@ -367,6 +369,34 @@ def case_rebased(work):
         run, sandbox = rebased(work / str(n), edit)
         if run.returncode != 1 or "judge the tip again" not in run.stderr or change_state(sandbox) != "OPEN":
             return replay_probe.fail(f"a rebase that changed the diff to {edit!r}: merge exited {run.returncode}: {run.stdout}{run.stderr}")
+    return 0
+
+
+def merged_base(work, clash, again=False):
+    """The merge of an approved change after its branch merged the moved base, which edits the change's own file when CLASH, the conflict resolved by hand."""
+    sandbox = setup(work)
+    tree, approved = worker(sandbox)
+    commit_in(sandbox, sandbox.repository, "b.txt" if clash else "c.txt", "base moved\n", "moved")
+    sandbox.git("push", "-q", "origin", "main")
+    if clash:
+        replay_probe.sh("git", "merge", "-q", "--no-edit", "main", cwd=tree, environment=sandbox.environment, check=False)
+        commit_in(sandbox, tree, "b.txt", "resolved\n", "resolved")
+    else:
+        sandbox.git("merge", "-q", "--no-edit", "main", cwd=tree)
+    if again:
+        commit_in(sandbox, sandbox.repository, "d.txt", "again\n", "moved again")
+        sandbox.git("push", "-q", "origin", "main")
+    return merged(sandbox, tree, approved), sandbox
+
+
+def case_merged_base(work):
+    for name, again in (("once", False), ("again", True)):
+        run, sandbox = merged_base(work / name, False, again)
+        if run.returncode or not (sandbox.repository / "b.txt").exists() or change_state(sandbox) != "CLOSED":
+            return replay_probe.fail(f"a clean merge of the base, base moved {name}: merge exited {run.returncode}: {run.stderr.strip()}")
+    run, sandbox = merged_base(work / "clash", True)
+    if run.returncode != 1 or change_state(sandbox) != "OPEN":
+        return replay_probe.fail(f"a merge of the base with a resolved conflict: merge exited {run.returncode}: {run.stdout}{run.stderr}")
     return 0
 
 
@@ -2208,7 +2238,7 @@ def case_approval_base(work):
     return 0
 
 
-CASES = {"approval-base": case_approval_base, "staged-under": case_staged_under, "moved-while-judged": case_moved_while_judged, "since-held": case_since_held, "since-kept": case_since_kept, "multiline-process": case_multiline_process, "half-done": case_half_done, "manifest-bytes": case_manifest_bytes, "keeps-ignored": case_keeps_ignored, "release": case_release, "hung-merge": case_hung_merge, "hung-cleanup": case_hung_cleanup, "retried-merge": case_retried_merge, "refused-move": case_refused_move, "finder": case_finder, "fix-count": case_fix_count, "pushes": case_pushes, "push-refused": case_push_refused, "no-gh": case_no_gh, "no-origin": case_no_origin, "swap-retired": case_swap_retired, "rebased": case_rebased,
+CASES = {"approval-base": case_approval_base, "staged-under": case_staged_under, "moved-while-judged": case_moved_while_judged, "since-held": case_since_held, "since-kept": case_since_kept, "multiline-process": case_multiline_process, "half-done": case_half_done, "manifest-bytes": case_manifest_bytes, "keeps-ignored": case_keeps_ignored, "release": case_release, "hung-merge": case_hung_merge, "hung-cleanup": case_hung_cleanup, "retried-merge": case_retried_merge, "refused-move": case_refused_move, "finder": case_finder, "fix-count": case_fix_count, "pushes": case_pushes, "push-refused": case_push_refused, "no-gh": case_no_gh, "no-origin": case_no_origin, "swap-retired": case_swap_retired, "rebased": case_rebased, "merged-base": case_merged_base,
          "conflict-marker": case_conflict_marker, "marker-lines": case_marker_lines, "merge-bytes": case_merge_bytes, "dirty-base": case_dirty_base, "owned-branches": case_owned_branches,
          "moved-base-breaks": case_moved_base_breaks, "closed": case_closed, "named-causes": case_named_causes, "since-bytes": case_since_bytes, "strategy": case_strategy, "approved": case_approved}
 

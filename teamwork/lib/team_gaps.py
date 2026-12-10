@@ -61,7 +61,7 @@ def wait_blockers(numbers, open_tasks):
 
 
 def waiting(task, open_tasks, blockers):
-    """Whether an open task waits, as the grammar's Waits states: BLOCKERS, a `wait_blockers`, holds a task for it, or for each of its open parts."""
+    """Whether an open task waits, as the grammar's States section says: BLOCKERS, a `wait_blockers`, holds a task for it, or for each of its open parts."""
     parts = [number for number in task_links.parts(task["body"]) if number in open_tasks]
     return bool(blockers.get(task["number"])) or bool(parts) and all(blockers.get(number) for number in parts)
 
