@@ -178,6 +178,17 @@ def abandon(number, reason, writer):
                                          "closedAt": shell.stamp()}))
 
 
+def accept(number, said, writer):
+    """Keeps on the merged change NUMBER, which no judge approved, the owner's words SAID that it stands, when `rules.write_refusals` lets WRITER; its url."""
+    entry = record(number)
+    if not entry.get("mergedAt") or approved_once(entry):
+        raise LookupError(f"change {number} is no merge without an approve verdict, so there is nothing to accept")
+    quoted = "".join(f"> {line}".rstrip() + "\n" for line in said.strip().splitlines())
+    if refusals := rules.write_refusals("accept", number, {**entry, "text": quoted}, writer):
+        raise LookupError(f"change {number} stays unaccepted: " + "; ".join(refusals))
+    return url(save(number, lambda now: {**now, "accepted": {"said": said.strip(), "by": writer.name, "at": shell.stamp()}}))
+
+
 # --- verdicts
 
 
@@ -440,13 +451,17 @@ def gh(*argv, fields="number,headRefName,headRefOid,mergedAt"):
         return None
 
 
+def approved_once(entry):
+    return model.Verdict.APPROVE in [kept["verdict"] for kept in entry["verdicts"]]
+
+
 def pulls(state="open", limit=None, branch=None):
-    """Changes as `number`, `headRefName`, `headRefOid`, `mergedAt` and, for a record, `approved`, newest first, with merged pull requests whose branch this repository still holds at
+    """Changes as `number`, `headRefName`, `headRefOid`, `mergedAt` and, for a record, `approved`, true too once the owner accepted it, newest first, with merged pull requests whose branch this repository still holds at
     that head unless STATE is open; None outside a repository."""
     found = records(skip=True)
     if found is None:
         return None
-    local = [{"number": entry["number"], "headRefName": entry["headRefName"], "mergedAt": entry.get("mergedAt"), "approved": model.Verdict.APPROVE in [kept["verdict"] for kept in entry["verdicts"]],
+    local = [{"number": entry["number"], "headRefName": entry["headRefName"], "mergedAt": entry.get("mergedAt"), "approved": approved_once(entry) or "accepted" in entry,
               "headRefOid": entry.get("headRefOid") or tip(f"refs/heads/{entry['headRefName']}")}
              for entry in sorted(found, key=lambda entry: (entry["updatedAt"], entry["number"]), reverse=True)
              if state in ("all", entry["state"].lower()) and branch in (None, entry["headRefName"])]

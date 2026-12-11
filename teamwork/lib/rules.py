@@ -351,7 +351,7 @@ def manager_gaps(me, listed, data, live, clock, limits=LIMITS, readings=None, fe
             ask = model.open_questions(task)[-1]["ask"]
             lines.append(f"answer #{task['number']}: its worker asks at {ask['url']}; answer by `decide` there with `--answers {ask['url']}`; the worker waits on it")
     lines += model.decision_gaps(found)
-    lines += [f"unapproved #{pull['number']}: its record shows a merge with no approve verdict, so it was merged outside use-landing; ask the owner whether it stands"
+    lines += [f"unapproved #{pull['number']}: its record shows a merge with no approve verdict, so it was merged outside use-landing; ask the owner whether it stands, and if so run `use-landing.py accept {pull['number']} --owner-said <file>`"
               for pull in data["prs"] if pull.get("approved") is False]  # a hand-written record bypasses every gate, so the heartbeat names it
     by = {agent.get("name"): agent for agent in listed}
     for name in team:
@@ -428,6 +428,7 @@ MAY = {"comment": {**TEAM, "sentinel": ANY},
        "owner decision": {"manager": ANY, "worker": ANY},  # the typed-words check, not the role, keeps it the owner's
        **{verb: TEAM for verb in ("file", "edit", "title", "resolve", "reopen", "depend")},
        "abandon": {"manager": ANY, "worker": OWN},
+       "accept": {"manager": ANY},  # the typed-words check keeps the acceptance the owner's
        **{verb: {"worker": OWN, None: ANY} for verb in ("change", "merge")}}  # a manager never files or merges, a worker only its own branch, or merges one citing a task it holds
 QUOTE = re.compile(r"^>(.*)$", re.M)
 
@@ -443,24 +444,24 @@ def flat(text):
 
 
 def write_refusals(verb, number, fields, writer):
-    """Why WRITER, a `model.Writer`, may not do VERB (a board write verb, or `abandon`, `change` or `merge`) on task or change NUMBER, whose record FIELDS holds
-    (for a comment its `text` and fields, for a landing verb the change, with `held`, the open tasks WRITER holds, for a merge); empty when it may."""
+    """Why WRITER, a `model.Writer`, may not do VERB (a board write verb, or `abandon`, `accept`, `change` or `merge`) on task or change NUMBER, whose record FIELDS holds
+    (for a comment its `text` and fields, for an accept the owner's words as `text`, for a landing verb the change, with `held`, the open tasks WRITER holds, for a merge); empty when it may."""
     found = []
     what = write_kind(verb, fields)
     role = writer.role and str(writer.role)
     where = MAY[what].get(role)
     if where is None or where == OWN and not model.owns(writer.name, fields.get("headRefName", "")) and not (fields.get("held") and cited(fields) & set(fields["held"])):
         allowed = ", ".join(f"{name or 'a session in no team'}{' on its own branch' * (at == OWN)}" for name, at in MAY[what].items())
-        place = f"change {number}" if verb in ("abandon", "merge") else f"branch {fields['headRefName']}" if verb == "change" else f"#{number}" if number else "the board"
+        place = f"change {number}" if verb in ("abandon", "accept", "merge") else f"branch {fields['headRefName']}" if verb == "change" else f"#{number}" if number else "the board"
         found.append(f"{writer.name or 'this session'} ({role or 'in no team'}) may not write {'an' if what[0] in 'aeiou' else 'a'} {what} on {place}: only {allowed} may")
     if what == "decision" and fields["by"] != writer.name:
         found.append(f"a decision is its writer's own, by {writer.name}, never by {fields['by']}")
-    if what == "owner decision":
+    if what in ("owner decision", "accept"):
         prose = re.sub(r"^(`{3,}|~{3,}).*?^\1", "", fields.get("text", ""), flags=re.M | re.S)
         # each run of `>` lines is one quote, so a quote repeated or taken from two prompts or answers is still the owner's
         said = [quote for run in re.findall(r"(?:^>.*(?:\n|$))+", prose, re.M) if (quote := flat("\n".join(QUOTE.findall(run))))]
         if not said:
-            found.append("a decision by the owner quotes the owner's words as its `>` lines: pass them by `--owner-said <file>`")
+            found.append(f"{'an acceptance' if what == 'accept' else 'a decision by the owner'} quotes the owner's words as its `>` lines: pass them by `--owner-said <file>`")
         elif not all(any(quote in flat(prompt) for prompt in writer.typed) for quote in said):
             found.append("the `>` lines are no words the owner typed or picked in this session; quote the owner's prompt as they typed it, or the answer they picked")
     return found

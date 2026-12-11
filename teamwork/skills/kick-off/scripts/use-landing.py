@@ -11,6 +11,7 @@ usage: use-landing.py verdict [<class>...] [--change <n> --head <sha> --base <sh
 usage: use-landing.py verdict --since <sha> [--change <n>]
 usage: use-landing.py merge <change> <sha>
 usage: use-landing.py abandon <change> <reason>
+usage: use-landing.py accept <change> --owner-said <file>
 usage: use-landing.py find <task>...
 usage: use-landing.py strategy [--ref <base>] [--refactor] [<file>...]
 
@@ -19,6 +20,8 @@ branch with commits no merged change holds or one NAME does not own (`<name>` or
 its name owns, abandoning an open change on it, keeping an unclean worktree and an unmerged branch; from inside one, or while its session lives, it removes
 nothing, exit 2. `change` takes a branch no open change holds, and with `merge` only from a worker owning the branch or a session in no team, never a
 manager or sentinel, though a worker holding a task the change cites merges it too, as on a handoff. `merge` takes a sha whose newest kept verdict is `approve`.
+`accept` keeps the owner's words that a merge with no `approve` verdict stands, so the heartbeat stops naming it; only a manager runs it, with words the owner typed
+or picked in its session.
 `verdict` prints `fix` for a gap of class `code-fault`, `failed-scenario` or `not-run`, else `approve` (`fixture-gap`, `document`, `form`, `scope`, `release`,
 `other`); `--change <n>` names a change record here or a GitHub pull request, whose base each form reads; on a record it keeps the verdict at the judged tip read against the base's sha, and prints `BLOCKED due: ...` once a task's changes
 keep `fix` at three heads. `verdict --since <sha>` prints `merge` when a fix since the approved sha changed only documents, fixtures and a `version`,
@@ -106,6 +109,10 @@ def abandon(options):
     print(landing.abandon(options.change, options.reason, agent.writer()))
 
 
+def accept(options):
+    print(landing.accept(options.change, pathlib.Path(options.owner_said).read_text(), agent.writer()))
+
+
 def find(options):
     for url in landing.find(options.task):
         print(url)
@@ -159,6 +166,6 @@ def gap(text):
 
 
 shell.command(__doc__, {"add": (add, "<name> <base> <branch>?"), "remove": (remove, "<name>+"), "change": (change, "<branch> <title> <body-file> <base>?"),
-                        "verdict": (verdict, "<class>... --change= --head= --base= --since="), "merge": (merge, "<change> <sha>"), "abandon": (abandon, "<change> <reason>"), "find": (find, "<task>+"),
+                        "verdict": (verdict, "<class>... --change= --head= --base= --since="), "merge": (merge, "<change> <sha>"), "abandon": (abandon, "<change> <reason>"), "accept": (accept, "<change> --owner-said=!"), "find": (find, "<task>+"),
                         "strategy": (strategy, "--ref= --refactor <file>...")},
               types={"change": number, "task": number, "class": gap})

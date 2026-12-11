@@ -11,6 +11,9 @@ Each case is a class of line found in past managers' transcripts (#1202):
 - merged-later: a merged change is not named while its worker holds an open task, and the worker's `idle` line is named once
 - merged-nothing-open: a merged change is named once its worker holds nothing open, and then without an `idle` line beside it, on a blocked pane with no prompt too
 - unapproved: a merged change record with no approve verdict, as a hand-written one is, gets an `unapproved` line, the change use-landing merged none
+- accepted: `use-landing.py accept` by the manager, quoting words the owner typed in its session, ends that change's `unapproved` line and no other's; a worker,
+  a sentinel, a session in no team,
+  invented or no words, or a change a judge approved or that never merged are refused, each naming why; the record keeps the words, who and when
 - idle-waits: no `idle` line for a worker whose tasks wait on an open task or on an answer, whose `answer` line is its line
 - idle-background: no `idle` line while the worker's transcript shows a background command still running
 - idle-moved: nor while it shows a command moved to the background after printing output, however it was moved, while output that only quotes the move's words starts nothing
@@ -130,7 +133,28 @@ def line_cases(team, cases):
     record = json.loads((folder / f"{change}.json").read_text())
     (folder / f"{hand}.json").write_text(json.dumps({**record, "number": hand, "verdicts": [{**record["verdicts"][0], "verdict": "fix"}]}))
     out = team.heartbeat(replay_probe.agent("m-worker", 2, "idle"))
-    cases.step("unapproved", len(about(out, f"unapproved #{hand}:")) == 1 and not about(out, f"unapproved #{change}:"), "\n".join(out))
+    other = hand + 1
+    (folder / f"{other}.json").write_text(json.dumps({**record, "number": other, "verdicts": []}))
+    cases.step("unapproved", len(about(out, f"unapproved #{hand}:")) == 1 and f"use-landing.py accept {hand} --owner-said" in about(out, f"unapproved #{hand}:")[0] and not about(out, f"unapproved #{change}:"), "\n".join(out))
+    owner, words = sandbox.decider("owner", "let that merge stand", manager="x-manager")
+    forged = ["--owner-said", replay_probe.write_text(team.work, "forged.txt", "the owner never said this\n")]
+    accept = lambda number, said, **who: sandbox.python(USE_LANDING, "accept", number, *said, pane="w1:p1", **who)
+    said = words[words.index("--owner-said"):][:2]
+    refused = [accept(hand, forged, **owner), accept(change, said, **owner), sandbox.python(USE_LANDING, "accept", hand, *said, pane="w1:p2", claude=["--name", "m-worker"]),
+               accept(hand, ["--owner-said", replay_probe.write_text(team.work, "empty.txt", "\n")], **owner)]
+    shut = other + 1  # abandoned, so never merged
+    (folder / f"{shut}.json").write_text(json.dumps({**record, "number": shut, "verdicts": [], "mergedAt": None}))
+    refused += [accept(shut, said, **owner), sandbox.python(USE_LANDING, "accept", hand, *said, pane="w1:p2", claude=["--name", "m-sentinel"]),
+                sandbox.python(USE_LANDING, "accept", hand, *said, pane="w1:p2", claude=["--name", "probe"]), accept(hand, [], **owner)]
+    why = ["no words the owner typed", "nothing to accept", f"may not write an accept on change {hand}", "an acceptance quotes the owner's words",
+           "nothing to accept", "(sentinel) may not write an accept", "(in no team) may not write an accept", "--owner-said"]
+    done = accept(hand, said, **owner)
+    kept = json.loads((folder / f"{hand}.json").read_text()).get("accepted", {})
+    (folder / f"{shut}.json").unlink()
+    out = team.heartbeat(replay_probe.agent("m-worker", 2, "idle"))
+    cases.step("accepted", all(run.returncode in (1, 2) and words in run.stderr for run, words in zip(refused, why, strict=True)) and not done.returncode
+               and kept.get("said") == "let that merge stand" and kept.get("by") == "x-manager" and kept.get("at") and not about(out, f"unapproved #{hand}:")
+               and len(about(out, f"unapproved #{other}:")) == 1, "\n".join([run.stderr for run in refused] + [done.stdout + done.stderr] + out))
 
     first = team.file("Probe a task others wait on", holder="o-worker")
     waits = team.file("Probe a waiting task", holder="w-worker", depends=[first])

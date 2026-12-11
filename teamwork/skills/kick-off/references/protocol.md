@@ -41,6 +41,7 @@ Intent flows owner → manager → root task → worker → tasks → judged cha
 | landing | `judge` | a fresh subagent by `delegate`, briefed `Read <this folder>/judge.md, then judge <url or path>. Judge folder: <scratchpad>/judge-<round>/. Strategy: <playbook>.`, plus ` Last judged: <sha>.` after the first round |
 | landing | `merge` | merges a change whose approval holds, releasing it as the repository's rules ask |
 | landing | `abandon` | closes a change unmerged, its reason kept |
+| landing | `accept` | keeps the owner's word that a merge with no approval stands |
 | landing | `remove` | removes a closed worker's worktree and merged branches |
 | agent | `delegate` | starts a subagent at a tier and effort |
 | agent | `compact` | shrinks your context to what you name |
@@ -50,7 +51,7 @@ Intent flows owner → manager → root task → worker → tasks → judged cha
 | role | decides alone | asks first | never |
 | --- | --- | --- | --- |
 | owner | anything | | |
-| manager, `<project>-manager` | outcomes, routes, orders, resource holders, workers' questions | the owner, on architecture, infrastructure, user experience, or a wider permission or guard | edits, judges or merges |
+| manager, `<project>-manager` | outcomes, routes, orders, resource holders, workers' questions | the owner, on architecture, infrastructure, user experience, or a wider permission or guard, and before `accept` | edits, judges or merges |
 | worker, `<task>-worker` in a worktree of its name | design inside its task; criteria until the first judge; merging what a judge approved | its manager by `BLOCKED:` when its step needs more than this row, a criterion fails twice alike, a judge returns a third `fix`, or it would change the owner's words, a frozen criterion or a `DECIDED:` | merges what no judge approved |
 | sentinel, `<duty>-sentinel` | how to run its duty | its manager, on a change to that duty | edits, files or merges anything |
 | judge, a subagent | `approve` or `fix`, from what it runs | | edits or posts |

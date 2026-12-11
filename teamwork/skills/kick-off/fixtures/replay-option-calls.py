@@ -32,7 +32,7 @@ CALLS = {
         ["estimate", "1", "--restarts", "1", "--wait", "name=1"], ["backtest"]],
     "skills/kick-off/scripts/use-landing.py": [["add", "name", "main", "branch"], ["remove", "name", "other"], ["change", "branch", "Add thing", "body", "main"],
                                                ["verdict", "document", "--change", "1", "--head", "abc", "--base", "abc"], ["verdict", "--since", "abc", "--change", "1"],
-                                               ["merge", "1", "abc"], ["abandon", "1", "reason"], ["find", "1"], ["strategy", "--ref", "main", "--refactor", "file"]],
+                                               ["merge", "1", "abc"], ["abandon", "1", "reason"], ["accept", "1", "--owner-said", "said"], ["find", "1"], ["strategy", "--ref", "main", "--refactor", "file"]],
     "skills/kick-off/scripts/use-session.py": [["start", "name", ".", "worker name", "--model", "m", "--effort", "low", "--allow", "Bash", "--steer", "key"],
                                                ["close", "name", "--force", "--remove-worktree"], ["list", "--me"], ["answer", "name", "1"], ["rename", "name"],
                                                ["tell", "name", "body"], ["steer", "key"], ["pane"], ["remote"]],

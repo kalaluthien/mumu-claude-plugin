@@ -9,6 +9,7 @@ A change is a branch merged by a GitHub pull request, for a repository whose rul
 | `judge` | the judge reads the change by `git fetch origin`, `git diff origin/<base>...<sha>` and `git show <sha>:<path>` |
 | `merge` | `gh pr merge <n> --squash --match-head-commit <sha>`, the approved sha, which `gh` refuses once the head moved: merge before you rebase, and after a rebase the approval still holds as **Land on approval** says, so a light round briefed with `Last judged: <sha>` records it on the new head |
 | `abandon` | `gh pr close <n> --comment <reason>`; `gh pr list --state open --json number,title,body` lists the open ones |
+| `accept` | none: only a change record here is named `unapproved` |
 | `remove` | [use-landing.py](../../scripts/use-landing.py) `remove <name>...` |
 
 - **Live checkout**: after a merge that needs a refresh, `git -C <live checkout> pull --ff-only` before `reload`.
