@@ -15,7 +15,7 @@ Each case is a class of line found in past managers' transcripts (#1202):
 - idle-background: no `idle` line while the worker's transcript shows a background command still running
 - idle-moved: nor while it shows a command moved to the background after printing output, however it was moved, while output that only quotes the move's words starts nothing
 - idle-failed-call: a failed command, whose record holds its error as text, leaves its worker idle
-- idle-agent: no `idle` line while the transcript shows an agent started, or resumed by a message, and not ended
+- idle-agent: no `idle` line while the transcript shows an agent started, or resumed by a message, and not ended, while one that ran in the foreground, whose result says completed, leaves its worker idle
 - idle-agent-waits: nor after the notice that the agent stopped to wait on its own background work, though it says completed, until its last notice, a message of its own or an hour, while a queue's removal of an old notice ends no resumed agent
 - idle-monitor: nor while it shows a monitor or a workflow started and not ended, an event of the monitor ending nothing, whatever its output quotes, while its expiry, time-out, stop, or its socket's close, refusal or oversized frame, or either's ending status, in a note listing several tasks or after another note too, leaves the worker idle
 - feed-steps: no `feed` line for a worker's `REPORTED: criteria at` or `REPORTED: task filed`
@@ -192,9 +192,10 @@ def transcript_cases(team, cases):
 
     failed = records(("Bash", "Exit code 1", "Error: Exit code 1"))
     cases.step("idle-failed-call", len(failed) == 1, "\n".join(failed))
-    started_agent = records(("Agent", "agentId: a1 (internal)", {}))
+    started_agent = records(("Agent", "agentId: a1 (internal)", {"status": "async_launched", "agentId": "a1"}))
     resumed = records(("SendMessage", '{"success": true, "resumedAgentId": "a1"}', {}))
-    cases.step("idle-agent", not started_agent and not resumed, "\n".join(started_agent + ["--"] + resumed))
+    foreground = records(("Agent", "The report.\nagentId: a1 (internal)", {"status": "completed", "agentId": "a1"}))
+    cases.step("idle-agent", not started_agent and not resumed and len(foreground) == 1, "\n".join(started_agent + ["--"] + resumed + ["--"] + foreground))
 
     def after(*texts, pairs=(), then=()):
         written = tool_records(("Agent", "agentId: a1 (internal)", {}), *pairs) + [{"type": "user", "message": {"content": text}} for text in texts] + list(then)

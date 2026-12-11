@@ -184,7 +184,9 @@ def running_work(transcript):
                 running.discard((block.get("input") or {}).get("task_id") if block.get("name") == "TaskStop" else None)
             elif name in RECORDED and isinstance(result := record.get("toolUseResult"), dict) and result.get(RECORDED[name]):
                 running.add(result[RECORDED[name]])
-            elif name in STARTED and (found := re.search(STARTED[name], said, re.M)):
+            # a foreground agent's result names its id too, but it has ended and no notification follows
+            elif name in STARTED and not (isinstance(result := record.get("toolUseResult"), dict) and result.get("status") == "completed") \
+                    and (found := re.search(STARTED[name], said, re.M)):
                 running.add(found.group(1))
                 waiting.pop(found.group(1), None)
     return running - {task for task, since in waiting.items() if since and time.time() - rules.parse_time(since).timestamp() > WAIT_SECONDS}
