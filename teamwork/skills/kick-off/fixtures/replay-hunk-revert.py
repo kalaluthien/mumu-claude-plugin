@@ -12,11 +12,17 @@ Print `ok <case>` or `fail <case>: <detail>` per case, then `PASS` or `FAIL`, an
 - `fails-at-head`: a check that fails at the head prints `1: fails at the head, not swept`;
 - `table-same`: `run` prints the criteria table alone, its five columns and no hunk line;
 - `killed`: a sweep sent SIGTERM while a revert's check sleeps exits 143 within 30 s, its check killed, and leaves no `run-criteria-*` folder in its
-  temporary folder, one a dead run left there removed at its start.
+  temporary folder, one a dead run left there removed at its start;
+- `base-last-fail`: `base` of a check printing a note line, then `FAIL` on the base, reads `base ok`;
+- `cargo-target`: a sweep with `CARGO_TARGET_DIR` set runs each check in its clone with it unset, so a check needing it unset names `b.txt`'s hunk unneeded;
+- `moved-checkout`: `run` called in a worktree with `--repository` naming the main checkout says on stderr that its checks run in the main checkout;
+- `mise-trust`: with `mise` installed, a repository whose `mise.toml` mise must trust makes a check running `mise` sweep `b.txt`'s hunk as unneeded, an
+  existing `MISE_TRUSTED_CONFIG_PATHS` entry kept, and `base` read `base ok`, else it prints a `skip` line.
 
 usage: replay-hunk-revert.py"""
 import os
 import pathlib
+import shutil
 import signal
 import subprocess
 import sys
@@ -79,6 +85,31 @@ def replay(folder):
     cases.step("table-same", code == 0 and lines[0].startswith("REPORTED: criteria at ") and lines[2] == "| # | criterion | result | output | sha-256 |"
                and lines[4].startswith("| 1 | The probe prints PASS when it runs | pass | PASS | ") and len(lines) == 5, (code, out, error))
     killed(cases, sandbox, folder)
+    body = replay_probe.write_text(folder, "base.md", BODY.format(command="echo note; python3 check.py a.txt new", more=""))
+    done = sandbox.python(SCRIPT, "base", "--ref", "main", body, cwd=work, timeout=600)
+    cases.step("base-last-fail", done.returncode == 0 and "| base ok |" in done.stdout, (done.returncode, done.stdout, done.stderr))
+    body = replay_probe.write_text(folder, "cargo.md", BODY.format(command='test -z "${CARGO_TARGET_DIR+set}" && python3 check.py a.txt new', more=""))
+    done = sandbox.python(SCRIPT, "sweep", "--ref", "main", body, cwd=work, timeout=600, CARGO_TARGET_DIR=folder / "shared-target")
+    cases.step("cargo-target", done.returncode == 1 and "b.txt:2: unneeded hunk" in done.stdout and "fails at the head" not in done.stdout, (done.returncode, done.stdout, done.stderr))
+    git("worktree", "add", "-q", folder / "other", "HEAD")
+    done = sandbox.python(SCRIPT, "--repository", work, "run", body, cwd=folder / "other", timeout=600)
+    cases.step("moved-checkout", f"checks run in {work.resolve()}, which --repository names, not in {(folder / 'other').resolve()}" in done.stderr, (done.returncode, done.stdout, done.stderr))
+    if shutil.which("mise"):
+        git("checkout", "-q", "-b", "pinned", "main")
+        (work / "mise.toml").write_text('[env]\nPROBE = "1"\n')
+        git("add", "-A")
+        git("commit", "-qm", "pin")
+        (work / "b.txt").write_text("one\nnew\n")
+        (work / "a.txt").write_text("new\n")
+        git("commit", "-qam", "change")
+        command = 'mise -C . env >/dev/null && case $MISE_TRUSTED_CONFIG_PATHS in kept:*) python3 check.py a.txt new;; esac'
+        body = replay_probe.write_text(folder, "mise.md", BODY.format(command=command, more=""))
+        swept = sandbox.python(SCRIPT, "sweep", "--ref", "pinned~1", body, cwd=work, timeout=600, MISE_TRUSTED_CONFIG_PATHS="kept")
+        based = sandbox.python(SCRIPT, "base", "--ref", "pinned~1", body, cwd=work, timeout=600, MISE_TRUSTED_CONFIG_PATHS="kept")
+        cases.step("mise-trust", swept.returncode == 1 and "b.txt:2: unneeded hunk" in swept.stdout and "fails at the head" not in swept.stdout
+                   and based.returncode == 0 and "| base ok |" in based.stdout, (swept.stdout, swept.stderr, based.stdout, based.stderr))
+    else:
+        print("skip mise-trust: mise is not installed")
     return cases.finish()
 
 

@@ -13,7 +13,8 @@ usage: run-criteria.py since <sha> <task | body-file>
 usage: run-criteria.py sample <n>=<sample-file>... <body-file>
 
 A task is its number, `#n` or url, read from the board of the checkout `--repository <folder>` names, else of the current one; a body file is read from that folder.
-Each check runs in the checkout's root, or in a copy of it, killed with its process group past 900 s, which is a `fail`. A run ended by SIGTERM or
+Each check runs in that checkout's root, a stderr line naming it when the call started in another checkout, or in a copy of it, killed with its process
+group past 900 s, which is a `fail`; in a copy, mise trusts the copy's `mise.toml` and `CARGO_TARGET_DIR` is unset, so each copy builds in its own `target/`. A run ended by SIGTERM or
 SIGHUP kills its checks, removes its `run-criteria-*` temporary folders and exits 128 plus the signal's number; each run first removes those of a dead run.
 
 `lint` prints `<position>: <defects>` per criterion or line of the body's form task-grammar.md refuses, then each defect's fix once, and a `write: <defect>`
@@ -25,7 +26,7 @@ line for each defect `use-board.py file` would refuse in the body, in `--title`,
 A live check, whose first pipe stage alone runs `claude -p` and which says `watches: <path>...`, saves that stage's output under the git common dir's
 `teamwork-live/`, keyed by the stage and the watched files, and runs the later stages on it, so a fix to them replays it; each new session counts toward the
 task's `decide --live-runs <n>`, else 4, per worktree; at the cap the check is not run and `BLOCKED due: live runs` follows.
-`base` runs each `[check]` in an export of the base, `--ref` else the first of `origin/HEAD`, `origin/main`, `main`: `base ok` when it prints `FAIL`, or
+`base` runs each `[check]` in an export of the base, `--ref` else the first of `origin/HEAD`, `origin/main`, `main`: `base ok` when its last line is `FAIL`, or
 every output line says a file the export lacks is missing, `wrong base` otherwise, `unclear` for a git check, since the export has no `.git`; exit 1 on any
 `wrong base`. It never fetches.
 `sweep` runs the `[check]`s passing in a clone of the head, then reverts each file the change made from the merge base, and each hunk of a file whose
@@ -127,6 +128,7 @@ def run(command, cwd):
 
 
 running, ending = set(), threading.Event()  # the checks' process groups, which a signal ending the run kills
+STARTED = os.getcwd()  # before `--repository` moves the process
 
 
 def end(number, _frame):
@@ -227,7 +229,19 @@ def table(header, columns, rows):
 
 
 def root_of():
-    return git("rev-parse", "--show-toplevel") or os.getcwd()
+    root = git("rev-parse", "--show-toplevel") or os.getcwd()
+    started = git("rev-parse", "--show-toplevel", cwd=STARTED)
+    if started and started != root:  # `--repository` moved the run, so its checks see that checkout's code, not the caller's
+        print(f"run-criteria.py: checks run in {root}, which --repository names, not in {started}, where the call started", file=sys.stderr)
+    return root
+
+
+def own_copies(folder):
+    """Set the environment of checks run in this run's copies under FOLDER."""
+    # mise refuses an untrusted mise.toml, so a pinned toolchain would fail every check in a copy; trust this run's copies alone
+    os.environ["MISE_TRUSTED_CONFIG_PATHS"] = os.pathsep.join(filter(None, [os.environ.get("MISE_TRUSTED_CONFIG_PATHS"), str(pathlib.Path(folder).resolve())]))
+    # copies sharing one target folder overwrite each other's builds, so each builds in its own
+    os.environ.pop("CARGO_TARGET_DIR", None)
 
 
 def base_of(ref):
@@ -297,6 +311,7 @@ def run_on_base(options):
     root, task, ref = root_of(), options.task, base_of(options.ref)
     live, rows = Live(root, task, strict=False), []
     with tempfile.TemporaryDirectory(prefix=f"run-criteria-base-{os.getpid()}-") as folder:
+        own_copies(folder)
         copy = pathlib.Path(folder, "tree")
         copy.mkdir()
         archive = pathlib.Path(folder, "tree.tar")
@@ -309,7 +324,7 @@ def run_on_base(options):
             status, out = execute(detail, copy, live)
             missing = [MISSING_FILE.search(line) for line in out.splitlines()]
             absent = out and all(missing) and not any((copy / next(filter(None, hit.groups()))).exists() for hit in missing)
-            rows.append((label, name, "unclear" if "not a git repository" in out else "base ok" if out == "FAIL" or absent else "wrong base", cell(out)))
+            rows.append((label, name, "unclear" if "not a git repository" in out else "base ok" if out.splitlines()[-1:] == ["FAIL"] or absent else "wrong base", cell(out)))
     table(f"{model.INFORM}: base outputs at {ref} {git('rev-parse', '--short', ref, cwd=root)}", ("#", "criterion", "result", "output on base"), rows)
     wrong = any(cells[2] == "wrong base" for cells in rows)
     tail = (WRONG_BASE_FIX if wrong else "") + live.report()
@@ -373,6 +388,7 @@ def sweep(options):
     checks = [(label, detail) for label, kind, _, detail in criteria(task) if kind == "check" and rules.command_of(detail)]
     live, runs, lock = Live(root, task), {}, threading.Lock()
     with tempfile.TemporaryDirectory(prefix=f"run-criteria-sweep-{os.getpid()}-") as folder:
+        own_copies(folder)
         clones = queue.Queue()
         for n in range(max(1, (os.cpu_count() or 2) // 2)):
             copy = pathlib.Path(folder, str(n))
