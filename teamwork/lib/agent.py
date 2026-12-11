@@ -6,6 +6,7 @@ import json
 import os
 import pathlib
 import re
+import time
 
 import model
 import rules
@@ -139,6 +140,11 @@ STARTED = {"Agent": r"^agentId: (\w+)", "SendMessage": r"\"resumedAgentId\":\s*\
 ENDING = r"<status>(?:completed|failed|killed|stopped)</status>"
 # a monitor's end told as an event with no status, by each notice of Claude Code's own that ends one
 CLOSED = r"<task-id>(\w+)</task-id>\s*<summary>(?:(?!</summary>).)*</summary>\s*<event>\[(?:Monitor (?:stopped|timed out|expired)|WebSocket (?:closed|upgrade rejected): |Dropped \d+-byte frame )"
+# an agent that stops while its own background work runs is told as completed; it ends later by a notice or by a message of its own, its report,
+# yet a resumed or named one may send neither after that notice, so its wait also expires
+WAITING = "is waiting on its own background work</summary>"
+MESSAGE = r'^<agent-message from="(\w+)">'
+WAIT_SECONDS = 3600
 LIMIT_SECONDS = 12 * 3600  # a process older than this is a daemon a command left behind, no work
 SYSTEM_SHELL = re.compile(r"/(?:usr/)?bin/(?:zsh|bash|sh)\b")
 # a `run-criteria.py` run, never a shell whose command line only names it
@@ -148,16 +154,27 @@ HEARTBEAT = "/monitors/print-team-gaps.py"
 
 def running_work(transcript):
     """Ids of the background agents, commands, monitors and workflows a transcript started that no task notification has ended yet."""
-    running, tools = set(), {}
+    running, waiting, tools = set(), {}, {}
     try:
         records = [json.loads(line) for line in open(transcript) if line.strip()]
     except (OSError, ValueError):
         return running
-    for record in (record for record in records if record.get("type") in ("user", "assistant", "queue-operation")):  # an `api-request-blob` replays old results
+    # an `api-request-blob` replays old results, and a queue's `remove` an old notice, maybe of an agent resumed since; a message read mid-turn shows only there
+    replayed = lambda record: record.get("operation") == "remove" and str(record.get("content")).startswith("<task-notification>")
+    for record in (record for record in records if record.get("type") in ("user", "assistant", "queue-operation") and not replayed(record)):
         content = record.get("content") if record.get("type") == "queue-operation" else (record.get("message") or {}).get("content")
         if isinstance(content, str):  # a notification arrives as plain text, never inside a tool result
-            running -= set(re.findall(CLOSED, content, re.S))
-            running -= {task for note in content.split("<task-notification>") if re.search(ENDING, header := note.split("<summary>")[0]) for task in re.findall(r"<task-id>(\w+)</task-id>", header)}
+            ended = set(re.findall(CLOSED, content, re.S)) | (set(re.findall(MESSAGE, content, re.M)) & waiting.keys())
+            for note in content.split("<task-notification>"):
+                if re.search(ENDING, header := note.split("<summary>")[0]):
+                    told = re.findall(r"<task-id>(\w+)</task-id>", header)
+                    if WAITING in note.split("<result>")[0]:
+                        waiting.update(dict.fromkeys(told, record.get("timestamp")))
+                    else:
+                        ended.update(told)
+            running -= ended
+            for task in ended:
+                waiting.pop(task, None)
             continue
         for block in (block for block in content or [] if isinstance(block, dict)):
             name = tools.get(block.get("tool_use_id"))
@@ -169,7 +186,8 @@ def running_work(transcript):
                 running.add(result[RECORDED[name]])
             elif name in STARTED and (found := re.search(STARTED[name], said, re.M)):
                 running.add(found.group(1))
-    return running
+                waiting.pop(found.group(1), None)
+    return running - {task for task, since in waiting.items() if since and time.time() - rules.parse_time(since).timestamp() > WAIT_SECONDS}
 
 
 def background(session_id):

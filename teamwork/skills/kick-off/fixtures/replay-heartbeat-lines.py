@@ -16,6 +16,7 @@ Each case is a class of line found in past managers' transcripts (#1202):
 - idle-moved: nor while it shows a command moved to the background after printing output, however it was moved, while output that only quotes the move's words starts nothing
 - idle-failed-call: a failed command, whose record holds its error as text, leaves its worker idle
 - idle-agent: no `idle` line while the transcript shows an agent started, or resumed by a message, and not ended
+- idle-agent-waits: nor after the notice that the agent stopped to wait on its own background work, though it says completed, until its last notice, a message of its own or an hour, while a queue's removal of an old notice ends no resumed agent
 - idle-monitor: nor while it shows a monitor or a workflow started and not ended, an event of the monitor ending nothing, whatever its output quotes, while its expiry, time-out, stop, or its socket's close, refusal or oversized frame, or either's ending status, in a note listing several tasks or after another note too, leaves the worker idle
 - feed-steps: no `feed` line for a worker's `REPORTED: criteria at` or `REPORTED: task filed`
 - feed-own: no `feed` line for a report this manager posted through use-board.py
@@ -194,6 +195,29 @@ def transcript_cases(team, cases):
     started_agent = records(("Agent", "agentId: a1 (internal)", {}))
     resumed = records(("SendMessage", '{"success": true, "resumedAgentId": "a1"}', {}))
     cases.step("idle-agent", not started_agent and not resumed, "\n".join(started_agent + ["--"] + resumed))
+
+    def after(*texts, pairs=(), then=()):
+        written = tool_records(("Agent", "agentId: a1 (internal)", {}), *pairs) + [{"type": "user", "message": {"content": text}} for text in texts] + list(then)
+        transcript.write_text("".join(json.dumps(record) + "\n" for record in written))
+        return about(team.heartbeat(background), "idle b-worker")
+
+    def notice(summary, name="probe", result=""):
+        return f'<task-notification>\n<task-id>a1</task-id>\n<status>completed</status>\n<summary>Agent "{name}" {summary}</summary>\n<result>{result}</result>\n</task-notification>'
+
+    waiting = notice("is waiting on its own background work")
+    still = after(waiting)
+    handed = 'Another Claude session sent a message:\n<agent-message from="a1">\n[Subagent hand-back] The report.\n</agent-message>'
+    phrase = "is waiting on its own background work"
+    over = [after(waiting, last) for last in (notice("finished"), handed, '<agent-message from="a1">\nThe report.\n</agent-message>',
+                                              notice("finished", result=f"{phrase}</summary>"), notice("finished", name=phrase))]
+    quoted = after(waiting, handed.replace('"a1"', '"a2"'))
+    running = after(handed)  # only a waiting agent ends by its message: a running one ends by its notice
+    again = ("SendMessage", '{"success": true, "resumedAgentId": "a1"}', {})
+    removed = after(pairs=[again], then=[{"type": "queue-operation", "operation": "remove", "content": notice("finished")}])
+    midturn = after(waiting, then=[{"type": "queue-operation", "operation": "remove", "content": handed.split("\n", 1)[1]}])  # a message read mid-turn leaves only this
+    old = after(then=[{"type": "user", "timestamp": "2020-01-01T00:00:00.000Z", "message": {"content": waiting}}])
+    cases.step("idle-agent-waits", not any((still, quoted, running, removed)) and all(len(lines) == 1 for lines in (*over, midturn, old)),
+               f"waiting: {still}; another's message: {quoted}; running one's message: {running}; removed notice: {removed}; ended: {over}; read mid-turn: {midturn}; expired: {old}")
 
 
 def notified(tool, *notes):
