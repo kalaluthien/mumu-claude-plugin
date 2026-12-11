@@ -545,6 +545,21 @@ def case_finder(work):
     return 0
 
 
+def case_old_record(work):
+    """A change record from before verdicts were kept, which holds no `verdicts`, read by `remove` and `find` as one with none; every record older than 2026-12-02 is so."""
+    sandbox = setup(work)
+    worker(sandbox)
+    file = sandbox.repository / ".teamwork" / "changes" / "1.json"
+    entry = json.loads(file.read_text())
+    del entry["verdicts"]
+    entry["state"] = "CLOSED"  # `pulls("closed")`, which `remove` and the heartbeat read, reads every closed one
+    file.write_text(json.dumps(entry))
+    runs = [script(sandbox, LANDING, *args, cwd=sandbox.repository) for args in (("find", "1"), ("remove", "probe-worker"))]
+    if any("Traceback" in run.stderr or "verdicts" in run.stderr for run in runs):
+        return replay_probe.fail("an old record broke " + "; ".join(run.stderr.strip()[-200:] for run in runs))
+    return 0
+
+
 def case_release(work):
     sandbox = setup(work)
     (sandbox.repository / ".github").mkdir()
@@ -564,7 +579,7 @@ def case_release(work):
 
 CASES = {"release": case_release, "finder": case_finder, "fix-count": case_fix_count, "pushes": case_pushes, "push-refused": case_push_refused, "no-gh": case_no_gh, "no-origin": case_no_origin, "swap-retired": case_swap_retired, "rebased": case_rebased, "merged-base": case_merged_base,
          "dirty-base": case_dirty_base, "owned-branches": case_owned_branches,
-         "moved-base-breaks": case_moved_base_breaks, "closed": case_closed, "strategy": case_strategy, "approved": case_approved, "pull-request": case_pull_request}
+         "moved-base-breaks": case_moved_base_breaks, "closed": case_closed, "strategy": case_strategy, "approved": case_approved, "pull-request": case_pull_request, "old-record": case_old_record}
 
 
 def main(args):

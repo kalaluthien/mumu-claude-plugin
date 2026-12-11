@@ -56,7 +56,7 @@ def read(path):
         entry = json.loads(path.read_text())
         if not isinstance(entry["title"], str) or entry["number"] != int(path.stem):
             raise ValueError("wrong title or number")
-        return entry
+        return {"verdicts": [], **entry}  # a record older than 2026-12-02 kept no verdicts
     except Exception as e:  # whatever a hand-edited file raises, the cause to name is that file
         raise LookupError(f"cannot read {path}: {e!r}") from e
 
