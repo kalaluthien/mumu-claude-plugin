@@ -9,16 +9,15 @@ const FOLD = 2  // the ` ▾` or ` ▸` fold mark at a row's first line's end
 // the row shape `route-event.py rows` states; a lister of another shape is newer than this module, which a session keeps until /reload-plugins
 const SHAPE = 2
 const STALE = 'This pane is older than the board it reads: run /reload-plugins to draw it.'
-const key = <K extends string>(name: K) => ({ plugin: 'teamwork', key: name } as const)
-const board = atom(key('board'), [] as BoardTask[])
-const summary = atom(key('summary'), [] as BoardLine[])
-const failure = atom(key('failure'), '')  // why the last read failed, so a failed read never looks like an empty board
-const loaded = atom(key('loaded'), false)  // whether a read has worked yet, so an empty board never looks like one not read
-const folder = atom(key('folder'), '')  // the session's start folder, kept in state since a reload starts the module's variables over
-const dismissed = atom(key('dismissed'), false)  // the person closed the pane; the next board change opens it again
-const folded = atom(key('folded'), [] as number[])  // the tasks the person folded; every other is open
-const query = atom(key('query'), '')  // the search box's regular expression
-const opened = atom(key('opened'), null as { number: number; text: string } | null)  // the task whose Markdown shows in place of the list
+const board = atom({ plugin: 'teamwork', key: 'board' } as const, [] as BoardTask[])
+const summary = atom({ plugin: 'teamwork', key: 'summary' } as const, [] as BoardLine[])
+const failure = atom({ plugin: 'teamwork', key: 'failure' } as const, '')  // why the last read failed, so a failed read never looks like an empty board
+const loaded = atom({ plugin: 'teamwork', key: 'loaded' } as const, false)  // whether a read has worked yet, so an empty board never looks like one not read
+const folder = atom({ plugin: 'teamwork', key: 'folder' } as const, '')  // the session's start folder, kept in state since a reload starts the module's variables over
+const dismissed = atom({ plugin: 'teamwork', key: 'dismissed' } as const, false)  // the person closed the pane; the next board change opens it again
+const folded = atom({ plugin: 'teamwork', key: 'folded' } as const, [] as number[])  // the tasks the person folded; every other is open
+const query = atom({ plugin: 'teamwork', key: 'query' } as const, '')  // the search box's regular expression
+const opened = atom({ plugin: 'teamwork', key: 'opened' } as const, null as { number: number; text: string } | null)  // the task whose Markdown shows in place of the list
 // one colour per state, the same on a row's mark and number, its status part and a summary line
 const STATE_COLOR: Record<string, string> = { owner: 'yellow', parked: '#ff8700', blocked: 'red', held: 'green', ready: '#c8c8c8', landed: 'green', stopped: '#c8c8c8' }
 const PART_COLOR: Record<string, string | undefined> = { holder: STATE_COLOR.held, owner: STATE_COLOR.owner, parked: STATE_COLOR.parked, blocked: STATE_COLOR.blocked }
@@ -148,8 +147,15 @@ function drawRow({ Box, Text, Button, searching, folded, toggle, openTask }: Con
 }
 
 export const register: Register = on => {
-  // a reload, or a compaction, may bring no session start, so the first of any of these events starts the board watch
-  for (const event of ['session.compact', 'session.receive', 'turn.start', 'turn.complete', 'prompt.submit', 'tool.call', 'command.run']) on(event as any, first)
+  // a reload, or a compaction, may bring no session start, so the first of any of these events starts the board watch;
+  // each event name is a literal, since Claude Code refuses to load a module whose on() takes a variable
+  on('session.compact', first)
+  on('session.receive', first)
+  on('turn.start', first)
+  on('turn.complete', first)
+  on('prompt.submit', first)
+  on('tool.call', first)
+  on('command.run', first)
 
   on('session.start', async ($, event, next) => {
     const started = await next(event)
