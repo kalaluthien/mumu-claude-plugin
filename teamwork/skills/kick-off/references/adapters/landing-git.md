@@ -1,15 +1,15 @@
 # Landing git
 
-A change is a branch filed and merged in local git by [use-landing.py](landing-git/scripts/use-landing.py), the merge pushing the base to `origin`; changes are numbered apart from tasks.
+A change is a branch filed and merged in local git by [use-landing.py](../../scripts/use-landing.py), the merge pushing the base to `origin`; changes are numbered apart from tasks.
 
 | operation | how |
 | --- | --- |
-| `branch` | [add-worktree.py](../../scripts/add-worktree.py) `<name> <base> [<branch>]` |
+| `branch` | `use-landing.py add <name> <base> [<branch>]` |
 | `change` | `use-landing.py change <branch> <title> <body-file> [<base>]`, the body citing its task; it prints the change's url |
 | `judge` | the judge notes `git rev-parse <base>` first, then reads the change by `git diff <that sha>...<sha>` and `git show <sha>:<path>`, with no fetch |
-| `merge` | `use-landing.py merge <change> <sha>`, `<sha>` a head whose newest verdict kept by `pick-verdict.py --change` is `approve`, or carried to the tip by `pick-verdict.py --since <sha> --change <n>`; it squashes the tip when the tip is that sha's change with no conflict on a moved base, rebased or with the base merged in, else the sha itself when the tip's later commits follow it, and pushes before it moves the local base |
+| `merge` | `use-landing.py merge <change> <sha>`, `<sha>` a head whose newest verdict kept by `use-landing.py verdict --change` is `approve`, or carried to the tip by `use-landing.py verdict --since <sha> --change <n>`; it squashes the tip when the tip is that sha's change with no conflict on a moved base, rebased or with the base merged in, else the sha itself when the tip's later commits follow it, and pushes before it moves the local base |
 | `abandon` | `use-landing.py abandon <change> <reason>`, by its own worker or a manager; `use-landing.py find <task>...` prints each open change of the tasks |
-| `remove` | [remove-worktree.py](../../scripts/remove-worktree.py) `<name>...` |
+| `remove` | `use-landing.py remove <name>...` |
 
 - **Release hook**: when the merge commit tracks `.github/plan-release.py`, the merge runs it as `plan-release.py <base sha> <merge sha> <folder>`, commits each file it writes, tags the commit with each tag it prints and pushes them with the base; a non-zero exit refuses the merge.
 - **Merge check**: when the base moved since the judged head and the merge commit tracks `.github/check-merge.py`, the merge runs `check-merge.py <base sha> <merge sha>` in a scratch worktree first, refusing on a non-zero exit, since two changes that each passed can break together; it may outlast a tool call, so run such a merge in the background.

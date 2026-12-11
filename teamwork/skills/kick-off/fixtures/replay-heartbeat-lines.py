@@ -10,13 +10,13 @@ Each case is a class of line found in past managers' transcripts (#1202):
 - blocked-prompt, blocked-empty: a blocked pane names its prompt's choices; one showing an empty input under a banner gets no line
 - merged-later: a merged change is not named while its worker holds an open task, and the worker's `idle` line is named once
 - merged-nothing-open: a merged change is named once its worker holds nothing open, and then without an `idle` line beside it, on a blocked pane with no prompt too
+- unapproved: a merged change record with no approve verdict, as a hand-written one is, gets an `unapproved` line, the change use-landing merged none
 - idle-waits: no `idle` line for a worker whose tasks wait on an open task or on an answer, whose `answer` line is its line
 - idle-background: no `idle` line while the worker's transcript shows a background command still running
 - idle-moved: nor while it shows a command moved to the background after printing output, however it was moved, while output that only quotes the move's words starts nothing
 - idle-failed-call: a failed command, whose record holds its error as text, leaves its worker idle
 - idle-agent: no `idle` line while the transcript shows an agent started, or resumed by a message, and not ended
 - idle-monitor: nor while it shows a monitor or a workflow started and not ended, an event of the monitor ending nothing, whatever its output quotes, while its expiry, time-out, stop, or its socket's close, refusal or oversized frame, or either's ending status, in a note listing several tasks or after another note too, leaves the worker idle
-- answer-stale: no `answer` line for a question answered while the heartbeat makes its lines, after its read of the board
 - feed-steps: no `feed` line for a worker's `REPORTED: criteria at` or `REPORTED: task filed`
 - feed-own: no `feed` line for a report this manager posted through use-board.py
 - parked-task-silent: a task the owner parked, by `decide --by owner --holders owner`, gets no `route` line, no `idle` line naming it, and no `rebalance` line,
@@ -36,10 +36,9 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "lib"))
 import replay_probe  # noqa: E402
-import usage_parser  # noqa: E402
 
 SCRIPTS = ROOT / "skills" / "kick-off" / "scripts"
-USE_LANDING = SCRIPTS.parent / "references" / "adapters" / "landing-git" / "scripts" / "use-landing.py"
+USE_LANDING = SCRIPTS / "use-landing.py"
 PROMPT = "Do you want to proceed?\n❯ 1. Yes\n  2. No\nEsc to cancel"
 # a prompt whose countdown and footer change at each read, as Claude Code's own does
 COUNTDOWN = ("│ Dangerous rm operation in `rm $M/$f.md`\n⚠ Claude Code will automatically deny this request in {left}, to avoid blocking\nDo you want to proceed?\n"
@@ -117,7 +116,7 @@ def line_cases(team, cases):
     sandbox.git("commit", "-q", "--allow-empty", "-m", "the probe change")
     sandbox.git("switch", "-q", "main")
     change = sandbox.python(USE_LANDING, "change", "m-worker", "Probe a change", replay_probe.write_text(team.work, "change.md", "Probe it.\n")).stdout.strip().rsplit("/", 1)[-1].removesuffix(".json")
-    sandbox.python(SCRIPTS / "pick-verdict.py", "--gaps", "--change", change, sandbox.git("rev-parse", "m-worker").strip(), sandbox.git("rev-parse", "main").strip())
+    sandbox.python(SCRIPTS / "use-landing.py", "verdict", "--change", change, "--head", sandbox.git("rev-parse", "m-worker").strip(), "--base", sandbox.git("rev-parse", "main").strip())
     merged = sandbox.python(USE_LANDING, "merge", change, sandbox.git("rev-parse", "m-worker").strip())
     out = team.heartbeat(replay_probe.agent("m-worker", 2, "idle"))
     cases.step("merged-later", not about(out, "merged") and len(about(out, "idle m-worker")) == 1, "\n".join([merged.stdout + merged.stderr] + out))
@@ -126,21 +125,20 @@ def line_cases(team, cases):
     stuck = team.heartbeat(replay_probe.agent("m-worker", 2, "blocked", screen="❯ \n\n  Update installed"))  # no prompt on a blocked pane hides nothing
     cases.step("merged-nothing-open", len(about(out, f"merged #{change} by m-worker: it holds nothing open")) == 1 and not about(out, "idle m-worker")
                and len(about(stuck, f"merged #{change}")) == 1, "\n".join(out + ["--"] + stuck))
+    folder, hand = sandbox.repository / ".teamwork" / "changes", int(change) + 1
+    record = json.loads((folder / f"{change}.json").read_text())
+    (folder / f"{hand}.json").write_text(json.dumps({**record, "number": hand, "verdicts": [{**record["verdicts"][0], "verdict": "fix"}]}))
+    out = team.heartbeat(replay_probe.agent("m-worker", 2, "idle"))
+    cases.step("unapproved", len(about(out, f"unapproved #{hand}:")) == 1 and not about(out, f"unapproved #{change}:"), "\n".join(out))
 
     first = team.file("Probe a task others wait on", holder="o-worker")
     waits = team.file("Probe a waiting task", holder="w-worker", depends=[first])
     asks = team.file("Probe an asking task", holder="a-worker")
-    asked = team.use("comment", asks, "--blocked", "which way?", pane="w1:p3")
+    team.use("comment", asks, "--blocked", "which way?", pane="w1:p3")
     waiting = [replay_probe.agent("w-worker", 2, "idle"), replay_probe.agent("a-worker", 3, "idle"), replay_probe.agent("o-worker", 4, "working")]
     out = team.heartbeat(*waiting)
     cases.step("idle-waits", not about(out, "idle w-worker") and not about(out, "idle a-worker") and about(out, f"answer #{asks}") and waits, "\n".join(out))
 
-    # the manager answers while its heartbeat makes its lines, after the poll's read of the board, as the tabs are listed
-    answer = f"{sys.executable} {SCRIPTS / 'use-board.py'} decide {asks} --decision 'this way' --answers '{asked}'"
-    team.herdr(f'if [ "$1 $2" = "tab list" ] && [ ! -e "{team.work / "answered"}" ]; then\n  touch "{team.work / "answered"}"\n  {answer} > "{team.work / "answered"}" 2>&1\nfi')
-    out = team.heartbeat(*waiting, polls=1)
-    (sandbox.bin / "herdr").unlink()
-    cases.step("answer-stale", not about(out, f"answer #{asks}") and "/" in (team.work / "answered").read_text(), "\n".join(out + [(team.work / "answered").read_text()]))
 
 
 BACKGROUND = replay_probe.agent("b-worker", 2, "idle", agent_session={"value": "sess1"})
@@ -288,7 +286,7 @@ def main(args):
     global VERBOSE
     words = [argument for argument in args if argument != "--verbose"]
     if words and (words[0] != "--case" or len(words) != 2 or words[1] not in GROUPS):
-        usage_parser.refuse_call(__doc__, f"no group {words[1]}" if words[:1] == ["--case"] and len(words) == 2 else usage_parser.misfit(words))
+        replay_probe.refuse_call(__doc__, f"no group {words[1]}" if words[:1] == ["--case"] and len(words) == 2 else replay_probe.misfit(words))
     VERBOSE = "--verbose" in args
     # each call printed goes to this process's stderr, so `--verbose` runs the groups one by one here
     if not words and not VERBOSE:

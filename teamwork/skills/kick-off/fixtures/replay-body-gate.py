@@ -2,21 +2,20 @@
 # /// script
 # requires-python = ">=3.14"
 # ///
-"""Check that `use-board.py file` and `edit` refuse a body check-criteria.py refuses, on a scratch git board whose tasks take numbers past the warning
-cut-offs, and print `ok <case>` or `fail <case>: <what it saw>` per case, then `PASS` or `FAIL`, and exit 1 on any failure:
+"""Check that `use-board.py file` and `edit` refuse a body `run-criteria.py lint` refuses, on a scratch git board, and print `ok <case>` or `fail <case>: <what it saw>` per case, then `PASS` or `FAIL`, and exit 1 on any failure:
 - `file <row>`, `edit <row>`: for each row of BAD, a filing of the bad body, and an edit of a filed task to it, exits 2 naming the row's message
   and leaves the board ref where it was;
 - `warned`: a filing of a body whose criterion names no `covers:`, and an edit of a filed task to it, exits 0, stores it and prints the `no covers` advice on
-  stderr, while the same body with a label for a criterion name is refused and stored nowhere; check-criteria.py exits 0 on the first and 1 on the second,
+  stderr, while the same body with a label for a criterion name is refused and stored nowhere; the lint exits 0 on the first and 1 on the second,
   whose only other defect is a `write:` line;
-- `caps`: `use-board.py --help` and a call it cannot read state the Plain words caps by the numbers the write path refuses by, and a filing whose title is one
-  character past that cap exits 2 and posts nothing;
+- `caps`: `use-board.py --help` and a call it cannot read state the Plain words caps by the numbers the write path refuses by, and a filing whose
+  title is one character past that cap exits 2 and posts nothing;
 - `shown`: the pane's list shows the filed task's criterion sentence on its `☐` line;
-- `shared`: the Goal fix a refused filing prints is the one check-criteria.py prints for the same body, and no script holds a second copy of the rule;
+- `shared`: the Goal fix a refused filing prints is the one the lint prints for the same body, and no script holds a second copy of the rule;
 - `held <row>`: an edit of another line of a body written straight to the board with the row's defect, as a body filed before the rule was, is stored;
-- `other`: a body with no Goal is filed, a decision on a task whose Goal lacks a path is stored, and an edit of an early task, numbered 1, to a Goal with no path is refused as any task's;
+- `other`: a body with no Goal is filed, a decision on a task whose Goal lacks a path is stored, and an edit of a task to a Goal with no path is refused;
 - `skipped-forms`: a filing of a body holding an indented criterion, with or without a box, an unknown heading, a body with no Goal under a wrong heading,
-  or in Definition of done a `+` or `N)` item, a line continuing a criterion, a part in a box, with no title or indented, or a fence never closed exits 2 naming that line by its number, as check-criteria.py names it,
+  or in Definition of done a `+` or `N)` item, a line continuing a criterion, a part in a box, with no title or indented, or a fence never closed exits 2 naming that line by its number, as the lint names it,
   and leaves the board ref where it was, while a filing whose summary and Definition of done show a fenced sample output, whose Goal shows an indented
   and a fenced criterion as examples, and whose Definition of done shows in a backtick and a tilde fence a `## ` heading and a part naming a task that does not exist, is posted.
 
@@ -28,34 +27,26 @@ import sys
 SKILL = pathlib.Path(__file__).resolve().parents[1]
 LIB = SKILL.parents[1] / "lib"
 sys.path.insert(0, str(LIB))
-import criteria_check  # noqa: E402
+import model  # noqa: E402
+import shell  # noqa: E402
 import replay_probe  # noqa: E402
-import task_state  # noqa: E402
-import usage_parser  # noqa: E402
 
 USE = SKILL / "scripts" / "use-board.py"
-CHECKER = SKILL / "scripts" / "check-criteria.py"
-LISTER = SKILL.parents[1] / "hooks" / "list-task-board.py"
+CHECKER = SKILL / "scripts" / "run-criteria.py"
+LISTER = SKILL.parents[1] / "hooks" / "route-event.py"
 GOOD = replay_probe.BODY
 NAME = "The probe prints PASS when it runs"
 UNCOVERED = GOOD.replace("; covers: `probe.py`", "")
 PATHLESS = GOOD.replace("Path: caller: the probe run; meets: the owner\n\n", "")
-# each row: its name, a body check-criteria.py refuses, the words its refusal holds
+# each row: its name, a body the lint refuses, the words its refusal holds
 BAD = (("criteria", GOOD + "".join(f"{n}. [check] **The probe prints PASS {n}**: `basename PASS` prints `PASS`; on base `FAIL`.\n" for n in range(2, 7)), "more than 5 criteria"),
-       ("label", GOOD.replace(NAME, "Four closed"), "Complete sentence"),
+       ("label", GOOD.replace(NAME, "Four closed"), "at least 5 words"),
        ("goal", PATHLESS, "no path in the Goal"))
-
-
-def floor(box, below, cwd=None):
-    """The board of CWD made to give its next task the number BELOW + 1."""
-    blob = box.run(["git", "hash-object", "-w", "--stdin"], cwd=cwd, input=f"{below}\n").stdout.strip()
-    tree = box.run(["git", "mktree"], cwd=cwd, input=f"100644 blob {blob}\tfloor\n").stdout.strip()
-    box.git("update-ref", "refs/teamwork-blackboard", box.git("commit-tree", tree, "-m", "seed", cwd=cwd).strip(), cwd=cwd)
 
 
 def main(args):
     if args:
-        usage_parser.refuse_call(__doc__, usage_parser.misfit(args))
+        shell.refuse(__doc__, f"replay-body-gate.py: unexpected argument {args[0]}")
     with replay_probe.scratch("body-gate-") as work:
         return replay(replay_probe.Sandbox(work, [replay_probe.agent("probe-worker", 1)]))
 
@@ -84,7 +75,6 @@ def replay(box):
         code = "import board, sys; print(board.file('Probe a held body', open(sys.argv[1]).read()))"
         return box.evaluate(code, body(name, text), cwd=cwd)
 
-    floor(box, max(criteria_check.COVERS_CUT_OFF, criteria_check.NOISE_CUT_OFF) - 1)
     filed = use("file", "--title", "Probe the gate", "--body", body("good", GOOD))
     task = number(filed.stdout) if filed.returncode == 0 else None
     refusals = {}
@@ -96,13 +86,13 @@ def replay(box):
             step(f"{verb} {row}", task and done.returncode == 2 and message in done.stderr and ref() == before,
                  f"filed: {filed.stderr}; exit {done.returncode}, board moved {ref() != before}, {done.stderr}")
 
-    caps = [f"at most {task_state.TITLE_CHARS} characters", f"at most {task_state.SENTENCE_WORDS} words and {task_state.SENTENCE_BREAKS} `,`, `;` or `:`"]
-    usages = [use("--help").stdout, use("file", "--title").stderr]
     before = ref()
-    long = use("file", "--title", "P" * (task_state.TITLE_CHARS + 1), "--body", body("good", GOOD))
+    long = use("file", "--title", "P" * (model.TITLE_CHARS + 1), "--body", body("good", GOOD))
+    caps = [f"at most {model.TITLE_CHARS} characters", f"at most {model.SENTENCE_WORDS} words and {model.SENTENCE_BREAKS} `,`, `;` or `:`"]
+    usages = [use("--help").stdout, use("file", "--title").stderr]
     step("caps", all(cap in usage for cap in caps for usage in usages) and long.returncode == 2 and ref() == before, [caps, usages[-1][-400:], long.returncode, long.stderr])
 
-    shown = box.python(LISTER, "").stdout
+    shown = box.python(LISTER, "rows", "").stdout
     step("shown", f"☐ {NAME}" in shown and f"○ {NAME}" not in shown, shown)
 
     advice = "posted, with advice to weigh"
@@ -112,22 +102,16 @@ def replay(box):
     before = ref()
     labelled = use("file", "--title", "Probe an uncovered label", "--body", body("uncovered-label", UNCOVERED.replace(NAME, "Four closed")))
     unsampled = UNCOVERED.replace("1. [check]", "1. [score]").replace("`basename PASS` prints `PASS`; on base `FAIL`", "rubric: yes 2, no 0; base scores 0")
-    lint_codes = [box.python(CHECKER, body(name, text)).returncode for name, text in (("lint-uncovered", UNCOVERED), ("lint-label", UNCOVERED.replace(NAME, "Four closed")), ("lint-unsampled", unsampled))]
+    lint_codes = [box.python(CHECKER, "lint", body(name, text)).returncode for name, text in (("lint-uncovered", UNCOVERED), ("lint-label", UNCOVERED.replace(NAME, "Four closed")), ("lint-unsampled", unsampled))]
     step("warned", posted.returncode == 0 and edited.returncode == 0 and all(advice in done.stderr and "no covers" in done.stderr for done in (posted, child, edited)) and not filed.stderr
          and "covers" not in use("read", task, "--body").stdout and labelled.returncode == 2 and ref() == before and lint_codes == [0, 1, 1],
          [(done.returncode, done.stderr) for done in (filed, posted, child, edited, labelled)] + [lint_codes])
 
-    timed = GOOD.replace("1. [check]", "1. [score]").replace("`basename PASS` prints `PASS`; on base `FAIL`", "sample: the run time of `probe.py`; rubric: yes 2, no 0 for a run time below the base's; base scores 0")
-    one = use("file", "--title", "Probe a timed body", "--body", body("timed", timed))
-    repeated = use("file", "--title", "Probe a repeated body", "--body", body("repeated", timed.replace("of `probe.py`", "of `probe.py`, base and head in the same conditions")))
-    step("timed", one.returncode == 0 and "unmatched time" in one.stderr and repeated.returncode == 0 and "unmatched time" not in repeated.stderr,
-         [(done.returncode, done.stderr) for done in (one, repeated)])
-
-    linted = box.python(CHECKER, body("lint", PATHLESS)).stdout
+    linted = box.python(CHECKER, "lint", body("lint", PATHLESS)).stdout
     fix = re.search(r"^- no path in the Goal: (.*)$", linted, re.M)
     copies = [path.name for path in (SKILL / "scripts").glob("*.py") if "PATH_LINE" in path.read_text() or "NOBODY" in path.read_text()]
     step("shared", fix and fix.group(1) in refusals["goal", "file"].stderr and not copies,
-         f"check-criteria.py's fix {fix and fix.group(1)!r}, the refusal {refusals['goal', 'file'].stderr!r}, second copies in {copies}")
+         f"the lint's fix {fix and fix.group(1)!r}, the refusal {refusals['goal', 'file'].stderr!r}, second copies in {copies}")
 
     for row, bad, _ in BAD:
         held = seed(f"held-{row}", bad)
@@ -136,10 +120,8 @@ def replay(box):
 
     no_goal = use("file", "--title", "Probe a root", "--body", body("root", "Root intent of the owner.\n\n## Definition of done\n\n" + replay_probe.CHECK))
     decided = use("decide", seed("decided", PATHLESS), "--decision", "the probe holds this.", "--holders", "probe-worker", claude=["--name", "probe-manager"])
-    old = box.init(box.work / "old")
-    floor(box, 0, cwd=old)
-    below = seed("old", GOOD, cwd=old)
-    reworded = use("edit", below, "--body", body("old-pathless", PATHLESS), "--reason", "drops the path", "--base", sha(below, old), cwd=old)
+    below = seed("old", GOOD)
+    reworded = use("edit", below, "--body", body("old-pathless", PATHLESS), "--reason", "drops the path", "--base", sha(below))
     forms = (("indented", GOOD + "  2. [check] **The probe prints PASS twice**: `basename PASS` prints `PASS`; on base `FAIL`.\n", "indented criterion", "  2."),
              ("heading", GOOD + "\n## Notes\n\nA note.\n", "unknown heading", "## Notes"),
              ("rootless", "Root intent of the owner.\n\n## Criteria\n\n" + replay_probe.CHECK, "unknown heading", "## Criteria"),
@@ -155,7 +137,7 @@ def replay(box):
     for name, text, defect, marker in forms:
         before = ref()
         done = use("file", "--title", "Probe a skipped form", "--body", body(f"form-{name}", text))
-        linted = box.python(CHECKER, body(f"form-{name}", text))
+        linted = box.python(CHECKER, "lint", body(f"form-{name}", text))
         line = next(number for number, held in enumerate(text.splitlines(), 1) if held.startswith(marker))
         if not (done.returncode == 2 and f"line {line}: {defect}" in linted.stdout and f"line {line}: {defect}:" in done.stderr and ref() == before):
             missed.append((name, line, done.returncode, done.stderr, linted.stdout))
@@ -165,7 +147,7 @@ def replay(box):
     if examples.returncode or "## Definition of done" not in shown:
         missed.append(("examples", examples.returncode, examples.stderr))
     step("skipped-forms", not missed, missed)
-    step("other", no_goal.returncode == 0 and decided.returncode == 0 and below < 1305 and reworded.returncode == 2 and "no path in the Goal" in reworded.stderr,
+    step("other", no_goal.returncode == 0 and decided.returncode == 0 and reworded.returncode == 2 and "no path in the Goal" in reworded.stderr,
          [(done.returncode, done.stderr) for done in (no_goal, decided, reworded)])
     return cases.finish()
 

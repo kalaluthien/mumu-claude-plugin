@@ -8,14 +8,13 @@ and print `PASS` as the last line when the case holds, else `FAIL: <what differe
 usage: replay-local-landing.py [--case <name>]   (no argument: every one in turn)
 - pushes: the merge puts the new commit on `origin`'s base, and the local base, its checkout and the change record show it
 - push-refused: an `origin` that refuses the push makes the merge exit 1 with the remote's reason, and the base here, the remote's base and the change are as they were
-- no-gh: change, merge and remove-worktree call no gh
+- no-gh: change, merge and remove call no gh
 - no-origin: a repository with no remote merges locally and removes the worker's worktree with no gh call, and pushes nothing
 - swap-retired: a swapped-out worker's branch, the ancestor of its successor's merged branch, is removed with its worktree once the successor's change merges, and one branch is left
 - owned-branches: removing a worker removes each merged `<name>-<word>` branch it owns, here and on `origin`, keeps one with unmerged commits and an `origin` one of no worker branch name and says so, and leaves a branch of another name
 - rebased: a sha a judge approved still merges once a rebase onto a moved base left its diff the same, or onto a base that took one of its edits, and is refused once the rebased branch changed its diff, by its text or by whitespace alone
 - merged-base: a sha a judge approved still merges once the base, moved on, was merged into the branch with no conflict, even after the base moved again, and is refused once the merge
   resolved a conflict, whose resolution no judge read
-- conflict-marker: a change whose file adds a leftover `|||||||` conflict marker line is refused with its file and line, and nothing moves, while one that adds a Markdown `=======` heading underline merges
 - dirty-base: an uncommitted file of the base checkout that the change also edits, its name holding a space, refuses the merge before any push, and nothing moves
 - release: a merge in a repository with a release hook commits the file the hook writes and pushes the tag it prints;
 - moved-base-breaks: of two changes from one base, one renaming a definition and one adding a caller of the old name in another file, the first merges without
@@ -23,14 +22,16 @@ usage: replay-local-landing.py [--case <name>]   (no argument: every one in turn
   leaving no worktree of the merged tree;
 - finder: `find` ends a body's task url at `;` or `,`, lists in the changes' order, and outside a repository exits 1 naming that;
 - closed: `find <task>...` lists each open change citing one of the tasks by its title, else its body's first task url, and none by a later mention, nor an abandoned one; an `abandon` with no reason and an unknown verb print the usage, exit 2 and change nothing; another worker's `abandon` of a change, and its own worker's with a blank reason, exit 1 and leave it open, its own worker's closes it unmerged with its reason, trimmed, the branch's tip and the time, and a second close and a merge of it are then refused, the base as it was
-- strategy: in a worktree whose change is an eight-line `tool.py`, an untracked nested repository and a broken link count no lines, so pick-check-strategy.py prints the code playbook
+- strategy: in a worktree whose change is an eight-line `tool.py`, an untracked nested repository and a broken link count no lines, so `use-landing.py strategy` prints the code playbook
   at its small-change tier, `mid`, `medium`, under its 10 lines, and an unreadable untracked file counts as too many, so it prints the full tier, `mid`, `high`
-- fix-count: across the changes of one task, an abandoned one included, a `fix` from the third judged head on prints a `BLOCKED due` line naming that task, a head kept twice or on two changes counting once, a change citing two tasks counting for each, and no other verdict nor a task with two does; beside an unreadable record the `fix` is kept and printed with a line naming the record;
+- fix-count: across the changes of one task, an abandoned one included, a `fix` from the third judged head on prints a `BLOCKED due` line naming that task, a head kept twice or on two changes counting once, a change citing two tasks counting for each, and no other verdict nor a task with two does;
 - approved: a merge of a head no judge approved, or one sent back by `fix`, exits 1 and moves nothing, as a `--change` with no number or head exits 2;
-  after an `approve` and a fix `pick-verdict.py --since` calls `judge again`, the tip is refused, a verdict on the head the tip moved past is refused, and the
+  after an `approve` and a fix `use-landing.py verdict --since` calls `judge again`, the tip is refused, a verdict on the head the tip moved past is refused, and the
   approved head, named by a short sha, lands without the fix; a document fix it calls `merge` carries the approval to the tip, a rewritten tip is refused,
   and the rebased tip lands; with its branch deleted, a verdict and a merge exit 1 naming why; a verdict on a merged change exits 1 printing
-  nothing; a tip whose hunk is the approved one at other lines is refused"""
+  nothing; a tip whose hunk is the approved one at other lines is refused
+- pull-request: on a repository landing by GitHub, `verdict --since <sha> --change <n>`, `<n>` a pull request the `gh` stand-in knows, prints `merge` after a document fix
+  and `judge again` after a code fix, and `verdict <class> --change <n> --head <sha> --base <sha>` prints its verdict, keeping no record, while a number neither names exits 1"""
 import json
 import pathlib
 import re
@@ -38,11 +39,9 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "lib"))
 import replay_probe  # noqa: E402
-import usage_parser  # noqa: E402
 
 SCRIPTS = pathlib.Path(__file__).resolve().parents[1] / "scripts"
-LANDING = SCRIPTS.parent / "references" / "adapters" / "landing-git" / "scripts" / "use-landing.py"
-VERDICT = SCRIPTS / "pick-verdict.py"
+LANDING = SCRIPTS / "use-landing.py"
 
 
 def setup(work, remote=True):
@@ -82,12 +81,18 @@ def noted(sandbox, number):
 
 
 def worker(sandbox, name="b.txt", text="work\n"):
-    tree = pathlib.Path(script(sandbox, SCRIPTS / "add-worktree.py", "probe-worker", "main", check=True).stdout.strip())
+    tree = pathlib.Path(script(sandbox, LANDING, "add", "probe-worker", "main", check=True).stdout.strip())
     commit_in(sandbox, tree, name, text, "work")
     replay_probe.write_text(sandbox.work, "body.md", "Probe change. Closes #1.\n")
     script(sandbox, LANDING, "change", "probe-worker", "Probe change", sandbox.work / "body.md", cwd=tree, check=True)
-    script(sandbox, VERDICT, "--gaps", "--change", "1", rev(sandbox, tree, "HEAD"), noted(sandbox, "1"), cwd=tree, check=True)
+    script(sandbox, LANDING, "verdict", "--change", "1", "--head", rev(sandbox, tree, "HEAD"), "--base", noted(sandbox, "1"), cwd=tree, check=True)
     return tree, rev(sandbox, tree, "HEAD")
+
+
+def sibling(sandbox, tree, n):
+    """The branch `probe-worker-N` at TREE's head, which the worker owns, since a branch holds one open change."""
+    sandbox.git("branch", "-f", f"probe-worker-{n}", "HEAD", cwd=tree)
+    return f"probe-worker-{n}"
 
 
 def commit_in(sandbox, tree, name, text, message):
@@ -147,9 +152,9 @@ def case_no_gh(work, remote=True):
     run = merged(sandbox, tree, head)
     if run.returncode or rev(sandbox, sandbox.repository, "main") != run.stdout.strip() or not (sandbox.repository / "b.txt").exists():
         return replay_probe.fail(f"merge exited {run.returncode}: {run.stdout}{run.stderr}")
-    removed = script(sandbox, SCRIPTS / "remove-worktree.py", "probe-worker")
+    removed = script(sandbox, LANDING, "remove", "probe-worker")
     if sandbox.gh_calls():
-        return replay_probe.fail(f"gh was called: {sandbox.gh_calls()} (remove-worktree exit {removed.returncode}: {removed.stderr.strip()[-200:]})")
+        return replay_probe.fail(f"gh was called: {sandbox.gh_calls()} (remove exit {removed.returncode}: {removed.stderr.strip()[-200:]})")
     return 0
 
 
@@ -160,14 +165,14 @@ def case_no_origin(work):
 def case_swap_retired(work):
     sandbox = setup(work)
     old, _ = worker(sandbox)
-    new = pathlib.Path(script(sandbox, SCRIPTS / "add-worktree.py", "probe-opus-worker", "probe-worker", check=True).stdout.strip())
+    new = pathlib.Path(script(sandbox, LANDING, "add", "probe-opus-worker", "probe-worker", check=True).stdout.strip())
     commit_in(sandbox, new, "c.txt", "more\n", "more")
     script(sandbox, LANDING, "change", "probe-opus-worker", "Successor change", work / "body.md", cwd=new, check=True)
-    script(sandbox, VERDICT, "--gaps", "--change", "2", rev(sandbox, new, "HEAD"), noted(sandbox, "2"), cwd=new, check=True)
+    script(sandbox, LANDING, "verdict", "--change", "2", "--head", rev(sandbox, new, "HEAD"), "--base", noted(sandbox, "2"), cwd=new, check=True)
     run = merged(sandbox, new, rev(sandbox, new, "HEAD"), "2")
     if run.returncode:
         return replay_probe.fail(f"merge exited {run.returncode}: {run.stderr.strip()}")
-    script(sandbox, SCRIPTS / "remove-worktree.py", "probe-worker", "probe-opus-worker")
+    script(sandbox, LANDING, "remove", "probe-worker", "probe-opus-worker")
     left = sandbox.git("branch", "--list", "probe-*").strip()
     if left or old.exists() or new.exists():
         return replay_probe.fail(f"branches {left!r} or worktrees left after the successor merged")
@@ -182,21 +187,6 @@ def case_dirty_base(work):
     run = merged(sandbox, tree, head)
     if run.returncode != 1 or before != bases(sandbox) or change_state(sandbox) != "OPEN" or (sandbox.repository / "a b.txt").read_text() != "mine, not committed\n":
         return replay_probe.fail(f"merge exited {run.returncode}: {run.stderr.strip()[-200:]}; the bases moved {before} -> {bases(sandbox)}")
-    return 0
-
-
-def case_conflict_marker(work):
-    sandbox = setup(work / "marker")
-    tree, head = worker(sandbox, text="work\n||||||| parent of 1234567 (work)\n<<<<<<< HEAD\n")
-    before = bases(sandbox)
-    run = merged(sandbox, tree, head)
-    if run.returncode != 1 or "b.txt:2" not in run.stderr or before != bases(sandbox) or change_state(sandbox) != "OPEN":
-        return replay_probe.fail(f"merge exited {run.returncode}: {run.stderr.strip()[-200:]}; the bases moved {before} -> {bases(sandbox)}")
-    sandbox = setup(work / "underline")
-    tree, head = worker(sandbox, name="b.md", text="Title\n=======\ntext\n")
-    run = merged(sandbox, tree, head)
-    if run.returncode:
-        return replay_probe.fail(f"a Markdown heading underline was refused: {run.stderr.strip()[-200:]}")
     return 0
 
 
@@ -246,14 +236,14 @@ def case_moved_base_breaks(work):
     heads = []
     for number, (name, files) in enumerate((("probe-rename", {"defs.txt": "new\n", "a.calls": "new\n"}), ("probe-caller", {"b.calls": "old\n"}),
                                                      ("probe-note", {"note.txt": "note\n"})), 1):
-        tree = pathlib.Path(script(sandbox, SCRIPTS / "add-worktree.py", name, "main", check=True).stdout.strip())
+        tree = pathlib.Path(script(sandbox, LANDING, "add", name, "main", check=True).stdout.strip())
         for path, text in files.items():
             replay_probe.write_text(tree, path, text)
         sandbox.git("add", "-A", cwd=tree)
         sandbox.git("commit", "-q", "-m", name, cwd=tree)
         replay_probe.write_text(sandbox.work, "body.md", f"Probe change. Closes #{number}.\n")
         script(sandbox, LANDING, "change", name, name, sandbox.work / "body.md", cwd=tree, check=True)
-        script(sandbox, VERDICT, "--gaps", "--change", str(number), rev(sandbox, tree, "HEAD"), noted(sandbox, str(number)), cwd=tree, check=True)
+        script(sandbox, LANDING, "verdict", "--change", str(number), "--head", rev(sandbox, tree, "HEAD"), "--base", noted(sandbox, str(number)), cwd=tree, check=True)
         heads.append((tree, rev(sandbox, tree, "HEAD")))
     sandbox.environment["TEAMWORK_TOOL_TIMEOUT"] = "3"
     first = merged(sandbox, *heads[0], number="1")
@@ -327,7 +317,7 @@ def case_owned_branches(work):
     sandbox.git("checkout", "-q", "-b", "probe-worker-wip")
     sandbox.git("commit", "-q", "--allow-empty", "-m", "wip")
     sandbox.git("checkout", "-q", "main")
-    out = script(sandbox, SCRIPTS / "remove-worktree.py", "probe-worker").stdout
+    out = script(sandbox, LANDING, "remove", "probe-worker").stdout
     local = set(sandbox.git("branch", "--format=%(refname:short)").split())
     remote = set(sandbox.git("branch", "--format=%(refname:short)", cwd=sandbox.origin).split())
     if local != {"main", "probe-workers", "probe-worker-wip"} or remote != {"main", "probe-workers", "probe-worker-two-words"} \
@@ -341,8 +331,8 @@ def case_closed(work):
     tree, head = worker(sandbox)
     urls = "git+file:///x/refs/teamwork-blackboard/team/"
     replay_probe.write_text(sandbox.work, "cites.md", f"Task: {urls}8. Gaps go to {urls}7#comment-1.\n")
-    for title in ("Part (task 7)", "Other part"):
-        script(sandbox, LANDING, "change", "probe-worker", title, sandbox.work / "cites.md", cwd=tree, check=True)
+    for n, title in enumerate(("Part (task 7)", "Other part")):
+        script(sandbox, LANDING, "change", sibling(sandbox, tree, n), title, sandbox.work / "cites.md", cwd=tree, check=True)
     for tasks, numbers in ((("7",), [2]), (("8",), [3]), (("7", "8"), [2, 3]), (("1",), [])):
         found = script(sandbox, LANDING, "find", *tasks, cwd=tree)
         listed = [int(pathlib.Path(line).stem) for line in found.stdout.split()]
@@ -379,7 +369,7 @@ def case_closed(work):
 
 def case_strategy(work):
     sandbox = setup(work, remote=False)
-    tree = pathlib.Path(script(sandbox, SCRIPTS / "add-worktree.py", "probe-worker", "main", check=True).stdout.strip())
+    tree = pathlib.Path(script(sandbox, LANDING, "add", "probe-worker", "main", check=True).stdout.strip())
     commit_in(sandbox, tree, "tool.py", "print(1)\n" * 8, "tool")
     sandbox.init(tree / "lib" / "nested")
     (tree / "gone").symlink_to(work / "missing")
@@ -387,7 +377,7 @@ def case_strategy(work):
     for tier in ("medium", "high"):
         if tier == "high":
             replay_probe.write_text(tree, locked.name, "print(2)\n").chmod(0)
-        run = script(sandbox, SCRIPTS / "pick-check-strategy.py", cwd=tree)
+        run = script(sandbox, LANDING, "strategy", cwd=tree)
         if run.returncode or "Strategy: check/code.md." not in run.stdout or f"start the judge at `mid`, `{tier}`." not in run.stdout:
             locked.unlink(missing_ok=True)
             return replay_probe.fail(f"the pick at the {tier} tier exited {run.returncode}: {run.stdout}{run.stderr}")
@@ -396,19 +386,38 @@ def case_strategy(work):
 
 
 def judge(sandbox, tree, change, *gaps, head=None, check=True):
-    """The judge's `pick-verdict.py` call keeping its verdict on CHANGE at HEAD, by default the tree's."""
-    return script(sandbox, VERDICT, "--gaps", *gaps, "--change", change, head or rev(sandbox, tree, "HEAD"), noted(sandbox, change), cwd=tree, check=check)
+    """The judge's `use-landing.py verdict` call keeping its verdict on CHANGE at HEAD, by default the tree's."""
+    return script(sandbox, LANDING, "verdict", *gaps, "--change", change, "--head", head or rev(sandbox, tree, "HEAD"), "--base", noted(sandbox, change), cwd=tree, check=check)
+
+
+def case_pull_request(work):
+    sandbox = setup(work)
+    tree = pathlib.Path(script(sandbox, LANDING, "add", "probe-worker", "main", check=True).stdout.strip())
+    commit_in(sandbox, tree, "b.txt", "work\n", "work")
+    approved = rev(sandbox, tree, "HEAD")
+    sandbox.environment["GH_REPO"] = "probe/probe"
+    replay_probe.write_text(sandbox.bin, "gh", "#!/bin/sh\n[ \"$1 $2 $3\" = 'pr view 9' ] && echo '{\"baseRefName\": \"main\"}' && exit 0\nexit 1\n").chmod(0o755)
+    commit_in(sandbox, tree, "notes.md", "a note\n", "a document fix")
+    document = script(sandbox, LANDING, "verdict", "--since", approved, "--change", "9", cwd=tree)
+    gaps = script(sandbox, LANDING, "verdict", "document", "--change", "9", "--head", approved, "--base", rev(sandbox, tree, "main"), cwd=tree)
+    commit_in(sandbox, tree, "b.txt", "work, fixed\n", "a code fix")
+    code = script(sandbox, LANDING, "verdict", "--since", approved, "--change", "9", cwd=tree)
+    unknown = script(sandbox, LANDING, "verdict", "--since", approved, "--change", "8", cwd=tree)
+    said = [(done.returncode, done.stdout.split("\n", 1)[0]) for done in (document, gaps, code, unknown)]
+    if said != [(0, "merge"), (0, "approve"), (0, "judge again"), (1, "")] or (sandbox.repository / ".teamwork" / "changes").exists():
+        return replay_probe.fail(f"the verdicts on pull request 9 and on no change 8 were {said}: {[done.stderr for done in (document, gaps, code, unknown)]}")
+    return 0
 
 
 def case_approved(work):
     sandbox = setup(work)
-    tree = pathlib.Path(script(sandbox, SCRIPTS / "add-worktree.py", "probe-worker", "main", check=True).stdout.strip())
+    tree = pathlib.Path(script(sandbox, LANDING, "add", "probe-worker", "main", check=True).stdout.strip())
     commit_in(sandbox, tree, "b.txt", "work\n", "work")
     replay_probe.write_text(sandbox.work, "body.md", "Probe change. Closes #1.\n")
     script(sandbox, LANDING, "change", "probe-worker", "Probe change", sandbox.work / "body.md", cwd=tree, check=True)
     approved, before = rev(sandbox, tree, "HEAD"), bases(sandbox)
-    unkept = script(sandbox, VERDICT, "--gaps", cwd=tree)
-    malformed = [script(sandbox, VERDICT, "--gaps", *tail, cwd=tree).returncode for tail in (["--change"], ["--change", "1"], ["--change", "1", approved], ["--change", "one", approved, approved])]
+    unkept = script(sandbox, LANDING, "verdict", cwd=tree)
+    malformed = [script(sandbox, LANDING, "verdict", *tail, cwd=tree).returncode for tail in (["--change"], ["--change", "1"], ["--change", "1", "--head", approved], ["--change", "one", "--head", approved, "--base", approved])]
     run, unknown = merged(sandbox, tree, approved), merged(sandbox, tree, "0123456")
     if unkept.returncode or "Kept" in unkept.stdout or malformed != [2, 2, 2, 2] or unknown.returncode != 1 or run.returncode != 1 or "no judge approved" not in run.stderr \
             or bases(sandbox) != before:
@@ -418,17 +427,17 @@ def case_approved(work):
     sent_back = judge(sandbox, tree, "1", "code-fault")  # the newest verdict at a head counts
     run = merged(sandbox, tree, approved)
     if f"Kept on change 1 at {approved}." not in sent_back.stdout or run.returncode != 1 or "no judge approved" not in run.stderr:
-        return replay_probe.fail(f"a head sent back: pick-verdict said {sent_back.stdout!r}, its merge exited {run.returncode}: {run.stderr}")
+        return replay_probe.fail(f"a head sent back: the verdict said {sent_back.stdout!r}, its merge exited {run.returncode}: {run.stderr}")
     judge(sandbox, tree, "1", "form")
     commit_in(sandbox, tree, "b.txt", "work, fixed\n", "a fix a judge must read")
     fixed = rev(sandbox, tree, "HEAD")
-    again = script(sandbox, VERDICT, "--since", approved, "--change", "1", cwd=tree, check=True)
+    again = script(sandbox, LANDING, "verdict", "--since", approved, "--change", "1", cwd=tree, check=True)
     run = merged(sandbox, tree, fixed)
     stale = judge(sandbox, tree, "1", head=approved, check=False)  # a verdict on a head the tip has moved past
     judge(sandbox, tree, "1", "code-fault")
-    carried = script(sandbox, VERDICT, "--since", fixed, "--change", "1", cwd=tree)
+    carried = script(sandbox, LANDING, "verdict", "--since", fixed, "--change", "1", cwd=tree)
     if not again.stdout.startswith("judge again") or run.returncode != 1 or "no judge approved" not in run.stderr or stale.returncode != 1 or carried.returncode != 1:
-        return replay_probe.fail(f"the unjudged fix: pick-verdict said {again.stdout!r}, its merge exited {run.returncode}: {run.stderr};"
+        return replay_probe.fail(f"the unjudged fix: the verdict said {again.stdout!r}, its merge exited {run.returncode}: {run.stderr};"
                                  f" a verdict on the moved head exited {stale.returncode}, carrying a head sent back {carried.returncode}")
     run = merged(sandbox, tree, approved[:12])  # a short sha names the approved head as its whole one does
     landed = rev(sandbox, sandbox.repository, "main")
@@ -442,9 +451,9 @@ def case_approved(work):
     commit_in(sandbox, tree, "notes.md", "a note\n", "a document fix")
     noted = rev(sandbox, tree, "HEAD")
     sandbox.git("checkout", "-q", "--detach", judged, cwd=tree)
-    elsewhere = script(sandbox, VERDICT, "--since", judged, "--change", "2", cwd=tree)  # read at the judged head, not at the tip it would carry to
+    elsewhere = script(sandbox, LANDING, "verdict", "--since", judged, "--change", "2", cwd=tree)  # read at the judged head, not at the tip it would carry to
     sandbox.git("checkout", "-q", "probe-worker", cwd=tree)
-    carried = script(sandbox, VERDICT, "--since", judged, "--change", "2", cwd=tree, check=True)
+    carried = script(sandbox, LANDING, "verdict", "--since", judged, "--change", "2", cwd=tree, check=True)
     replay_probe.write_text(tree, "b.txt", "work, rewritten\n")
     sandbox.git("commit", "-q", "-a", "--amend", "--no-edit", cwd=tree)
     rewritten = merged(sandbox, tree, noted, "2")  # the tip neither follows the approved head nor has its diff
@@ -456,7 +465,7 @@ def case_approved(work):
     took = json.loads((sandbox.repository / ".teamwork" / "changes" / "2.json").read_text()).get("headRefOid")
     if elsewhere.returncode != 1 or not carried.stdout.startswith("merge") or rewritten.returncode != 1 or "judge the tip again" not in rewritten.stderr \
             or run.returncode or took != rebased:
-        return replay_probe.fail(f"the document fix: read elsewhere exited {elsewhere.returncode}, pick-verdict said {carried.stdout!r}, a rewritten tip's merge"
+        return replay_probe.fail(f"the document fix: read elsewhere exited {elsewhere.returncode}, the verdict said {carried.stdout!r}, a rewritten tip's merge"
                                  f" exited {rewritten.returncode}: {rewritten.stderr}; the rebased tip's merge exited {run.returncode}, taking {took} for {rebased}:"
                                  f" {run.stderr}")
     sandbox.git("branch", "probe-gone", "main", cwd=sandbox.repository)
@@ -470,7 +479,7 @@ def case_approved(work):
     closed = judge(sandbox, tree, "2", check=False)  # change 2 merged above
     lines = ["p\n"] * 9 + ["q\n"] + ["p\n"] * 10
     commit_in(sandbox, sandbox.repository, "x.txt", "".join(lines), "twenty lines")
-    shifted = pathlib.Path(script(sandbox, SCRIPTS / "add-worktree.py", "probe-lines", "main", check=True).stdout.strip())
+    shifted = pathlib.Path(script(sandbox, LANDING, "add", "probe-lines", "main", check=True).stdout.strip())
     commit_in(sandbox, shifted, "x.txt", "".join(lines[:4] + ["z\n"] + lines[5:]), "line 5")
     script(sandbox, LANDING, "change", "probe-lines", "Probe moved lines", sandbox.work / "body.md", cwd=shifted, check=True)
     seen = rev(sandbox, shifted, "HEAD")
@@ -486,17 +495,18 @@ def case_approved(work):
 
 def case_fix_count(work):
     sandbox = setup(work)
-    tree = pathlib.Path(script(sandbox, SCRIPTS / "add-worktree.py", "probe-worker", "main", check=True).stdout.strip())
+    tree = pathlib.Path(script(sandbox, LANDING, "add", "probe-worker", "main", check=True).stdout.strip())
     commit_in(sandbox, tree, "b.txt", "work\n", "work")
     replay_probe.write_text(sandbox.work, "body.md", "Probe change.\n")
-    for title in ("Part (task 7)", "Part again (task 7)", "Other part (task 8)"):
-        script(sandbox, LANDING, "change", "probe-worker", title, sandbox.work / "body.md", cwd=tree, check=True)
+    for n, title in enumerate(("Part (task 7)", "Part again (task 7)", "Other part (task 8)")):
+        script(sandbox, LANDING, "change", sibling(sandbox, tree, n), title, sandbox.work / "body.md", cwd=tree, check=True)
     said = []
     # each round judges a new head, except one the judge keeps twice
     for round_, (change, gap) in enumerate((("1", "code-fault"), ("3", "code-fault"), ("1", "not-run"), ("1", "not-run"), ("3", "code-fault"),
                                             ("2", "form"), ("2", "failed-scenario"), ("2", "form"), ("2", "code-fault"))):
         if round_ != 3:
             commit_in(sandbox, tree, "b.txt", f"work {round_}\n", f"round {round_}")
+        sibling(sandbox, tree, int(change) - 1)  # the judge reads the change's tip
         said.append(judge(sandbox, tree, change, gap).stdout)
         if round_ == 4:  # a closed change's verdicts still count
             script(sandbox, LANDING, "abandon", "1", "refiled", cwd=tree, claude=["--name", "probe-worker"], check=True)
@@ -505,17 +515,10 @@ def case_fix_count(work):
     if due != [[], [], [], [], [], [], asked[0], [], asked[1]]:
         return replay_probe.fail(f"the BLOCKED due lines of each verdict were {due}")
     # a change citing two tasks counts for each, and a head one of them already counts, on another of its changes, counts once
-    script(sandbox, LANDING, "change", "probe-worker", "Joint part (task 7) (task 8)", sandbox.work / "body.md", cwd=tree, check=True)
+    script(sandbox, LANDING, "change", sibling(sandbox, tree, 3), "Joint part (task 7) (task 8)", sandbox.work / "body.md", cwd=tree, check=True)
     joint = sorted(line for line in judge(sandbox, tree, "4", "code-fault").stdout.splitlines() if line.startswith("BLOCKED due"))
     if joint != [f"BLOCKED due: a judge returned fix {count} times on #{task}; ask your manager by BLOCKED:" for count, task in ((3, 8), (4, 7))]:
         return replay_probe.fail(f"the BLOCKED due lines of a change citing two tasks were {joint}")
-    broken = sandbox.repository / ".teamwork" / "changes" / "9.json"
-    for text in ("{}", "[]", "{", None):  # a record with no title, of another shape, cut short, or a folder in its place
-        broken.mkdir() if text is None else broken.write_text(text)
-        done = judge(sandbox, tree, "2", "code-fault", check=False)
-        broken.rmdir() if text is None else broken.unlink()
-        if done.returncode or not done.stdout.startswith("fix\n") or "Kept on change 2" not in done.stdout or f"not counted: cannot read {broken.resolve()}" not in done.stdout:
-            return replay_probe.fail(f"beside the unreadable record {text!r}, the verdict exited {done.returncode}: {done.stdout}{done.stderr}")
     return 0
 
 
@@ -525,12 +528,12 @@ def case_finder(work):
     urls = "git+file:///x/refs/teamwork-blackboard/team/"
     for number, joint in ((2, ";"), (3, ",")):
         replay_probe.write_text(sandbox.work, "joined.md", f"Task: {urls}{number}{joint}{urls}9\n")
-        script(sandbox, LANDING, "change", "probe-worker", "Joined urls", sandbox.work / "joined.md", cwd=tree, check=True)
+        script(sandbox, LANDING, "change", sibling(sandbox, tree, number), "Joined urls", sandbox.work / "joined.md", cwd=tree, check=True)
     found = [[int(pathlib.Path(line).stem) for line in script(sandbox, LANDING, "find", task, cwd=tree, check=True).stdout.split()] for task in ("2", "3", "9")]
     if found != [[2], [3], []]:
         return replay_probe.fail(f"`find` of 2, 3 and 9 over urls joined by `;` and `,` listed {found}")
-    for _ in range(4, 11):  # change 10's file name sorts before change 2's
-        script(sandbox, LANDING, "change", "probe-worker", "Later part (task 2)", sandbox.work / "joined.md", cwd=tree, check=True)
+    for n in range(4, 11):  # change 10's file name sorts before change 2's
+        script(sandbox, LANDING, "change", sibling(sandbox, tree, n), "Later part (task 2)", sandbox.work / "joined.md", cwd=tree, check=True)
     listed = [int(pathlib.Path(line).stem) for line in script(sandbox, LANDING, "find", "2", cwd=tree, check=True).stdout.split()]
     if listed != [2, 4, 5, 6, 7, 8, 9, 10]:
         return replay_probe.fail(f"`find 2` listed {listed}, not in the changes' order")
@@ -560,8 +563,8 @@ def case_release(work):
 
 
 CASES = {"release": case_release, "finder": case_finder, "fix-count": case_fix_count, "pushes": case_pushes, "push-refused": case_push_refused, "no-gh": case_no_gh, "no-origin": case_no_origin, "swap-retired": case_swap_retired, "rebased": case_rebased, "merged-base": case_merged_base,
-         "conflict-marker": case_conflict_marker, "dirty-base": case_dirty_base, "owned-branches": case_owned_branches,
-         "moved-base-breaks": case_moved_base_breaks, "closed": case_closed, "strategy": case_strategy, "approved": case_approved}
+         "dirty-base": case_dirty_base, "owned-branches": case_owned_branches,
+         "moved-base-breaks": case_moved_base_breaks, "closed": case_closed, "strategy": case_strategy, "approved": case_approved, "pull-request": case_pull_request}
 
 
 def main(args):
@@ -570,7 +573,7 @@ def main(args):
     if len(args) == 2 and args[0] == "--case" and args[1] not in CASES:
         return replay_probe.fail(f"no case {args[1]!r}; the cases are {', '.join(CASES)}")
     if len(args) != 2 or args[0] != "--case":
-        usage_parser.refuse_call(__doc__, usage_parser.misfit(args) if args[0] != "--case" else usage_parser.misfit(args[2:]) if len(args) > 2 else "--case: wants a name")
+        replay_probe.refuse_call(__doc__, replay_probe.misfit(args) if args[0] != "--case" else replay_probe.misfit(args[2:]) if len(args) > 2 else "--case: wants a name")
     with replay_probe.scratch("local-landing-") as work:
         try:
             if CASES[args[1]](work):

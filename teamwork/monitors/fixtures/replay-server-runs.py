@@ -24,7 +24,7 @@ import time
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "lib"))
 import replay_probe  # noqa: E402
-import usage_parser  # noqa: E402
+import shell  # noqa: E402
 
 CALL = "CLAUDE_CODE_EXECPATH=x CLAUDE_PID"  # what Claude Code sets for a tool call, before the pid's `=`
 # runs the command after it in a process group of its own, as Claude Code starts each tool call's shell, so a busy process of one keeps no other from stuck
@@ -37,7 +37,7 @@ def main(args):
     if {"-h", "--help"} & set(args):
         print(__doc__)
         return 0
-    parser = usage_parser.parser(__doc__)
+    parser = shell.parser(__doc__)
     parser.add_argument("--only", default="")
     only = [name for name in parser.parse_args(args).only.split(",") if name]
     cases = replay_probe.Cases("" if only else "server runs", only=only)

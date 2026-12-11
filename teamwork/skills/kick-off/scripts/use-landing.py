@@ -1,0 +1,164 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
+"""Do one landing operation: a worker's worktree, a change filed in local git and its judge's verdict, its merge, and the check playbook it follows.
+
+usage: use-landing.py add <name> <base> [<branch>]
+usage: use-landing.py remove <name>...
+usage: use-landing.py change <branch> <title> <body-file> [<base>]
+usage: use-landing.py verdict [<class>...] [--change <n> --head <sha> --base <sha>]
+usage: use-landing.py verdict --since <sha> [--change <n>]
+usage: use-landing.py merge <change> <sha>
+usage: use-landing.py abandon <change> <reason>
+usage: use-landing.py find <task>...
+usage: use-landing.py strategy [--ref <base>] [--refactor] [<file>...]
+
+`--repository <folder>` names the checkout to act on. `add` prints the path of `.claude/worktrees/<name>` on BRANCH (default NAME) from BASE, refusing a
+branch with commits no merged change holds or one NAME does not own (`<name>` or `<name>-<word>`). `remove` removes each worktree and every merged branch
+its name owns, abandoning an open change on it, keeping an unclean worktree and an unmerged branch; from inside one, or while its session lives, it removes
+nothing, exit 2. `change` takes a branch no open change holds, and with `merge` only from a worker owning the branch or a session in no team, never a
+manager or sentinel, though a worker holding a task the change cites merges it too, as on a handoff. `merge` takes a sha whose newest kept verdict is `approve`.
+`verdict` prints `fix` for a gap of class `code-fault`, `failed-scenario` or `not-run`, else `approve` (`fixture-gap`, `document`, `form`, `scope`, `release`,
+`other`); `--change <n>` names a change record here or a GitHub pull request, whose base each form reads; on a record it keeps the verdict at the judged tip read against the base's sha, and prints `BLOCKED due: ...` once a task's changes
+keep `fix` at three heads. `verdict --since <sha>` prints `merge` when a fix since the approved sha changed only documents, fixtures and a `version`,
+carrying the approval to a record's tip, else `judge again`. `strategy` prints the playbook of references/check.md's first row that fits the changed and
+named files, its `Strategy:` line and the judge's tier."""
+import fnmatch
+import math
+import pathlib
+import re
+import sys
+
+HERE = pathlib.Path(__file__).resolve().parent
+CALLER = pathlib.Path.cwd()  # read before `--repository` moves this process: the caller's shell stands here
+sys.path.insert(0, str(HERE.parents[2] / "lib"))
+import agent  # noqa: E402
+import board  # noqa: E402
+import landing  # noqa: E402
+import rules  # noqa: E402
+import session  # noqa: E402
+import shell  # noqa: E402
+
+BLOCKING = ("code-fault", "failed-scenario", "not-run")
+LISTED = ("fixture-gap", "document", "form", "scope", "release", "other")
+ASKS = 3  # the `fix` verdicts on one task at which its worker asks the manager
+ROW = re.compile(r"^\| [^|]+ \| (?P<patterns>[^|]+) \| \[[^]]+\]\((?P<playbook>[^)]+)\) \|$")
+TIER = re.compile(r"\*\*Judge tier\*\*: (?P<tier>[^;\n]+?)(?:; under (?P<lines>\d+) changed lines, (?P<small>[^\n]+?))?\.?$", re.M)
+
+
+def add(options):
+    print(landing.add(options.name, options.base, options.branch or options.name))
+
+
+def remove(options):
+    if inside := [shell.worktree(name) for name in options.name if shell.worktree(name) in (CALLER, *CALLER.parents)]:
+        root, script = shell.main_checkout(), HERE / "use-landing.py"
+        script = root / script.relative_to(inside[0]) if inside[0] in script.parents else script
+        print(f"use-landing.py: the folder you stand in is inside the worktree {inside[0]}, so removing it would leave your shell in a deleted folder; "
+              f"nothing removed. Run: cd ~ && {script} --repository {root} remove {' '.join(options.name)}", file=sys.stderr)
+        return 2
+    if live := [name for name in options.name if name in (session.live_names() or ())]:  # its session would fail every later call
+        print(f"use-landing.py: {', '.join(live)} still live, so nothing removed; close it first, as `use-session.py close <name> --remove-worktree` does", file=sys.stderr)
+        return 2
+    print("\n".join(landing.remove(options.name)))
+
+
+def change(options):
+    print(landing.change(options.branch, options.title, pathlib.Path(options.body_file).read_text(), agent.writer(), options.base))
+
+
+def kept(change, said, head, base=None, since=None):
+    """The line saying SAID was kept on CHANGE, with each `BLOCKED due` line a `fix` brings; empty with no change, or for a pull request, which GitHub keeps."""
+    if not change or landing.base_of(change) and not landing.is_record(change):
+        return ""
+    line = f"\nKept on change {change} at {landing.verdict(change, said, head, base, since)}."
+    due = landing.sent_back(change) if said == "fix" else {}
+    return line + "".join(f"\nBLOCKED due: a judge returned fix {count} times on #{task}; ask your manager by BLOCKED:" for task, count in due.items() if count >= ASKS)
+
+
+def verdict(options):
+    sha, number, gaps = options.since, options.change, vars(options)["class"]
+    if sha is None and number is not None and (options.head is None or options.base is None) or sha is not None and (gaps or options.head or options.base):
+        shell.refuse(__doc__, "use-landing.py: verdict: `--change` with classes takes `--head <sha> --base <sha>`, and `--since` takes no class, `--head` or `--base`")
+    if sha is None:
+        blocking = sorted({name for name in gaps if name in BLOCKING})
+        line = kept(number, "fix" if blocking else "approve", options.head, options.base)
+        print(f"fix\nA gap of class {', '.join(blocking)} sends the change back.{line}" if blocking else
+              f"approve\nList the {len(gaps)} gaps under `Fix before merging:`; the worker fixes them and runs `use-landing.py verdict --since <this head>` before it merges.{line}"
+              if gaps else f"approve{line}")
+        return 0
+    files = landing.fix_files(sha, landing.base_of(number) if number else "main")
+    if files:
+        print(f"judge again\nThe fix changes what no judge read: {', '.join(files)}. Brief the judge with `Last judged: {sha}`;"
+              f" or, for a gap the approval listed, merge {sha} as approved, each such fix going as the Filing bar of worker.md says.")
+    else:
+        print(f"merge\nThe fix changes only documents, fixtures and the version, so the approval holds.{kept(number, 'approve', 'HEAD', since=sha)}")
+    return 0
+
+
+def merge(options):
+    writer = agent.writer()
+    print(landing.merge(options.change, options.sha, writer, [task["number"] for task in board.tasks("open") or [] if rules.holds(task, writer.name)]))
+
+
+def abandon(options):
+    print(landing.abandon(options.change, options.reason, agent.writer()))
+
+
+def find(options):
+    for url in landing.find(options.task):
+        print(url)
+
+
+def strategy(options):
+    base = landing.git("merge-base", options.ref or "main", "HEAD").stdout.strip()
+    if not base:
+        raise LookupError(f"git found no merge base of {options.ref or 'main'} and the head")
+    files, lines = [], 0
+    for added, removed, file in (line.split("\t", 2) for line in landing.git("-c", "core.quotepath=false", "diff", "--numstat", "--no-renames", base).stdout.splitlines()):
+        files.append(file)
+        lines += math.inf if added == "-" else int(added) + int(removed)
+    for file in landing.git("-c", "core.quotepath=false", "ls-files", "--others", "--exclude-standard").stdout.splitlines():
+        files.append(file)
+        try:  # a nested repository or a broken link holds no line, an unreadable file too many
+            lines += len(pathlib.Path(file).read_bytes().splitlines()) if pathlib.Path(file).is_file() else 0
+        except OSError:
+            lines = math.inf
+    files += options.file
+
+    def script(file):  # a file with no suffix is a script by its `#!` or its executable bit
+        path = pathlib.Path(file)
+        try:
+            return not path.suffix and path.is_file() and (path.stat().st_mode & 0o111 != 0 or path.open("rb").read(2) == b"#!")
+        except OSError:
+            return False
+    references = HERE.parent / "references"
+    for row in filter(None, map(ROW.match, (references / "check.md").read_text().splitlines())):
+        patterns = re.findall(r"`([^`]+)`", row["patterns"])
+        if (options.refactor if patterns == ["--refactor"] else not files if row["patterns"].strip() == "none"
+                else any(script(file) if pattern == "#!" else fnmatch.fnmatch(file, pattern) for file in files for pattern in patterns)):
+            tier = TIER.search((references / row["playbook"]).read_text())
+            small = tier["small"] and not options.file and lines < int(tier["lines"])
+            print(f"playbook: {references / row['playbook']}\nStrategy: {row['playbook']}.\nOpen only this playbook; put the `Strategy:` line in the change's body"
+                  f" and in the `judge` brief, and start the judge at {tier['small'] if small else tier['tier']}.")
+            return 0
+    raise LookupError("no row of references/check.md fits this change, so the table lacks a case")
+
+
+def number(text):
+    if not re.fullmatch(r"\d{1,18}", text):
+        raise ValueError("is no number")
+    return int(text)
+
+
+def gap(text):
+    if text not in BLOCKING + LISTED:
+        raise ValueError(f"no gap class; one of {', '.join(BLOCKING + LISTED)}")
+    return text
+
+
+shell.command(__doc__, {"add": (add, "<name> <base> <branch>?"), "remove": (remove, "<name>+"), "change": (change, "<branch> <title> <body-file> <base>?"),
+                        "verdict": (verdict, "<class>... --change= --head= --base= --since="), "merge": (merge, "<change> <sha>"), "abandon": (abandon, "<change> <reason>"), "find": (find, "<task>+"),
+                        "strategy": (strategy, "--ref= --refactor <file>...")},
+              types={"change": number, "task": number, "class": gap})

@@ -4,5 +4,5 @@ herdr types a message into the receiver's pane and keeps no reply path, so the r
 
 | operation | how |
 | --- | --- |
-| `tell` | [tell-session.py](message-herdr/scripts/tell-session.py) `<name> <text-file>` |
+| `tell` | [use-session.py](../../scripts/use-session.py) `tell <name> <text-file>` |
 | `watch` | `herdr agent wait <name> --until idle --until done`, since a session that finished a turn is `done` |

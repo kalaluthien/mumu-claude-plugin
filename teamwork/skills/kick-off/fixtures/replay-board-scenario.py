@@ -3,8 +3,8 @@
 # requires-python = ">=3.14"
 # ///
 """File a root and a task, make the task the root's part by a body edit and the root wait on it by `depend`, set holders, ask by BLOCKED, answer by DECIDED, edit the
-body and resolve the task, which closes the root, then retitle and reopen the root, add a follow-up part to it and resolve that, which closes the root again, file one more task and stop it,
-writing only through use-board.py, and print after each step a `step <name>` line, the head of `use-board.py read` for each task it filed and the board `list-task-board.py` draws, numbers and urls replaced
+body and resolve the task, which closes the root and then refuses a `hold` naming a holder, then retitle and reopen the root, add a follow-up part to it and resolve that, which closes the root again, file one more task and stop it,
+writing only through use-board.py, and print after each step a `step <name>` line, the head of `use-board.py read` for each task it filed and the board `route-event.py rows` draws, numbers and urls replaced
 by names, then each task's stored `state`, one of open, completed and stopped, so a change that moves the protocol shows in the text.
 The board is a scratch repository whose holder is a live session of the fake herdr.
 Then it runs the parked cases on a board of their own, printing `ok <case>` or `fail <case>: <what it saw>` per case, then `PASS` or `FAIL`; exit 1 on any fail.
@@ -23,10 +23,9 @@ import sys
 
 HERE = pathlib.Path(__file__).resolve().parent
 USE = HERE.parent / "scripts" / "use-board.py"
-LIST = HERE.parents[2] / "hooks" / "list-task-board.py"
+LIST = HERE.parents[2] / "hooks" / "route-event.py"
 sys.path.insert(0, str(HERE.parents[2] / "lib"))
 import replay_probe  # noqa: E402
-import usage_parser  # noqa: E402
 
 names = {}  # the number each task got, by the name the output uses
 
@@ -66,7 +65,7 @@ def show(step):
     print(f"step {step}")
     for task_number, name in sorted(names.items(), key=lambda item: item[1]):
         print(plain(use("read", task_number).split("\n\n", 1)[0]))
-    print(plain(box.python(LIST, "").stdout.rstrip()))
+    print(plain(box.python(LIST, "rows", "").stdout.rstrip()))
 
 
 def sha_of(name):
@@ -88,9 +87,9 @@ ORANGE = "color:#ff8700 "
 
 
 def board_rows(*options):
-    done = box.python(LIST, "probe", "--json", *options)
+    done = box.python(LIST, "rows", "probe", "--json", *options)
     if done.returncode:
-        sys.exit(f"replay-board-scenario: list-task-board.py: {done.stderr.strip()}")
+        sys.exit(f"replay-board-scenario: route-event.py rows: {done.stderr.strip()}")
     return json.loads(done.stdout)
 
 
@@ -172,7 +171,7 @@ def parked_cases(cases):
 def main(args):
     global box
     if len(args) > 1 or args and args[0] not in PARKED_CASES:
-        usage_parser.refuse_call(__doc__, usage_parser.misfit(args))
+        replay_probe.refuse_call(__doc__, replay_probe.misfit(args))
     cases = replay_probe.Cases(only=tuple(args))
     if not args:
         scenario()
@@ -208,6 +207,9 @@ def scenario():
             sys.exit(f"replay-board-scenario: a refused resolve exited {locked.returncode} and printed {locked.stdout.strip()!r}")
         wrote("resolve", "task", "--summary", "probe landed")
         show("resolve-task")
+        late = box.python(USE, "hold", str(number("task")), "--holders", "late-worker")
+        if late.returncode != 2 or "is closed, so no one holds it" not in late.stderr:
+            sys.exit(f"replay-board-scenario: a hold on a closed task exited {late.returncode}: {late.stderr.strip()!r}")
         wrote("title", "root", "--title", "Probe the board again")
         show("retitle")
         wrote("reopen", "root")

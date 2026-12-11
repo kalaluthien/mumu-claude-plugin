@@ -1,0 +1,311 @@
+"""What every command needs from the machine: an argv parser that answers a call it cannot read as AGENTS.md's Script form says, the one `--repository <folder>`
+flag, an outside tool run with a time limit, the folders teamwork keeps its data in, the Claude config folder, the signal file a team write touches, the time now,
+and the heartbeat's limits from the environment. Importing it replaces the traceback of an uncaught exception by one line naming its cause."""
+import argparse
+import functools
+import json
+import keyword
+import os
+import pathlib
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+import model
+import rules
+
+FLAG = "--repository"
+WORKTREE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*")
+WORKTREES = pathlib.PurePath(".claude") / "worktrees"
+INSTALL = {"herdr": "https://herdr.dev"}
+ceiling = None  # seconds no tool call outlasts, set by a caller whose host kills it sooner than the tool's own limit
+
+
+def report_failure(kind, error, _trace):
+    """One line naming the cause of an exception no script caught, in place of a traceback."""
+    said = getattr(error, "stderr", None) or ""  # a failed command's own words are the cause
+    print(f"{pathlib.Path(sys.argv[0]).name}: {kind.__name__}: {' '.join(f'{error} {said}'.split())}", file=sys.stderr)
+
+
+sys.excepthook = report_failure  # every script imports this module before it can fail
+
+
+# --- argv
+
+
+def parser(doc, **options):
+    """An ArgumentParser that prints DOC on stderr and exits 2 on a call it cannot read, instead of argparse's own usage line."""
+    made = argparse.ArgumentParser(add_help=False, **options)
+    made.error = lambda message: refuse(doc, f"{made.prog}: {message}")
+    return made
+
+
+SPEC = re.compile(r"(--[a-z-]+|<[a-z-]+>)(=[^ ]*|\?|\.\.\.|\+)?")
+PLUGIN = pathlib.Path(__file__).resolve().parents[1]
+
+
+def other_command(verb):
+    """The command of this plugin whose usage offers VERB, so a call of the wrong command is told the right one."""
+    for path in [*PLUGIN.glob("skills/*/scripts/*.py"), *PLUGIN.glob("hooks/*.py")]:
+        if re.search(rf"^usage: {re.escape(path.name)} {re.escape(verb)}\b", path.read_text(), re.M):
+            return path.name
+    return None
+
+
+def command(doc, verbs, args=None, types=None):
+    """Runs the verb ARGS name, its words parsed once by its spec into the values its function takes, and exits with what that returns.
+    VERBS maps each verb, or None for a command with no verb, to `(function, spec)`; a spec word is `<name>` one word, `<name>?` one or none,
+    `<name>...` any, `<name>+` one or more, `--flag` a switch, `--flag=` one value, `--flag=!` one required, `--flag=*` any count, `--flag=a|b` one of these (`--flag=a` the one),
+    `--flag=?` a value or none. TYPES maps a name to the parser of its value, whose ValueError or LookupError refuses the call naming the word.
+    `--repository <folder>` is read first as `enter` says. A call it cannot read prints the reason and DOC on stderr, exit 2; a verb another
+    command offers names that command; a `model.Refused` exits 2 and an OSError or LookupError 1, each in one line."""
+    args = sys.argv[1:] if args is None else args
+    if {"-h", "--help"} & set(args):
+        print(doc)
+        sys.exit(0)
+    prog = pathlib.Path(sys.argv[0]).name
+    args = enter(args, doc)
+    if None not in verbs and args and not args[0].startswith("-") and args[0] not in verbs:
+        elsewhere = other_command(args[0])
+        refuse(doc, f"{prog}: {args[0]}: " + (f"a verb of {elsewhere}, not of {prog}" if elsewhere else f"no verb; one of {', '.join(verbs)}"))
+
+    def typed(name, parse):
+        def read(text):
+            try:
+                return parse(text)
+            except (ValueError, LookupError) as e:
+                raise argparse.ArgumentTypeError(f"{text!r}: {e}") from e
+        read.__name__ = name
+        return read
+
+    made = parser(doc, prog=prog, allow_abbrev=False)
+    each = {None: made} if None in verbs else {}
+    if None not in verbs:
+        chosen = made.add_subparsers(dest="verb", required=True)
+        each = {verb: chosen.add_parser(verb, add_help=False, allow_abbrev=False) for verb in verbs}
+    for verb, (function, spec) in verbs.items():
+        given = each[verb]
+        given.error = made.error
+        given.set_defaults(function=function)
+        for found in SPEC.finditer(spec):
+            word, form = found.group(1), found.group(2) or ""
+            name = word.strip("<>-").replace("-", "_")
+            keywords = {"type": typed(name, types[name])} if name in (types or {}) else {}
+            keywords |= {} if word.startswith("<") else {"dest": name + "_" * keyword.iskeyword(name)}
+            if word.startswith("<"):
+                given.add_argument(name, nargs={"?": "?", "...": "*", "+": "+"}.get(form), **keywords)
+            elif not form:
+                given.add_argument(word, action="store_true")
+            elif form == "=*":
+                given.add_argument(word, action="append", default=[], **keywords)
+            elif form == "=?":
+                given.add_argument(word, nargs="?", const="", **keywords)
+            else:
+                choices = form[1:].split("|") if form not in ("=", "=!") else None
+                given.add_argument(word, required=form == "=!", choices=choices, **keywords)
+    options = made.parse_args(args)
+    try:
+        sys.exit(options.function(options))
+    except model.Refused as e:
+        print(f"{prog}: {e}", file=sys.stderr)
+        sys.exit(2)
+    except (OSError, LookupError, subprocess.CalledProcessError) as e:
+        sys.exit(f"{prog}: {e}")
+
+
+def refuse(doc, reason=None):
+    if reason:  # the docstring alone hides which argument was missing or wrong
+        print("".join(letter if letter.isprintable() else repr(letter)[1:-1] for letter in reason), file=sys.stderr)  # an argument holding a newline must not cut the line
+    print(doc, file=sys.stderr)
+    sys.exit(2)
+
+
+def enter(args, doc):
+    """ARGS without `--repository <folder>` or `--repository=<folder>`, the process moved into that folder, so every git call below it acts on that checkout, main or worktree, and
+    a relative path among the other arguments (`--body`, `--text`, a body file) is read from that folder; ARGS as they were with no flag. A call with the flag twice or with no folder is refused as a call DOC cannot read, a
+    folder in no git repository with one line, each on stderr with exit 2."""
+    at = [index for index, word in enumerate(args) if word == FLAG or word.startswith(FLAG + "=")]
+    if not at:
+        return args
+    joined = "=" in args[at[0]]
+    folder = args[at[0]].partition("=")[2] if joined else "".join(args[at[0] + 1:at[0] + 2])
+    if len(at) > 1:
+        refuse(doc, f"{FLAG}: given twice")
+    if not folder or folder.startswith("-"):
+        refuse(doc, f"{FLAG}: names no folder{f', but {folder}' if folder else ''}")
+    try:
+        os.chdir(folder)
+    except OSError as e:
+        print(f"{FLAG}: {folder}: {e.strerror}", file=sys.stderr)
+        sys.exit(2)
+    if common_folder() is None:
+        print(f"{FLAG}: {folder} is in no git repository.", file=sys.stderr)
+        sys.exit(2)
+    return args[:at[0]] + args[at[0] + 1 + (not joined):]
+
+
+# --- outside tools
+
+
+class NoAnswer(RuntimeError):
+    """A call stopped at its limit, which may have done part of what it was asked."""
+
+
+def run(argv, extra=0, **options):
+    """subprocess.run of ARGV, stopped at its tool's limit plus EXTRA seconds, the wait the call itself asks of the tool, by a NoAnswer naming the call and the limit."""
+    # git and gh move whole repositories over the network
+    # kept TEAMWORK_TOOL_TIMEOUT as a seam: a replay waits seconds on a stand-in that never answers
+    seconds = float(os.environ.get("TEAMWORK_TOOL_TIMEOUT") or (300 if pathlib.Path(str(argv[0])).name in ("git", "gh") else 20)) + extra
+    seconds = min(seconds, ceiling or seconds)
+    if options.pop("capture_output", False):
+        options["stdout"] = options["stderr"] = subprocess.PIPE
+    sent, check = options.pop("input", None), options.pop("check", False)
+    if sent is not None:
+        options["stdin"] = subprocess.PIPE
+    with subprocess.Popen(argv, **options) as process:
+        try:
+            out, err = process.communicate(sent, timeout=seconds)
+        except subprocess.TimeoutExpired as e:
+            stop(process)
+            raise NoAnswer(f"{' '.join(str(word) for word in argv[:3])}: no answer within {seconds:g}s; check the state it acts on before you retry") from e
+    done = subprocess.CompletedProcess(argv, process.returncode, out, err)
+    if check:
+        done.check_returncode()
+    return done
+
+
+def stop(process):
+    """Ends PROCESS by SIGTERM first, on which git removes its lock files, and by SIGKILL when it stays."""
+    process.terminate()
+    try:
+        process.wait(5)
+    except subprocess.TimeoutExpired:
+        process.kill()
+
+
+def run_json(*argv):
+    """The command's parsed JSON output, or None when it fails or is missing, such as a tool outside the host it needs; a RuntimeError when it hangs."""
+    try:
+        process = run(argv, capture_output=True, text=True)
+        return json.loads(process.stdout) if process.returncode == 0 and process.stdout.strip() else None
+    except (OSError, ValueError):
+        return None
+
+
+def missing(name):
+    """The line that tells a person to install NAME when it is not on PATH, else None."""
+    return None if shutil.which(name) else f"`{name}` is not installed: install it from {INSTALL[name]}"
+
+
+# --- folders
+
+
+def common_folder():
+    """The git common folder of the current folder's repository; None outside one, or with no git."""
+    try:
+        return asked_common_folder(os.getcwd())
+    except FileNotFoundError:  # the current folder was removed
+        return None
+
+
+@functools.cache  # one script call asks several times, and each git start costs milliseconds
+def asked_common_folder(here):
+    try:
+        done = run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=here, capture_output=True, text=True)
+    except OSError:
+        return None
+    return pathlib.Path(done.stdout.strip()) if done.returncode == 0 and done.stdout.strip() else None
+
+
+def exclude(common, name):
+    """Adds `/.teamwork/<name>/` to the common folder's `info/exclude`, so the data never reaches a commit."""
+    line = f"/.teamwork/{name}/"
+    path = common / "info" / "exclude"
+    # bytes, since the person's patterns may be in any encoding
+    old = path.read_bytes() if path.exists() else b""
+    if line.encode() not in old.splitlines():
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(old + b"\n" * bool(old and not old.endswith(b"\n")) + line.encode() + b"\n")
+
+
+def data_folder(name):
+    """`<main checkout>/.teamwork/<NAME>`, where a project keeps the data teamwork writes for itself, the same for every worktree, claimed on first use; None outside
+    a repository, or with no git. A common folder that is not a `.git` (a bare repository, a submodule) keeps the data inside itself, where git never lists it."""
+    common = common_folder()
+    if common is None:
+        return None
+    if common.name != ".git":
+        return common / "teamwork" / name
+    exclude(common, name)
+    return common.parent / ".teamwork" / name
+
+
+def main_checkout():
+    """The main checkout of the current folder's repository, the same from any of its worktrees; None outside one."""
+    common = common_folder()
+    return common.parent if common else None
+
+
+def worktrees():
+    """The folder `<main checkout>/.claude/worktrees` that holds every worktree; None outside a repository."""
+    root = main_checkout()
+    return root / WORKTREES if root else None
+
+
+def worktree(name):
+    """The path `<main checkout>/.claude/worktrees/<NAME>`; ValueError for a NAME that is not one segment of letters, digits and `-` opening with a letter or digit, or whose
+    path is itself a link, which a removal would follow to another folder; LookupError outside a repository."""
+    folder = worktrees()
+    if folder is None:
+        raise LookupError("run it inside the repository")
+    if not WORKTREE_NAME.fullmatch(name):
+        raise ValueError(f"{name!r} is no worktree name: use one word of letters, digits and `-`, as `<task>-worker`")
+    path = folder / name
+    if path.is_symlink():
+        raise ValueError(f"{name!r} is a link in {folder}, not a worktree")
+    return path
+
+
+def config_folder():
+    """The Claude config folder: CLAUDE_CONFIG_DIR, else ~/.claude."""
+    return pathlib.Path(os.environ.get("CLAUDE_CONFIG_DIR") or pathlib.Path.home() / ".claude")
+
+
+# --- the team's change signal, in the git common folder, so a write wakes only its own repository's readers
+
+
+@functools.cache
+def signal_file():
+    """The signal file of the current folder's repository, found once, since a process stays in one repository; None outside one."""
+    common = common_folder()
+    return common and common / "teamwork-tasks-changed"
+
+
+def touch():
+    """Marks a change, which the task pane and the heartbeat wait on; nothing outside a repository, which has no reader to wake."""
+    path = signal_file()
+    if path is not None:
+        path.touch()
+
+
+def signal_stamp():
+    """When the signal file last changed, in nanoseconds; 0 when it is missing or outside a repository."""
+    try:
+        return signal_file().stat().st_mtime_ns
+    except (AttributeError, OSError):
+        return 0
+
+
+# --- time
+
+
+def stamp(seconds=None):
+    """SECONDS since the epoch, else now, as the board stamps its records."""
+    return model.stamp(time.time() if seconds is None else seconds)
+
+
+def limits():
+    """The heartbeat's limits, each `TEAMWORK_<NAME>_SECONDS` when set, else its default in `rules.LIMITS`."""
+    return {name: float(os.environ.get(f"TEAMWORK_{name.upper()}_SECONDS", default)) for name, default in rules.LIMITS.items()}

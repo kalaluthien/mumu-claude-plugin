@@ -1,0 +1,9 @@
+name = "core-proofs"
+defaultTargets = ["proofs", "replay"]
+
+[[lean_lib]]
+name = "proofs"
+
+[[lean_exe]]
+name = "replay"
+root = "replay"

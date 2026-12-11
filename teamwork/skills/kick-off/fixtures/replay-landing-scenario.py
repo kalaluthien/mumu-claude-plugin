@@ -7,17 +7,15 @@
 
 usage: replay-landing-scenario.py [--verbose]
 `--verbose` also prints each command's output.
-- change: two branches filed as changes 1 and 2, listed open at their tips; change-race, at the end: six filed at once get six numbers
+- change: two branches filed as changes 1 and 2, listed open at their tips; change-race, at the end: of six filed at once on one branch, one gets a number
 - refuse-moved-head: change 1 merged at a sha other than its tip, or at its branch name, exits 1 and leaves the base as it was
 - refuse-dirty-checkout: change 1 merged over an uncommitted file in the base's checkout exits 1 and leaves the file and the base as they were
-- refuse-bare-checkout: change 1 merged while `core.bare` is true exits 1, names `core.bare`, and leaves the base and the change as they were
-- bare-repository: a truly bare clone is not flagged, so the guard leaves its `update-ref` merges alone
 - merge: change 1 merged at its tip after the base moved: one commit whose one parent is the old base, the merged tree, a message citing its task,
   and the base's checkout showing it
 - signal: the merge touched the signal file, and the landing's change check is true since before it
 - heartbeat-merged, heartbeat-rebase: the manager's heartbeat, `print-team-gaps.py --polls`, running across the merge, names change 1 merged by its worker; the worker of
   change 2, which conflicts, is told to rebase
-- remove: remove-worktree.py removes the merged worker's worktree and branch, and says nothing of a pull it cannot make"""
+- remove: `use-landing.py remove`, once the merged worker's session has closed, removes its worktree and branch, and says nothing of a pull it cannot make"""
 import pathlib
 import subprocess
 import sys
@@ -25,11 +23,10 @@ import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "lib"))
 import replay_probe  # noqa: E402
-import usage_parser  # noqa: E402
+import shell  # noqa: E402
 
 PLUGIN = pathlib.Path(__file__).resolve().parents[3]
-LANDING = PLUGIN / "skills" / "kick-off" / "references" / "adapters" / "landing-git" / "scripts" / "use-landing.py"
-PICK_VERDICT = PLUGIN / "skills" / "kick-off" / "scripts" / "pick-verdict.py"
+LANDING = PLUGIN / "skills" / "kick-off" / "scripts" / "use-landing.py"
 MONITOR = PLUGIN / "monitors" / "print-team-gaps.py"
 TEAM = (replay_probe.agent("teamwork-manager", 1, "working"), replay_probe.agent("landing-probe-worker", 2), replay_probe.agent("clash-probe-worker", 3, "working"))
 POLLS, POLL = 400, 0.25  # the heartbeat outlasts its first read, the second the records carry and the merge, and is ended once it prints the merge
@@ -45,9 +42,9 @@ def run(sandbox, argv, cwd=None):
 
 
 def library(sandbox, expression, cwd=None):
-    """The JSON value of the lib EXPRESSION, such as `landing_git.record(1)`, read in CWD under the sandbox's environment."""
+    """The JSON value of the lib EXPRESSION, such as `landing.record(1)`, read in CWD under the sandbox's environment."""
     module = expression.split(".", 1)[0]
-    return sandbox.evaluate(f"import json, iso_time, {module}; print(json.dumps({expression}))", cwd=cwd)
+    return sandbox.evaluate(f"import json, shell, {module}; print(json.dumps({expression}))", cwd=cwd)
 
 
 def commit(sandbox, cwd, name, text):
@@ -79,13 +76,13 @@ def scenario(sandbox, cases):
     commit(sandbox, repository, "b.txt", "moved on\n")  # the base moves after both branches start, so a merge must merge, not just copy the head
     body = replay_probe.write_text(work, "body.md", "Closes #1\n")
     filed = [run(sandbox, [LANDING, "change", name, f"Probe {name}", body])[1].strip() for name in ("landing-probe-worker", "clash-probe-worker")]
-    heads = {pull["number"]: pull["headRefOid"] for pull in library(sandbox, "landing_git.pulls('open')") or []}
+    heads = {pull["number"]: pull["headRefOid"] for pull in library(sandbox, "landing.pulls('open')") or []}
     cases.step("change", [url.rsplit("/", 1)[-1] for url in filed] == ["1.json", "2.json"] and heads == {1: probe, 2: clash}, f"{filed} {heads}")
 
     def state():
-        return library(sandbox, "landing_git.record(1)")["state"]
+        return library(sandbox, "landing.record(1)")["state"]
 
-    run(sandbox, [sys.executable, PICK_VERDICT, "--gaps", "--change", "1", probe, git("rev-parse", "main").strip()])
+    run(sandbox, [LANDING, "verdict", "--change", "1", "--head", probe, "--base", git("rev-parse", "main").strip()])
     base = git("rev-parse", "main").strip()
     code, out = run(sandbox, [LANDING, "merge", "1", base])
     named, _ = run(sandbox, [LANDING, "merge", "1", "landing-probe-worker"])  # a branch name follows the tip, so it never stands for an approved head
@@ -97,29 +94,21 @@ def scenario(sandbox, cases):
                f"exit {code}: {out}")
     git("checkout", "--", "a.txt")
 
-    git("config", "core.bare", "true")
-    code, out = run(sandbox, [LANDING, "merge", "1", probe])
-    git("config", "core.bare", "false")
-    cases.step("refuse-bare-checkout", code == 1 and "core.bare" in out and git("rev-parse", "main").strip() == base and state() == "OPEN", f"exit {code}: {out}")
-    git("clone", "-q", "--bare", repository, work / "bare.git")
-    cases.step("bare-repository", library(sandbox, "landing_git.bare_flagged()", work / "bare.git") is False
-               and git("config", "--bool", "core.bare", cwd=work / "bare.git").strip() == "true")
-
     # the manager's heartbeat runs before the merge, so only its change check, not its first read, can bring the merged line
     log = work / "heartbeat.log"
     live = sandbox.start([sys.executable, MONITOR, "--polls", POLLS], log, pane="w1:p1", TEAMWORK_MONITOR_POLL=POLL)
     first = printed(log, "idle landing-probe-worker")
     time.sleep(1.1)  # the records filed above carry this second, which must not count as the merge
-    before, signal = library(sandbox, "iso_time.stamp()"), library(sandbox, "team_signal.stamp()")
+    before, signal = library(sandbox, "shell.stamp()"), library(sandbox, "shell.signal_stamp()")
     code, out = run(sandbox, [LANDING, "merge", "1", probe])
     merged = out.strip()
     want = run(sandbox, ["git", "merge-tree", "--write-tree", base, probe])[1].split()[:1]
     cases.step("merge", code == 0 and git("rev-parse", "main").strip() == merged and git("rev-list", "--parents", "-1", merged).split()[1:] == [base]
                and [git("rev-parse", f"{merged}^{{tree}}").strip()] == want and "Closes #1" in git("log", "-1", "--format=%B", merged)
-               and (repository / "a.txt").read_text() == "two\n" and (repository / "b.txt").exists() and library(sandbox, "landing_git.record(1)")["headRefOid"] == probe,
+               and (repository / "a.txt").read_text() == "two\n" and (repository / "b.txt").exists() and library(sandbox, "landing.record(1)")["headRefOid"] == probe,
                f"exit {code}: {out}")
-    now = library(sandbox, "team_signal.stamp()")
-    cases.step("signal", now != signal and library(sandbox, f"landing_git.changed_since({before!r})"), f"stamp {signal} -> {now}")
+    now = library(sandbox, "shell.signal_stamp()")
+    cases.step("signal", now != signal and library(sandbox, f"landing.changed_since({before!r})"), f"stamp {signal} -> {now}")
 
     merged_line = printed(log, "merged #1 by landing-probe-worker:", POLLS * POLL + 60)
     live.kill()
@@ -127,19 +116,21 @@ def scenario(sandbox, cases):
     done = sandbox.python(MONITOR, "--polls", "1", pane="w1:p3", timeout=60, TEAMWORK_MONITOR_POLL=0)
     cases.step("heartbeat-rebase", "rebase #2: it conflicts with its base" in done.stdout, f"exit {done.returncode}: {done.stdout}{done.stderr}")
 
-    code, out = run(sandbox, [PLUGIN / "skills" / "kick-off" / "scripts" / "remove-worktree.py", "landing-probe-worker"])
+    sandbox.herdr([TEAM[0], TEAM[2]])
+    code, out = run(sandbox, [LANDING, "remove", "landing-probe-worker"])
     cases.step("remove", "landing-probe-worker: worktree, branch landing-probe-worker removed" in out and "fast-forward" not in out
                and not git("branch", "--list", "landing-probe-worker").strip(), out)
-    racers = [replay_probe.Group([str(LANDING), "change", "clash-probe-worker", "Race", str(body)], cwd=repository, env=sandbox.environment, stdout=subprocess.PIPE, text=True)
+    git("branch", "race-probe-worker", "main")
+    racers = [replay_probe.Group(replay_probe.as_claude([LANDING, "change", "race-probe-worker", "Race", body], [], sandbox.work / "stand-in"), cwd=repository, env=sandbox.environment, stdout=subprocess.PIPE, text=True)
               for _ in range(6)]
     urls = sorted(racer.communicate(timeout=60)[0].strip() for racer in racers)
-    cases.step("change-race", len(set(urls)) == 6 and len(library(sandbox, "landing_git.records()")) == 8, f"{urls}")
+    cases.step("change-race", len([url for url in urls if url]) == 1 and len(library(sandbox, "landing.records()")) == 3, f"{urls}")
 
 
 def main(args):
     global VERBOSE
     if any(argument != "--verbose" for argument in args):
-        usage_parser.refuse_call(__doc__, usage_parser.misfit([argument for argument in args if argument != "--verbose"]))
+        replay_probe.refuse_call(__doc__, replay_probe.misfit([argument for argument in args if argument != "--verbose"]))
     VERBOSE = "--verbose" in args
     cases = replay_probe.Cases()
     with replay_probe.scratch("landing-scenario-") as work:

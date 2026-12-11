@@ -11,7 +11,7 @@ and the Stop hook as it, and print `ok <case>` or `fail <case>: <what it saw>` p
 - `default`: with no TEAMWORK_BATCH_SECONDS a report prints nothing for several polls, since the window is 300 seconds;
 - `since`: `use-board.py read <task> --since <k>`, `<k>` a number or a record's url, prints a header counting the records after `comment-<k>`, those records and neither
   earlier ones nor the body; a malformed `<k>` or `--body` with `--since`, `--as` or `--full` is refused with exit 2, and a missing task exits 1 naming it;
-- `roles`: a plain `read --as worker` prints every record and the related work, and `--as judge` leaves out a question that `--as worker` shows;
+- `roles`: a plain `read --as worker` prints every record, and `--as judge` leaves out a question that `--as worker` shows;
 - `start`: SessionStart tells the worker which held task is open and which waits on its question to the owner;
 - `stop`: the Stop hook lets a worker stop whose one held task waits on its open question to the owner, and blocks one that also holds an open task with none, naming only that one.
 
@@ -117,7 +117,7 @@ def main(args):
         question = use("w1:p2", "comment", asked, "--blocked", "may the probe write the board", "--asks", "owner", "--option", "yes", "--option", "no")
         plain = run("w1:p2", "read", asked, "--as", "worker")
         judged, worked = (use("w1:p2", "read", asked, "--as", role, "--since", "0") for role in ("judge", "worker"))
-        cases.step("roles", plain.returncode == 0 and record(question) in records(plain.stdout) and "related work" in plain.stdout and question in worked and question not in judged,
+        cases.step("roles", plain.returncode == 0 and record(question) in records(plain.stdout) and question in worked and question not in judged,
                    f"plain read exited {plain.returncode}: {plain.stdout[-300:]!r}; as worker: {worked!r}; as judge: {judged!r}")
         event = {"hook_event_name": "Stop", "session_id": "s-worker", "cwd": str(sandbox.repository), "stop_hook_active": False, "transcript_path": ""}
         waits = sandbox.route(event, pane="w1:p2")

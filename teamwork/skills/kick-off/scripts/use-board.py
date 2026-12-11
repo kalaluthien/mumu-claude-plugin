@@ -2,82 +2,59 @@
 # /// script
 # requires-python = ">=3.14"
 # ///
-"""Do one board operation through the board port, so a session writes the same way on any board.
+"""Do one board operation: read or write a task, or read the board's past to recall earlier work or estimate a time.
 
 usage: use-board.py read <task> [--as worker|judge] [--full] [--body | --since <k>]
-usage: use-board.py comment <task> (--blocked [<question>] | --reported [<line>]) [--text <file>] [--asks owner] [--option <answer>]... [--again <url>]
+usage: use-board.py comment <task> (--blocked [<question>] | --reported [<line>]) [--text <file>] [--asks owner --option <answer>...] [--again <url>]
 usage: use-board.py decide <task> --decision <sentence> [--text <file>] [--by owner --owner-said <file>] [--judge-note <file>] [--supersedes <url>] [--answers <url>] [--holders <names>] [--live-runs <n>]
 usage: use-board.py hold <task> --holders <names>
 usage: use-board.py depend <task> --depends <numbers>
-usage: use-board.py file --title <title> --body <file> [--scope <folder>] [--depends <numbers>] [--parent <task>]
+usage: use-board.py file --title <title> --body <file> [--scope <folder> | --parent <task>] [--depends <numbers>]
 usage: use-board.py edit <task> --body <file> --reason <what changed> --base <body sha>
 usage: use-board.py title <task> --title <title>
 usage: use-board.py resolve <task> --summary <line> [--text <file>] [--not-planned]
 usage: use-board.py reopen <task>
+usage: use-board.py recall [<words>...] [--path <file>]...
+usage: use-board.py additions <task>
+usage: use-board.py scope [<manager-name>]
+usage: use-board.py estimate <task>... [--restarts <n>] [--wait <name>=<hours>]...
+usage: use-board.py backtest
 
-`<task>` is a number or url; `--repository <folder>` on any verb names the checkout whose board it acts on, and a relative file path is read from it. The script writes the keyword line, so `--text` holds what follows it; a bare `--blocked` or `--reported`
-takes that line from the first line of `--text`. `<names>` and `<numbers>` split by spaces, `""` for none. A write prints its url; a refused one posts nothing, exits 2 and names the fix. Meanings:
-references/task-grammar.md; `--scope`: references/adapters/board-git.md. `read --since <k>` prints only the records after the task's `comment-<k>`, `<k>` a number or that record's url,
-as a heartbeat `changed` line names them.
-
-Plain words caps, a call that breaks one refused and nothing posted: a `--title` holds at most {TITLE_CHARS} characters; a body's summary line (its first paragraph),
-a `--decision` and a criterion name hold at most {SENTENCE_WORDS} words and {SENTENCE_BREAKS} `,`, `;` or `:`; none names a task by its `#n`."""
-import argparse
+`--repository <folder>` on any verb names the checkout whose board it acts on, a relative file read from it. `<task>` is a number, `#n` or this board's
+url; `<names>` and `<numbers>` split by spaces, `""` for none. The script writes each keyword line, so `--text` holds only what follows it; a bare `--blocked`
+or `--reported` takes its line from the first line of `--text`. A write prints its url; a refused one posts nothing, exits 2 and names the fix, the grammar
+being references/task-grammar.md. `read --since <k>` prints only the records after `comment-<k>`, `<k>` a number or that record's url.
+`recall` prints the 10 earlier tasks most related to the words and to each path's history, best first, with their first records. `additions` prints
+the owner's decisions on a task that no body edit folded in yet, and its body sha. `scope` prints the folder a manager's roots are filed in, `--scope`'s
+value, this session's when no name is given. `estimate` prints each task's p10-p90 hours from past tasks of its first label (every past task when fewer
+than 5 share it), then a bootstrap total plus `--restarts` at a restart's median cost and each `--wait`; `backtest` how often such ranges held over the closed tasks.
+Plain words caps, a write breaking one refused: a `--title` holds at most {TITLE_CHARS} characters; a body's summary line (its first paragraph), a `--decision`
+and a criterion name at most {SENTENCE_WORDS} words and {SENTENCE_BREAKS} `,`, `;` or `:`; none names a task by its `#n`."""
+import collections
 import difflib
+import math
 import pathlib
 import re
-import subprocess
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "lib"))
+import agent  # noqa: E402
 import board  # noqa: E402
-import board_refs  # noqa: E402
-import change_wakes  # noqa: E402
-import criteria_check  # noqa: E402
-import data_folder  # noqa: E402
-import decisions  # noqa: E402
-import record_types  # noqa: E402
-import task_links  # noqa: E402
-import task_state  # noqa: E402
-import related_work  # noqa: E402
+import model  # noqa: E402
+import rules  # noqa: E402
 import session  # noqa: E402
-import usage_parser  # noqa: E402
+import shell  # noqa: E402
 
-# the caps the write path checks, so the usage states the numbers it refuses by
-__doc__ = __doc__.format(TITLE_CHARS=task_state.TITLE_CHARS, SENTENCE_WORDS=task_state.SENTENCE_WORDS, SENTENCE_BREAKS=task_state.SENTENCE_BREAKS)
-
-# the option that carries each keyword's line, so a text file that opens with a keyword is refused naming it
-LINE_OPTIONS = {task_state.ASK: "--blocked", task_state.INFORM: "--reported", task_state.ANSWER: "--decision"}
-
-
-def my_name():
-    return session.own_name()
-
-
-def read_text(path):
-    return pathlib.Path(path).read_text()
-
-
-def composed(verb, keyword, line, option, path, bare=False):
-    """The comment `KEYWORD: LINE`, then the text of PATH when one is given; refused, naming the option, when LINE is not one line
-    or the text opens with a keyword, since the script writes the keyword line and a text holds only what follows it. With BARE and an
-    empty LINE, the text's first line is LINE, minus KEYWORD when it opens with it."""
-    rest = read_text(path) if path else ""
-    if bare and not line.strip() and rest.strip() and task_state.keyword(rest.lstrip("\n")) in (None, keyword):
-        first, _, rest = rest.lstrip("\n").partition("\n")
-        line = first.split(":", 1)[1] if task_state.keyword(first) else first
-    found = [] if line.strip() and "\n" not in line.strip() else [f"`{option}` takes one line that is not empty, as `{option} '<one line>'`, or bare with its line first in `--text <file>`; put the rest in `--text <file>`"]
-    if task_state.keyword(rest):
-        found.append(f"{path} opens `{task_state.keyword(rest)}:`, a keyword line the script writes itself; pass that line's words as "
-                     f"`{LINE_OPTIONS[task_state.keyword(rest)] if verb == 'comment' else option} '<line>'` and keep only what follows it in the file")
-    refuse(verb, found)
-    return f"{keyword}: {line.strip()}" + (f"\n\n{rest.lstrip(chr(10))}" if rest.strip() else "\n")
+__doc__ = __doc__.format(TITLE_CHARS=model.TITLE_CHARS, SENTENCE_WORDS=model.SENTENCE_WORDS, SENTENCE_BREAKS=model.SENTENCE_BREAKS)  # the caps the write path refuses by
+LINE_OPTIONS = {model.ASK: "--blocked", model.INFORM: "--reported", model.ANSWER: "--decision"}
+STOP = set("a an and as at be by for from in into is it its no not of on or the to with".split())
+# work continues what was filed just before it: a score grows up to 9x, halving per 5 tasks filed since; tuned on 30 past tasks against those each cites
+RECENT_GAIN, RECENT_HALF_LIFE, PATH_WEIGHT, TOP = 8, 5, 3.0, 10
 
 
 def refuse(verb, found):
     if found:
-        print(f"use-board: nothing posted, the {verb} has defects:\n- " + "\n- ".join(found) + f"\nthe grammar is {task_state.GRAMMAR}", file=sys.stderr)
-        sys.exit(2)
+        raise model.Refused(f"nothing posted, the {verb} has defects:\n- " + "\n- ".join(found) + f"\nthe grammar is {board.GRAMMAR}")
 
 
 def warn(found):
@@ -85,377 +62,368 @@ def warn(found):
         print("use-board: posted, with advice to weigh:\n- " + "\n- ".join(found), file=sys.stderr)
 
 
-def numbers(words, option="--depends"):
-    """The task numbers WORDS names, `12` or `#12`, split by spaces."""
-    found = []
-    for word in words.split():
-        try:
-            found.append(board_refs.TaskRef.parse(word).number)
-        except board_refs.Refused as e:
-            refuse("write", [f"`{option}` takes task numbers split by spaces, as `{option} '12 #13'`; {word!r} {e}"])
+def composed(verb, keyword, line, option, path):
+    """`KEYWORD: LINE`, then the text of PATH; a bare LINE is the text's first line, without KEYWORD."""
+    rest = pathlib.Path(path).read_text() if path else ""
+    if not (line or "").strip() and rest.strip() and model.keyword(rest.lstrip("\n")) in (None, keyword):
+        first, _, rest = rest.lstrip("\n").partition("\n")
+        line = first.split(":", 1)[1] if model.keyword(first) else first
+    found = [] if (line or "").strip() and "\n" not in line.strip() else [f"`{option}` takes one line that is not empty, or bare with its line first in `--text <file>`"]
+    if model.keyword(rest):
+        found.append(f"{path} opens `{model.keyword(rest)}:`, a keyword line the script writes itself; pass its words as "
+                     f"`{LINE_OPTIONS[model.keyword(rest)] if verb == 'comment' else option} '<line>'` and keep only what follows it in the file")
+    refuse(verb, found)
+    return f"{keyword}: {line.strip()}" + (f"\n\n{rest.lstrip(chr(10))}" if rest.strip() else "\n")
+
+
+def numbers(words):
+    return [board.task_number(word) for word in words.split()]
+
+
+def task_of(number):
+    if (found := board.fresh(number, comments=False)) is None:
+        raise LookupError(f"no task #{number} on this board")
     return found
 
 
-def summary(fields):
-    """A stored comment's fields on one line, for a reader of its text."""
-    return "; ".join(key.replace("_", " ") + (f": {' '.join(value) if isinstance(value, list) else value}" if value is not True else "")
-                     for key, value in fields.items() if key not in ("decision", "options", "judge_note"))
+def url_of(number):
+    return task_of(number)["url"]
 
 
-def cursor(since):
-    """The record number `--since` names, as `<k>` or a url ending `#comment-<k>`; refused naming the forms otherwise."""
-    found = re.fullmatch(r"(?:.*#comment-)?(\d+)", since.strip())
-    if not found:
-        print(f"use-board: `--since` takes a record's number, as `--since 4`, or its url ending `#comment-4`, not {since!r}", file=sys.stderr)
-        usage_parser.refuse(__doc__)
-    return int(found.group(1))
-
-
-def read_task(options):
-    role = options.as_role
+def read(options):
+    role = options.as_
     if options.body:
         if role or options.full or options.since is not None:
-            print("use-board: `--body` prints the stored body alone; drop `--as`, `--full` and `--since`", file=sys.stderr)
-            usage_parser.refuse(__doc__)
-        # the stored body and nothing else, so a file of it is what `edit` compares the new body with
+            raise model.Refused("`--body` prints the stored body alone; drop `--as`, `--full` and `--since`")
         sys.stdout.write(board.body(options.task))
         return 0
-    # a worker's judge runs in the worker's session, so only `--as judge` shows that session the judge notes
-    hidden = role == "worker" or role is None and board.writer().role == "worker"
+    hidden = role == "worker" or role is None and board.writer().role == "worker"  # a worker's judge runs in its session, so only `--as judge` shows the notes
     if options.since is not None:
-        after = cursor(options.since)
         task = board.fresh(options.task)
         if task is None:
             raise LookupError(f"no task #{options.task} on this board")
-        later = [comment for comment in task["comments"] if change_wakes.number(comment["url"]) > after]
-        print(f"#{task['number']} {task['title']}\nstate: {task['state']}\nrecords after comment-{after}: {len(later)}")
-        print_comments(later, role, hidden, options.full)
-        return 0
-    tasks = decisions.read(options.task, board.fresh)
+        later = [comment for comment in task["comments"] if model.comment_number(comment["url"]) > options.since]
+        print(f"#{task['number']} {task['title']}\nstate: {task['state']}\nrecords after comment-{options.since}: {len(later)}")
+        return print_comments(later, role, hidden, options.full)
+    tasks = model.read_tree(options.task, board.fresh)
     task = tasks[options.task]
-    state = task_state.compose(task, board.blockers(task["number"]), session.live_names())
-    print(f"#{task['number']} {task['title']}\nstate: {task['state']}{', ' + state['waits'] if task['state'] == 'open' else ''}\nholders: {' '.join(state['holders'] or [])}{' (was ' + ' '.join(state['was']) + ')' if state['was'] else ''}\n"
-          f"{'scope: ' + (task['scope'] or '(repository root)') + chr(10) if 'scope' in task else ''}labels: {', '.join(task['labels'])}\nparent: {task['parent']}\n"
-          f"depends: {' '.join(f'#{number}' for number in task['depends'])}\nbody sha: {board.body_sha(task['body'])}\n\n{task['body']}\n")
-    print("\n".join(decisions.lines(task["number"], tasks, questions=role != "judge")))
-    print_comments(task["comments"], role, hidden, options.full)
-    if role == "worker":
-        print("\n".join(related_work.lines(task, {record["number"]: record for record in board.tasks("all")})))
-    return 0
+    state = model.status(task, board.blockers(task["number"]), session.live_names(),
+                         [bool(board.blockers(part)) for part in model.parts(task["body"]) if tasks.get(part, {}).get("state") == "open"])
+    print(f"#{task['number']} {task['title']}\nstate: {task['state']}{', ' + state.waits if task['state'] == 'open' else ''}\n"
+          f"holders: {' '.join(state.holders or [])}{' (was ' + ' '.join(state.was) + ')' if state.was else ''}\nscope: {task['scope'] or '(repository root)'}\n"
+          f"labels: {', '.join(task['labels'])}\nparent: {task['parent']}\ndepends: {' '.join(f'#{number}' for number in task['depends'])}\n"
+          f"body sha: {board.body_sha(task['body'])}\n\n{task['body']}\n")
+    print("\n".join(model.binding_lines(task["number"], tasks, asked=role != "judge")))
+    return print_comments(task["comments"], role, hidden, options.full)
 
 
 def print_comments(comments, role, hidden, full):
     for comment in comments:
         if role == "judge" and comment["kind"] == "question":
             continue
-        note = comment["fields"].get("judge_note")
-        text = record_types.shown(comment)
+        text, note = model.shown(comment), comment["fields"].get("judge_note")
         if note and not hidden:
             said = text.rstrip("\n")
             text = f"{said}\n\nJudge note: {note}{text[len(said):]}"
         if not full:
-            text = task_state.DIFF.sub(lambda found: f"(a diff of {found.group(2).count(chr(10))} lines, which `read --full` prints)", text)
-        said = summary(comment["fields"])
+            text = model.DIFF.sub(lambda found: f"(a diff of {found.group(2).count(chr(10))} lines, which `read --full` prints)", text)
+        said = "; ".join(key.replace("_", " ") + (f": {' '.join(value) if isinstance(value, list) else value}" if value is not True else "")
+                         for key, value in comment["fields"].items() if key not in ("decision", "options", "judge_note"))
         offered = "".join(f"\n{place}. {option}" for place, option in enumerate(comment["fields"].get("options", []), 1))
         print(f"\n--- {comment['url']}{' (' + said + ')' if said else ''}\n{text}{offered}")
-
-
-def post_comment(options):
-    keyword, line, option = (task_state.ASK, options.blocked, "--blocked") if options.blocked is not None else (task_state.INFORM, options.reported, "--reported")
-    text = composed("comment", keyword, line, option, options.text, bare=True)
-    offered = options.option
-    if options.asks not in (None, "owner"):
-        refuse("comment", ["write `--asks owner` or drop `--asks`, since a question without it goes to the manager"])
-    if (options.asks or offered) and keyword != task_state.ASK:
-        refuse("comment", ["`--asks owner` and `--option` go only on a question, `--blocked '<question>'`"])
-    if options.again is not None and keyword != task_state.ASK:
-        refuse("comment", ["`--again` goes only on a question, `--blocked '<question>' --again <url>`"])
-    if options.again is not None:
-        refuse("comment", board_link("--again", options.again))
-        tasks = decisions.read(options.task, board.fresh)
-        asked = {link for question in task_state.questions(decisions.as_task(tasks[options.task])) for link in question["links"]}
-        if board_refs.stored(options.again) not in asked:
-            refuse("comment", [f"`--again` names {options.again}, which is no question on #{options.task}; give the url of the question this one repeats"])
-    if options.asks and len(offered) < 2:
-        refuse("comment", ["a question to the owner offers two answers or more, each as `--option '<answer>'`, since the owner answers with a number"])
-    refuse("comment", task_state.defects("comment", text))
-    print(board.comment(options.task, text, {**({"asks": "owner"} if options.asks else {}), **({"options": offered} if offered else {}),
-                                             **({"again": options.again} if options.again is not None else {})}))
     return 0
 
 
-def board_link(option, value):
-    """Why VALUE, given to OPTION, is no link of this board; empty when it is one."""
-    try:
-        board_refs.TaskRef.parse(value)
-    except board_refs.Refused as e:
-        return [f"`{option}` takes a comment's url; {value!r} {e}"]
-    return []
-
-
-def quote(said, path):
-    """SAID with the text of PATH as `>` lines after its keyword line, the words the owner typed."""
-    lines = read_text(path).strip().splitlines()
-    head, _, rest = said.partition("\n")
-    return f"{head}\n\n" + "".join(f"> {line}".rstrip() + "\n" for line in lines) + (rest if rest.strip() else "")  # `composed` opens REST with its blank line
+def comment(options):
+    asking = options.blocked is not None
+    if asking == (options.reported is not None):
+        raise model.Refused("give one of `--blocked '<question>'` or `--reported '<line>'`")
+    text = composed("comment", *((model.ASK, options.blocked, "--blocked") if asking else (model.INFORM, options.reported, "--reported")), options.text)
+    found = [] if asking or not (options.asks or options.option or options.again) else ["`--asks`, `--option` and `--again` go only on a question, `--blocked '<question>'`"]
+    if options.asks and len(options.option) < 2:
+        found.append("a question to the owner offers two answers or more, each as `--option '<answer>'`, since the owner answers with a number")
+    if options.again is not None:
+        asked = {link for question in model.questions(model.read_tree(options.task, board.fresh)[options.task]) for link in question["links"]}
+        if model.stored(options.again) not in asked:
+            found.append(f"`--again` names {options.again}, which is no question on #{options.task}; give the url of the question this one repeats")
+    refuse("comment", found + board.defects("comment", text))
+    fields = {**({"asks": "owner"} if options.asks else {}), **({"options": options.option} if options.option else {}), **({"again": options.again} if options.again else {})}
+    print(board.comment(options.task, text, fields))
+    return 0
 
 
 def park_refusals(number, holders, by):
-    """Why the names HOLDERS may not be set on task NUMBER by BY: the holder that parks stands alone, and only the owner's word takes it away."""
+    """The holder that parks stands alone, and only the owner's word takes it away."""
     names = holders.split()
-    if task_state.PARK_HOLDER in names:
-        return [] if names == [task_state.PARK_HOLDER] else [f"`{task_state.PARK_HOLDER}` parks a task, so it holds it alone: `--holders {task_state.PARK_HOLDER}`"]
-    if by != "owner" and task_state.parked(decisions.read(number, board.fresh)[number]):
+    if model.PARK_HOLDER in names:
+        return [] if names == [model.PARK_HOLDER] else [f"`{model.PARK_HOLDER}` parks a task, so it holds it alone: `--holders {model.PARK_HOLDER}`"]
+    if by != "owner" and model.status(board.fresh(number)).parked:
         return [f"#{number} is parked, and only the owner's word unparks it: `decide` their words with `--by owner --owner-said <file> --holders <names>`"]
     return []
 
 
-def decide_task(options):
-    said = composed("decide", task_state.ANSWER, options.decision, "--decision", options.text)
-    said = quote(said, options.owner_said) if options.owner_said else said
-    found = task_state.defects("decide", said)
-    me = board.writer()
-    if options.owner_said and options.by != "owner":
-        found.append("`--owner-said` quotes the owner, so it goes only with `--by owner`")
-    by = options.by or me.name
-    if not by:
-        found.append("no session name tells who decides: decide from a team session, started or renamed as its name")
-    if not (options.live_runs or "0").isdigit():
-        found.append("`--live-runs` takes one count, as `--live-runs 12`")
-    found += [why for key in ("supersedes", "answers") if getattr(options, key) is not None for why in board_link(f"--{key}", getattr(options, key))]
-    found += [] if options.holders is None else park_refusals(options.task, options.holders, by)
+def decide(options):
+    said = composed("decide", model.ANSWER, options.decision, "--decision", options.text)
+    if options.owner_said:  # the owner's words as `>` lines after the keyword line
+        head, _, rest = said.partition("\n")
+        said = f"{head}\n\n" + "".join(f"> {line}".rstrip() + "\n" for line in pathlib.Path(options.owner_said).read_text().strip().splitlines()) + (rest if rest.strip() else "")
+    by = options.by or board.writer().name
+    found = board.defects("decide", said) + ([] if not options.owner_said or options.by else ["`--owner-said` quotes the owner, so it goes only with `--by owner`"])
+    found += [] if by else ["no session name tells who decides: decide from a team session, started or renamed as its name"]
     refuse("decide", found)
-    fields = {"decision": options.decision.strip(), "by": by, **({"supersedes": options.supersedes} if options.supersedes is not None else {})}
-    fields.update({"answers": [options.answers]} if options.answers is not None else {})
-    fields.update({"judge_note": read_text(options.judge_note).strip()} if options.judge_note else {})
-    fields.update({"holders": options.holders.split()} if options.holders is not None else {})
-    fields.update({"live_runs": int(options.live_runs)} if options.live_runs is not None else {})
-    refuse("decide", decisions.refusals(options.task, fields, decisions.read(options.task, board.fresh)))
-    print(board.comment(options.task, said, fields))
-    if options.answers is not None:
-        print_restart(options.task, options.answers)
+    fields = {"decision": options.decision.strip(), "by": by, **({"supersedes": options.supersedes} if options.supersedes else {}), **({"answers": [options.answers]} if options.answers else {}),
+              **({"judge_note": pathlib.Path(options.judge_note).read_text().strip()} if options.judge_note else {}),
+              **({"holders": options.holders.split()} if options.holders is not None else {}), **({"live_runs": options.live_runs} if options.live_runs is not None else {})}
+    # inside the board's swap, so a write raced past them is checked again on the board it lands on
+    print(board.comment(options.task, said, fields, lambda: refuse("decide", ([] if options.holders is None else park_refusals(options.task, options.holders, by))
+                                                                    + model.decision_refusals(options.task, fields, model.read_tree(options.task, board.fresh)))))
+    if options.answers:
+        task, live = board.fresh(options.task), session.live_names()
+        asker = next(question["ask"]["author"] for question in model.questions(task) if model.stored(options.answers) in question["links"])
+        if live is not None and asker not in live and not model.status(task).parked:  # a worker closed for a long wait, so its manager starts a fresh one
+            print(f"start #{options.task}: its asker {asker} is closed, so `start` a fresh worker named {asker} on {task['url']}, whose first read shows this answer and its last report")
     return 0
 
 
-def print_restart(number, answered):
-    """A `start` line when the question ANSWERED was asked by a session no longer live, such as a worker closed for a long wait, so its manager starts a fresh one, unless the task stays parked."""
-    task = board.fresh(number)
-    live = session.live_names()
-    # `decide` refuses an `--answers` naming no question of the task, so one question holds the link
-    asked = next(question["ask"] for question in task_state.questions(task) if board_refs.stored(answered) in question["links"])
-    if live is not None and asked["author"] not in live and not task_state.parked(task):
-        print(f"start #{number}: its asker {asked['author']} is closed, so `start` a fresh worker named {asked['author']} on {task['url']}, "
-              "whose first read shows this answer and its last report")
-
-
-def hold_task(options):
-    refuse("hold", park_refusals(options.task, options.holders, None))
+def hold(options):
     names = options.holders.split()
-    print(board.comment(options.task, f"{task_state.ANSWER}: {' and '.join(names)} hold{'s' * (len(names) == 1)} this." if names else f"{task_state.ANSWER}: no one holds this.",
-                        {"holders": names}))
+    print(board.comment(options.task, f"{model.ANSWER}: {' and '.join(names)} hold{'s' * (len(names) == 1)} this." if names else f"{model.ANSWER}: no one holds this.", {"holders": names},
+                        lambda: refuse("hold", park_refusals(options.task, options.holders, None))))
     return 0
 
 
-def depend_task(options):
-    print(board.depend(options.task, numbers(options.depends)))
-    return 0
-
-
-def file_task(options):
-    title, body = options.title, read_text(options.body)
-    # a Goal that names no flow of its changed part would sit on the board until a lint found it, so it is refused before it is filed
-    refuse("file", task_state.defects("file", body) + task_state.defects("title", title) + criteria_check.body_refusals(body))
-    if options.parent is not None:
-        done = file_part(options, title, body)
-    else:
-        scope = {"scope": options.scope} if options.scope is not None else {}
-        print(board.fresh(board.file(title, body, depends=numbers(options.depends or ""), **scope), comments=False)["url"])
-        done = 0
-    warn(criteria_check.body_refusals(body, warned=True))
-    return done
-
-
-def file_part(options, title, body):
-    """Files the task in its parent's folder, and adds its `[task]` line to the parent's Definition of done, in one board commit; prints the new task's url."""
-    try:
-        parent = board_refs.TaskRef.parse(options.parent).number
-    except board_refs.Refused as e:
-        refuse("file", [f"`--parent` takes a task's number or url; {options.parent!r} {e}"])
-    refuse("file", ["`--parent` files in the parent's folder, so `--scope` goes"] if options.scope is not None else [])
-    depends = numbers(options.depends or "")
-
-    def land():
-        found = board.fresh(parent, comments=False)
-        if found is None:
-            raise LookupError(f"`--parent` names #{parent}, which the board does not hold")
-        number = board.file(title, body, scope=found["scope"], depends=depends)
-        # a fenced block's lines are blanked, so a `## ` or numbered line inside one neither ends the section nor counts as an item
-        unfenced = re.sub(r"^(`{3,}|~{3,}).*?^\1", lambda block: re.sub(r"[^\n]", " ", block.group(0)), found["body"], flags=re.M | re.S)
-        section = re.search(r"^## Definition of done\n(.*?)(?=^## |\Z)", unfenced, re.M | re.S)
-        line = f"{len(task_state.ITEM.findall(section.group())) + 1 if section else 1}. [task] #{number} {title}"
-        if section:
-            text = found["body"][section.start(1):section.end()]
-            new = (found["body"][:section.start(1)] + text.rstrip("\n") + "\n" + line + (text[len(text.rstrip("\n")):] or "\n") + found["body"][section.end():])
-        else:
-            new = found["body"].rstrip("\n") + f"\n\n## Definition of done\n{line}\n"
-        board.comment(parent, body_diff(f"{task_state.ANSWER}: files #{number} as a part", found["body"], new))
-        board.edit(parent, new)
-        return number
-    number = board.atomic(land)
-    hold_new_parts(parent, [number])
-    print(board.fresh(number, comments=False)["url"])
-    return 0
+def hold_new_parts(task, parts):
+    """A part nobody holds yet is held by the session that named it when that session holds TASK, so the heartbeat never calls it unrouted."""
+    me = session.own_name()
+    if me and me in (model.status(board.fresh(task)).holders or []):
+        for part in parts:
+            if (record := board.fresh(part)) and record["state"] == "open" and not model.holder_values(record):
+                board.comment(part, f"{model.ANSWER}: {me} holds this.", {"holders": [me]})
 
 
 def body_diff(line, old, new):
-    """The comment text LINE, then the unified diff from the body OLD to NEW in a fence."""
-    # split at the newline alone: str.splitlines also splits at a form feed or U+2028, which a diff reads as part of a line
+    """LINE, then the unified diff from OLD to NEW in a fence, split at newlines alone, which str.splitlines is not."""
     old_lines, new_lines = (re.findall(r"[^\n]*\n|[^\n]+", text) for text in (old, new))
     diff = "".join(piece if piece.endswith("\n") else piece + "\n\\ No newline at end of file\n" for piece in difflib.unified_diff(old_lines, new_lines, "body", "body"))
     fence = "`" * max([3] + [len(run) + 1 for run in re.findall(r"`+", diff)])
     return f"{line}\n\n{fence}diff\n{diff}{fence}\n"
 
 
-def hold_new_parts(task, parts):
-    """A part PARTS names that nobody holds yet is held by the session that named it, when that session holds TASK, so the heartbeat never calls a part its holder files unrouted."""
-    me = my_name()
-    if not me or me not in (task_state.compose(decisions.read(task, board.fresh)[task])["holders"] or []):
-        return
-    for part in parts:
-        record = board.fresh(part)
-        if record and record.get("state") == "open" and not task_state.holder_values(record):
-            hold_task(argparse.Namespace(task=part, holders=me))
+def file(options):
+    text = pathlib.Path(options.body).read_text()
+    refuse("file", board.defects("file", text) + board.defects("title", options.title) + rules.body_refusals(text)
+           + (["`--parent` files in the parent's folder, so `--scope` goes"] if options.parent is not None and options.scope is not None else []))
+    depends = options.depends or []
+    if options.parent is None:
+        number = board.file(options.title, text, scope=options.scope, depends=depends)
+    else:
+        def land():  # the part and its `[task]` line in the parent's body, one commit
+            found = board.fresh(options.parent, comments=False)
+            if found is None:
+                raise LookupError(f"`--parent` names #{options.parent}, which the board does not hold")
+            number = board.file(options.title, text, scope=found["scope"], depends=depends)
+            blanked = re.sub(r"^(`{3,}|~{3,}).*?^\1", lambda block: re.sub(r"[^\n]", " ", block.group(0)), found["body"], flags=re.M | re.S)  # a fenced line is no item
+            section = re.search(r"^## Definition of done\n(.*?)(?=^## |\Z)", blanked, re.M | re.S)
+            line = f"{len(model.ITEM.findall(section.group())) + 1 if section else 1}. [task] #{number} {options.title}"
+            if section:
+                kept = found["body"][section.start(1):section.end()]
+                new = found["body"][:section.start(1)] + kept.rstrip("\n") + "\n" + line + (kept[len(kept.rstrip("\n")):] or "\n") + found["body"][section.end():]
+            else:
+                new = found["body"].rstrip("\n") + f"\n\n## Definition of done\n{line}\n"
+            board.comment(options.parent, body_diff(f"{model.ANSWER}: files #{number} as a part", found["body"], new))
+            board.edit(options.parent, new)
+            return number
+        number = board.atomic(land)
+        hold_new_parts(options.parent, [number])
+    print(url_of(number))
+    warn(rules.body_refusals(text, warned=True))
+    return 0
 
 
-def edit_body(options):
-    """Posts the keyword line `DECIDED: <reason>` with the diff from the stored body to the new one, then stores the new body, both or neither."""
-    task, body_file, base = options.task, options.body, options.base
-    refuse("edit", task_state.defects("reason", options.reason))
-    line = f"{task_state.ANSWER}: {options.reason.strip()}"
-    new = read_text(body_file)
+def edit(options):
+    """Posts `DECIDED: <reason>` with the diff from the stored body, then stores the new one, both or neither."""
+    task, new = options.task, pathlib.Path(options.body).read_text()
+    refuse("edit", board.defects("reason", options.reason))
     if re.match(r"--- .*\n\+\+\+ .*\n@@ ", new):
-        sys.exit(f"use-board: {body_file} is a diff, so nothing was posted or changed: hand the whole new body, which `read {task} --body` prints to start from")
-    refusal, added = [], []
+        raise LookupError(f"{options.body} is a diff, so nothing was posted or changed: hand the whole new body, which `read {task} --body` prints to start from")
+    added = []
 
-    def land():
-        # read again on each try: a board that lost a write race runs this again from the newer body, so --base holds against that write too
-        refusal.clear()
-        # the web editor saves CRLF, which a body written from the shown text never holds
-        old = board.body(task).replace("\r\n", "\n")
-        if board.body_sha(old) != base:
-            refusal.append((2, f"#{task}'s body changed since you read it (its body sha is {board.body_sha(old)}, not `--base {base}`), so nothing was posted or changed: "
-                               "read it again and make the new body from that one"))
-            return None
+    def land():  # read again on each try, so --base holds against a write that won the race
+        old = board.body(task).replace("\r\n", "\n")  # the web editor saves CRLF
+        if board.body_sha(old) != options.base:
+            raise model.Refused(f"#{task}'s body changed since you read it (its body sha is {board.body_sha(old)}, not `--base {options.base}`), so nothing was posted or "
+                                "changed: read it again and make the new body from that one")
         if new.strip() == old.strip():
-            refusal.append((1, f"{body_file} is #{task}'s body as it stands, so nothing was posted or changed"))
-            return None
-        # a defect the body already held does not block the edit that may fix it
-        found = task_state.defects("edit-body", new, old) + criteria_check.body_refusals(new, task, old)
-        if found:
-            refusal.append((2, "nothing posted or changed, the edit has defects:\n- " + "\n- ".join(found) + f"\nthe grammar is {task_state.GRAMMAR}"))
-            return None
-        try:
-            board.check_links(task, new)
-        except LookupError as e:
-            refusal.append((1, str(e)))
-            return None
-        url = board.comment(task, body_diff(line, old, new))
+            raise LookupError(f"{options.body} is #{task}'s body as it stands, so nothing was posted or changed")
+        refuse("edit", board.defects("edit-body", new, old) + rules.body_refusals(new, old))  # a defect the old body held does not block its fix
+        board.check_links(task, new)
+        url = board.comment(task, body_diff(f"{model.ANSWER}: {options.reason.strip()}", old, new))
         board.edit(task, new)
-        warn(criteria_check.body_refusals(new, task, warned=True))
-        added[:] = [part for part in task_links.parts(new) if part not in task_links.parts(old)]
+        added[:] = [part for part in model.parts(new) if part not in model.parts(old)]
         return url
 
     url = board.atomic(land)
-    if refusal:
-        code, message = refusal[0]
-        print(f"use-board: {message}", file=sys.stderr)
-        return code
+    warn(rules.body_refusals(new, warned=True))
     hold_new_parts(task, added)
     print(f"{url}\nuse-board: #{task}'s body is the new one, and its new comment holds the diff")
     return 0
 
 
-def resolve_task(options):
-    text = composed("resolve", task_state.INFORM, options.summary, "--summary", options.text)
-    refuse("resolve", task_state.defects("resolve", text))
+def depend(options):
+    print(board.depend(options.task, options.depends))
+    return 0
+
+
+def resolve(options):
+    text = composed("resolve", model.INFORM, options.summary, "--summary", options.text)
+    refuse("resolve", board.defects("resolve", text))
     board.resolve(options.task, text, not options.not_planned)
-    print(board.fresh(options.task, comments=False)["url"])  # a write prints its url, so a caller never runs it again to learn it landed
+    print(url_of(options.task))
     return 0
 
 
-def retitle_task(options):
-    refuse("title", task_state.defects("title", options.title))
+def title(options):
+    refuse("title", board.defects("title", options.title))
     board.retitle(options.task, options.title)
-    print(board.fresh(options.task, comments=False)["url"])
+    print(url_of(options.task))
     return 0
 
 
-def reopen_task(options):
+def reopen(options):
     board.reopen(options.task)
-    print(board.fresh(options.task, comments=False)["url"])
+    print(url_of(options.task))
     return 0
 
 
-TEXT = ("--text", {"metavar": "FILE"})
-# verb -> (what it does, whether it names a task by place, its options as (flag, argparse keywords)); a flag with no keywords takes one value
-VERBS = {"read": (read_task, True, [("--as", {"dest": "as_role", "choices": ("worker", "judge")}), ("--full", {"action": "store_true"}), ("--body", {"action": "store_true"}), ("--since", {})]),
-         "comment": (post_comment, True, [("--blocked", {"group": "line", "nargs": "?", "const": ""}), ("--reported", {"group": "line", "nargs": "?", "const": ""}), TEXT, ("--asks", {}), ("--option", {"action": "append", "default": []}), ("--again", {})]),
-         "decide": (decide_task, True, [("--decision", {"required": True}), TEXT, ("--by", {}), ("--owner-said", {}), ("--judge-note", {}), ("--supersedes", {}),
-                                        ("--answers", {}), ("--holders", {}), ("--live-runs", {})]),
-         "hold": (hold_task, True, [("--holders", {"required": True})]),
-         "depend": (depend_task, True, [("--depends", {"required": True})]),
-         "file": (file_task, False, [("--title", {"required": True}), ("--body", {"required": True}), ("--scope", {}),
-                                     ("--depends", {}), ("--parent", {})]),
-         "edit": (edit_body, True, [("--body", {"required": True}), ("--reason", {"required": True}), ("--base", {"required": True})]),
-         "title": (retitle_task, True, [("--title", {"required": True})]),
-         "resolve": (resolve_task, True, [("--summary", {"required": True}), TEXT, ("--not-planned", {"action": "store_true"})]),
-         "reopen": (reopen_task, True, [])}
+def words(text):
+    return [re.sub(r"(ing|ed|es|s)$", "", word) if len(word) > 4 else word for word in re.findall(r"[a-z0-9]+", text.lower()) if word not in STOP and len(word) > 1]
 
 
-def parser():
-    """The parser of every verb, each refusing a call it cannot read by naming what argparse found wrong, then the usage."""
-    def refused(message):
-        print(f"use-board: {message}", file=sys.stderr)
-        usage_parser.refuse(__doc__)
-    made = usage_parser.parser(__doc__, prog="use-board.py", allow_abbrev=False)
-    made.error = refused
-    verbs = made.add_subparsers(dest="verb", required=True)
-    for verb, (run, by_place, flags) in VERBS.items():
-        each = verbs.add_parser(verb, add_help=False, allow_abbrev=False)
-        each.error = refused
-        each.set_defaults(run=run)
-        if by_place:
-            each.add_argument("task")
-        groups = {}
-        for flag, keywords in flags:
-            keywords = dict(keywords)
-            group = keywords.pop("group", None)
-            if group and group not in groups:
-                groups[group] = each.add_mutually_exclusive_group(required=True)
-            (groups[group] if group else each).add_argument(flag, **keywords)
-    return made
+def recall(options):
+    """BM25 of the words over each task's title (thrice), body and comments, plus each path's commits citing a task, weighted most at both ends of its history."""
+    items = {task["number"]: task for task in board.tasks("all")}
+    docs = {number: collections.Counter(words(" ".join([task["title"]] * 3 + [task["body"], *map(model.shown, task["comments"])]))) for number, task in items.items()}
+    size = {number: sum(counts.values()) for number, counts in docs.items()}
+    mean, frequency = sum(size.values()) / max(len(docs), 1), collections.Counter(word for counts in docs.values() for word in counts)
+    scores = collections.Counter()
+    for number, counts in docs.items():
+        for word in set(words(" ".join(options.words))):
+            if counts[word]:
+                scores[number] += math.log(1 + (len(docs) - frequency[word] + .5) / (frequency[word] + .5)) * counts[word] * 2.2 / (counts[word] + 1.2 * (.25 + .75 * size[number] / mean))
+    for path in options.path:
+        subjects = shell.run(["git", "log", "--follow", "--format=%s", "--", path], capture_output=True, text=True, check=True).stdout.splitlines()
+        for rank, subject in enumerate(subjects):
+            for number in map(int, re.findall(r"\((?:#|task )(\d+)\)", subject)):
+                scores[number] += PATH_WEIGHT / (1 + min(rank, len(subjects) - 1 - rank))
+    newest = max(items, default=1)
+    ranked = sorted((number for number in scores if number in items), key=lambda number: -scores[number] * (1 + RECENT_GAIN * .5 ** ((newest - number) / RECENT_HALF_LIFE)))[:TOP]
+    for number in ranked:
+        task = items[number]
+        print(f"#{number} {'parent' if model.parts(task['body']) else 'task'} {task['state']}: {task['title']}")
+        print("".join([f"  {model.shown(comment).strip().splitlines()[0][:160]}\n" for comment in task["comments"] if comment["kind"] != "note"][:3]), end="")
+    if not ranked:
+        print("No earlier task matches; widen the words or name a path.")
+    return 0
 
 
-def main(args):
-    if {"-h", "--help"} & set(args):
-        print(__doc__)
-        return 0
-    options = parser().parse_args(data_folder.enter(args, __doc__))
-    try:
-        if getattr(options, "task", None) is not None:
-            # a caller holds a task as its number or as the url a write printed, so either names it
-            try:
-                options.task = board_refs.TaskRef.parse(options.task).number
-            except board_refs.Refused as e:
-                print(f"use-board: {options.task!r} {e}", file=sys.stderr)
-                usage_parser.refuse(__doc__)
-        return options.run(options)
-    except task_state.Refused as e:
-        print(f"use-board: {e}", file=sys.stderr)
-        return 2
-    except (OSError, LookupError, subprocess.CalledProcessError) as e:
-        sys.exit(f"use-board: {e}")
+def additions(options):
+    tasks = model.read_tree(options.task, board.fresh)
+    task = tasks[options.task]
+    edits = [model.shown(comment).lstrip().split("\n", 1)[0] for comment in task["comments"] if "```diff" in comment["text"]]
+    folded = {model.stored(found) for line in edits for found in re.findall(r"git\+file://.*?#comment-\d+(?!\d)", line)}
+    added = [one for one in model.binding(options.task, tasks) if one["task"] == options.task and one["role"] == "owner" and model.stored(one["url"]) not in folded]
+    sha = board.body_sha(task["body"])
+    print(f"#{options.task} body sha: {sha}\nowner additions not in the body: {len(added)}")
+    print("".join(f"- {one['decision']} ({one['url']})\n" for one in added), end="")
+    if added:
+        print(f'fold them in one edit: use-board.py edit {options.task} --body <file> --reason "folds {" ".join(one["url"] for one in added)}" --base {sha}')
+    return 0
 
+
+def scope(options):
+    name = session.own_name() or "" if options.manager_name is None else options.manager_name
+    if model.role_of(name) != model.Role.MANAGER or not re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", model.project(name)) or len(model.project(name)) > 22:
+        raise model.Refused(f"{name!r} is no `<project>-manager` name" + (", so this session has no manager name" if options.manager_name is None else ""))
+    print(board.scoped(model.project(name)))
+    return 0
+
+
+def estimate(options):
+    history = rules.durations(board.history())
+    groups = []
+    print("task\tlow h\thigh h\tsamples\tnote")
+    for number in options.task:
+        hours, fallback = rules.group(history, task_of(number)["labels"])
+        if hours:
+            groups.append(hours)
+            print(f"#{number}\t{rules.bounds(hours)[0]:.1f}\t{rules.bounds(hours)[1]:.1f}\t{len(hours)}\t{'all past tasks' if fallback else 'same first label'}")
+        else:
+            print(f"#{number}\t-\t-\t0\tno past task")
+    extra = 0.0
+    if options.restarts:
+        each = rules.restart_hours(agent.restart_summaries(shell.config_folder() / "projects"))
+        if each is None:
+            raise LookupError("no restart is recorded, so its hours are unknown; pass --wait instead")
+        extra += options.restarts * each
+        print(f"restarts\t{options.restarts * each:.1f}h\t({options.restarts:g} x {each:.1f}h median)")
+    for name, hours in options.wait:
+        extra += hours
+        print(f"wait {name}\t{hours:.1f}h")
+    low, high = rules.total_range(groups) if groups else (None, None)
+    print(f"total\t{low + extra:.1f}\t{high + extra:.1f}\t{rules.DRAWS} bootstrap sums{', plus the rows above' if extra else ''}" if groups else "total\t-\t-\tno past task")
+    return 0
+
+
+def backtest(_options):
+    rows = rules.durations(board.history())
+    found = rules.backtest(rows)
+    print(f"too few closed tasks ({len(rows)}) to score" if found is None else
+          f"{found['scored']} of {found['tasks']} tasks scored: their p10-p90 range held {found['covered']:.0%}, median width {found['width']:.1f}h; "
+          f"the total of {rules.RUN} tasks held {found['total_covered']:.0%} over {found['runs']} runs")
+    return 0
+
+
+def cursor(text):
+    found = re.fullmatch(r"(?:.*#comment-)?(\d+)", text.strip())
+    if not found:
+        raise ValueError("takes a record's number, as `4`, or its url ending `#comment-4`")
+    return int(found.group(1))
+
+
+def count(text):
+    if not text.isdigit():
+        raise ValueError("wants a count, as `12`")
+    return int(text)
+
+
+def link(text):
+    board.task_ref(text)  # a link of this board, else ForeignRef names whose
+    return text
+
+
+def wait(text):
+    name, _, hours = text.partition("=")
+    return name, float(hours)
+
+
+TASK = "<task> "
+TEXT = " --text="
+VERBS = {"read": (read, TASK + "--as=worker|judge --full --body --since="),
+         "comment": (comment, TASK + "--blocked=? --reported=? --asks=owner --option=* --again=" + TEXT),
+         "decide": (decide, TASK + "--decision=! --by= --owner-said= --judge-note= --supersedes= --answers= --holders= --live-runs=" + TEXT),
+         "hold": (hold, TASK + "--holders=!"),
+         "depend": (depend, TASK + "--depends=!"),
+         "file": (file, "--title=! --body=! --scope= --parent= --depends="),
+         "edit": (edit, TASK + "--body=! --reason=! --base=!"),
+         "title": (title, TASK + "--title=!"),
+         "resolve": (resolve, TASK + "--summary=! --not-planned" + TEXT),
+         "reopen": (reopen, TASK),
+         "recall": (recall, "<words>... --path=*"),
+         "additions": (additions, TASK),
+         "scope": (scope, "<manager-name>?"),
+         "estimate": (estimate, "<task>+ --restarts= --wait=*"),
+         "backtest": (backtest, "")}
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    shell.command(__doc__, VERBS, types={"task": board.task_number, "parent": board.task_number, "since": cursor, "live_runs": count, "again": link, "supersedes": link,
+                                         "answers": link, "restarts": float, "wait": wait, "depends": numbers})

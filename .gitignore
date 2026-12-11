@@ -3,3 +3,4 @@ __pycache__/
 .claude/worktrees/
 .claude/dogfood/
 /*/tsconfig.json
+teamwork/skills/kick-off/fixtures/core-proofs/.lake/

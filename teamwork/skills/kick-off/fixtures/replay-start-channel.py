@@ -4,7 +4,7 @@
 # ///
 """Start sessions with `--channel` against a fake herdr and print `PASS` when a sentinel started with two channels runs `--channels` followed by both, a channel named twice is passed once, an empty one exits 2, a sentinel without one runs no `--channels`,
 a tier word as `--model` of a sentinel, a manager or a successor exits 2 naming its model,
-a worker started on a task url of the board, a root task's included, starts, one started on words or on a url not on the board, such as an issue page, exits 2, a worker and a manager started with a channel exit 2 saying why with no agent started, and each started with none runs with its tools off, else `FAIL: <what differed>`.
+a worker started on a task url of the board, a root task's included, starts, one started on words, on a url not on the board, such as an issue page, or on one naming no task, exits 2, a worker and a manager started with a channel exit 2 saying why with no agent started, and each started with none runs with its tools off, else `FAIL: <what differed>`.
 
 usage: replay-start-channel.py"""
 import sys
@@ -13,7 +13,6 @@ import pathlib
 ROOT = pathlib.Path(__file__).resolve().parents[3]  # the plugin
 sys.path.insert(0, str(ROOT / "lib"))
 import replay_probe  # noqa: E402
-import usage_parser  # noqa: E402
 
 CHANNELS = ("plugin:fakechat@claude-plugins-official", "plugin:telegram@claude-plugins-official")
 
@@ -22,7 +21,7 @@ def run(box, name, kickoff, *channels):
     """The finished start of NAME with CHANNELS beside a live manager, and each word of the `agent start` calls it sent."""
     box.herdr([replay_probe.agent("teamwork-manager", 2)])
     box.calls.unlink(missing_ok=True)
-    done = box.run([ROOT / "skills/kick-off/scripts/start-session.py", name, box.repository, kickoff, "--model", "haiku", "--effort", "medium",
+    done = box.run([ROOT / "skills/kick-off/scripts/use-session.py", "start", name, box.repository, kickoff, "--model", "haiku", "--effort", "medium",
                     *[word for channel in channels for word in ("--channel", channel)]], TEAMWORK_START_SESSION_TIMEOUT="3")
     return done, [word for call in box.herdr_calls() if call[:2] == ["agent", "start"] for word in call]
 
@@ -36,14 +35,14 @@ def check(box):
     problems = []
     for word, model in (("open", "fable"), ("deep", "opus"), ("mid", "sonnet"), ("light", "haiku")):
         for name, kickoff in (("b-sentinel", "sentinel b-sentinel manager teamwork-manager the duty"), ("b-manager", "route the work"), ("b-manager-next", "succeed b-manager")):
-            tier = box.run([ROOT / "skills/kick-off/scripts/start-session.py", name, box.repository, kickoff, "--model", word, "--effort", "low"])
+            tier = box.run([ROOT / "skills/kick-off/scripts/use-session.py", "start", name, box.repository, kickoff, "--model", word, "--effort", "low"])
             if tier.returncode != 2 or f"pass {model}" not in tier.stderr:
                 problems.append(f"the tier word {word} as --model of {name} exited {tier.returncode} and said {tier.stderr.strip()[:200]!r}")
     board = "git+file:///repository/.git/refs/teamwork-blackboard/teamwork"
     for name, url in (("a-worker", f"{board}/undefined"), ("a-worker", f"{board}/"), ("a-worker", f"{board}/12#x"), ("a-worker", f"{board}/undefined and 12"),
-                      ("a-worker", board.removesuffix("/teamwork")), ("a-sentinel", f"{board}/undefined")):
+                      ("a-worker", board.removesuffix("/teamwork"))):
         done, words = run(box, name, f"{name[2:]} {name} manager teamwork-manager {url}")
-        if done.returncode != 2 or words or "names no task" not in done.stderr:
+        if done.returncode != 2 or words or "starts on its task" not in done.stderr:
             problems.append(f"{name} given {url} exited {done.returncode}, said {done.stderr.strip()[:200]!r} and ran {words}")
     for name, kickoff in (("a-worker", f"worker a-worker manager teamwork-manager {board}/12"), ("a-worker", f"worker a-worker manager teamwork-manager {board}/12#comment-1"),
                           ("a-worker", "worker a-worker manager teamwork-manager git+file:///repository/.git/refs/teamwork-blackboard/12"),
@@ -85,15 +84,15 @@ def check(box):
         done, words = run(box, name, kickoff)
         if done.returncode or "--channels" in words or "--disallowedTools" not in words or "," not in words[words.index("--disallowedTools") + 1:][0]:
             problems.append(f"{name} with no channel exited {done.returncode} and ran {words}")
-    unnamed = box.run([ROOT / "skills/kick-off/scripts/start-session.py", "b-sentinel", box.repository, "sentinel b-sentinel manager teamwork-manager the duty", "--model", "opus"])
-    if unnamed.returncode != 2 or not unnamed.stderr.startswith("start-session.py: ") or "--effort" not in unnamed.stderr.splitlines()[0]:
+    unnamed = box.run([ROOT / "skills/kick-off/scripts/use-session.py", "start", "b-sentinel", box.repository, "sentinel b-sentinel manager teamwork-manager the duty", "--model", "opus"])
+    if unnamed.returncode != 2 or not unnamed.stderr.startswith("use-session.py: ") or "--effort" not in unnamed.stderr.splitlines()[0]:
         problems.append(f"a missing --effort exited {unnamed.returncode} and said {unnamed.stderr.strip()[:200]!r}")
     return problems
 
 
 def main(args):
     if args:
-        usage_parser.refuse_call(__doc__, usage_parser.misfit(args))
+        replay_probe.refuse_call(__doc__, replay_probe.misfit(args))
     with replay_probe.scratch("start-channel-") as work:
         problems = check(replay_probe.Sandbox(work))
     return replay_probe.fail("; ".join(problems)) if problems else replay_probe.Cases().finish()

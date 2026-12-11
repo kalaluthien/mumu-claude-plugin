@@ -1,30 +1,540 @@
-"""The landing: the changes a worker proposes for its base. Each is a record in local git, read by `landing_git`, whose functions this module re-exports by the same names,
-and a merged pull request counts as a change merged, read by `landing_github`, for a repository that lands by pull request.
+"""The landing port: worktrees and branches of workers, and the changes a worker proposes for its base, each a record `<n>.json` in the main checkout's
+`.teamwork/changes` holding its title, body, branch and base, each judge verdict by the head it judged, and once merged the head it took. A merge squashes
+that head onto the base, pushes it to `origin` first when there is one, then moves the local base; `.github/plan-release.py` and `.github/check-merge.py`,
+when the merge commit tracks them, release and check it. Merged GitHub pull requests count as merged changes for cleanup."""
+import fcntl
+import fnmatch
+import json
+import os
+import pathlib
+import re
+import subprocess
+import sys
+import tempfile
 
-`pulls(state, limit, branch)` is `number`, `headRefName`, `headRefOid`, `mergedAt`; `conflicts(number)`;
-`changed_since(stamp)`, whether a change moved since an ISO time. Branch, change, judge and merge stay
-agent steps, done as the landing document says."""
-import landing_git
-import landing_github
+import model
+import rules
+import shell
+
+RELEASE_HOOK, CHECK_HOOK = ".github/plan-release.py", ".github/check-merge.py"
+CHECK_SECONDS = 3600  # a repository's whole check takes far longer than a git call
+MERGE_LINE = "Teamwork-Merge:"  # the last line of a merge's commit, `<change> <head squashed> <sha asked for>` after it
+WORKER_BRANCH = re.compile(r"-worker(-[A-Za-z0-9]+)?$")  # only such a branch is deleted on `origin`; another may be somebody's live branch
+UNJUDGED = ("*.md", "fixtures/*", "*/fixtures/*")  # what a fix of a listed gap may change with no judge reading it
+MANIFEST = "*/.claude-plugin/plugin.json"
+
+
+def git(*argv, cwd=None, stdin=None, errors=None):
+    return shell.run(["git", *argv], cwd=cwd, input=stdin, capture_output=True, text=True, errors=errors)
+
+
+def shown(*argv, cwd=None):
+    """`git` for a command that moves a ref or a checkout: a hung one may have moved it already, so its caller reads what holds."""
+    try:
+        return git(*argv, cwd=cwd, errors="backslashreplace")
+    except shell.NoAnswer as e:
+        return subprocess.CompletedProcess(argv, 124, "", str(e))
+
+
+def tip(ref, cwd=None):
+    return model.Sha.parse(git("rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}", cwd=cwd).stdout.strip())
+
+
+def holds(ancestor, ref, cwd=None):
+    return not git("merge-base", "--is-ancestor", ancestor, ref, cwd=cwd).returncode
+
+
+# --- change records
+
+
+def folder():
+    return shell.data_folder("changes")
+
+
+def read(path):
+    try:
+        entry = json.loads(path.read_text())
+        if not isinstance(entry["title"], str) or entry["number"] != int(path.stem):
+            raise ValueError("wrong title or number")
+        return entry
+    except Exception as e:  # whatever a hand-edited file raises, the cause to name is that file
+        raise LookupError(f"cannot read {path}: {e!r}") from e
+
+
+def records(skip=False):
+    """Every change record, oldest first; None outside a repository. SKIP leaves out one that cannot be read, for a read a monitor polls."""
+    directory = folder()
+    if directory is None:
+        return None
+    found = []
+    for path in sorted(directory.glob("[0-9]*.json"), key=lambda path: int(path.stem)) if directory.is_dir() else []:
+        try:
+            found.append(read(path))
+        except LookupError as e:
+            if not skip:
+                raise
+            print(f"landing: left out, {e}", file=sys.stderr)
+    return found
+
+
+def is_record(number):
+    return ((folder() or pathlib.Path("/nonexistent")) / f"{number}.json").is_file()
+
+
+def record(number):
+    if not is_record(number):
+        raise LookupError(f"no change {number} in this repository")
+    return read(folder() / f"{number}.json")
+
+
+def base_of(number):
+    """The base branch of change NUMBER, a record here or else a GitHub pull request, so one call serves either landing; LookupError for neither."""
+    try:
+        return record(number)["base"]
+    except LookupError:
+        if pull := gh("view", str(number), fields="baseRefName"):
+            return pull["baseRefName"]
+        raise LookupError(f"no change {number} in this repository, and no pull request {number} on GitHub")
+
+
+def url(entry):
+    return f"file://{folder()}/{entry['number']}.json"
+
+
+def save(number, update):
+    """Writes change NUMBER, the next free one for None, as UPDATE makes it of the record read again under the folder's lock (None for a new one), so no
+    other session's write since is lost, aside first so a reader never meets half a record; the record written."""
+    folder().mkdir(parents=True, exist_ok=True)
+    with open(folder() / ".lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)  # released as the file closes
+        number = number or max((entry["number"] for entry in records()), default=0) + 1
+        path = folder() / f"{number}.json"
+        entry = {**update(read(path) if path.exists() else None), "number": number, "updatedAt": shell.stamp()}
+        draft = path.with_name(f".{number}.{os.getpid()}.draft")
+        draft.write_text(json.dumps(entry))
+        os.replace(draft, path)
+    shell.touch()
+    return entry
+
+
+def find(tasks):
+    """The url of each open change citing one of TASKS."""
+    found = records()
+    if found is None:
+        raise LookupError("run it inside the repository")
+    return [url(entry) for entry in found if entry["state"] == "OPEN" and rules.cited(entry) & set(tasks)]
+
+
+def starts():
+    """{task number: the author time of the first commit of the earliest merged change citing it}."""
+    found = {}
+    for entry in records(skip=True) or []:
+        commits = git("log", "--reverse", "--format=%at", f"{entry['baseOid']}..{entry['headRefOid']}").stdout.split() if entry.get("mergeOid") else []
+        first = commits and shell.stamp(int(commits[0]))
+        for number in rules.cited(entry) if commits else ():
+            found[number] = min(found.get(number, first), first)
+    return found
+
+
+def conflicts(number):
+    """Whether the change cannot merge cleanly into its base now; None when its branch or base is gone."""
+    entry = record(number)
+    head, base = tip(f"refs/heads/{entry['headRefName']}"), tip(f"refs/heads/{entry['base']}")
+    return None if not head or not base else bool(git("merge-tree", "--write-tree", "--quiet", base, head).returncode)
+
+
+def change(branch, title, body, writer, base=None):
+    """Files BRANCH as a change into BASE, by default the main checkout's branch, when `rules.write_refusals` lets WRITER and no open change holds BRANCH; its url."""
+    if folder() is None:
+        raise LookupError("run it inside the repository")
+    if refusals := rules.write_refusals("change", None, {"headRefName": branch}, writer):
+        raise LookupError("no change filed: " + "; ".join(refusals))
+    base = base or git("symbolic-ref", "--short", "HEAD", cwd=shell.main_checkout()).stdout.strip()
+    for name in (branch, base):
+        if not tip(f"refs/heads/{name}"):
+            raise LookupError(f"no branch {name} in this repository")
+
+    def filed(_):
+        if held := [entry["number"] for entry in records() if entry["state"] == "OPEN" and entry["headRefName"] == branch]:
+            raise LookupError(f"change {held[0]} is open on {branch}, and a branch holds one open change: push to it, or merge or abandon it first")
+        return {"title": title, "body": body, "headRefName": branch, "base": base, "state": "OPEN", "verdicts": [], "createdAt": shell.stamp()}
+    return url(save(None, filed))
+
+
+def opened(number, entry=None):
+    entry = entry or record(number)
+    if entry["state"] != "OPEN":
+        raise LookupError(f"change {number} is closed")
+    return entry
+
+
+def abandon(number, reason, writer):
+    """Closes the open change NUMBER unmerged, its REASON kept, when `rules.write_refusals` lets WRITER; its url."""
+    entry = opened(number)
+    refusals = rules.write_refusals("abandon", number, entry, writer) + ([] if reason.strip() else ["an abandon names its reason"])
+    if refusals:
+        raise LookupError(f"change {number} stays open: " + "; ".join(refusals))
+    return url(save(number, lambda now: {**opened(number, now), "state": "CLOSED", "headRefOid": tip(f"refs/heads/{entry['headRefName']}"), "reason": reason.strip(),
+                                         "closedAt": shell.stamp()}))
+
+
+# --- verdicts
+
+
+def forks(base, head):
+    return git("merge-base", "--all", base, head).stdout.split()
+
+
+def dropped(entry, commits):
+    """The first of COMMITS the base of ENTRY no longer holds, which a base moved back or rewritten leaves inside the head unjudged."""
+    return next((commit for commit in commits if not holds(commit, f"refs/heads/{entry['base']}")), None)
+
+
+def check_held(number, entry, sha):
+    kept = [one for one in entry["verdicts"] if one["sha"] == sha][-1:]
+    if lost := dropped(entry, [fork for one in kept for fork in one.get("forks", [])]):
+        raise LookupError(f"change {number}: {entry['base']} was moved back or rewritten since the verdict at {sha[:9]}, no longer holding {lost[:9]}; judge the tip")
+
+
+def verdict(number, said, read_at, base=None, since=None):
+    """Keeps SAID on change NUMBER at READ_AT, which must be its branch tip, read against BASE, the sha the base was at; or with SINCE, an approved head,
+    the approval carried to the tip. The tip's sha; LookupError, nothing kept, naming why not."""
+    said, entry = model.Verdict(said), opened(number)
+    head, base_tip = tip(f"refs/heads/{entry['headRefName']}"), tip(f"refs/heads/{entry['base']}")
+    if not head or not base_tip:
+        raise LookupError(f"change {number}: no branch {entry['headRefName'] if not head else entry['base']} in this repository")
+    if tip(read_at) != head:
+        raise LookupError(f"change {number}: the files were read at {read_at}, not at the tip of {entry['headRefName']} ({head}); judge the tip")
+    left = None
+    if since is None:
+        noted = tip(base) if re.fullmatch(r"[0-9a-f]{7,64}", base or "") else None
+        if not noted or not (left := forks(noted, head)):
+            raise LookupError(f"change {number}: name the sha {entry['base']} was at when the head was read, one the head shares")
+        if noted != base_tip and (lost := dropped(entry, left)):
+            raise LookupError(f"change {number}: {entry['base']} was moved back or rewritten while the head was judged, no longer holding {lost[:9]}; judge the tip again")
+    else:
+        approved = tip(since)
+        if not approved or not rules.approved(entry, approved):
+            raise LookupError(f"change {number}: no judge approved {since}, so no approval carries to the tip")
+        for kept in (approved, head):
+            check_held(number, entry, kept)
+        if rejected := rules.sent_back_after(entry, approved):
+            raise LookupError(f"change {number}: a judge returned fix at {rejected} after approving {since}; judge the tip")
+    kept = {"sha": head, "verdict": said, "at": shell.stamp(), "forks": left or forks(f"refs/heads/{entry['base']}", head)}
+    save(number, lambda now: {**opened(number, now), "verdicts": [*now["verdicts"], kept]})
+    return head
+
+
+def sent_back(number):
+    """{task: how many heads of the changes citing it keep a `fix`}, of each task the change NUMBER cites."""
+    found = {task: set() for task in rules.cited(record(number))}
+    for entry in records(skip=True):
+        for task in rules.cited(entry) & set(found):
+            found[task] |= {kept["sha"] for kept in entry["verdicts"] if kept["verdict"] == model.Verdict.FIX}
+    return {task: len(heads) for task, heads in found.items()}
+
+
+def replay(base, judged, head, cwd=None):
+    """JUDGED's change since it left BASE replayed onto where HEAD left BASE, as `git merge-tree` prints the tree and each conflicted file; None when either
+    left BASE from more than one commit."""
+    bases = [forks(base, ref) if cwd is None else git("merge-base", "--all", base, ref, cwd=cwd).stdout.split() for ref in (judged, head)]
+    if any(len(found) != 1 for found in bases):
+        return None
+    return git("merge-tree", "--write-tree", "--no-messages", "--name-only", "-z", f"--merge-base={bases[0][0]}", bases[1][0], judged, cwd=cwd, errors="surrogateescape")
+
+
+def fix_files(sha, base):
+    """The files a fix since SHA, an approved head, changes that a judge must read: each the head or the work tree changes against SHA's change replayed onto
+    where the head left BASE, but a document, a fixture or a manifest differing in its `version` alone."""
+    root = git("rev-parse", "--show-toplevel").stdout.strip()
+    ref = next((name for name in (f"refs/heads/{base}", f"refs/remotes/origin/{base}") if tip(name, root)), None)
+    approved = tip(sha, root)
+    if not ref or not approved:
+        raise LookupError(f"git cannot read {base if not ref else sha}")
+    made = replay(ref, approved, "HEAD", root)
+    if made is None or made.returncode not in (0, 1):
+        raise LookupError(f"{sha} or the head left {base} from more than one commit, or git cannot replay it, so no replay shows the fix; judge the tip")
+    tree, *conflicted = made.stdout.split("\0")
+
+    def listed(*words):
+        return git("-c", "core.quotepath=false", *words, "-z", cwd=root, errors="surrogateescape").stdout.split("\0")
+    diff = ("diff", "--name-only", "--no-renames", "--ignore-submodules=none")
+    changed = {*listed(*diff, tree, "HEAD"), *listed(*diff, "HEAD"), *listed("ls-files", "--others", "--exclude-standard"), *conflicted} - {""}
+
+    def unjudged(file):
+        if any(fnmatch.fnmatchcase(file, pattern) for pattern in UNJUDGED):
+            return True
+        if not fnmatch.fnmatchcase(file, MANIFEST) or file in conflicted:
+            return False
+        try:
+            texts = git("show", f"{tree}:{file}", cwd=root).stdout, git("show", f"HEAD:{file}", cwd=root).stdout, pathlib.Path(root, file).read_text()
+            before, *after = (json.dumps({**json.loads(text), "version": None}) for text in texts)
+            return all(one == before for one in after)
+        except (OSError, ValueError, TypeError):
+            return False
+    return sorted(file for file in changed if not unjudged(file))
+
+
+# --- merge
+
+
+def clobbered(holder, base, commit):
+    """The files of HOLDER's worktree the move from BASE to COMMIT would write over: one with uncommitted changes it changes, or one in the way of a path it adds."""
+    moved = git("diff", "--name-status", "--no-renames", "-z", base, commit).stdout.split("\0")
+    dirty = set(git("diff", "--name-only", "-z", "HEAD", cwd=holder).stdout.split("\0"))
+    return sorted(path for status, path in zip(moved[::2], moved[1::2]) if path in dirty or status == "A" and os.path.lexists(os.path.join(holder, path)))
+
+
+def checked(number, base, judged, commit):
+    """Runs CHECK_HOOK as `check-merge.py <base sha> <merge sha>` in a scratch worktree of COMMIT when JUDGED, the approved head, does not hold BASE, since
+    two changes that each passed can break together; LookupError with its last lines when it fails."""
+    if holds(base, judged) or git("cat-file", "-e", f"{commit}:{CHECK_HOOK}").returncode:
+        return
+    with tempfile.TemporaryDirectory() as scratch:
+        tree = pathlib.Path(scratch, "merged")
+        if (added := git("worktree", "add", "-q", "--detach", str(tree), commit)).returncode:
+            raise LookupError(f"change {number}: no worktree of the merged tree for {CHECK_HOOK}, so nothing was merged: {added.stderr.strip()}")
+        try:
+            done = shell.run([sys.executable, CHECK_HOOK, base, commit], CHECK_SECONDS, cwd=tree, capture_output=True, text=True, errors="replace")
+        except shell.NoAnswer as e:
+            raise LookupError(f"change {number}: {CHECK_HOOK} gave no answer, so nothing was merged: {e}") from e
+        finally:
+            git("worktree", "remove", "--force", str(tree))
+    if done.returncode:
+        said = "\n".join((done.stdout + done.stderr).strip().splitlines()[-10:])
+        raise LookupError(f"change {number}: the base moved since the judged head, and the merged tree fails {CHECK_HOOK} (exit {done.returncode}), so nothing was merged; "
+                          f"rebase onto the base, fix what broke and judge the tip again:\n{said}")
+
+
+def release(number, base, commit):
+    """COMMIT with the files RELEASE_HOOK writes folded into its tree, and the tags it prints; COMMIT and no tags when the repository tracks no hook."""
+    source = git("show", f"{commit}:{RELEASE_HOOK}")
+    if source.returncode:
+        return commit, []
+    with tempfile.TemporaryDirectory() as scratch:
+        script, written = pathlib.Path(scratch, "plan-release.py"), pathlib.Path(scratch, "written")
+        script.write_text(source.stdout)
+        written.mkdir()
+        planned = shell.run([sys.executable, str(script), base, commit, str(written)], 280, capture_output=True, text=True)
+        if planned.returncode:
+            raise LookupError(f"change {number}: the release hook refused, so nothing was merged: {planned.stderr.strip()}")
+        index = {**os.environ, "GIT_INDEX_FILE": str(pathlib.Path(scratch, "index"))}
+
+        def indexed(*argv, stdin=None):
+            done = shell.run(["git", *argv], env=index, input=stdin, capture_output=True, text=True)
+            if done.returncode:
+                raise LookupError(f"change {number}: the release hook's files were not committed, so nothing was merged: {done.stderr.strip()}")
+            return done.stdout.strip()
+        indexed("read-tree", commit)
+        for path in (path for path in written.rglob("*") if path.is_file()):
+            indexed("update-index", "--add", "--cacheinfo", f"100644,{indexed('hash-object', '-w', '--', str(path))},{path.relative_to(written).as_posix()}")
+        message = git("cat-file", "commit", commit).stdout.split("\n\n", 1)[1]
+        return indexed("commit-tree", indexed("write-tree"), "-p", f"{commit}^", "-F", "-", stdin=message), planned.stdout.split()
+
+
+def push(number, base_name, commit, tags):
+    """Pushes COMMIT to `origin` as the new tip of BASE_NAME with TAGS, atomically; whether it pushed, False with no `origin`."""
+    if git("remote", "get-url", "origin").returncode:
+        return False
+    result = shown("push", "--atomic", "--porcelain", "origin", f"{commit}:refs/heads/{base_name}", *(f"refs/tags/{tag}" for tag in tags))
+    if not result.returncode or shown("ls-remote", "origin", f"refs/heads/{base_name}").stdout.split()[:1] == [commit]:
+        return True
+    raise LookupError(f"change {number}: origin refused the push of {base_name}, so nothing was merged: {' | '.join(result.stderr.strip().splitlines()[-4:])}")
+
+
+def landed_head(number, entry, base, sha, head):
+    """The commit a merge of the approved SHA squashes: HEAD, the tip, when it is SHA's change rebased, else SHA when the tip's later commits follow it."""
+    if not rules.approved(entry, sha):
+        raise LookupError(f"change {number}: no judge approved {sha}, and a worker merges only a head a judge approved;"
+                          " the judge keeps its verdict by `use-landing.py verdict <class>... --change <n> --head <head> --base <base>`")
+    check_held(number, entry, sha)
+    made = replay(base, sha, head)
+    if made is not None and made.returncode == 0 and made.stdout.split("\0")[0] == git("rev-parse", f"{head}^{{tree}}").stdout.strip():
+        if head != sha and (rejected := rules.sent_back_after(entry, sha)):
+            raise LookupError(f"change {number}: a judge returned fix at {rejected} after approving {sha}; judge the tip")
+        return head
+    if holds(sha, head):
+        return sha
+    raise LookupError(f"change {number}: {sha} is not the tip of {entry['headRefName']} ({head}), and the tip is not it rebased; judge the tip again")
+
+
+def earlier_landing(number, entry):
+    """(the commit on the base whose MERGE_LINE says it squashed a head of change NUMBER for a sha it keeps a verdict at, that head), or None."""
+    judged = {kept["sha"] for kept in entry["verdicts"]}
+    found = git("log", "-z", "--format=%H%n%B", f"--grep={MERGE_LINE} {number} ", f"refs/heads/{entry['base']}", errors="replace").stdout
+    for one in filter(None, found.split("\0")):
+        lines = one.strip().split("\n")
+        words = lines[-1].split()
+        if words[:2] == [MERGE_LINE, str(number)] and len(words) == 4 and words[3] in judged:
+            return lines[0], words[2]
+
+
+def worktree_of(branch):
+    path = None
+    for line in git("worktree", "list", "--porcelain").stdout.splitlines():
+        if line.startswith("worktree "):
+            path = line[9:]
+        elif line == f"branch refs/heads/{branch}":
+            return path
+
+
+def merge(number, sha, writer, held=()):
+    """Squashes the approved SHA's change onto its base as one commit, released and checked as the repository asks, pushes it and moves the local base,
+    when `rules.write_refusals` lets WRITER, who holds the open tasks HELD; the new commit. A change whose commit the base already holds is recorded as merged, by a LookupError that says so."""
+    entry = opened(number)
+    if refusals := rules.write_refusals("merge", number, {**entry, "held": held}, writer):
+        raise LookupError(f"change {number} stays open: " + "; ".join(refusals))
+    head, base = tip(f"refs/heads/{entry['headRefName']}"), tip(f"refs/heads/{entry['base']}")
+    if not head or not base:
+        raise LookupError(f"change {number}: no branch {entry['headRefName'] if not head else entry['base']} in this repository")
+    # only a sha names what the judge approved; a branch name would follow the tip
+    if not re.fullmatch(r"[0-9a-f]{7,64}", sha) or not (named := tip(sha)):
+        raise LookupError(f"change {number}: {sha} is not the tip of {entry['headRefName']} ({head}), and the tip is not it rebased; judge the tip again")
+    if earlier := earlier_landing(number, entry):
+        commit, took = earlier
+        save(number, lambda now: {**now, "state": "CLOSED", "headRefOid": took, "baseOid": tip(f"{commit}^"), "mergeOid": commit, "mergedAt": shell.stamp()})
+        raise LookupError(f"change {number}: {entry['base']} already holds it as {commit[:9]}, so nothing was merged; the change is now closed as merged")
+    head = landed_head(number, entry, base, named, head)
+    tree = git("merge-tree", "--write-tree", base, head)
+    if tree.returncode:
+        raise LookupError(f"change {number} conflicts with {entry['base']}; rebase it")
+    made = git("commit-tree", tree.stdout.split()[0], "-p", base, "-F", "-", stdin=f"{entry['title']} (change {number})\n\n{entry['body'].rstrip()}\n\n{MERGE_LINE} {number} {head} {named}\n")
+    if made.returncode:
+        raise LookupError(f"change {number}: no commit made: {made.stderr.strip()}")
+    checked(number, base, named, made.stdout.strip())
+    commit, tags = release(number, base, made.stdout.strip())
+    holder = worktree_of(entry["base"])
+    if holder and (files := clobbered(holder, base, commit)):
+        raise LookupError(f"change {number}: {holder} holds uncommitted or untracked files, {', '.join(files[:5])}, which the merge would overwrite; move them aside")
+    try:
+        for tag in tags:
+            if (made := shown("tag", tag, commit)).returncode:
+                raise LookupError(f"change {number}: tag {tag} was not made, so nothing was merged: {made.stderr.strip()}")
+        pushed = push(number, entry["base"], commit, tags)
+    except (LookupError, RuntimeError):
+        for tag in tags:  # only this merge names COMMIT, so a tag on it is its own
+            if tip(f"refs/tags/{tag}") == commit:
+                shown("tag", "-d", tag)
+        raise
+    # an autostash would put the person's changes back without what they had staged
+    moved = shown("merge", "--ff-only", "--no-autostash", "--quiet", commit, cwd=holder) if holder else shown("update-ref", f"refs/heads/{entry['base']}", commit, base)
+    landed = tip(f"refs/heads/{entry['base']}") == commit
+    if pushed or landed:
+        save(number, lambda now: {**now, "state": "CLOSED", "headRefOid": head, "baseOid": base, "mergeOid": commit, "tags": tags, "mergedAt": shell.stamp()})
+    if not landed:
+        raise LookupError(f"change {number}: {moved.stderr.strip()}; read {entry['base']} before you retry" + (f"; {holder} may hold the merge's files, so commit none of them" if holder else ""))
+    return commit
+
+
+# --- merged changes and pull requests, for cleanup and the heartbeat
+
+
+def gh(*argv, fields="number,headRefName,headRefOid,mergedAt"):
+    """The JSON FIELDS `gh pr ARGV` printed, ARGV opening with `list` or `view`; None when the repository is not on GitHub or the read failed."""
+    if not (os.environ.get("GH_REPO") or re.search(r"github\.com[:/]", git("remote", "get-url", "origin").stdout)):
+        return None
+    try:
+        result = subprocess.run(["gh", "pr", *argv, "--json", fields], capture_output=True, text=True, timeout=15)
+        return json.loads(result.stdout) if not result.returncode else None
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return None
 
 
 def pulls(state="open", limit=None, branch=None):
-    """The local changes of STATE, and for a state that holds merged ones the merged pull requests too, newest merge first; an open change is local only."""
-    found = landing_git.pulls(state, limit, branch)
-    if found is None or state == "open":
-        return found
-    return sorted([*found, *landing_github.merged(limit, branch)], key=lambda pull: pull["mergedAt"] or "", reverse=True)[:limit]
+    """Changes as `number`, `headRefName`, `headRefOid`, `mergedAt` and, for a record, `approved`, newest first, with merged pull requests whose branch this repository still holds at
+    that head unless STATE is open; None outside a repository."""
+    found = records(skip=True)
+    if found is None:
+        return None
+    local = [{"number": entry["number"], "headRefName": entry["headRefName"], "mergedAt": entry.get("mergedAt"), "approved": model.Verdict.APPROVE in [kept["verdict"] for kept in entry["verdicts"]],
+              "headRefOid": entry.get("headRefOid") or tip(f"refs/heads/{entry['headRefName']}")}
+             for entry in sorted(found, key=lambda entry: (entry["updatedAt"], entry["number"]), reverse=True)
+             if state in ("all", entry["state"].lower()) and branch in (None, entry["headRefName"])]
+    if state == "open":
+        return local[:limit]
+    held = set(git("for-each-ref", "--format=%(refname:lstrip=2) %(objectname)", "refs/heads", "refs/remotes/origin").stdout.replace("origin/", "").splitlines())
+    remote = gh("list", "--state", "merged", "--search", "sort:updated-desc", "--limit", str(limit or 100), *(["--head", branch] if branch else [])) or []
+    return sorted(local + [pull for pull in remote if f"{pull['headRefName']} {pull['headRefOid']}" in held], key=lambda pull: pull["mergedAt"] or "", reverse=True)[:limit]
 
 
 def merged_heads(branches):
-    """The heads of the merged changes: the newest closed ones, and each of BRANCHES by its name too, since the newest alone would forget an old merge of that very branch."""
-    found = [pulls("closed"), *(pulls("closed", branch=branch) for branch in branches)]
-    return {pull["headRefOid"] for changes in found for pull in changes if pull["mergedAt"]}
+    """The heads of the merged changes: the newest, and each of BRANCHES by its name, since the newest alone would forget an old merge of that branch."""
+    return {pull["headRefOid"] for changes in [pulls("closed"), *(pulls("closed", branch=branch) for branch in branches)] for pull in changes if pull["mergedAt"]}
 
 
 def changed_since(stamp):
-    return landing_git.changed_since(stamp) or landing_github.changed_since(stamp)
+    """Whether a change was filed or merged since STAMP (an ISO time), here or as a pull request."""
+    if any(entry["updatedAt"] >= stamp for entry in records(skip=True) or []):
+        return True
+    found = gh("list", "--state", "merged", "--limit", "1", "--search", "sort:updated-desc")
+    return bool(found) and found[0]["mergedAt"] >= stamp
 
 
-def __getattr__(name):
-    return getattr(landing_git, name)
+# --- worktrees
+
+
+def add(name, base, branch):
+    """Adds the worktree `.claude/worktrees/NAME` on BRANCH made from BASE; a BRANCH that exists moves to BASE only when no commit of it is unlanded."""
+    tree, root = shell.worktree(name), shell.main_checkout()
+    if not model.owns(name, branch):
+        raise LookupError(f"branch {branch} is not {name}'s: name it {name} or {name}-<word>, so its worker owns it")
+    ref = f"refs/heads/{branch}"  # the short name would read a tag of the same name
+    if not tip(base, root):
+        raise LookupError(f"base '{base}' names no commit: pass a branch or a sha.")
+    old = tip(ref, root)
+    # a squash leaves a branch's commits off the base, so a merged change's head that holds them counts as landed
+    if old and not holds(ref, base, root) and not any(holds(ref, head, root) for head in merged_heads([branch])):
+        raise LookupError(f"branch {branch} holds commits {base} lacks: read `git log --oneline {base}..{ref}`, land or drop them, or pass another branch.")
+    result = git("worktree", "add", "-B" if old else "-b", branch, str(tree), base, cwd=root)
+    if result.returncode:
+        if old:  # `-B` moves the branch before git finds the folder taken
+            git("update-ref", ref, old, cwd=root)
+        raise LookupError(result.stderr.strip())
+    return tree
+
+
+def remove(names):
+    """Removes each worktree of NAMES and every merged branch it owns, local and on `origin`, keeping an unclean worktree and a branch with unmerged commits;
+    a line per name, then the checkout's fast-forward."""
+    root = shell.main_checkout()
+    git("fetch", "origin", cwd=root)
+    git("worktree", "prune", cwd=root)  # a folder deleted by hand leaves its worktree registered
+    refs = git("for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads", "refs/remotes/origin", cwd=root).stdout.split()
+    owned = {name: sorted({ref.removeprefix("origin/") for ref in refs if model.owns(name, ref.removeprefix("origin/"))} - {"HEAD"}) for name in names}
+    heads = merged_heads(sorted({branch for found in owned.values() for branch in found}))
+    default = git("symbolic-ref", "--short", "refs/remotes/origin/HEAD", cwd=root).stdout.strip()
+    lines = []
+    for name in names:
+        done, kept, tree = [], [], shell.worktree(name)
+        if tree.exists():
+            result = git("worktree", "remove", str(tree), cwd=root)
+            if result.returncode:
+                lines.append(f"{name}: worktree kept, {result.stderr.strip()}")
+                continue
+            done.append("worktree")
+        for branch in owned[name]:
+            tips = {tip(ref, root) for ref in (f"refs/heads/{branch}", f"refs/remotes/origin/{branch}")} - {None}
+            # with no `origin/HEAD` only a merged change counts, so the branch is kept rather than guessed merged
+            unmerged = sorted(one[:9] for one in tips if not any(holds(one, head, root) for head in heads) and not (default and holds(one, default, root)))
+            if unmerged:
+                kept.append(f"branch {branch} kept, unmerged commits at {', '.join(unmerged)}")
+                continue
+            if tip(f"refs/heads/{branch}", root):
+                git("branch", "-D", branch, cwd=root)
+                done.append(f"branch {branch}")
+                for entry in (entry for entry in records(skip=True) if entry["state"] == "OPEN" and entry["headRefName"] == branch):  # no open change outlives its branch
+                    save(entry["number"], lambda now: {**now, "state": "CLOSED", "reason": "branch removed", "closedAt": shell.stamp()})
+                    done.append(f"change {entry['number']} abandoned")
+            if not git("ls-remote", "--exit-code", "origin", f"refs/heads/{branch}", cwd=root).returncode:
+                if not WORKER_BRANCH.search(branch):
+                    kept.append(f"origin branch {branch} kept, not a worker branch name")
+                elif (result := git("push", "origin", "--delete", branch, cwd=root)).returncode:
+                    kept.append(f"origin branch {branch} kept, {result.stderr.strip()}")
+                else:
+                    done.append(f"origin branch {branch}")
+        said = ", ".join(done) + " removed" if done else "nothing removed" if kept else "nothing left to remove"
+        lines.append(f"{name}: {said}" + "".join(f"; {reason}" for reason in kept))
+    if not git("remote", "get-url", "origin", cwd=root).returncode:  # with no remote, a local merge already moved the checkout
+        result = git("pull", "--ff-only", cwd=root)
+        lines.append("checkout fast-forwarded" if not result.returncode else f"checkout not fast-forwarded: {result.stderr.strip()}")
+    return lines

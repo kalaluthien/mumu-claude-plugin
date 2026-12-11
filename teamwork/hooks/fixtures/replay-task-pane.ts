@@ -1,21 +1,19 @@
 #!/usr/bin/env bun
 // Render a manager's task pane from the board in a nodes file, every row unfolded, at body widths 30, 40, 60 and 88, through stand-ins for
-// `claude-code` and the JSX runtime, and check it row for row against `list-task-board.py` laid out for that width less the fold mark: each
-// row's title, status, `?`, `◆` and `next step:` lines, guide included, are the lines its `--json` row lays out, in the order `--width` prints them,
+// `claude-code` and the JSX runtime, and check it row for row against `route-event.py rows` laid out for that width less the fold mark: each
+// row's title, status, `?` and `◆` lines, guide included, are the lines its `--json` row lays out, in the order `--width` prints them,
 // each fits the body with the first line's fold mark, no row ends in a blank line, a title that fits on one line takes one, and an unfolded row with criteria or
 // closed parts draws them: `same`, else `differ: <the first difference>`, exit 1.
 // With `--styled`, once that holds, it prints instead each piece the last draw (width 88) styles, one per line: `link <label>`, `press <text>` (the button's text as drawn, so a space inside it shows),
 // `strike <text>`, `dim <text>` or `color:<name> <text>`.
-// With `--search <regex>` and `--press <text>` (each repeatable; `none` presses nothing), it draws the rows at width 88, or at `--columns <n>`, with every row folded, or with `--fresh` as the pane first opens, then types each
-// regex into the search box and presses each button whose text holds a given text, in the order given, and prints the drawn lines as `<row number>|<line>`, a yellow background in ⟦ ⟧.
-// With `--stale` too, the lister's stated row shape is one higher than its own, as a lister newer than the pane module states it.
+// With `--stale`, the lister's stated row shape is one higher than its own, as a lister newer than the pane module states it, and it prints the drawn lines as `<row number>|<line>`.
 // A lister that exits non-zero, or runs past 20 s, ends the run, exit 1, since the pane would retry its read for good; so does one that lists no row to compare.
 // With no argument, it checks deep-task-nodes.json and deep-decision-nodes.json beside it and prints `PASS` when both are `same`, deep-task-nodes.json drawn
 // `--stale` shows the one line naming `/reload-plugins` and no row, a run on a failing lister fails each of those so (`ok failed-lister`), a hung lister is
 // ended with every process under it and one printing `[]` fails, even while a child it left holds its output open (`ok lister-gaps`), and no hook file
 // exports a function expression that takes `$`, else `FAIL <file or case>: <the failed run's error output, on one line>` for each, exit 1.
-// TEAMWORK_REPLAY_LISTER names a lister to run in place of list-task-board.py, as the broken ones are, which leaves their cases out.
-// usage: bun teamwork/hooks/fixtures/replay-task-pane.ts [<nodes-file> [--styled | --search <regex>... --press <text>... --columns <n> --fresh --stale]]
+// TEAMWORK_REPLAY_LISTER names a lister to run in place of `route-event.py rows`, as the broken ones are, which leaves their cases out.
+// usage: bun teamwork/hooks/fixtures/replay-task-pane.ts [<nodes-file> [--styled | --stale]]
 import { drawPane, handlers, on, store } from './stand-in-modules.ts'
 import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -45,7 +43,7 @@ if (process.argv.length === 2) {
     if (!run.ok || expected?.(run.out) === false) fail(name, run.cause)
   }
   for (const file of ['deep-task-nodes.json', 'deep-decision-nodes.json']) judge(file, [`${import.meta.dir}/${file}`])
-  judge('--stale deep-task-nodes.json', [`${import.meta.dir}/deep-task-nodes.json`, '--press', 'none', '--fresh', '--stale'],
+  judge('--stale deep-task-nodes.json', [`${import.meta.dir}/deep-task-nodes.json`, '--stale'],
     out => out.split('\n').filter(line => !line.startsWith('0|box') && !line.startsWith('0|input')).join('\n') === '0|This pane is older than the board it reads: run /reload-plugins to draw it.')
   if (!standIn) {
     const broken = mkdtempSync(`${tmpdir()}/task-pane-broken-`)
@@ -53,7 +51,7 @@ if (process.argv.length === 2) {
     // the whole run carries each failed run's error on its `FAIL` line, of which the repository check shows the first 200 characters
     const run = replay([], { TEAMWORK_REPLAY_LISTER: `${broken}/lister` })
     const named = ['deep-task-nodes.json', 'deep-decision-nodes.json', '--stale deep-task-nodes.json']
-      .every(name => run.out.split('\n').some(line => line.startsWith(`FAIL ${name}: error: `) && line.includes('list-task-board.py --json --pane exited 3: boom')))
+      .every(name => run.out.split('\n').some(line => line.startsWith(`FAIL ${name}: error: `) && line.includes('rows probe --json --pane exited 3: boom')))
     if (!run.ok && named) console.log('ok failed-lister')
     else fail('failed-lister', run.out.replace(/\n/g, ' '))
     // a lister that hangs with a grandchild in a session of its own, and one that answers every call with nothing and leaves a child holding its output
@@ -67,7 +65,7 @@ if (process.argv.length === 2) {
     readFileSync(`${broken}/empty.pid`, 'utf8').trim().split('\n').forEach(ended)
     rmSync(broken, { recursive: true, force: true })
     const gaps = [
-      ...(!hung.ok && hung.cause.includes('list-task-board.py --json --pane exited 124: ran past 20 s') ? [] : [`a hung lister: ${hung.cause}`]),
+      ...(!hung.ok && hung.cause.includes('rows probe --json --pane exited 124: ran past 20 s') ? [] : [`a hung lister: ${hung.cause}`]),
       ...(left ? ["a hung lister's child outlived the run"] : []),
       ...(!empty.ok && empty.out === 'differ: width 30: the lister lists no row' ? [] : [`a lister printing []: ${empty.cause}`]),
     ]
@@ -82,10 +80,10 @@ if (process.argv.length === 2) {
 }
 const nodes = process.argv[2]
 if (nodes.startsWith('-')) {
-  console.error('usage: bun teamwork/hooks/fixtures/replay-task-pane.ts [<nodes-file> [--styled | --search <regex>... --press <text>... --columns <n> --fresh --stale]]')
+  console.error('usage: bun teamwork/hooks/fixtures/replay-task-pane.ts [<nodes-file> [--styled | --stale]]')
   process.exit(2)
 }
-const lister = standIn ?? `${import.meta.dir}/../list-task-board.py`
+const lister = standIn ?? `${import.meta.dir}/../route-event.py`
 // the lister keeps a recorded holder only while herdr lists it, so it runs with a home of its own and the fake herdr listing every holder the nodes record, never this machine's sessions
 const work = mkdtempSync(`${tmpdir()}/task-pane-`)
 process.on('exit', () => rmSync(work, { recursive: true, force: true }))
@@ -100,18 +98,16 @@ const env = { ...Object.fromEntries(Object.entries(process.env).filter(([key]) =
 const listed = (...args: string[]) => {
   const [out, err] = [`${work}/listed.out`, `${work}/listed.err`]
   const [outFile, errFile] = [openSync(out, 'w'), openSync(err, 'w')]
-  const run = Bun.spawnSync(['perl', '-e', BOUNDED, String(SECONDS), lister, '--nodes', nodes, ...args], { env, stdout: outFile, stderr: errFile })
+  const run = Bun.spawnSync(['perl', '-e', BOUNDED, String(SECONDS), lister, ...(standIn ? [] : ['rows']), '--nodes', nodes, ...args], { env, stdout: outFile, stderr: errFile })
   closeSync(outFile)
   closeSync(errFile)
-  if (run.exitCode !== 0) throw new Error(`list-task-board.py ${args.join(' ')} exited ${run.exitCode}: ${readFileSync(err, 'utf8')}`)
+  if (run.exitCode !== 0) throw new Error(`rows ${args.join(' ')} exited ${run.exitCode}: ${readFileSync(err, 'utf8')}`)
   return readFileSync(out, 'utf8')
 }
 
 type Node = { type?: string; props?: { children?: unknown; label?: string; text?: string } }
 // a link shows its label and Markdown its text; a button's own label is the fold mark, drawn apart from the row's text
-let marking = false  // in a scenario run, a yellow background shows as ⟦ ⟧ around its text
-const text = (node: unknown): string => marking && (node as Node & { props?: { backgroundColor?: string } })?.props?.backgroundColor === 'yellow' ? `⟦${plain(node)}⟧` : plain(node)
-const plain = (node: unknown): string =>
+const text = (node: unknown): string =>
   node == null || typeof node === 'boolean' ? '' : typeof node === 'string' || typeof node === 'number' ? String(node)
     : Array.isArray(node) ? node.map(text).join('')
     : (node as Node).type === 'Link' ? (node as Node).props?.label ?? ''
@@ -135,13 +131,13 @@ const $ = {
   process: {
     run: async (argv: string[]) => {
       if (argv[0] === 'git') return { exitCode: 0, stdout: '' }  // the start folder holds no board
-      if (argv[0].endsWith('list-sessions.py')) return { exitCode: 0, stdout: 'probe-manager\n' }
-      if (argv[0].endsWith('print-task-markdown.py')) {
-        const run = Bun.spawnSync([`${import.meta.dir}/../print-task-markdown.py`, '--nodes', nodes, argv[1]], { env })
+      if (argv[0].endsWith('use-session.py')) return { exitCode: 0, stdout: 'probe-manager\n' }
+      if (argv[1] === 'task') {
+        const run = Bun.spawnSync([`${import.meta.dir}/../route-event.py`, 'task', argv[2], '--nodes', nodes], { env })
         return { exitCode: run.exitCode, stdout: run.stdout.toString(), stderr: run.stderr.toString() }
       }
       reads++
-      const stdout = listed(...argv.slice(2))
+      const stdout = listed(...argv.slice(2))  // after the verb `rows`
       if (!process.argv.includes('--stale')) return { exitCode: 0, stdout, stderr: '' }
       const pane = JSON.parse(stdout)
       return { exitCode: 0, stdout: JSON.stringify({ ...pane, shape: pane.shape + 1 }), stderr: '' }
@@ -175,7 +171,7 @@ const inputs = (node: unknown): Node[] => node == null || typeof node !== 'objec
   : [...((node as Node).type === 'Input' ? [node as Node] : []), ...inputs((node as Node).props?.children)]
 const differ = (what: string) => { console.log(`differ: ${what}`); process.exit(1) }
 const FOLD = 2  // the pane's ` +` or ` -` at a row's first line's end
-const searching = process.argv.includes('--press') || process.argv.includes('--search')
+const searching = process.argv.includes('--stale')
 for (const width of searching ? [] : [30, 40, 60, 88]) {
   const laid = String(width - FOLD)
   const rows = JSON.parse(listed('--json', '--width', laid)) as Row[]
@@ -219,19 +215,8 @@ for (const width of searching ? [] : [30, 40, 60, 88]) {
   })
 }
 if (searching) {
-  // every row folded, then each `--search <regex>` types its regex into the search box and each `--press <text>` presses every button whose text holds it, in the order given;
-  // the drawn lines print as `<row number>|<line>` with a yellow background as ⟦ ⟧, and `0|<line>` for a line that is no row's: `0|input: <typed text>` first
-  const width = Number(process.argv[process.argv.indexOf('--columns') + 1]) || 88
-  if (!process.argv.includes('--fresh')) store.set('folded', (JSON.parse(listed('--json', '--width', String(width - FOLD))) as Row[]).map(row => row.number))
-  marking = true
-  const steps = process.argv.flatMap((argument, k) => argument === '--search' || argument === '--press' ? [[argument, process.argv[k + 1]]] : [])
-  const rowsOf = (pane: unknown) => children(pane).filter(child => (child as Node).type === 'Box' && inputs(child).length === 0)
-  for (const [kind, value] of steps) {
-    if (kind === '--search') for (const input of inputs(await draw({ bodyColumns: width }))) await (input.props as { onInput?: (value: string) => unknown }).onInput?.(value)
-    else if (value !== 'none') for (const button of buttons(rowsOf(await draw({ bodyColumns: width })))) {
-      if (text(button).includes(value)) await (button.props as { onPress?: () => unknown }).onPress?.()
-    }
-  }
+  // the drawn lines print as `<row number>|<line>`, and `0|<line>` for a line that is no row's
+  const width = 88
   await settle(reads)
   const pane = await draw({ bodyColumns: width })
   // the pane's first child is the box that holds the search field: `0|box: <border style>` when it has a border, then the field
@@ -241,7 +226,7 @@ if (searching) {
   children(pane).forEach(child => {
     if ((child as Node).type === 'Input' || inputs(child).length > 0) return
     const lines = (child as Node).type === 'Box' ? children(child).map(text) : text(child).split('\n')
-    const number = (child as Node).type === 'Box' ? lines[0].replace(/[⟦⟧]/g, '').match(/#(\d+)/)?.[1] ?? '0' : '0'
+    const number = (child as Node).type === 'Box' ? lines[0].match(/#(\d+)/)?.[1] ?? '0' : '0'
     lines.forEach(line => console.log(`${number}|${line}`))
   })
 } else if (process.argv[3] === '--styled') console.log(styled(lastPane).join('\n'))

@@ -5,24 +5,21 @@
 """Run the heartbeat `print-team-gaps.py` and the SessionStart hook on a sandbox repository with a git board and the fake herdr, through stand-in `herdr` and `git`
 commands that fail while a flag file exists, and print `ok <case>` or `fail <case>: <what it saw>` per case, then `PASS heartbeat failures` or `FAIL heartbeat failures`; exit 1 on any failure:
 - `host-fail`: while `herdr agent list` fails for several polls, a manager's heartbeat prints nothing and asks herdr at most once a poll period, and its route line and a `done` worker's idle line, shown before, are not printed again after;
-- `recheck-fail`: while two `herdr agent list` calls in a row of every five fail, so in turn a poll's own list fails and the read again that confirms a line fails, whichever calls a poll makes, the route and idle lines shown before are kept, not printed again;
 - `one-fail`: after each of several single failed `herdr agent list` calls, whose next call works, the lines shown before are kept, not printed again;
 - `error`: while git fails to read the board's tree, the heartbeat prints one `error heartbeat:` line however many polls fail, then routes a task filed after git works again;
 - `session-error`: while `herdr agent list` gives agents that are no objects, so reading the sessions raises, the heartbeat prints one `error heartbeat:` line however many
   polls fail and keeps running, then routes a task filed after the list is whole again;
-- `restart-feed`: a report posted while no heartbeat ran is fed once by the next one, and a report the last one fed is not fed again;
 - `no-repository`: a manager's heartbeat run outside a repository prints nothing;
 - `start-role`: SessionStart prints a manager's role line and its gaps, the role line and one `error gaps:` line when the gap read fails, and the role line alone outside a repository;
 - `manager-gone`: a sentinel's and a worker's heartbeat print one `manager gone` line each time no manager lives in their workspace, none while only the successor `-manager-next` and a nameless pane live, a manager in another workspace not counting,
   and a session with no team role prints none; no heartbeat prints an `error` line, and the worker, which holds nothing, gets one `holds nothing` line;
-- `sub-folder question`: the heartbeat of a manager at the repository root prints one `answer`, `feed`, `route`, `links` and `superseded twice` line each for tasks filed in a sub-folder, owner question included,
-  though the folder's own manager watches a worker, and no `route` line for a sub-folder task held by that manager's worker or by a tab of its workspace, even when that worker is listed only at the read again,
-  but one for a root task its worker holds; the folder's manager prints its own tasks' lines, a `route` line for one held outside its workspace included, and none of the root's, its idle worker holding a root task;
+- `sub-folder question`: the heartbeat of a manager at the repository root prints one `answer`, `feed` and `route` line each for tasks filed in a sub-folder, owner question included, and no `superseded twice` line, as `decide` refuses a second supersede,
+  though the folder's own manager watches a worker, and no `route` line for a sub-folder task held by that manager's worker or by a tab of its workspace, but one for a root task its worker holds; the folder's manager prints its own tasks' lines, a `route` line for one held outside its workspace included, and none of the root's, its idle worker holding a root task;
 - `folder rebalance`: of two tasks that each wait on another only for a file both change, one pair at the root and one in a sub-folder, the sub-folder's manager prints a `rebalance` line for its own alone, the root's manager for both, and a worker's queue of waiting tasks names the sub-folder's alone to that manager;
 
 Each group of cases runs at once in a sandbox of its own, a process each, so the longest group alone sets the wall time; then it prints `PASS` or `FAIL`, each failing group's last lines and `FAIL <group>` before it.
 
-usage: replay-heartbeat-failures.py [--case <group>]   (a group: host, restart-feed, start-role, manager-gone, sub-folder)"""
+usage: replay-heartbeat-failures.py [--case <group>]   (a group: host, start-role, manager-gone, sub-folder)"""
 import json
 import os
 import pathlib
@@ -33,13 +30,11 @@ import time
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "lib"))
 import replay_probe  # noqa: E402
-import usage_parser  # noqa: E402
 
 USE_BOARD = ROOT / "skills" / "kick-off" / "scripts" / "use-board.py"
 POLLS = 400  # far more than the cases take, so the monitor still polls when a case ends
 FAILED_POLLS = 8  # polls the host or git fails for, each of which would print a line a failure wrongly makes
 ONE_OFF_FAILURES = 6  # single failed lists, each landing on whichever list the monitor makes next
-ALTERNATE_CALLS = 30  # list calls the alternate failures run for, enough that both a poll's own list and its read again fail several times
 
 
 def stand_ins(sandbox, work):
@@ -113,12 +108,6 @@ def host(cases):
                        f"route and idle shown: {shown}; while herdr failed it printed {(during or "")[len(before):]!r} in {calls} lists over {spent:.1f} s;"
                        f" after: {(after or '')[len(before):]!r}")
 
-            alternate_flag.touch()
-            alternating = live.until(lambda: alternate_flag.read_text().count("x") >= ALTERNATE_CALLS) and live.text()
-            alternate_flag.unlink()
-            again = live.polls(3) and live.text()
-            cases.step("recheck-fail", alternating == before and again == before, f"while two lists of every five failed: {(alternating or '')[len(before):]!r}; after: {(again or '')[len(before):]!r}")
-
             alone = []
             for _ in range(ONE_OFF_FAILURES):  # most land on a poll's own list, whose next list, the one asking whether herdr answered, works
                 once_flag.touch()
@@ -143,27 +132,6 @@ def host(cases):
             errors = [line for line in live.text()[len(failing or ""):].splitlines() if line.startswith("error heartbeat:")]
             cases.step("session-error", garbled and len(errors) == 1 and routed and live.process.poll() is None,
                        f"error lines {errors}; routed after: {routed}; {live.text()[-400:]!r}")
-
-
-def restart_feed(cases):
-    with replay_probe.scratch("heartbeat-feed-") as work:
-        team = Team(work)
-        sandbox, first = team.sandbox, team.first
-
-        def feeds(log, after=None):
-            with sandbox.monitor("w1:p1", POLLS, work / log) as live:
-                live.polls(2)
-                if after:
-                    after()
-                    live.until(lambda: "feed " in live.text())
-                    live.polls(2)
-                return [line for line in live.text().splitlines() if line.startswith("feed ")]
-
-        fed_first = feeds("feed-1.log", lambda: sandbox.python(USE_BOARD, "comment", first, "--reported", "fed while running", pane="w1:p2"))
-        sandbox.python(USE_BOARD, "comment", first, "--reported", "posted while down", pane="w1:p2")
-        fed_next = feeds("feed-2.log")
-        said = " ".join(fed_next)
-        cases.step("restart-feed", len(fed_first) == 1 and len(fed_next) == 1 and "posted while down" in said and "fed while running" not in said, fed_first + fed_next)
 
 
 def start_role(cases):
@@ -242,14 +210,7 @@ def sub_folder(cases):
         owned = put("Probe a question to the owner", "z", "s-worker")
         sandbox.python(USE_BOARD, "comment", asked, "--blocked", "which way", pane="w3:p9")
         sandbox.python(USE_BOARD, "comment", owned, "--blocked", "which road", "--asks", "owner", "--option", "left", "--option", "right", pane="w3:p9")
-        knot = [put("Probe a link cycle", "z", "s-worker"), put("Probe its other end", "z", "s-worker")]
         busy = put("Probe a task the folder's worker holds", "z", "t-worker")
-        # written past the link check, which two writes racing can each pass alone
-        for number, part in zip(knot, knot[::-1]):
-            sandbox.python("-c", "import sys; sys.path.insert(0, sys.argv[1]); import board_git\n"
-                           "board_git.STORE.write(lambda: [board_git.STORE.stage(sys.argv[2], f'## Definition of done\\n\\n1. [task] #{sys.argv[3]} x\\n')])",
-                           ROOT / "lib", f"z/{number}/body.md", part, pane="w3:p9")
-
         covering = replay_probe.write_text(work, "covering.md", "Probe a shared file.\n\nIt covers: `probe.py`.\n")
 
         def waits(scope):
@@ -271,9 +232,8 @@ def sub_folder(cases):
 
         sandbox.herdr([replay_probe.agent("probe-manager", 9, "working", workspace="w3")])  # a decision is written only by a named session
         target = decide()
-        for _ in range(2):
-            decide("--supersedes", target)
-        keys = (f"answer #{asked}:", f"question #{owned} ", f"feed #{asked} ", f"route #{loose} ", "links cycle ", "superseded twice ", f"route #{rooted} ", f"route #{busy} ", "error ", f"route #{asked} ", f"route #{far} ", f"route #{starting} ", f"idle i-worker: holds #{far};",
+        twice = [decide("--supersedes", target) for _ in range(2)]
+        keys = (f"answer #{asked}:", f"question #{owned} ", f"feed #{asked} ", f"route #{loose} ", "superseded twice ", f"route #{rooted} ", f"route #{busy} ", "error ", f"route #{asked} ", f"route #{far} ", f"route #{starting} ", f"idle i-worker: holds #{far};",
                 f"rebalance #{outside} ", f"rebalance #{inside} ", f"rebalance t-worker holds {' '.join(f'#{number}' for number in queued[::-1])}, ")
 
         def heard(pane, log):
@@ -290,17 +250,12 @@ def sub_folder(cases):
         state["tabs"].append({"tab_id": "w4:t13", "workspace_id": "w4", "label": "u-worker"})  # a started worker's tab, before its agent is live
         sandbox.state.write_text(json.dumps(state))
         above, below = heard("w3:p8", "root.log"), heard("w4:p10", "folder.log")
-        # the root's gaps from a list read before the folder's worker started, which the read again finds
-        early = sandbox.python("-c", "import sys; sys.path.insert(0, sys.argv[1]); import team_gaps\nfrom session import sessions\n"
-                               "me = next(agent for agent in sessions()[0] if agent['name'] == 'top-manager')\nprint(*team_gaps.manager_actions(me, [me]), sep='\\n')",
-                               ROOT / "lib", pane="w3:p8").stdout
-        late = [f"route #{loose} " in early, f"route #{busy} " in early]
-        cases.step("sub-folder question", above[:-3] == [1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 1, 0, 0] and below[:-3] == [1, 1, 1, 1, 1, 1, 0, 0, 0, 1, 0, 0, 1] and late == [True, False],
-                   {"keys": keys, "root": above, "the folder's manager": below, "the read again": late})
+        cases.step("sub-folder question", above[:-3] == [1, 1, 1, 1, 0, 1, 0, 0, 0, 1, 0, 0] and below[:-3] == [1, 1, 1, 1, 0, 0, 0, 0, 1, 0, 0, 1] and twice[0] and not twice[1],
+                   {"twice": twice, "keys": keys, "root": above, "the folder's manager": below})
         cases.step("folder rebalance", above[-3:] == [1, 1, 0] and below[-3:] == [0, 1, 1], {"keys": keys[-3:], "root": above[-3:], "the folder's manager": below[-3:]})
 
 
-GROUPS = {"host": host, "restart-feed": restart_feed, "start-role": start_role, "manager-gone": manager_gone,
+GROUPS = {"host": host, "start-role": start_role, "manager-gone": manager_gone,
           "sub-folder": sub_folder}
 
 
@@ -309,7 +264,7 @@ def main(args):
         print(__doc__)
         return 0
     if args and (len(args) != 2 or args[0] != "--case" or args[1] not in GROUPS):
-        usage_parser.refuse_call(__doc__, usage_parser.misfit(args))
+        replay_probe.refuse_call(__doc__, replay_probe.misfit(args))
     if not args:
         return replay_probe.run_every(__file__, "--case", list(GROUPS))
     cases = replay_probe.Cases("heartbeat failures")

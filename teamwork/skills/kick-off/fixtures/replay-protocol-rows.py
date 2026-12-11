@@ -2,15 +2,15 @@
 # /// script
 # requires-python = ">=3.14"
 # ///
-"""Check that the protocol, its playbooks, its adapters and the board and landing scripts name the same operations, and print
+"""Check that the protocol, its playbooks, its adapters and the board and landing commands name the same operations, and print
 `ok <case>` or `FAIL <case>: <detail>` per case, then `PASS` as the last line when all hold, else `FAIL`.
 
 usage: replay-protocol-rows.py
 
 It reads `references/protocol.md`'s Operations table, each adapter `references/adapters.md` names for a port, and the verbs of
 `use-board.py` and `use-landing.py`, and lists each operation no playbook and no rule of the protocol's `## Rules` names, each operation no adapter of its
-port has a row for, each adapter row that is no operation of its port, each script verb, of a usage line or of `use-board.py`'s `VERBS`, that no row of its
-adapter calls, and each adapter file a script of the plugin names that is not there. On this
+port has a row for, each adapter row that is no operation of its port, each command verb, of a usage line or of its `VERBS`, that no row of its
+adapter and no playbook calls, and each adapter file a script of the plugin names that is not there. On this
 skill it must list none; on a copy that adds an operation no playbook names, two named only in the Domain or another row's text (`rules-only`), a row outside its port and a verb with no row, it must
 list those alone, with a verb added to `VERBS` only and a script naming a missing adapter. Standard library only, Python 3.14."""
 
@@ -21,14 +21,13 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "lib"))
-import usage_parser  # noqa: E402
+import replay_probe  # noqa: E402
 
 SKILL = pathlib.Path(__file__).resolve().parents[1]
 ROW = re.compile(r"^\| (\w+) \| `([a-z]+)` \|", re.M)
 ADAPTER = re.compile(r"^\| (\w+) \| \[[^]]+\]\(([^)]+)\) \|", re.M)
 OPERATION_ROW = re.compile(r"^\| `([a-z]+)` \|", re.M)
-SCRIPTS = {"board": ("scripts/use-board.py", re.compile(r"^usage: use-board\.py ([a-z]+)", re.M), "use-board.py {}"),
-           "landing": ("references/adapters/landing-git/scripts/use-landing.py", re.compile(r"^  ([a-z]+) <", re.M), "use-landing.py {}")}
+SCRIPTS = {port: (f"scripts/use-{port}.py", re.compile(rf"^usage: use-{port}\.py ([a-z]+)", re.M), f"use-{port}.py {{}}") for port in ("board", "landing")}
 
 
 VERB_TABLE = re.compile(r"^VERBS = \{(.*?)\}$", re.M | re.S)
@@ -61,12 +60,17 @@ def mismatches(skill):
         script, verb, call = SCRIPTS.get(port, ("", None, ""))
         if verb and call.format("") in table:
             found += ["{} `{}`: no row of {} calls it".format(pathlib.Path(script).name, name, path.name)
-                      for name in sorted(verbs_of(skill / script, verb)) if call.format(name) not in table]
+                      for name in sorted(verbs_of(skill / script, verb)) if call.format(name) not in table and not called(playbooks, call.format(""), name)]
     found += ["{} `{}`: no adapter of its port has a row".format(port, name) for port, name in sorted(operations) if name not in rows.get(port, set())]
     plugin = skill.parents[1]
     found += ["{}: names the missing adapter {}".format(source.name, name) for source in sorted(plugin.rglob("*.py")) if "fixtures" not in source.parts
               for name in sorted(set(NAMED_ADAPTER.findall(source.read_text()))) if not (references / "adapters" / name).is_file()]
     return found
+
+
+def called(text, command, verb):
+    """Whether TEXT calls VERB of COMMAND, as `use-board.py recall` or a link to the command then `` `recall``."""
+    return re.search(rf"{re.escape(command.strip())}(?:\]\([^)]*\))? `?{verb}\b", text) is not None
 
 
 def verbs_of(script, usage):
@@ -103,7 +107,7 @@ def main(args):
         print(__doc__)
         return 0
     if args:
-        usage_parser.refuse_call(__doc__, usage_parser.misfit(args))
+        replay_probe.refuse_call(__doc__, replay_probe.misfit(args))
     holds = check("the protocol, its playbooks, adapters and scripts name the same operations", mismatches(SKILL))
     wanted = {"board `mute`: no playbook names it", "board `phantom`: no playbook names it", "board `ghost`: no playbook names it", "landing-git.md `wander`: no operation of the landing port",
               "use-board.py `drift`: no row of board-git.md calls it", "use-board.py `stray`: no row of board-git.md calls it",

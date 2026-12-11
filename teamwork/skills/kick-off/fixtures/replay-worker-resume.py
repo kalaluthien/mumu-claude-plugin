@@ -26,7 +26,7 @@ import pathlib
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "lib"))
-import iso_time  # noqa: E402
+import model  # noqa: E402
 import replay_probe  # noqa: E402
 
 USE_BOARD = ROOT / "skills" / "kick-off" / "scripts" / "use-board.py"
@@ -92,7 +92,7 @@ def main(args):
             closing = lines(live, "close ")
         since = closing[0].split(" since ", 1)[1].split(" ", 1)[0] if len(closing) == 1 and " since " in closing[0] else ""
         cases.step("close", len(closing) == 1 and closing[0].startswith(f"close r-worker: #{waits} has waited on the owner since ")
-                   and 0 <= time.time() - iso_time.seconds(since) < 3600 and iso_time.seconds(since) < int(second), closing)
+                   and 0 <= time.time() - model.seconds(since) < 3600 and model.seconds(since) < int(second), closing)
 
         busy = task("Build the next probe")
         shown = watch("busy.log", 30)

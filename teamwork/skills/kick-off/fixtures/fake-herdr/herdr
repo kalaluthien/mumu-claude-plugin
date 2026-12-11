@@ -125,7 +125,7 @@ elif head == ["agent", "start"]:
         state["agents"][-1].update(agent_status="blocked")
     if not late:
         ok()
-elif head == ["agent", "read"] and by_pane(argv[2]) or head == ["pane", "read"]:  # a pane reads even with no agent in it, as start-session.py tells a reader
+elif head == ["agent", "read"] and by_pane(argv[2]) or head == ["pane", "read"]:  # a pane reads even with no agent in it, as use-session.py start tells a reader
     print(by_pane(argv[2]).get("screen", ""))
 elif head[0] in ("agent", "pane") and head[1] in ("prompt", "send-keys", "read", "rename", "send-text") and not (by_pane(argv[2]) and not by_pane(argv[2]).get("hidden")):
     print(json.dumps({"error": {"code": "agent_not_found", "message": f"no agent {argv[2]}"}}))

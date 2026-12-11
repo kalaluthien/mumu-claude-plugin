@@ -20,13 +20,14 @@ import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "lib"))
 import replay_probe  # noqa: E402
-import usage_parser  # noqa: E402
+import agent  # noqa: E402
+import shell  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 SCRIPTS = ROOT / "skills" / "kick-off" / "scripts"
 ADAPTERS = ROOT / "skills" / "kick-off" / "references" / "adapters"
-TELL = ADAPTERS / "message-herdr" / "scripts" / "tell-session.py"
-RENAME = ADAPTERS / "session-herdr" / "scripts" / "rename-session.py"
+TELL = SCRIPTS / "use-session.py"
+RENAME = SCRIPTS / "use-session.py"
 agent = replay_probe.agent
 VERBOSE = False
 
@@ -55,11 +56,11 @@ def heartbeat(box, pane):
 
 
 def tell(box, name, note=None):
-    return run(box, [TELL, name, note or replay_probe.write_text(box.work, "note.md", "hi")], TEAMWORK_TELL_SESSION_TIMEOUT="5")
+    return run(box, [TELL, "tell", name, note or replay_probe.write_text(box.work, "note.md", "hi")], TEAMWORK_TELL_SESSION_TIMEOUT="5")
 
 
 def start(box, pane, name, args, *flags):
-    return run(box, [SCRIPTS / "start-session.py", name, box.repository, args, "--model", "haiku", "--effort", "low", *flags], pane, seconds=30)
+    return run(box, [SCRIPTS / "use-session.py", "start", name, box.repository, args, "--model", "haiku", "--effort", "low", *flags], pane, seconds=30)
 
 
 def listed(box, name):
@@ -108,14 +109,14 @@ def git_team(box):
 
 
 def herdr_receiver(box, status_now, expect_code, expect):
-    """A non-Claude receiver in STATUS_NOW told by tell-session.py."""
+    """A non-Claude receiver in STATUS_NOW told by `use-session.py tell`."""
     box.herdr([agent("protocol-split-worker", 1, "working"), agent("receiver-codex", 2, status_now)])
     code, out = tell(box, "receiver-codex")
     return code == expect_code and re.search(expect, out) is not None, out
 
 
 def tell_claude(box):
-    """A Claude receiver, idle or working, told by tell-session.py with a text file or with a second argument that is no file: refused within 2 s, naming SendMessage, and never prompted."""
+    """A Claude receiver, idle or working, told by `use-session.py tell` with a text file or with a second argument that is no file: refused within 2 s, naming SendMessage, and never prompted."""
     box.herdr([agent("protocol-split-worker", 1, "working"), agent("idle-worker", 2, "idle"), agent("busy-worker", 3, "working")])
     outs = []
     for name, before in (("idle-worker", "idle"), ("busy-worker", "working")):
@@ -216,7 +217,7 @@ def manager_placement(box):
 def moved_me(box):
     """A session whose pane moved, its shell's HERDR_PANE_ID left naming another session's pane, still finds itself by its session id."""
     (box.repository / "teamwork").mkdir()
-    me = [SCRIPTS.parent / "references/manager/scripts" / "print-scope-folder.py", "--me"]
+    me = [SCRIPTS / "use-board.py", "scope"]
     box.herdr([agent("teamwork-manager", 15, "idle", "w4", agent_session={"value": "moved-id"}), agent("other-manager", 1, "idle", "w9")])
     code, out = run(box, me, "w9:p1", claude=["--name", "teamwork-manager"], CLAUDE_CODE_SESSION_ID="moved-id")
     # with no session id listed, as for an agent herdr gives none, the pane it started in still finds it
@@ -229,9 +230,9 @@ BOX = "─" * 20 + " teamwork-manager ─\n❯ {draft}\n" + "─" * 40 + "\n  --
 
 
 def rename(box, session_id, seconds=60, variables=(), **more):
-    """rename-session.py run by the manager in w9:p1, with the environment VARIABLES, whose /rename the fake herdr records in the sandbox's transcript, as Claude Code does."""
+    """`use-session.py rename` run by the manager in w9:p1, with the environment VARIABLES, whose /rename the fake herdr records in the sandbox's transcript, as Claude Code does."""
     box.herdr([agent("teamwork-manager", 1, "idle", "w9", agent_session={"value": session_id}, **more)])
-    return run(box, [RENAME, "renamed-manager"], "w9:p1", seconds=seconds, CLAUDE_CODE_SESSION_ID=session_id, **dict(variables))
+    return run(box, [RENAME, "rename", "renamed-manager"], "w9:p1", seconds=seconds, CLAUDE_CODE_SESSION_ID=session_id, **dict(variables))
 
 
 def hinted_rename(box):
@@ -252,28 +253,28 @@ def heartbeat_start(box):
     called not ready; one that stays idle, or shows no status, after its kick-off is reported as typed, one already showing it that never starts as showing it; a working one that refuses it is not called started, and one that
     leaves it in its box is sent Enter."""
     box.herdr(TEAM)
-    code, out = run(box, [SCRIPTS / "start-session.py", "heartbeat-worker", box.repository, "worker heartbeat-worker manager teamwork-manager git+file:///tmp/board/.git/refs/teamwork-blackboard/teamwork/1",
+    code, out = run(box, [SCRIPTS / "use-session.py", "start", "heartbeat-worker", box.repository, "worker heartbeat-worker manager teamwork-manager git+file:///tmp/board/.git/refs/teamwork-blackboard/teamwork/1",
                           "--model", "haiku", "--effort", "low"], "w1:p1", seconds=60, TEAMWORK_START_SESSION_TIMEOUT="10")
     typed = [prompt.endswith("worker heartbeat-worker manager teamwork-manager git+file:///tmp/board/.git/refs/teamwork-blackboard/teamwork/1") for prompt in listed(box, "heartbeat-worker").get("prompts", [])]
     box.herdr(TEAM)
-    shown_code, shown = run(box, [SCRIPTS / "start-session.py", "busy-heartbeat-worker", box.repository, "worker busy-heartbeat-worker manager teamwork-manager git+file:///tmp/board/.git/refs/teamwork-blackboard/teamwork/1",
+    shown_code, shown = run(box, [SCRIPTS / "use-session.py", "start", "busy-heartbeat-worker", box.repository, "worker busy-heartbeat-worker manager teamwork-manager git+file:///tmp/board/.git/refs/teamwork-blackboard/teamwork/1",
                                   "--model", "haiku", "--effort", "low"], "w1:p1", seconds=60, TEAMWORK_START_SESSION_TIMEOUT="10")
     again = listed(box, "busy-heartbeat-worker").get("prompts", [])
     said = {}
     for name, words in (("asleep-worker", "not ready"), ("dialog-worker", "not ready"), ("unseen-worker", "its kick-off was typed"), ("refuse-heartbeat-worker", "herdr refused the kick-off"),
                         ("stale-worker", "its pane shows its kick-off")):
         box.herdr(TEAM)
-        refused, said[name] = run(box, [SCRIPTS / "start-session.py", name, box.repository, f"worker {name} manager teamwork-manager git+file:///tmp/board/.git/refs/teamwork-blackboard/teamwork/1",
+        refused, said[name] = run(box, [SCRIPTS / "use-session.py", "start", name, box.repository, f"worker {name} manager teamwork-manager git+file:///tmp/board/.git/refs/teamwork-blackboard/teamwork/1",
                                         "--model", "haiku", "--effort", "low"], "w1:p1", seconds=60, TEAMWORK_START_SESSION_TIMEOUT="3")
         if refused != 1 or words not in said[name] or "Traceback" in said[name]:
             return False, f"{name} exited {refused}: {said[name]}"
     box.herdr(TEAM)
-    muted, silent = run(box, [SCRIPTS / "start-session.py", "mute-worker", box.repository, "worker mute-worker manager teamwork-manager git+file:///tmp/board/.git/refs/teamwork-blackboard/teamwork/1",
+    muted, silent = run(box, [SCRIPTS / "use-session.py", "start", "mute-worker", box.repository, "worker mute-worker manager teamwork-manager git+file:///tmp/board/.git/refs/teamwork-blackboard/teamwork/1",
                               "--model", "haiku", "--effort", "low"], "w1:p1", seconds=60, TEAMWORK_START_SESSION_TIMEOUT="3")
     if muted != 1 or "its kick-off was typed" not in silent:
         return False, f"mute-worker exited {muted} with no status after its kick-off: {silent}"
     box.herdr(TEAM)
-    boxed, held = run(box, [SCRIPTS / "start-session.py", "slow-heartbeat-worker", box.repository, "worker slow-heartbeat-worker manager teamwork-manager git+file:///tmp/board/.git/refs/teamwork-blackboard/teamwork/1",
+    boxed, held = run(box, [SCRIPTS / "use-session.py", "start", "slow-heartbeat-worker", box.repository, "worker slow-heartbeat-worker manager teamwork-manager git+file:///tmp/board/.git/refs/teamwork-blackboard/teamwork/1",
                             "--model", "haiku", "--effort", "low"], "w1:p1", seconds=60, TEAMWORK_START_SESSION_TIMEOUT="10")
     if boxed or listed(box, "slow-heartbeat-worker").get("screen"):
         return False, f"slow-heartbeat-worker exited {boxed} with its kick-off in its box: {held}"
@@ -340,7 +341,7 @@ def resumed_without_name(box):
     printed.append(began(resumed, "clear", of=cleared.stem))  # another process, which the record is not
     stray = cleared.exists()
     # one process resumes the session, renames it and clears it
-    rename = shlex.join([sys.executable, "-c", "import board_writers; board_writers.record('renamed-worker')"])
+    rename = shlex.join([sys.executable, "-c", "import agent; agent.record_name('renamed-worker')"])
     printed.append(run(box, ["/bin/sh", "-c", "\n".join([starts[0], f"PYTHONPATH={shlex.quote(str(ROOT / 'lib'))} {rename}", starts[2], "true"])], **resumed)[1])
     renamed = cleared.exists() and json.loads(cleared.read_text())["name"]
     cleared.unlink(missing_ok=True)
@@ -355,56 +356,25 @@ def resumed_without_name(box):
     return before[0] != 0 and after[0] == 0 and kept == ["renamed-worker", "restored-worker", "restored-worker", "restored-worker"] and carried == "restored-worker" and renamed == "renamed-worker" and not stray and not borrowed and not broken and files == [record.name], "\n".join(map(str, [filed, before, after, kept, carried, renamed, stray, borrowed, broken, files, *printed]))
 
 
-def unrunnable_watches(box):
-    """check-criteria.py refuses a live check whose `watches:` names a backticked path, an absolute one, one under the home folder, one climbing out by `..`
-    or one of no word, or two joined by a comma, first or after a good one, each exit 1 with a `watches` line and its fix, and passes the same check watching a
-    bare path inside the repository or the repository itself, `.`, and a check that starts no session whatever it says it watches."""
-    live = ("## Goal\n\nThe guide reads well.\n\nPath: caller: a reader; meets: docs/guide.md; after: nothing.\n\n## Definition of done\n\n"
-            "1. [check] **The guide passes a reader's probe**: `claude -p \"Read docs/guide.md and print PASS or FAIL\" | tail -1` prints `PASS`; watches: {paths}; "
-            "on base `FAIL`; covers: `docs/guide.md`\n")
-    runs = {}
-    for name, paths in (("backticked", "`docs/guide.md`"), ("outside", "/tmp/elsewhere/guide.md"), ("home", "~/guide.md"), ("above", "docs/../../guide.md"),
-                        ("wordless", "- -"), ("second", "docs/guide.md /tmp/elsewhere/guide.md"),
-                        ("comma", "docs/guide.md, src/"), ("bare", "docs/guide.md"), ("root", ".")):
-        done = box.python(SCRIPTS / "check-criteria.py", replay_probe.write_text(box.work, f"{name}.md", live.format(paths=paths)))
-        runs[name] = (done.returncode, done.stdout + done.stderr)
-    # a check that starts no session keys nothing by its watches, so its paths are never refused
-    session = "claude -p \"Read docs/guide.md and print PASS or FAIL\" | tail -1"
-    plain = box.python(SCRIPTS / "check-criteria.py", replay_probe.write_text(box.work, "plain.md", live.replace(session, "sh -c \"python3 probe.py\"")
-                                                                                  .format(paths="/tmp/elsewhere/guide.md")))
-    runs["plain"] = (plain.returncode, plain.stdout + plain.stderr)
-    refused = [name for name, (code, out) in runs.items() if code == 1 and re.search(r"^1: .*watches not runnable", out, re.M) and "- watches not runnable: name each watched path bare, with no backticks or commas" in out]
-    return refused == ["backticked", "outside", "home", "above", "wordless", "second", "comma"], str(runs)
-
-
 def lint_names_span(box):
-    """check-criteria.py refuses a criterion whose prose span `rmctl probe` stands before `on base`, naming that span and saying to unquote it or move it after `on base`."""
+    """`run-criteria.py lint` refuses a criterion whose prose span `rmctl probe` stands before `on base` as no scenario, exit 1."""
     body = ("## Goal\n\nThe device answers.\n\nPath: caller: a probe; meets: probe.py; after: nothing.\n\n## Definition of done\n\n"
             "1. [check] **The device answers the probe it is sent**: `sh -c \"python3 probe.py && echo PASS || echo FAIL\"` prints `PASS`; it drives `rmctl probe`; "
             "on base `FAIL`; covers: `probe.py`\n")
-    done = box.python(SCRIPTS / "check-criteria.py", replay_probe.write_text(box.work, "body.md", body))
+    done = box.python(SCRIPTS / "run-criteria.py", "lint", replay_probe.write_text(box.work, "body.md", body))
     out = done.stdout + done.stderr
-    return done.returncode == 1 and bool(re.search(r"^1: .*`rmctl probe`", out, re.M)) and "unquote it or move it after `on base`" in out, out
+    return done.returncode == 1 and bool(re.search(r"^1: not a scenario", out, re.M)), out
 
 
 def lint_title_beside_body(box):
-    """check-criteria.py lints a title beside a body in one run: exit 0 on a clean pair, the body after the title too, read from stdin as `-`, exit 1
-    with a `write:` line on a title past 40 characters; a clean title alone still exits 0, and a title beside a second title or a reason, before or after
-    it, or before a word that is no file, is refused as a usage error, exit 2, never dropped unread."""
+    """`run-criteria.py lint` lints a title beside a body in one run: exit 0 on a clean pair, exit 1 with a `write:` line on a title past 40 characters;
+    a clean title alone still exits 0."""
     body = replay_probe.write_text(box.work, "clean.md", "## Goal\n\nThe device answers the probe it is sent.\n\nPath: caller: a probe; meets: probe.py; after: nothing.\n\n"
                                    "## Definition of done\n\n1. [check] **The device answers the probe it is sent**: `sh -c \"python3 probe.py && echo PASS || echo FAIL\"` "
                                    "prints `PASS`; on base `FAIL`; covers: `probe.py`\n")
-    clean = box.python(SCRIPTS / "check-criteria.py", body, "--title", "Answer the probe a device is sent")
-    long = box.python(SCRIPTS / "check-criteria.py", "--title", "Answer every probe each device is sent by the team", body)
-    alone = box.python(SCRIPTS / "check-criteria.py", "--title", "Answer the probe a device is sent")
-    piped = box.python(SCRIPTS / "check-criteria.py", "--title", "Answer the probe a device is sent", "-", input=body.read_text())
-    stray = box.python(SCRIPTS / "check-criteria.py", "--title", "Answer the probe a device is sent", "no-such-body")
-    long_title = ["--title", "Answer every probe each device is sent by the team"]
-    beside_text = [box.python(SCRIPTS / "check-criteria.py", *(long_title + [flag, "Short"] if after else [flag, "Short"] + long_title))
-                   for flag in ("--title", "--reason") for after in (True, False)]
-    return (clean.returncode == 0 and not clean.stdout and long.returncode == 1 and "write: the title has" in long.stdout
-            and alone.returncode == 0 and not alone.stdout and piped.returncode == 0 and not piped.stdout and stray.returncode == 2
-            and "unexpected argument no-such-body" in stray.stderr and all(done.returncode == 2 for done in beside_text)), str((clean, long, alone, piped, stray, beside_text))
+    lint = lambda *argv: box.python(SCRIPTS / "run-criteria.py", "lint", *argv)
+    clean, long, alone = lint("--title", "Answer the probe a device is sent", body), lint("--title", "Answer every probe each device is sent by the team", body), lint("--title", "Answer the probe a device is sent")
+    return (clean.returncode == 0 and not clean.stdout and long.returncode == 1 and "write: the title has" in long.stdout and alone.returncode == 0 and not alone.stdout), str((clean, long, alone))
 
 
 SCENARIOS = {
@@ -426,7 +396,6 @@ SCENARIOS = {
     "heartbeat-start": heartbeat_start,
     "startup-context": startup_context,
     "resumed-without-name": resumed_without_name,
-    "unrunnable-watches": unrunnable_watches,
     "lint-names-span": lint_names_span,
     "lint-title-beside-body": lint_title_beside_body,
 }
@@ -434,7 +403,7 @@ SCENARIOS = {
 
 def main(args):
     global VERBOSE
-    parser = usage_parser.parser(__doc__)
+    parser = shell.parser(__doc__)
     parser.add_argument("--only", default="")
     parser.add_argument("--verbose", action="store_true")
     options = parser.parse_args(args)

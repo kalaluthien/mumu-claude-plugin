@@ -2,7 +2,7 @@
 # /// script
 # requires-python = ">=3.14"
 # ///
-"""Run `list-task-board.py <project> --json --pane` on a sandbox board with a held task at the repository root and one in `sub/`: the root
+"""Run `route-event.py rows <project> --json --pane` on a sandbox board with a held task at the repository root and one in `sub/`: the root
 project's pane lists both, the second titled with its folder, and counts and names both holders; the `sub` project's pane lists its own task
 alone with no folder after its title. A part three deep in a nested folder, drawn narrow, names its whole folder before the parent it names. Prints `ok <case>` or `fail <case>: <what it saw>` per case, then `PASS pane scope` or `FAIL pane scope`; exit 1 on any failure.
 
@@ -14,10 +14,9 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "lib"))
 import replay_probe  # noqa: E402
-import usage_parser  # noqa: E402
 
 USE_BOARD = ROOT / "skills" / "kick-off" / "scripts" / "use-board.py"
-LISTER = ROOT / "hooks" / "list-task-board.py"
+LISTER = ROOT / "hooks" / "route-event.py"
 
 
 def main(args):
@@ -25,7 +24,7 @@ def main(args):
         print(__doc__)
         return 0
     if args:
-        usage_parser.refuse_call(__doc__, usage_parser.misfit(args))
+        replay_probe.refuse_call(__doc__, replay_probe.misfit(args))
     cases = replay_probe.Cases("pane scope")
     with replay_probe.scratch("pane-scope-") as work:
         agents = [replay_probe.agent("top-manager", 1, "working"), replay_probe.agent("a-worker", 2, "working"), replay_probe.agent("b-worker", 3, "working")]
@@ -39,7 +38,7 @@ def main(args):
             sandbox.python(USE_BOARD, "hold", numbers[-1], "--holders", holder, pane="w1:p1")
 
         def pane(project, width=88):
-            run = sandbox.python(LISTER, project, "--json", "--pane", "--width", str(width), pane="w1:p1")
+            run = sandbox.python(LISTER, "rows", project, "--json", "--pane", "--width", str(width), pane="w1:p1")
             if run.returncode:
                 return [], [], run.stderr
             listed = json.loads(run.stdout)

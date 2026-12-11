@@ -1,0 +1,299 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
+"""Do one session operation in herdr: start, close, list, answer, rename or tell a session, and print the steering lines, the pane call or Remote Control.
+
+usage: use-session.py start <name> <cwd> <kick-off arguments> --model <model> --effort <effort> [--allow <tool>]... [--steer <key>]... [--channel <plugin>]...
+usage: use-session.py close <name> [--force] [--remove-worktree]
+usage: use-session.py list [--me]
+usage: use-session.py answer <name> <choice>
+usage: use-session.py rename <name>
+usage: use-session.py tell <name> <text-file>
+usage: use-session.py steer [<key>...]
+usage: use-session.py pane
+usage: use-session.py remote
+
+`--repository <folder>` names the checkout whose repository a session joins. `start` places a worker or sentinel in its manager's workspace, a successor
+`<p>-next` (`succeed <p>`) in p's unless another project's manager shares it, any other manager in a workspace of its own, and sends its kick-off; a worker
+starts only on `worker <name> manager <manager> <task url>`, a manager always at opus, low; `--allow` turns on a tool its role has off. `close` waits while the
+session works, exits it, answers its dialogs, closes its tab and, once it is gone, drops its name from each open task's holders, refusing while a task it holds has an open
+question unless `--force`; closing itself it runs
+detached, and `--remove-worktree` then runs `use-landing.py remove <name>`, appending to `.teamwork/close-session/closed.log`. `answer` picks a choice that
+allows only the one action asked. `tell` types the file into a non-Claude session once it is idle. `pane` asks the Tasks pane to open or come forward."""
+import os
+import pathlib
+import re
+import subprocess
+import sys
+import time
+
+HERE = pathlib.Path(__file__).resolve().parent
+PLUGIN = HERE.parents[2]  # loaded into the new session too
+sys.path.insert(0, str(PLUGIN / "lib"))
+import agent  # noqa: E402
+import board  # noqa: E402
+import model  # noqa: E402
+import rules  # noqa: E402
+import session  # noqa: E402
+import shell  # noqa: E402
+
+TIERS = {"open": "fable", "deep": "opus", "mid": "sonnet", "light": "haiku"}  # agent-claude.md's Tier by work table
+FORMS = "`<task>-worker`, `<duty>-sentinel`, `<project>-manager` or `<manager>-next`"
+WORKER_KICKOFF = re.compile(r"worker \S+ manager \S+ git\+file://\S*/refs/teamwork-blackboard/(\S+/)?\d+(#comment-\d+)?")
+# kept TEAMWORK_START_SESSION_TIMEOUT as a seam: a replay waits seconds, not the time a live session gets
+# kept TEAMWORK_CLOSE_SESSION_TIMEOUT as a seam: the same
+# kept TEAMWORK_TELL_SESSION_TIMEOUT as a seam: the same
+# kept TEAMWORK_RENAME_SESSION_DRAFT_WAIT as a seam: the same
+START_TIMEOUT = float(os.environ.get("TEAMWORK_START_SESSION_TIMEOUT", 120))
+CLOSE_TIMEOUT = float(os.environ.get("TEAMWORK_CLOSE_SESSION_TIMEOUT", 3600))
+TELL_TIMEOUT = float(os.environ.get("TEAMWORK_TELL_SESSION_TIMEOUT", 600))
+DRAFT_WAIT = float(os.environ.get("TEAMWORK_RENAME_SESSION_DRAFT_WAIT", 30))  # the owner's time to send or clear a draft before a rename gives up
+SETTLE = 8  # seconds Claude Code takes to record a name, measured at 1-6
+PROMPTS = ("Do you want to proceed?", "Do you want to make this edit", "Do you want to create")  # the tool prompts a manager may answer
+WIDER = ("don't ask again", "always allow", "allow all", "during this session")  # a choice granting later actions too
+OPTION = re.compile(r"^\s*(?:[>❯›]\s*)?(\d+)\.\s+(.*\S)\s*$")
+
+
+def refuse(why):
+    print(f"use-session.py: {why}", file=sys.stderr)
+    return 2
+
+
+def wait(seconds, done, nudge=lambda: None):
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        if done():
+            return True
+        nudge()
+        time.sleep(1)
+    return False
+
+
+def start(options):
+    name, args = options.name, options.kick_off_arguments
+    role = next((each for each in ("worker", "sentinel") if args.startswith(each + " ")), "manager")
+    off = agent.TOOLS_OFF[role].split(",")
+    if (named := model.role_of(name.removesuffix("-next"))) is None:  # the heartbeat and hooks know a role by its name's suffix
+        return refuse(f"{name} ends in no role suffix: name it {FORMS}.")
+    if named != role:  # a worker read as a manager would get a workspace of its own, outside its team
+        return refuse(f"{name} is named a {named} but its kick-off arguments start a {role}: a worker or sentinel kick-off begins `{named} <name> manager <manager>`.")
+    if role == "worker" and not WORKER_KICKOFF.fullmatch(args):
+        return refuse("a worker starts on its task: its kick-off arguments are exactly `worker <name> manager <manager> <task url>`, the url copied from the board.")
+    if options.model in TIERS:  # a tier word reaches claude as a model name, which it refuses
+        return refuse(f"--model {options.model}: a tier, not a model; pass {TIERS[options.model]}.")
+    if options.channel and role != "sentinel":  # a channel delivers messages at any time, which only a standing duty waits for
+        return refuse(f"--channel: only a sentinel listens on a channel, and {name} is a {role}.")
+    if "" in options.channel:
+        return refuse("--channel: a plugin name is empty.")
+    if stray := sorted(set(options.allow) - set(off)):
+        return refuse(f"--allow {', '.join(stray)}: not a tool this role has off, which is {', '.join(off)}")
+    try:
+        steering = agent.steering(options.steer) if options.steer else ""
+    except ValueError as e:
+        return refuse(e)
+    model_effort = (options.model, options.effort)
+    if role == "manager" and model_effort != ("opus", "low"):
+        print(f"use-session.py: a manager runs at opus, low: using that, not {options.model}, {options.effort}.", file=sys.stderr)
+        model_effort = ("opus", "low")
+    listed = session.sessions()[0]
+    live = {each.get("name"): each for each in listed}
+    if name in live:
+        sys.exit(f"use-session.py: {name} is already live: hand it the work instead of starting another.")
+    words, workspace = args.split(), None
+    if role != "manager":
+        if (manager := words[3] if words[2:3] == ["manager"] else None) not in live:
+            sys.exit(f"use-session.py: {manager} is not live: its {role} {name} sits in its manager's workspace, so start that manager first.")
+        workspace = live[manager]["workspace_id"]
+    elif words[:1] == ["succeed"]:
+        peer = words[1] if len(words) == 2 else ""
+        if name != f"{peer}-next":
+            sys.exit(f"use-session.py: {name} is not named {peer}-next, as the successor of {peer} is.")
+        if peer not in live:
+            sys.exit(f"use-session.py: {peer} is not live: start {name} only while the manager it succeeds runs.")
+        workspace = None if rules.crowding(live[peer], listed) else live[peer]["workspace_id"]
+    text = agent.kickoff(f"{args} — {steering}" if steering else args)
+    cwd, pane, sent = str(pathlib.Path(options.cwd).resolve()), None, False
+
+    def status():
+        return (session.agent(name) or {}).get("agent_status")
+
+    def trust():  # the owner's trust is theirs to give outside this repository and its worktrees
+        if agent.TRUST[0] in session.screen(name):
+            if pathlib.Path(cwd) != shell.main_checkout() and shell.worktrees() not in pathlib.Path(cwd).parents:
+                sys.exit(f"use-session.py: {name} waits at the folder trust dialog for {cwd}, outside this repository; the owner must accept it in its pane "
+                         f"(`{session.LOOK.format(pane)}`), then send it its kick-off: {text}")
+            session.send_keys(name, *agent.TRUST[1])
+    try:
+        place = session.open_tab(workspace, cwd, name) if workspace else session.open_workspace(cwd, model.project(name))
+        session.rename(place, name)
+        pane = place["pane_id"]
+        session.start(name, pane, agent.KIND, agent.command(name, str(PLUGIN), *model_effort, [tool for tool in off if tool not in options.allow], list(dict.fromkeys(options.channel))), START_TIMEOUT)
+        # a session a heartbeat event set working before herdr read it ready takes a typed prompt all the same
+        if not wait(START_TIMEOUT, lambda: ((session.agent(name) or {}).get("interactive_ready") or status() == "working") and status() != "blocked", trust):
+            raise RuntimeError(f"{name} not ready after {START_TIMEOUT:g}s")
+        if text[:40] not in session.screen(name):
+            if refused := session.prompt(name, text):
+                raise RuntimeError(f"herdr refused the kick-off of {name}: {refused}")
+            sent = True
+        # typed but left in its box: press Enter
+        if not wait(START_TIMEOUT, lambda: status() not in (None, "idle") and not (agent.draft(session.screen(name, styled=True)) or "").startswith(text[:16]),
+                    lambda: text[:40] in session.screen(name) and session.send_keys(name, "enter")):
+            raise RuntimeError(f"{name} never took its kick-off after {START_TIMEOUT:g}s")
+    except RuntimeError as e:
+        look = session.LOOK.format((session.agent(name) or {}).get("pane_id", pane))
+        state = (f"{name} is not live and got no kick-off; look at its pane with `{look}` before starting it again" if not session.agent(name) else
+                 f"{name} is live and its kick-off was typed, but it did not start on it; look at `{look}`" if sent else
+                 f"{name} is live and its pane shows its kick-off, or it is working; read `{look}` before you send anything" if text[:40] in session.screen(name) or status() == "working" else
+                 f"{name} is live and got no kick-off; look at `{look}` and send it: {text}")
+        sys.exit(f"use-session.py: {e}. {state}; start no second one.")
+    print(f"{name} started in {f'a new tab of workspace {workspace}' if workspace else 'a new workspace of its own'} (pane {pane}) and took its kick-off.")
+
+
+def close(options):
+    name, root = options.name, shell.main_checkout()
+    own = session.own_name() == name
+    try:
+        held = [task for task in board.tasks("open") or [] if rules.holds(task, name)]
+    except LookupError:  # outside a repository there is no board to read
+        held = []
+    asked = [(task.get("url"), model.first_line(question["ask"])) for task in held for question in model.open_questions(task)]
+    if asked and not own and not options.force:
+        print("\n".join(f"{url} {question}" for url, question in asked))
+        return refuse(f"{name} waits on {len(asked)} open question(s) above; answer each by `decide --answers <url>`, or pass --force; nothing closed.")
+    if own and not os.environ.get("TEAMWORK_CLOSE_SESSION_DETACHED"):  # detached, so it outlives the Bash call that asked for it
+        log = subprocess.DEVNULL
+        if options.remove_worktree and root:  # read after the session is gone, so it goes to a file
+            (folder := shell.data_folder("close-session")).mkdir(parents=True, exist_ok=True)
+            log = open(folder / "closed.log", "a")
+        subprocess.Popen([sys.executable, __file__, "close", name, "--force", *(["--remove-worktree"] if options.remove_worktree else [])],
+                         env={**os.environ, "TEAMWORK_CLOSE_SESSION_DETACHED": "1"}, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+        print(f"{name} closes once this turn ends" + (f", then its worktree is removed, the output appended to {log.name}." if log != subprocess.DEVNULL else "."))
+        return 0
+    if not wait(CLOSE_TIMEOUT, lambda: (session.agent(name) or {}).get("agent_status") != "working"):
+        sys.exit(f"use-session.py: {name} still at work after {CLOSE_TIMEOUT:g}s; nothing closed.")
+    if listed := session.agent(name):
+        if listed.get("agent_status") != "blocked":  # a blocked session already shows a dialog and refuses a prompt
+            session.prompt(name, agent.EXIT)
+        answered = set()
+
+        def dialogs():
+            nonlocal listed
+            listed, screen = session.agent(name) or listed, session.screen(name)
+            for text, key in agent.DIALOGS:
+                if text in screen and text not in answered:
+                    answered.add(text)
+                    return session.send_keys(name, key)
+        if not wait(CLOSE_TIMEOUT, lambda: not session.agent(name), dialogs):
+            sys.exit(f"use-session.py: {name} is still live after {CLOSE_TIMEOUT:g}s; its tab stays open.")
+        closed = session.close(listed)
+        print(f"{name} exited and its {closed} closed." if closed else f"{name} exited; its pane was already closed, so nothing more closed.")
+    else:
+        print(f"{name} is not live; nothing to close.")
+    for task in [task for task in board.tasks("open") or [] if rules.holds(task, name)] if held else []:  # only once it is gone, so a live session keeps its tasks
+        board.comment(task["number"], f"{model.ANSWER}: {name} closed, so it holds this no more.", {"holders": [one for one in model.holder_values(task)[-1] if one != name]})
+    if options.remove_worktree:  # from the home folder, since a removal refuses a caller standing in the worktree it removes
+        sys.stdout.flush()
+        python = getattr(sys, "_base_executable", None) or sys.executable  # outside uv's cache, which a detached close outlives
+        return subprocess.run([python, HERE / "use-landing.py", *(["--repository", str(root)] if root else []), "remove", name], cwd=pathlib.Path.home(), timeout=CLOSE_TIMEOUT).returncode
+
+
+def list_sessions(options):
+    listed, me = session.own()
+    if options.me:
+        return print(me["name"]) if me.get("name") else None
+    for each in (each for each in listed if each.get("name")):
+        print(each["name"], each.get("pane_id", "-"), each.get("workspace_id", "-"), each.get("agent_status", "-"))
+    if not listed:
+        print(f"use-session.py: {session.EMPTY}")
+
+
+def answer(options):
+    name, choice = options.name, options.choice.strip()
+    live = session.agent(name)
+    if not live or live.get("agent_status") != "blocked":
+        sys.exit(f"use-session.py: {name} {'waits at no prompt' if live else 'is not live'}; nothing answered.")
+    lines = session.screen(name).splitlines()
+    first = max((at for at, line in enumerate(lines) if (found := OPTION.match(line)) and found[1] == "1"), default=None)
+    if first is None:
+        sys.exit(f"use-session.py: {name}'s screen shows no numbered choices; nothing answered.")
+    choices = {}
+    for line in lines[first:]:
+        if found := OPTION.match(line):
+            choices[found[1]] = found[2]
+        elif line.strip():
+            break
+    question = next((line.strip() for line in reversed(lines[:first]) if line.strip()), "")
+    if not question.startswith(PROMPTS):
+        sys.exit(f"use-session.py: \"{question}\" is not on the list of prompts a manager answers; `ask` the owner.")
+    if choice not in choices or any(word in choices[choice].lower().replace("’", "'") for word in WIDER):
+        sys.exit(f"use-session.py: {name}'s prompt has no choice {choice} that allows only this one action (it has {', '.join(choices)}); `ask` the owner.")
+    session.answer((session.agent(name) or live)["pane_id"], choice)  # send-text takes only a pane, which herdr may have moved
+    print(f"{name} answered \"{question}\" with {choice}. {choices[choice]}")
+
+
+def rename(options):
+    """A typed `/rename` can land garbled, so the name Claude Code records is read back from the transcript, and the prompt sent again, up to three times."""
+    name = options.name
+    _, me = session.own_interactive()
+    session_id = (me.get("agent_session") or {}).get("value")
+    if not me or not session_id:
+        sys.exit(f"not renamed to {name}: {'no herdr session owns this pane' if not me else 'herdr gives this session no id, so its transcript cannot be read'}")
+    try:
+        agent.record_name(name)
+    except ValueError as e:
+        sys.exit(f"not renamed to {name}: {e}")
+    session.rename(me, name)
+    session.name_session(me.get("name") or me["pane_id"], name)
+    transcript, refused = lambda: agent.transcript_of(session_id), None
+    for _ in range(3):
+        # the draft is only read, never touched: a typed prompt would splice into it
+        if not wait(DRAFT_WAIT, lambda: agent.draft(session.screen(name, styled=True)) in ("", None)):
+            sys.exit(f"not renamed to {name}: the prompt box holds an unsent draft, which a typed prompt would splice into")
+        if agent.draft(session.screen(name, styled=True)) is None:
+            sys.exit(f"not renamed to {name}: its screen shows no prompt box")
+        before = len(agent.titles(transcript()))
+        if not (refused := session.prompt(name, f"/rename {name}")) and wait(SETTLE, lambda: agent.titles(transcript())[before:][-1:] == [name]):
+            return print(f"renamed to {name}")
+        time.sleep(SETTLE if refused else 0)
+    sys.exit(f"not renamed to {name}: " + (f"herdr refused the prompt: {refused}" if refused else f"Claude Code recorded {agent.titles(transcript())[-1:]}"))
+
+
+def tell(options):
+    name = options.name
+    if refusal := session.tell_refusal(name, session.agent(name)):  # first, so a Claude receiver is refused whatever the file
+        sys.exit(f"not delivered to {name}: {refusal}")
+    try:
+        text = pathlib.Path(options.text_file).read_text().strip()
+    except OSError as e:
+        shell.refuse(__doc__, f"use-session.py: <text-file> {options.text_file}: cannot read it: {e.strerror}")
+    delivered, how = session.tell(name, text, TELL_TIMEOUT)
+    if not delivered:
+        sys.exit(f"not delivered to {name}: {how}")
+    print(" ".join(filter(None, ["delivered to", name, how])))
+
+
+def steer(options):
+    if not options.key:
+        for row in agent.steering_rows():
+            print(f"{row['key']}{' (alone)' if row['with'] == 'alone' else ''}: {row['case']}")
+        return print("Pass the keys that fit as `--steer <key>` to `use-session.py start`, or here for the lines to `tell` a live worker.")
+    try:
+        print(agent.steering(options.key))
+    except ValueError as e:
+        return refuse(e)
+
+
+def pane(_options):  # the pane module watches its own session's Bash calls for this one
+    print("use-session.py: the Tasks pane opens or comes forward as this call ends, in a manager session whose plugins are loaded")
+
+
+def remote(_options):
+    on = agent.remote_control(agent.own_id())
+    print("active: Remote Control is on in this session; send a `notify` push where a step says to." if on else
+          "inactive: Remote Control is off in this session; send no push, and keep the step in your tab.")
+
+
+shell.command(__doc__, {"start": (start, "<name> <cwd> <kick-off-arguments> --model=! --effort=! --allow=* --steer=* --channel=*"),
+                        "close": (close, "<name> --force --remove-worktree"), "list": (list_sessions, "--me"), "answer": (answer, "<name> <choice>"),
+                        "rename": (rename, "<name>"), "tell": (tell, "<name> <text-file>"), "steer": (steer, "<key>..."), "pane": (pane, ""), "remote": (remote, "")})

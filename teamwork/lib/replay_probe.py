@@ -8,6 +8,7 @@ import contextlib
 import json
 import os
 import pathlib
+import re
 import shlex
 import shutil
 import signal
@@ -29,7 +30,7 @@ BODY = f"A summary.\n\n## Goal\n\nDo it.\n\nPath: caller: the probe run; meets: 
 GIT_CONFIG = "[user]\n\tname = probe\n\temail = probe@example.com\n[init]\n\tdefaultBranch = main\n[maintenance]\n\tautoDetach = false\n[gc]\n\tautoDetach = false\n"
 # a session's own variables, which would let a script under test reach the live herdr or hc, the session's transcript or another repository
 SESSION_PREFIXES = ("HERDR_", "HC_", "CLAUDE", "TEAMWORK_", "GH_", "GIT_")
-KEPT = ("GIT_ALLOW_PROTOCOL", "TEAMWORK_CASE")  # set by a caller that bars the network, and by `run_every` for a sweep that tells its cases apart
+KEPT = ("GIT_ALLOW_PROTOCOL",)  # set by a caller that bars the network
 DETAIL = 1500  # characters of a fail line's detail, its head and its tail kept
 _refusal_logs, _refused = [], []
 
@@ -234,9 +235,10 @@ class Sandbox:
 
     def command(self, argv, pane=None, claude=None):
         """ARGV as a session runs it: under a stand-in `claude` started with the options CLAUDE, else as the name the fake herdr lists for PANE,
-        since a script takes its writer's name only from a session started as that name; ARGV alone when neither gives one."""
-        options = claude if claude is not None else (["--name", self.name_of(pane)] if pane and self.name_of(pane) else None)
-        return as_claude(argv, options, self.work / "stand-in") if options is not None else [str(word) for word in argv]
+        since a script takes its writer's name only from a session started as that name; a nameless one when neither gives one, so the session running the
+        replay lends it no name."""
+        options = claude if claude is not None else (["--name", self.name_of(pane)] if pane and self.name_of(pane) else [])
+        return as_claude(argv, options, self.work / "stand-in")
 
     def session(self, name, *typed):
         """The `run` options of a session a person types into, started as NAME, whose transcript holds each row of TYPED: a prompt the person typed,
@@ -340,19 +342,33 @@ class Monitor:
 
 def run_every(script, flag, names):
     """Run SCRIPT once per name of NAMES, a list or dict read twice, as `SCRIPT FLAG <name>`, all at once, since each run keeps its own scratch folder, the longest case alone sets the wall time
-    and a Ctrl-C reaches every case, none left queued to start after it; print each failing run's last lines and `FAIL <name>` in the order of NAMES, then `PASS` or `FAIL`; 0 when all pass, else 1.
-    `TEAMWORK_CASES`, when set, names the only cases to run, and each run gets its name as `TEAMWORK_CASE` unless an outer run set one, so a hunk sweep tells
-    each case's processes apart and runs only the cases a mutant reaches, all at once under one limit as a whole run would."""
-    picked = os.environ.get("TEAMWORK_CASES")
-    names = [name for name in names if picked is None or name in picked.split()]
-    outer = os.environ.get("TEAMWORK_CASE")
-    # a case gets no pick, so a runner it starts runs all its own cases
-    environment = {key: value for key, value in os.environ.items() if key != "TEAMWORK_CASES"}
+    and a Ctrl-C reaches every case, none left queued to start after it; print each failing run's last lines and `FAIL <name>` in the order of NAMES, then `PASS` or `FAIL`; 0 when all pass, else 1."""
+    names = list(names)
     failed = []
     for name, done in zip(names, concurrent.futures.ThreadPoolExecutor(max(len(names), 1)).map(
-            lambda name: subprocess.run([sys.executable, str(script), flag, name], capture_output=True, text=True, env={**environment, "TEAMWORK_CASE": outer or name}), names)):
+            lambda name: subprocess.run([sys.executable, str(script), flag, name], capture_output=True, text=True), names)):
         if done.returncode:
             failed.append(name)
             print("\n".join((done.stdout + done.stderr).strip().splitlines()[-20:] + [f"FAIL {name}"]))
     print("FAIL" if failed else "PASS")
     return 1 if failed else 0
+
+
+def refuse_call(doc, reason):
+    """`refuse` for a call a script reads itself, REASON naming the wrong argument."""
+    usage = re.search(r"^usage:.*?(?=\n\s*\n|\Z)", doc, re.S | re.M)
+    unknown = re.search(r"unknown option (\S+)$", reason)
+    if unknown and unknown[1] in re.findall(r"--[a-z][\w-]*", usage[0]):  # a flag the usage names is never unknown
+        reason = f"{reason[:unknown.start()]}{unknown[1]}: out of place, given twice or without its value"
+    print(f"{pathlib.Path(sys.argv[0]).name}: {reason}\n{doc}", file=sys.stderr)
+    sys.exit(2)
+
+
+def misfit(words, *names, known=()):
+    """Why WORDS, refused where one word for each of NAMES fits beside the flags KNOWN, do not: their first other flag, else the first of NAMES with no word, else the first word past them."""
+    option = next((word for word in words if word.startswith("-") and word not in known), None)
+    if option is not None:
+        return f"unknown option {option}"
+    if len(words) < len(names):
+        return f"missing <{names[len(words)]}>"
+    return f"unexpected argument {words[len(names)]}"

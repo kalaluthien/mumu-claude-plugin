@@ -1,49 +1,210 @@
-"""The session port: where a team's sessions run, done by the adapter of the host this process runs in, picked once at import: herdr when
-HERDR_PANE_ID is set, hc (herdr-core) when HC_TERMINAL_ID is set, herdr when neither is; with both set the import exits saying so, since
-either host could own the session.
-
-Every adapter has these functions, by the same names:
-- reads: `live_names()` the live sessions' names, None when the host gave no list, `sessions(session_id)` the live sessions and this one's own ({} when the caller is none of them), as the pane's record says, which `own()` narrows to a team session started or renamed as its name and `own_interactive()` to one a person types into, and `own_name()` reads, `agent(name)` one by name or None,
-  `screen(pane, styled=False)` the text a pane shows, with its color codes when `styled`, `tabs(workspace)` a workspace's tabs, each with its `label`
-- writes: `open_tab(workspace, cwd, label)` and `open_workspace(cwd, label)` each a new place,
-  `rename(place, name)` its tab and pane, `name_session(pane, name)` the session in it, `start(name, pane, kind, argv, timeout)` an agent in a pane, `prompt(pane, text)` None once taken, else why not,
-  `send_keys(pane, *keys)`, `answer(pane, choice)` a tool prompt's choice by its number, `wait_idle(name, timeout)` until a session is `idle` or `done`, True when it is,
-  `close(session)` its pane, found again by the session's name, while another pane shares its tab, else its tab, or its workspace when that tab is the last, or on hc its terminal, returning which, or None, closing nothing, when that pane is already gone
-- `LOOK` the command that shows a pane by its `pane_id`, with or without a session in it, `EMPTY` what to say when no session is listed, and `NEEDS` the commands it runs
-A session has `name`, `agent` (its kind, as the agent port's `KIND` names it), `pane_id`, `tab_id`, `workspace_id` and `agent_status` (`idle`, `working`, `blocked` or `done`), and `interactive_ready`;
-a place has `pane_id` and `tab_id`. A `pane` argument may be a session's name, which the host resolves on each call, since it may move the pane. Functions raise RuntimeError when the host refuses a write they cannot do without."""
+"""The session port, herdr: each session is a herdr agent in a pane, shown by a tab, a team's tabs sharing one workspace. A session is a dict with `name`,
+`agent` (its kind), `pane_id`, `tab_id`, `workspace_id`, `agent_status` (`idle`, `working`, `blocked` or `done`) and `interactive_ready`. A `pane` argument
+may be a session's name, which herdr resolves on each call, since it may move the pane. A write herdr refuses raises RuntimeError."""
+import json
 import os
-import sys
+import time
 
-import agent as coding_agent  # not `agent`, which the host's `agent(name)` answers
-import team_names
+import agent as coding_agent  # not `agent`, which `agent(name)` answers
+import model
+import rules
+import shell
 
-if os.environ.get("HERDR_PANE_ID") and os.environ.get("HC_TERMINAL_ID"):
-    sys.exit("teamwork session port: both HERDR_PANE_ID and HC_TERMINAL_ID are set, so either host could own this session; "
-             "unset the variable of the host that does not run it")
-if os.environ.get("HC_TERMINAL_ID"):
-    import session_hc as adapter
-else:
-    import session_herdr as adapter
+LOOK = "herdr pane read {}"
+EMPTY = "herdr lists no agent; run it inside herdr."
+NEEDS = ("herdr",)
+POLL, SEEN = 1.0, 10.0  # SEEN: how long a taken prompt may take to show
+START_WAIT = (3.001, 300)  # the shortest and the longest wait `herdr agent start --timeout` takes
+LIVE_SECONDS = 2.0  # how long `live_names` reuses a list, since a reader composes every task of a board in one pass
+_latest = {"at": None, "names": None}
+
+
+def sessions(session_id=None):
+    """(every live agent, this session's own): the one herdr lists with its session id, since herdr may move a pane; else its pane's, unless that pane runs
+    another session, as a worker's child does."""
+    listed = remember(shell.run_json("herdr", "agent", "list"))
+    session_id = session_id or os.environ.get("CLAUDE_CODE_SESSION_ID")
+    by_id = next((live for live in listed if session_id and (live.get("agent_session") or {}).get("value") == session_id), None)
+    if by_id:
+        return listed, by_id
+    me = next((live for live in listed if live.get("pane_id") == os.environ.get("HERDR_PANE_ID")), {})
+    return listed, me if not session_id or (me.get("agent_session") or {}).get("value") in (None, "", session_id) else {}
+
+
+def remember(out):
+    listed = (out or {}).get("result", {}).get("agents", [])
+    _latest.update(at=time.monotonic(), names=None if out is None else {live["name"] for live in listed if live.get("name")})
+    return listed
+
+
+def live_names():
+    """The live agents' names, or None when herdr gave no list, such as outside herdr."""
+    if _latest["at"] is None or time.monotonic() - _latest["at"] > LIVE_SECONDS:
+        try:
+            remember(shell.run_json("herdr", "agent", "list"))
+        except RuntimeError:  # a herdr that never answers gave no list either
+            remember(None)
+    return _latest["names"]
+
+
+def agent(name):
+    return next((live for live in sessions()[0] if live.get("name") == name), None)
+
+
+def screen(pane, styled=False):
+    return shell.run(["herdr", "agent", "read", pane, "--source", "visible", *(["--ansi"] if styled else [])], capture_output=True, text=True).stdout
+
+
+def tabs(workspace):
+    return (shell.run_json("herdr", "tab", "list", "--workspace", workspace) or {}).get("result", {}).get("tabs", [])
+
+
+def herdr(*argv):
+    out = shell.run_json("herdr", *argv)
+    if out is None:
+        raise RuntimeError(f"herdr {' '.join(argv[:2])} failed")
+    return out["result"]
+
+
+def open_tab(workspace, cwd, label):
+    return herdr("tab", "create", "--workspace", workspace, "--cwd", cwd, "--label", label, "--no-focus")["root_pane"]
+
+
+def open_workspace(cwd, label):
+    return herdr("workspace", "create", "--cwd", cwd, "--label", label, "--no-focus")["root_pane"]
+
+
+def rename(place, name):
+    shell.run_json("herdr", "tab", "rename", place["tab_id"], name)
+    shell.run_json("herdr", "pane", "rename", place["pane_id"], name)
+
+
+def name_session(pane, name):
+    herdr("agent", "rename", pane, name)
+
+
+def start(name, pane, kind, argv, timeout):
+    deadline = time.time() + timeout
+    limit = str(int(min(max(timeout, START_WAIT[0]), START_WAIT[1]) * 1000))
+    while True:
+        process = shell.run(["herdr", "agent", "start", name, "--kind", kind, "--pane", pane, "--timeout", limit, "--", *argv], int(limit) / 1000, capture_output=True, text=True)
+        out = process.stdout + process.stderr
+        if not process.returncode or '"agent_not_ready"' in out:  # not ready: the trust dialog holds it
+            return
+        if '"agent_pane_busy"' not in out or time.time() >= deadline:  # busy: the shell is still starting
+            raise RuntimeError(f"herdr agent start: {out.strip()}")
+        time.sleep(POLL)
+
+
+def prompt(pane, text):
+    """None once herdr took the text, else its error code, such as `agent_blocked` for a session at a tool prompt."""
+    process = shell.run(["herdr", "agent", "prompt", pane, text], capture_output=True, text=True)
+    if not process.returncode:
+        return None
+    try:
+        return json.loads(process.stdout)["error"]["code"]
+    except (ValueError, KeyError, TypeError):
+        return (process.stderr or process.stdout).strip() or f"exit {process.returncode}"
+
+
+def send_keys(pane, *keys):
+    shell.run_json("herdr", "agent", "send-keys", pane, *keys)
+
+
+def answer(pane, choice):
+    herdr("pane", "send-text", pane, choice)  # send-keys Enter leaves the prompt open
+
+
+def close(session):
+    """Closes the pane named as SESSION, found in one fresh `pane list`: only that pane while another shares its tab, else its tab, or its workspace when that
+    tab is its last; which it closed, or None when no pane bears the name, since another close already shut it and old ids would shut a neighbour."""
+    out = shell.run_json("herdr", "pane", "list")
+    if out is None:
+        shell.run_json("herdr", "pane", "close", session["pane_id"])  # pane ids are never reused, so a stale one shuts nothing else
+        return "pane"
+    panes = out.get("result", {}).get("panes", [])
+    named = [pane for pane in panes if pane.get("label") == session.get("name")]
+    target = next((pane for pane in named if pane.get("pane_id") == session["pane_id"]), named[0] if named else None)
+    if target is None:
+        return None
+    others = [pane for pane in panes if pane.get("workspace_id") == target["workspace_id"] and pane.get("pane_id") != target["pane_id"]]
+    kind = "pane" if any(pane.get("tab_id") == target["tab_id"] for pane in others) else "tab" if others else "workspace"
+    shell.run_json("herdr", kind, "close", target[f"{kind}_id"])
+    return kind
 
 
 def own():
-    """(the live sessions, this one's own) as `sessions()` gives them, with the own {} unless its name ends in a role and this session was started or renamed as that name, since herdr names the pane's session after the pane, so a `claude -p` run there would act as its worker; the name's suffix is read first, since the check after it walks `ps` and transcripts."""
-    listed, me = adapter.sessions()
-    return listed, me if team_names.role(me.get("name")) and coding_agent.named(me.get("name"), coding_agent.own_transcript()) else {}
+    """(the live sessions, this one's own), the own {} unless its name ends in a role and this session was started or renamed as it, since herdr names
+    a pane's session after the pane, so a `claude -p` run there would act as its worker."""
+    listed, me = sessions()
+    return listed, me if model.role_of(me.get("name")) and coding_agent.named(me.get("name"), coding_agent.own_transcript()) else {}
 
 
 def own_interactive():
-    """(the live sessions, this one's own) as `sessions()` gives them, with the own {} unless a person types into this session, for a script that renames it."""
-    listed, me = adapter.sessions()
+    """(the live sessions, this one's own), the own {} unless a person types into this session."""
+    listed, me = sessions()
     return listed, me if coding_agent.interactive() else {}
 
 
 def own_name():
-    """This session's name; None when it is none of the live sessions or was not started or renamed as that name, since herdr names the pane's session after the pane, so a `claude -p` run there would write as its worker."""
-    name = adapter.sessions()[1].get("name")
+    name = sessions()[1].get("name")
     return name if coding_agent.named(name, coding_agent.own_transcript()) else None
 
 
-def __getattr__(name):
-    return getattr(adapter, name)
+def labels(me, listed, scoped):
+    """The tab labels of each workspace the manager ME's routing reads: its own, and every listed one unless SCOPED."""
+    workspaces = {me.get("workspace_id", "")} | (set() if scoped else {session.get("workspace_id") for session in listed})
+    return {workspace: [tab.get("label") for tab in tabs(workspace)] for workspace in workspaces}
+
+
+def team_live(me, listed, scoped, feed):
+    """What the manager ME's heartbeat reads of its team now, as `rules.manager_gaps` takes it: tab labels, the screen of each blocked member, whether each
+    idle member waits on background work, each member's process trees, and, when FEED holds reports, whether Remote Control is on."""
+    team = rules.members(me, listed)
+    by_name = {session.get("name"): session for session in listed}
+    session_of = {name: (by_name[name].get("agent_session") or {}).get("value") for name in team}
+    return {"labels": labels(me, listed, scoped),
+            "screens": {name: screen(by_name[name].get("pane_id")) for name in team if by_name[name].get("agent_status") == "blocked"},
+            "background": {name: coding_agent.background(session_of[name]) for name in team
+                           if by_name[name].get("agent_status") in ("idle", "done") and model.role_of(name) != model.Role.SENTINEL},
+            "runs": coding_agent.runs(list(session_of.values())),
+            "push": bool(feed) and coding_agent.remote_control((me.get("agent_session") or {}).get("value"))}
+
+
+def tell_refusal(name, live):
+    """Why NAME, whose herdr row is LIVE, cannot be told through herdr: it is not live, or its kind has its own message adapter; else None."""
+    if not live:
+        return "not live"
+    return f"a {coding_agent.KIND} session; tell it by {coding_agent.TELL} to {name}" if live.get("agent") == coding_agent.KIND else None
+
+
+def tell(name, text, timeout):
+    """(delivered, how): the text typed once the session is idle or done, since herdr queues nothing; `after its turn`, `after <n> retries`, or why not."""
+    if not text.strip():  # an empty text shows on every screen, so the confirm would pass with nothing sent
+        return False, "the text is empty"
+    deadline, retries, waited = time.time() + timeout, 0, False
+    while True:
+        live = agent(name)
+        if reason := tell_refusal(name, live):
+            return False, reason
+        if live.get("agent_status") not in ("idle", "done"):
+            waited = True
+            # a session that finished a turn is `done`, for which `--until idle` alone never returns
+            argv = ["herdr", "agent", "wait", name, "--until", "idle", "--until", "done", "--timeout", str(int(max(deadline - time.time(), 0) * 1000))]
+            if shell.run(argv, max(deadline - time.time(), 0), capture_output=True).returncode:
+                status = (agent(name) or {}).get("agent_status")
+                return False, f"{'blocked at a tool prompt' if status == 'blocked' else f'still {status}'} after {timeout:g}s"
+            continue
+        error = prompt(name, text)
+        if error == "agent_blocked" and time.time() < deadline:  # it reached a tool prompt between the read and the send
+            retries += 1
+            time.sleep(POLL)
+            continue
+        if error:
+            return False, error
+        end = time.time() + SEEN
+        while (agent(name) or {}).get("agent_status") != "working" and text[:40] not in screen(name):
+            if time.time() >= end:
+                return False, "sent, but the session never showed it"
+            time.sleep(POLL)
+        return True, f"after {retries} {'retry' if retries == 1 else 'retries'}" if retries else "after its turn" if waited else ""

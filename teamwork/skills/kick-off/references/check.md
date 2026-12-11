@@ -4,7 +4,7 @@ Route each change to the one playbook that says how its worker builds and checks
 
 ## Steps
 
-1. Run [pick-check-strategy.py](../scripts/pick-check-strategy.py) `[--ref <base>] [--refactor] [<file>...]` before building, naming each file the task will change, and with no file before each `judge`, `--refactor` for a refactor or migration; it prints the first row below that fits, its `Strategy:` line and the judge's tier.
+1. Run [use-landing.py](../scripts/use-landing.py) `strategy [--ref <base>] [--refactor] [<file>...]` before building, naming each file the task will change, and with no file before each `judge`, `--refactor` for a refactor or migration; it prints the first row below that fits, its `Strategy:` line and the judge's tier.
 2. Open that playbook alone, and put its `Strategy:` line in the change's body and the `judge` brief.
 
 | case | files | playbook |

@@ -1,20 +1,302 @@
-"""The agent port: the coding agent a session runs, done by the adapter `lib/agent_claude.py`.
+"""The agent port, Claude Code: the arguments that start a session, the dialogs it shows, how it is told, and what its process, config folder and
+transcripts say: the session running this process, its `writer()` that every board write and change abandon is gated by, its background work, Remote
+Control, the restarts of named sessions and the worker prompt's steering lines."""
+import collections
+import json
+import os
+import pathlib
+import re
 
-Every adapter has these names:
-- `KIND` the agent's kind for the session port's `start`; `command(name, plugin_folder, model, effort, off, channels=())` its arguments after that, CHANNELS the channel plugins whose messages reach the session
-- `TOOLS_OFF` the tools each role has off, comma-joined by role; `kickoff(args)` the prompt that starts a role
-- `TRUST` the folder trust dialog's text and the keys that accept it; `TELL` how a session of this kind is told; `EXIT` the prompt that ends a session, and `DIALOGS`
-  the text of each dialog it may show then, with the key that exits without saving anything
-- `named(name, transcript)` whether the session running this process was started or renamed as NAME, since a session started inside a named one's pane must take none of its names
-- `interactive()` whether the session running this process is one a person types into, not a one-shot run
-- `own_id()` the session id of the session running this process, `own_transcript()` its transcript file, each or None
-- `started_name()` the name the session running this process was started with, which a rename never changes, or None
-- `process_id()` the process id of that session, or None
-- `typed(transcript)` the prompts a person typed into that session and the answers they picked in its AskUserQuestion dialogs, never one another session
-  sent or its kick-off
-- `draft(screen)` the text typed in the prompt box and not sent, from a styled screen: '' when the box is empty, None when the screen shows no box"""
-import agent_claude as adapter
+import model
+import rules
+import shell
+
+IDLE_HOURS = 0.5  # a pause inside a session longer than this is an idle gap: the session waited, nothing restarted
+STEERING = pathlib.Path(__file__).resolve().parents[1] / "skills" / "kick-off" / "assets" / "handoff-worker-prompt.md"
+KIND = "claude"
+# claude.ai connectors serve no teamwork role, and their tool list costs ~5k tokens every turn
+SETTINGS = {"disableClaudeAiConnectors": True}
+DEFAULT_COMPACT_WINDOW = 250000  # a worker compacts where the owner chose, else here
+# each tool off saves its description, ~2-11k tokens every turn: a manager publishes nothing and orchestrates by hand, a worker asks the owner through its
+# manager, a sentinel repeats one duty with no helper; subagents get only their session's tools
+TOOLS_OFF = {"worker": "Artifact,AskUserQuestion", "manager": "Artifact,Workflow", "sentinel": "Agent,Artifact,AskUserQuestion,Workflow"}
+TRUST = ("Yes, I trust this folder", ("down", "enter"))
+EXIT = "/exit"
+TELL = "SendMessage"  # herdr typing reaches a Claude session only once its turn ends
+# what Claude Code may ask on /exit, and the key that exits saving nothing
+DIALOGS = [("Background work is running", "enter"), ("unsent feedback draft", "esc"), ("d to discard", "d"), ("No feedback drafts queued", "esc")]
 
 
-def __getattr__(name):
-    return getattr(adapter, name)
+def command(name, plugin_folder, model, effort, off, channels=()):
+    settings = SETTINGS
+    if name.endswith("-worker"):
+        try:
+            window = json.loads((shell.config_folder() / "settings.json").read_text()).get("autoCompactWindow")
+        except (OSError, ValueError, AttributeError):
+            window = None
+        settings = {**SETTINGS, "autoCompactWindow": window if type(window) is int else DEFAULT_COMPACT_WINDOW}
+    return ["--name", name, "--plugin-dir", plugin_folder, "--model", model, "--effort", effort, "--settings", json.dumps(settings),
+            *(["--disallowedTools", ",".join(off)] if off else []), *(["--channels", *channels] if channels else [])]
+
+
+def kickoff(args):
+    return f"Run the teamwork:kick-off skill with these arguments: {args}"  # model-only: a typed /teamwork:kick-off is refused
+
+
+def own_id():
+    return os.environ.get("CLAUDE_CODE_SESSION_ID")
+
+
+def own_transcript():
+    return transcript_of(own_id())
+
+
+def transcript_of(session_id):
+    """A session's transcript, filed under the project folder of where it started; None when there is none."""
+    try:
+        return next(iter(sorted((shell.config_folder() / "projects").glob(f"*/{session_id}.jsonl"))), None) if session_id else None
+    except OSError:
+        return None
+
+
+def nearest():
+    """(pid, command words) of the nearest `claude` process above this one, which a `/clear` keeps while it changes the session id; (None, None) for none."""
+    listed = shell.run(["ps", "-A", "-o", "pid=,ppid=,command="], capture_output=True).stdout.decode(errors="replace").split("\n")
+    rows = (re.match(r"\s*([0-9]+)\s+([0-9]+)\s+(\S.*)", line) for line in listed)
+    processes = {int(row[1]): (int(row[2]), row[3].split()) for row in rows if row}
+    at = os.getppid()
+    while at in processes and at > 1:
+        parent, words = processes[at]
+        if os.path.basename(words[0]) == KIND:
+            return at, words
+        at = parent
+    return None, None
+
+
+def started_name():
+    words = nearest()[1] or []
+    return next((value for option, value in zip(words, words[1:]) if option == "--name"), None)
+
+
+def interactive():
+    """Whether the nearest `claude` above this process is a session a person types into, not a `claude -p` run."""
+    words = nearest()[1]
+    return words is not None and not {"-p", "--print"} & set(words)
+
+
+def titles(transcript):
+    """Every name Claude Code recorded in TRANSCRIPT, by `--name` or `/rename`, oldest first."""
+    try:
+        lines = pathlib.Path(transcript or "").read_text(errors="replace").splitlines()
+    except OSError:
+        return []
+    return [json.loads(line).get("customTitle") for line in lines if line.startswith('{"type":"custom-title"')]
+
+
+def named(name, transcript):
+    """Whether this session was started or renamed as NAME, so a `claude -p` started in a named session's pane takes no name."""
+    return bool(name) and (started_name() == name or (titles(transcript) or [None])[-1] == name)
+
+
+def typed(transcript):
+    """The prompts TRANSCRIPT marks as typed by a person, a kick-off aside, and each answer a person picked or typed in an AskUserQuestion dialog."""
+    found, asked = [], []
+    try:
+        lines = pathlib.Path(transcript or "").read_text(errors="replace").splitlines()
+    except OSError:
+        return found
+    for line in lines:
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        content = (row.get("message") or {}).get("content")
+        blocks = [block for block in content if isinstance(block, dict)] if isinstance(content, list) else []
+        asked += [block["id"] for block in blocks if block.get("name") == "AskUserQuestion" and isinstance(block.get("id"), str)]
+        if (row.get("origin") or {}).get("kind") == "human":
+            text = content if isinstance(content, str) else "".join(block.get("text", "") for block in blocks)
+            found += [] if text.startswith(kickoff("")) else [text]
+        if any(block.get("tool_use_id") in asked for block in blocks):
+            answers = (row.get("toolUseResult") or {}).get("answers") if isinstance(row.get("toolUseResult"), dict) else None
+            for answer in answers.values() if isinstance(answers, dict) else ():
+                found += [pick for pick in (answer if isinstance(answer, list) else [answer]) if isinstance(pick, str)]
+    return found
+
+
+def draft(screen):
+    """The text typed in the prompt box, the lines between the last two rules, and not sent; its hints are drawn dim, which typed text never is. None with no box."""
+    plain = lambda line: re.sub(r"\x1b\[[0-9;]*m", "", line)
+    lines = screen.splitlines()
+    marks = [at for at, line in enumerate(lines) if plain(line).startswith("──")]
+    if len(marks) < 2:
+        return None
+    return re.sub(r"^❯.?", "", "\n".join(plain(re.sub(r"\x1b\[2m.*?\x1b\[0m", "", line)) for line in lines[marks[-2] + 1:marks[-1]])).strip()
+
+
+# --- background work: a tool's record names what it started, a task notification what ended
+RECORDED = {"Bash": "backgroundTaskId", "Monitor": "taskId", "Workflow": "taskId"}
+STARTED = {"Agent": r"^agentId: (\w+)", "SendMessage": r"\"resumedAgentId\":\s*\"(\w+)\""}
+ENDING = r"<status>(?:completed|failed|killed|stopped)</status>"
+# a monitor's end told as an event with no status, by each notice of Claude Code's own that ends one
+CLOSED = r"<task-id>(\w+)</task-id>\s*<summary>(?:(?!</summary>).)*</summary>\s*<event>\[(?:Monitor (?:stopped|timed out|expired)|WebSocket (?:closed|upgrade rejected): |Dropped \d+-byte frame )"
+LIMIT_SECONDS = 12 * 3600  # a process older than this is a daemon a command left behind, no work
+SYSTEM_SHELL = re.compile(r"/(?:usr/)?bin/(?:zsh|bash|sh)\b")
+# a `run-criteria.py` run, never a shell whose command line only names it
+CRITERIA_RUN = re.compile(r"(?:\S*/)?(?:uv run|[Pp]ython[\d.]*)(?: -\S+)* (?:\S*/)?run-criteria\.py(?: |$)")
+HEARTBEAT = "/monitors/print-team-gaps.py"
+
+
+def running_work(transcript):
+    """Ids of the background agents, commands, monitors and workflows a transcript started that no task notification has ended yet."""
+    running, tools = set(), {}
+    try:
+        records = [json.loads(line) for line in open(transcript) if line.strip()]
+    except (OSError, ValueError):
+        return running
+    for record in (record for record in records if record.get("type") in ("user", "assistant", "queue-operation")):  # an `api-request-blob` replays old results
+        content = record.get("content") if record.get("type") == "queue-operation" else (record.get("message") or {}).get("content")
+        if isinstance(content, str):  # a notification arrives as plain text, never inside a tool result
+            running -= set(re.findall(CLOSED, content, re.S))
+            running -= {task for note in content.split("<task-notification>") if re.search(ENDING, header := note.split("<summary>")[0]) for task in re.findall(r"<task-id>(\w+)</task-id>", header)}
+            continue
+        for block in (block for block in content or [] if isinstance(block, dict)):
+            name = tools.get(block.get("tool_use_id"))
+            said = said if isinstance(said := block.get("content"), str) else " ".join(item.get("text", "") for item in said or [] if isinstance(item, dict))
+            if block.get("type") == "tool_use":
+                tools[block.get("id")] = block.get("name")
+                running.discard((block.get("input") or {}).get("task_id") if block.get("name") == "TaskStop" else None)
+            elif name in RECORDED and isinstance(result := record.get("toolUseResult"), dict) and result.get(RECORDED[name]):
+                running.add(result[RECORDED[name]])
+            elif name in STARTED and (found := re.search(STARTED[name], said, re.M)):
+                running.add(found.group(1))
+    return running
+
+
+def background(session_id):
+    """Whether a session waits on background work its transcript shows running, while its status reads idle."""
+    return bool((transcript := transcript_of(session_id)) and running_work(transcript))
+
+
+def seconds(elapsed):
+    """The seconds of a `ps` time, `[[dd-]hh:]mm:ss[.ss]`."""
+    days, _, clock = elapsed.rpartition("-")
+    return int(days or 0) * 86400 + sum(float(field) * 60 ** place for place, field in enumerate(reversed(clock.split(":"))))
+
+
+def runs(session_ids):
+    """Per session id, each process tree it runs as (root pid, command, CPU seconds of the tree and its group, its oldest `run-criteria.py` as (seconds, command)
+    or None); the heartbeat, a server Claude Code keeps (no process in its tree has a tool call's CLAUDE_CODE_EXECPATH) and an old daemon are no runs."""
+    listing = shell.run(["ps", "-E", "-ww", "-A", "-o", "pid=,ppid=,pgid=,etime=,time=,command="], capture_output=True).stdout.decode(errors="replace")
+    processes, group_of, children = {}, {}, {}
+    for fields in (line.split(None, 5) for line in listing.split("\n")):
+        if len(fields) == 6 and all(field.isdigit() for field in fields[:3]) and re.fullmatch(r"(\d+-)?(\d+:)?\d+:\d+", fields[3]) and re.fullmatch(r"[\d:.]+", fields[4]):
+            processes[int(fields[0])] = (int(fields[1]), seconds(fields[3]), seconds(fields[4]), fields[5])
+            group_of[int(fields[0])] = int(fields[2])
+    for pid, (parent, *_) in processes.items():
+        children.setdefault(parent, []).append(pid)
+    tree = lambda pid: [pid] + [member for child in children.get(pid, []) for member in tree(child)]
+    owner = {pid: next((sid for sid in session_ids if sid and f" CLAUDE_CODE_SESSION_ID={sid}" in command), None) for pid, (*_, command) in processes.items()}
+    for pid, (parent, *_) in processes.items():  # a system shell shows no environment, so it takes its child's session, or a pipeline's stages would each be a run
+        if parent in processes and SYSTEM_SHELL.match(processes[parent][3]):
+            owner[parent] = owner[parent] or owner[pid]
+
+    def served(pid):
+        while pid in processes:
+            parent = processes[pid][0]
+            if os.path.basename(processes.get(parent, ("",))[-1].split(" ", 1)[0]) == KIND:
+                return not any(f" CLAUDE_PID={parent} " in (line := processes[member][3] + " ") and " CLAUDE_CODE_EXECPATH=" in line for member in tree(pid))
+            pid = parent
+    found = {sid: [] for sid in session_ids}
+    shown = lambda command: re.sub(r"\S*/", "", re.sub(r" [A-Z][A-Z0-9_]*=.*", "", command))[:100]
+    for pid, (parent, age, _, command) in processes.items():
+        if owner[pid] is None or owner.get(parent) == owner[pid] or HEARTBEAT + " " in command or served(pid):
+            continue
+        members = tree(pid)
+        criteria = max(((processes[member][1], shown(processes[member][3])) for member in members if CRITERIA_RUN.match(processes[member][3])), default=None)
+        if age < LIMIT_SECONDS or criteria:  # a pipeline's stages share their call's process group, so a stage waiting on a busy one is no stuck run
+            found[owner[pid]].append((pid, shown(command), sum(processes[member][2] for member in set(members) | {member for member, group in group_of.items() if group == group_of[pid]}), criteria))
+    return found
+
+
+def remote_control(session_id):
+    """Whether the live session record of SESSION_ID names a bridge session, which Claude Code writes while Remote Control is connected."""
+    for path in (shell.config_folder() / "sessions").glob("*.json") if session_id else ():
+        record = kept(path)
+        if record.get("sessionId") == session_id:
+            return bool(record.get("bridgeSessionId"))
+    return False
+
+
+def restart_summaries(root, names=None):
+    """One summary per project folder and session name, of NAMES or every name: a session is a transcript named by its `agent-name` record, a restart a
+    further one of the same name in the same folder."""
+    found = collections.defaultdict(list)
+    for path in pathlib.Path(root).glob("*/*.jsonl"):
+        names_in, stamps = set(), []
+        for line in path.read_text(errors="replace").splitlines():
+            try:
+                record = json.loads(line) if '"agent-name"' in line or '"timestamp"' in line else {}
+            except ValueError:
+                continue
+            if record.get("type") == "agent-name":
+                names_in.add(record.get("agentName"))
+            elif record.get("type") in ("user", "assistant") and record.get("timestamp"):
+                stamps.append(rules.parse_time(record["timestamp"]))
+        stamps.sort()
+        idle = sum((later - earlier).total_seconds() / 3600 > IDLE_HOURS for earlier, later in zip(stamps, stamps[1:]))
+        for name in names_in if stamps else ():
+            found[(path.parent.name, name)].append((stamps[0], stamps[-1], idle))
+    return [rules.restart_summary(project, name, sorted(sessions)) for (project, name), sessions in sorted(found.items()) if names is None or name in names]
+
+
+def names_folder():
+    return shell.config_folder() / "teamwork" / "session-names"
+
+
+def kept(path):
+    try:
+        record = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return {}
+    return record if isinstance(record, dict) else {}
+
+
+def writer():
+    """This session as a `model.Writer`: the name it was started with, else the one `record_name` kept for its id, never one a flag or a `/rename` gives,
+    and what a person typed into it; a one-shot run is typed by the session that started it, never by a person."""
+    session_id = own_id()
+    name = started_name() or (kept(names_folder() / f"{session_id}.json").get("name") if session_id else None)
+    return model.Writer(name, model.strict_role(name), tuple(typed(own_transcript())) if interactive() else ())
+
+
+def record_name(name):
+    """Keeps NAME as this session's name, with its process, so a later `/clear` carries it; ValueError when it would change the role it has."""
+    had, role = writer().role, model.strict_role(name)
+    if had and role != had:
+        raise ValueError(f"this session is a {had}, and {name} would make it {'a ' + role if role else 'one of no role'}; a session keeps the role it started with")
+    if session_id := own_id():
+        names_folder().mkdir(parents=True, exist_ok=True)
+        (names_folder() / f"{session_id}.json").write_text(json.dumps({"name": name, "process": nearest()[0]}))
+
+
+def keep_started(session_id, source):
+    """Keeps the name this session was started with as SESSION_ID's at SOURCE, its SessionStart's, for a resume without `--name`: a compaction leaves a
+    name kept already, and a `clear`, which gives a new id, takes its process's last."""
+    if not session_id:
+        return
+    path, process = names_folder() / f"{session_id}.json", nearest()[0]
+    name = started_name() if source != "compact" or not path.exists() else None
+    if not name and source == "clear":
+        earlier = (kept(other) for other in sorted(names_folder().glob("*.json"), key=lambda other: other.stat().st_mtime, reverse=True))
+        name = next((record.get("name") for record in earlier if process and record.get("process") == process), None)
+    if name := name or kept(path).get("name"):  # written again at each start, so a later `clear` finds it by the process
+        names_folder().mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"name": name, "process": process}))
+
+
+def steering(keys):
+    return rules.steering(STEERING.read_text(), keys)
+
+
+def steering_rows():
+    return rules.steering_rows(STEERING.read_text())

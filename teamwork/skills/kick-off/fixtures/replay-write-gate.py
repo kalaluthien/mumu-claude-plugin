@@ -50,7 +50,6 @@ import sys
 SKILL = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SKILL.parents[1] / "lib"))
 import replay_probe  # noqa: E402
-import usage_parser  # noqa: E402
 
 USE = SKILL / "scripts" / "use-board.py"
 LIB = SKILL.parents[1] / "lib"
@@ -66,7 +65,7 @@ KICKOFF = "worker probe-worker manager probe-manager ship the probe tonight"
 
 def main(args):
     if args:
-        usage_parser.refuse_call(__doc__, usage_parser.misfit(args))
+        replay_probe.refuse_call(__doc__, replay_probe.misfit(args))
     with replay_probe.scratch("write-gate-") as work:
         return replay(replay_probe.Sandbox(work), work)
 
@@ -166,7 +165,7 @@ def replay(box, work):
     refused("sentinel-reopen", sentinel, "may not write a reopen", "reopen", spare)
     raw = f"import board; board.comment({task}, 'ANSWER: ship it today.', {{'decision': 'ship it today.', 'by': 'probe-manager'}})"
     refused("raw-as-manager", worker, "a decision is its writer's own", run=lambda: box.run([sys.executable, "-c", raw], PYTHONPATH=str(LIB), **worker))
-    refused("raw-past-gate", worker, "board has no author", run=lambda: box.run([sys.executable, "-c", "import board; board.author('probe-manager')"], PYTHONPATH=str(LIB), **worker))
+    refused("raw-past-gate", worker, "has no attribute 'author'", run=lambda: box.run([sys.executable, "-c", "import board; board.author('probe-manager')"], PYTHONPATH=str(LIB), **worker))
 
     for case, session, name, words in (("manager-relays", manager, "probe-manager", TYPED), ("worker-relays", worker, "probe-worker", TYPED),
                                        ("worker-relays-blocks", worker, "probe-worker", LISTED)):
@@ -209,9 +208,9 @@ def replay(box, work):
     done = use(nameless["unrecorded"], "file", "--title", "Probe a nameless task", "--body", work / "body.md")
     author = box.git("log", "-1", "--format=%an", REF).strip()
     cases.step("nameless-files", done.returncode == 0 and author == "teamwork", f"exit {done.returncode} {done.stderr}; author {author}")
-    done = box.run([sys.executable, "-c", "import board_writers; board_writers.record('probe-new-worker')"], PYTHONPATH=str(LIB), **outsider)
+    done = box.run([sys.executable, "-c", "import agent; agent.record_name('probe-new-worker')"], PYTHONPATH=str(LIB), **outsider)
     kept = sorted(path.name for path in names.iterdir())
-    done = box.run([sys.executable, "-c", "import board_writers; board_writers.record('probe-new-worker')"], PYTHONPATH=str(LIB), **{**outsider, "CLAUDE_CODE_SESSION_ID": ""})
+    done = box.run([sys.executable, "-c", "import agent; agent.record_name('probe-new-worker')"], PYTHONPATH=str(LIB), **{**outsider, "CLAUDE_CODE_SESSION_ID": ""})
     cases.step("record-no-id", done.returncode == 0 and sorted(path.name for path in names.iterdir()) == kept, f"exit {done.returncode} {done.stderr}; kept {sorted(path.name for path in names.iterdir())}")
     cases.step("outsider-records", done.returncode == 0 and (names / f"{outsider['CLAUDE_CODE_SESSION_ID']}.json").is_file(), f"exit {done.returncode} {done.stderr}")
     return cases.finish()
