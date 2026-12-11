@@ -117,6 +117,10 @@ def typed(transcript):
         if (row.get("origin") or {}).get("kind") == "human":
             text = content if isinstance(content, str) else "".join(block.get("text", "") for block in blocks)
             found += [] if text.startswith(kickoff("")) else [text]
+        # a prompt typed while a turn runs is kept as a queued command, not as a user row
+        queued = row.get("attachment") if isinstance(row.get("attachment"), dict) else {}
+        if queued.get("type") == "queued_command" and (queued.get("origin") or {}).get("kind") == "human" and isinstance(queued.get("prompt"), str):
+            found += [queued["prompt"]]
         if any(block.get("tool_use_id") in asked for block in blocks):
             answers = (row.get("toolUseResult") or {}).get("answers") if isinstance(row.get("toolUseResult"), dict) else None
             for answer in answers.values() if isinstance(answers, dict) else ():
