@@ -165,6 +165,7 @@ def fixtures():
                            {"session": "b", "folder": "-x", "name": None, "owned": 2, "total": 3}],
               "unpriced": {"claude-opus-9-9": {"replies": 3, "tokens": 9000}}, "agent_hours": 2.0, "wall_hours": 1.5,
               "tools": {"Bash": 5}, "breakdowns": {name: [["a", 600, 6.0], ["b", 400, 4.0]] for name in ("model", "role", "purpose", "validity", "speed", "day", "token kind")}}
+    counts["breakdowns"]["validity"] = [["kept", 600, 6.0], ["redone: judged again", 400, 4.0]]
     notes = {"title": "orchard 사용량", "findings": ["가장 큰 비용은 a입니다."], "cuts": ["a를 줄입니다."], "limits": ["하한값입니다."], "areas": {"a": "영역", "b": "영역"}}
     page, count = render(counts, notes)
 
@@ -172,7 +173,8 @@ def fixtures():
         results.append(ok)
         print(f"ok {name}" if ok else f"fail {name}")
 
-    step("findings come before the breakdowns", page.index("핵심 결과") < page.index("1. 용도별"))
+    step("findings come before the breakdowns", page.index("가장 큰 비용은 a입니다.") < page.index("1. 용도별"))
+    step("the window is shown in Korea's time zone", "1970-01-01 09:00 ~ 1970-01-02 09:00 (KST)" in page)
     step("an unpriced model is named in a warning", 'class="warn"' in page and "claude-opus-9-9" in page)
     step("a session started outside the project folder is counted", "그중 1개는" in page)
     step("purposes regroup into the agent's areas", page.count("<td>영역</td>") == 1)
@@ -185,6 +187,7 @@ def fixtures():
     compared, _ = render(counts, notes, earlier)
     step("a previous report is compared per day of window",
          "지난 보고서와 비교" in compared and "<td>하루 비용</td><td>$5.00</td><td>$10.00</td><td>+100%</td>" in compared and "지난 보고서와 비교" not in page)
+    step("the redone share is compared", "<td>다시 한 비용 비율</td><td>0.0%</td><td>40.0%</td>" in compared)
     print("PASS" if all(results) else "FAIL")
     return 0 if all(results) else 1
 

@@ -19,7 +19,8 @@ Prints the window, the price table's source and date, `WARNING unpriced <model>:
 of every dollar` for each model the table lacks, each session it took and why, then each breakdown as `<bucket>
 <tokens> <dollars> <share>` rows that add to 100%, and `buckets add to 100%` or `FAIL <breakdown> adds to <share>`.
 `--json` writes the same numbers for render-cost-report.py; `--keep` also keeps them as
-`<project-folder>/.homework/cost-reports/<window end>.json`, where the next run finds them, and prints `previous report:
+`<main checkout>/.homework/cost-reports/<project path or repository>/<window end>.json`, where the next run and the Stop
+hook's spend count find them, adds `/.homework/` to the repository's `info/exclude`, and prints `previous report:
 <path>`, the newest kept report whose window ended before this one's, or `previous report: none`. `fixtures` replays made-up transcripts and prints `ok` or
 `fail` per step and `PASS` or `FAIL`. Exits 0, 1 on a breakdown not adding up or a failed fixture, 2 on a call it cannot
 read. Standard library only, Python 3.14."""
@@ -29,6 +30,7 @@ import json
 import os
 import pathlib
 import re
+import subprocess
 import sys
 import tempfile
 import time
@@ -36,14 +38,15 @@ from datetime import datetime, timezone
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "lib"))
 import claude_config  # noqa: E402
+import cost  # noqa: E402
+from cost import TOKEN_KINDS, model_key, price_of, usage_of  # noqa: E402
 
 HERE = pathlib.Path(__file__).resolve().parent
-PRICE_TABLE = HERE.parent / "assets" / "price-table.json"
+PRICE_TABLE = cost.PRICE_TABLE
 FLAGS = {"--since", "--until", "--name", "--prices", "--json"}
 SWITCHES = {"--keep"}
 ACTIVE_GAP = 300  # seconds; a longer pause is the owner away, not work
 RERUN_SPAN = 1800  # seconds a rerun after a failure or a restarted session may reach back
-TOKEN_KINDS = ("input", "write_5m", "write_1h", "read", "output")
 TOKEN_NAMES = {"input": "input", "write_5m": "cache write 5m", "write_1h": "cache write 1h", "read": "cache read", "output": "output"}
 TASK = re.compile(r"(?:#|\btasks?\s+|/)(\d{2,6})\b")
 CHANGE = re.compile(r"\b(?:change|changes/)\s*(\d{1,6})\b")
@@ -101,33 +104,6 @@ def sessions_in(projects, since):
         sessions[(relative[0], relative[1])]["folder"] = relative[0]
     return {key: value for key, value in sessions.items()
             if any(path.stat().st_mtime >= since for path in [value["main"], *value["subagents"]] if path)}
-
-
-def model_key(model):
-    return re.sub(r"-\d{8}$", "", model or "")
-
-
-def price_of(table, model, usage):
-    """Dollars for one reply per token kind, None when the table lacks its model."""
-    row = table["models"].get(model_key(model))
-    if row is None:
-        return None
-    prompt = usage["input"] + usage["write_5m"] + usage["write_1h"] + usage["read"]
-    rates = row["over_100k"] if "over_100k" in row and prompt > 100_000 else row
-    times = (row.get("fast", 1) if usage["speed"] == "fast" else 1) * (table.get("geo_us", 1) if usage["geo"] == "us" else 1)
-    return {kind: usage[kind] * rates[kind] * times / 1e6 for kind in TOKEN_KINDS}
-
-
-def usage_of(entry):
-    raw = entry["message"]["usage"]
-    cache = raw.get("cache_creation") or {}
-    write_1h = cache.get("ephemeral_1h_input_tokens", 0) or 0
-    write_5m = cache.get("ephemeral_5m_input_tokens", 0) or 0
-    # an older transcript gives only the total cache write, which is priced as the 5-minute kind
-    write_5m += max((raw.get("cache_creation_input_tokens", 0) or 0) - write_1h - write_5m, 0)
-    return {"input": raw.get("input_tokens", 0) or 0, "write_5m": write_5m, "write_1h": write_1h,
-            "read": raw.get("cache_read_input_tokens", 0) or 0, "output": raw.get("output_tokens", 0) or 0,
-            "speed": raw.get("speed"), "geo": raw.get("inference_geo")}
 
 
 def role_of(name, subagent, meta, first_prompt):
@@ -348,12 +324,21 @@ def report(data):
 
 
 def keep(project, data):
-    """Keep this count beside the project's earlier ones; the newest earlier one, None when there is none."""
-    folder = pathlib.Path(project) / ".homework" / "cost-reports"
-    folder.mkdir(parents=True, exist_ok=True)
+    """Keep this count where the next run and the Stop hook's spend count find it, and add `/.homework/` to the repository's
+    `info/exclude`; the newest earlier count of the same project, None when there is none."""
+    folder = pathlib.Path(project).resolve()
+    common = subprocess.run(["git", "-C", str(folder), "rev-parse", "--path-format=absolute", "--git-common-dir"], capture_output=True, text=True)
+    common = pathlib.Path(common.stdout.strip()) if common.returncode == 0 and common.stdout.strip() else None
+    checkout = common.parent if common and common.name == ".git" else folder
+    # a worktree's count goes to its main checkout, under the project's path there, so every worktree finds it
+    inside = pathlib.Path(subprocess.run(["git", "-C", str(folder), "rev-parse", "--show-prefix"], capture_output=True, text=True).stdout.strip() or ".")
+    shelf = cost.reports(checkout) / ("-".join(inside.parts) or "repository")
+    shelf.mkdir(parents=True, exist_ok=True)
+    if common and common.name == ".git":
+        cost.exclude(common)
     name = time.strftime("%Y-%m-%dT%H%M", time.gmtime(data["window"][1])) + ".json"
-    earlier = sorted(path for path in folder.glob("*.json") if path.name < name)
-    (folder / name).write_text(json.dumps(data, ensure_ascii=False, indent=1))
+    earlier = sorted(path for path in shelf.glob("*.json") if path.name < name)
+    (shelf / name).write_text(json.dumps(data, ensure_ascii=False, indent=1))
     return earlier[-1] if earlier else None
 
 
@@ -389,8 +374,8 @@ def fixtures():
     write(projects / slug / "a.jsonl", [
         {"type": "custom-title", "customTitle": "orchard-worker"},
         user(0, "build it", inside),
-        reply(1, 10, "claude-opus-5-5", inside, output=50),
-        reply(1, 11, "claude-opus-5-5", inside, output=100),  # a streamed copy, larger
+        reply(1, 10, "claude-opus-5-5", inside, output=100),
+        reply(1, 11, "claude-opus-5-5", inside, output=50),  # a later streamed copy, smaller, so keeping the last copy fails
         reply(2, 20, "claude-opus-5-5", inside, speed="fast", geo="us"),
         reply(3, 30, "claude-haiku-5-5", inside, read=200_000),
         reply(4, 40, "claude-opus-9-9", inside),
@@ -434,6 +419,16 @@ def fixtures():
     first = keep(project, dict(data, window=[now - 9000, now - 3600]))
     second = keep(project, data)
     step("a kept report names the newest earlier one as previous", first is None and second is not None and second.name < f"{time.strftime('%Y-%m-%dT%H%M', time.gmtime(now))}.json")
+    main_checkout, worktree = folder / "repository", folder / "repository-worktree"
+    git = ["git", "-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid"]
+    subprocess.run(["git", "init", "-q", str(main_checkout)], check=True)
+    subprocess.run([*git, "-C", str(main_checkout), "commit", "-q", "--allow-empty", "-m", "start"], check=True)
+    subprocess.run(["git", "-C", str(main_checkout), "worktree", "add", "-q", str(worktree)], check=True)
+    keep(worktree, data)
+    shelf = main_checkout / ".homework" / "cost-reports" / "repository"
+    excluded = (main_checkout / ".git" / "info" / "exclude").read_text().splitlines()
+    step("a count kept from a worktree lands on the main checkout's shelf and is excluded",
+         len(list(shelf.glob("*.json"))) == 1 and not (worktree / ".homework").exists() and "/.homework/" in excluded)
     kinds = {bucket[0]: bucket for bucket in data["breakdowns"]["token kind"]}
     step("each token kind is priced at its own rate", abs(kinds["output"][2] - (3 * 0.002 + 0.002 * 2.2 + 100 * 2.5 / 1e6 + 2 * 0.001)) < 1e-9)
     step("every breakdown adds to 100%", added)

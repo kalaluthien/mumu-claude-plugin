@@ -10,7 +10,7 @@ Close a stretch of work so the next session starts ahead: keep what this session
 
 ## Domain
 
-- **Signal**: the Stop hook's sentence opening `Wrap-up signal:`, carrying lesson points `<p>` of threshold `<t>`, this session's first retro `<f>`: `due`, `asked` or `at <n> of <limit> tool calls`, and memory files changed `<m>` of limit `<l>`. With none in sight, print this session's: `"${CLAUDE_PLUGIN_ROOT}/hooks/signal-wrap-up.py" ${CLAUDE_SESSION_ID}`.
+- **Signal**: the Stop hook's sentence opening `Wrap-up signal:`, carrying lesson points `<p>` of threshold `<t>`, this session's first retro `<f>`: `due`, `asked` or `at <n> of <limit> tool calls`, memory files changed `<m>` of limit `<l>`, and `cost report due` when this repository's spend since its last cost report passed its limit and hours. With none in sight, print this session's: `"${CLAUDE_PLUGIN_ROOT}/hooks/signal-wrap-up.py" ${CLAUDE_SESSION_ID}`.
 - **Memory**: what loads into an agent before it acts: instruction files, auto-memory, whose `MEMORY.md` index loads at start and each file only when read, and project skills, whose descriptions load at start.
 - **Instruction file**: a file that loads whole in every session: `CLAUDE.md`, `AGENTS.md` and each `rules/*.md` with no `paths:`, at `<config>` and in a project; the owner's "rules" means these, and "memory" the auto-memory.
 - **Memory file**: one situation, its lessons under it, since one lesson per file would push the index past its load limit. Its frontmatter is `name` (the file name without `.md`), `description` (the same words as its index line), and under `metadata:` `type` (`user`, `feedback`, `project` or `reference`), `confirmed` and `last-confirmed`, which Claude Code reads and `list-drift.py` checks; its body ends with a `When it applies:` line, the situation that should recall it, and a `When it is wrong:` line, the condition that would make it false. Its index line is `- [<title>](<file>.md) — <when it applies>`, since only the index is read before the situation arises; a `MEMORY.md` holds a title and index lines only.
@@ -27,7 +27,7 @@ Take every row whose condition holds, in order, and copy its playbook's steps ve
 | --- | --- |
 | `<p>` reaches `<t>`, this session's first retro `<f>` is `due`, or the owner asks to keep a lesson | [references/retro.md](references/retro.md) |
 | `<m>` reaches `<l>`, and `${CLAUDE_PLUGIN_ROOT}/skills/wrap-up/scripts/list-sessions.py due "${HOMEWORK_DATA:-${CLAUDE_PLUGIN_DATA}}/dejavu"` or `... due "${HOMEWORK_DATA:-${CLAUDE_PLUGIN_DATA}}/habit"` prints `due`; neither alone starts a dream | [references/dream.md](references/dream.md) |
-| the owner asks in their own words for a project's cost, token, usage or time breakdown | [references/cost.md](references/cost.md) |
+| the owner asks in their own words for a project's cost, token, usage or time breakdown, or the signal says `cost report due` | [references/cost.md](references/cost.md) |
 | typed with no signal and no row fits | [references/retro.md](references/retro.md) |
 
 ## Rules

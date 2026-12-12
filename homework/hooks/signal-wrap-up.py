@@ -20,6 +20,10 @@ hook neither asks nor writes.
 A stop, an outcome and a dream's end change that file one at a time, under a lock on `<home>.wrap-up.json.lock`, and replace it whole; a stop's
 `git` call gets 10 s, since every other change waits on it.
 Enabling the plugin for a project is the opt-in, so no arm step writes anything.
+Every stop in a repository adds the dollars of its transcript's and its subagents' lines written since the previous stop to
+`<main checkout>/.homework/cost-since-report.json`, which a cost report kept in `.homework/cost-reports/` starts again, and adds
+`/.homework/` to the repository's `info/exclude`; the sentence says `cost report due` once that spend reaches HOMEWORK_COST_LIMIT
+dollars (500) and HOMEWORK_COST_HOURS hours (24) passed since the last report or cue.
 """
 import fcntl
 import glob
@@ -31,6 +35,7 @@ import sys
 import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "lib"))
+import cost  # noqa: E402
 import memory_home  # noqa: E402
 import transcript  # noqa: E402
 
@@ -44,7 +49,7 @@ SESSIONS_KEPT = 200  # asked and pending keep the newest sessions only, so the s
 GIT_SECONDS = 10
 TEMPLATE = (transcript.SIGNAL + " {failures} failed tool calls and {calls} tool calls since the last stop "
             "make {points:g} lesson points of {threshold:g}; this session's first retro {first}; {memory} memory files changed since the last "
-            "dream, of {memory_limit}.")
+            "dream, of {memory_limit}; cost report {cost}.")
 ASK = " Run the wrap-up skill with this sentence before you stop."
 
 
@@ -58,11 +63,28 @@ def segment(entries):
 
 
 def toplevel(folder):
+    """The repository's top folder and its common git folder, the second None when git gave only the first."""
     try:
-        run = subprocess.run(["git", "-C", folder or ".", "rev-parse", "--show-toplevel"], capture_output=True, text=True, timeout=GIT_SECONDS)
+        run = subprocess.run(["git", "-C", folder or ".", "rev-parse", "--show-toplevel", "--path-format=absolute", "--git-common-dir"],
+                             capture_output=True, text=True, timeout=GIT_SECONDS)
     except subprocess.TimeoutExpired:
-        return None
-    return run.stdout.strip() if run.returncode == 0 else None
+        return None, None
+    lines = run.stdout.split("\n") if run.returncode == 0 else []
+    return (lines[0].strip() or None) if lines else None, (lines[1].strip() or None) if len(lines) > 1 else None
+
+
+def cost_cue(transcript_path, common, may_cue):
+    """`due: ...` when this repository's spend since its last cost report passed the limit and hours, else `not due ...`; the spend is the
+    main checkout's, shared by its worktrees."""
+    if not common or not os.path.isdir(common):
+        return "not counted"
+    checkout = os.path.dirname(os.path.normpath(common)) if os.path.basename(os.path.normpath(common)) == ".git" else common
+    subagents = glob.glob(os.path.join(glob.escape(transcript_path.removesuffix(".jsonl")), "subagents", "**", "*.jsonl"), recursive=True)
+    try:
+        spent, limit, due = cost.add(checkout, common, [transcript_path, *subagents], may_cue)
+    except OSError:
+        return "not counted"
+    return f"{'due' if due else 'not due'}: ${spent:,.0f} spent in this repository since its last cost report, of ${limit:,.0f}"
 
 
 def counts(entries):
@@ -157,10 +179,16 @@ def hook():
     # a session past a short fix owes one retro, whatever the lesson threshold, which other sessions' outcomes move
     first = first_retro(found, session in state["asked"]) == "due"
     lesson = found["points"] >= threshold
-    if not payload.get("stop_hook_active") and not just_asked and (lesson or first) and toplevel(payload.get("cwd")):
-        reason = sentence(dict(found, memory=changed_memory(state["dreamed"]), first=first_retro(found, False)), threshold) + ASK
-        state["asked"].pop(session, None)
-        state["asked"][session] = stops
+    top, common = toplevel(payload.get("cwd"))
+    # every stop counts its spend, even one that asks nothing, so the ledger misses no reply
+    asks = not payload.get("stop_hook_active") and not just_asked
+    cue = cost_cue(payload.get("transcript_path") or "", common, asks) if top else "not counted"
+    if asks and (lesson or first or cue.startswith("due")) and top:
+        reason = sentence(dict(found, memory=changed_memory(state["dreamed"]), first=first_retro(found, False), cost=cue), threshold) + ASK
+        # a cost cue alone leaves the session's retro and lesson asks as they were, since its own hours keep it from repeating
+        if lesson or first:
+            state["asked"].pop(session, None)
+            state["asked"][session] = stops
         # only a lesson ask's outcome tunes the lesson threshold
         if lesson:
             state["pending"].pop(session, None)
@@ -212,7 +240,7 @@ def main(args):
         state = load(home or os.devnull)
         found = counts(entries)
         asked = any(transcript.asked_at(entry) for entry in entries)
-        print(sentence(dict(found, memory=changed_memory(state["dreamed"]) if home else 0, first=first_retro(found, asked)), state["threshold"]))
+        print(sentence(dict(found, memory=changed_memory(state["dreamed"]) if home else 0, first=first_retro(found, asked), cost="not counted"), state["threshold"]))
         return 0
     print(__doc__, file=sys.stderr)
     return 2
