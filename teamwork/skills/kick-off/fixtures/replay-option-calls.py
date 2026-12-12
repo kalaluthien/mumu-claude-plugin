@@ -152,7 +152,7 @@ NAMED = ((LANDING, [], "required: verb"),
          ("skills/kick-off/fixtures/replay-local-landing.py", ["x"], "unexpected argument x"),
          ("skills/kick-off/fixtures/replay-landing-scenario.py", ["--verbose", "y"], "unexpected argument y"))
 # a call whose input cannot be used ends in one line naming it, exit 1
-ENDED = ()
+ENDED = ((K + "use-board.py", ["file", "--title", "x", "--body", "nosuch.md", "--scope", "", "--repository", "."], "resolves from --repository"),)
 # a call that is read and what it prints
 READ = ((K + "use-board.py", ["backtest"], "too few closed tasks"),)
 # a start, the model and effort it is asked for, and those it launches; only a manager asked for others is told so

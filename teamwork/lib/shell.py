@@ -20,6 +20,7 @@ FLAG = "--repository"
 WORKTREE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*")
 WORKTREES = pathlib.PurePath(".claude") / "worktrees"
 INSTALL = {"herdr": "https://herdr.dev"}
+entered = None  # the folder `--repository` moved into, so a missing relative file can say where it was looked for
 ceiling = None  # seconds no tool call outlasts, set by a caller whose host kills it sooner than the tool's own limit
 
 
@@ -112,6 +113,8 @@ def command(doc, verbs, args=None, types=None):
         print(f"{prog}: {e}", file=sys.stderr)
         sys.exit(2)
     except (OSError, LookupError, subprocess.CalledProcessError) as e:
+        if entered and isinstance(e, FileNotFoundError) and isinstance(e.filename, str) and not os.path.isabs(e.filename):
+            sys.exit(f"{prog}: {e}; looked for {os.path.join(entered, e.filename)}, since a relative file resolves from {FLAG} {entered}")
         sys.exit(f"{prog}: {e}")
 
 
@@ -140,6 +143,8 @@ def enter(args, doc):
     except OSError as e:
         print(f"{FLAG}: {folder}: {e.strerror}", file=sys.stderr)
         sys.exit(2)
+    global entered
+    entered = os.getcwd()
     if common_folder() is None:
         print(f"{FLAG}: {folder} is in no git repository.", file=sys.stderr)
         sys.exit(2)
