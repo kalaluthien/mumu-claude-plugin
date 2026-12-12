@@ -1,12 +1,12 @@
 ---
 name: wrap-up
-description: Use when a wrap-up signal arrives, or to keep a lesson.
+description: Use when a wrap-up signal arrives, to keep a lesson, or when the owner asks for a project's cost, token or time breakdown.
 user-invocable: false
 ---
 
 # wrap-up
 
-Close a stretch of work so the next session starts ahead: keep what this session learned (retro), and tidy what earlier sessions kept, find what keeps going wrong and learn how the owner works (dream).
+Close a stretch of work so the next session starts ahead: keep what this session learned (retro), tidy what earlier sessions kept, find what keeps going wrong and learn how the owner works (dream), and show what a project's work cost (cost).
 
 ## Domain
 
@@ -27,6 +27,7 @@ Take every row whose condition holds, in order, and copy its playbook's steps ve
 | --- | --- |
 | `<p>` reaches `<t>`, this session's first retro `<f>` is `due`, or the owner asks to keep a lesson | [references/retro.md](references/retro.md) |
 | `<m>` reaches `<l>`, and `${CLAUDE_PLUGIN_ROOT}/skills/wrap-up/scripts/list-sessions.py due "${HOMEWORK_DATA:-${CLAUDE_PLUGIN_DATA}}/dejavu"` or `... due "${HOMEWORK_DATA:-${CLAUDE_PLUGIN_DATA}}/habit"` prints `due`; neither alone starts a dream | [references/dream.md](references/dream.md) |
+| the owner asks in their own words for a project's cost, token, usage or time breakdown | [references/cost.md](references/cost.md) |
 | typed with no signal and no row fits | [references/retro.md](references/retro.md) |
 
 ## Rules
