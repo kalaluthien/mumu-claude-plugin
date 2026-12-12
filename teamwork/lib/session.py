@@ -166,7 +166,7 @@ def team_live(me, listed, scoped, feed):
     return {"labels": labels(me, listed, scoped),
             "screens": {name: screen(by_name[name].get("pane_id")) for name in team if by_name[name].get("agent_status") == "blocked"},
             "background": {name: coding_agent.background(session_of[name]) for name in team
-                           if by_name[name].get("agent_status") in ("idle", "done") and model.role_of(name) != model.Role.SENTINEL},
+                           if by_name[name].get("agent_status") in ("idle", "done")},
             "runs": coding_agent.runs(list(session_of.values())),
             "push": bool(feed) and coding_agent.remote_control((me.get("agent_session") or {}).get("value"))}
 

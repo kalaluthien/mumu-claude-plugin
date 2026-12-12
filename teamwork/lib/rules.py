@@ -249,7 +249,7 @@ def waiting(task, open_tasks, blockers):
 
 def members(me, listed):
     return [agent["name"] for agent in listed if agent.get("workspace_id") == me.get("workspace_id") and agent is not me
-            and model.role_of(agent.get("name")) in (model.Role.WORKER, model.Role.SENTINEL)]
+            and model.role_of(agent.get("name")) == model.Role.WORKER]
 
 
 def watching(me, listed):
@@ -264,8 +264,8 @@ def crowding(me, listed):
 
 
 def manager_gone(me, listed):
-    """Whether a worker or sentinel has no live manager, or its `-next` successor, in its workspace."""
-    return model.role_of(me.get("name")) in (model.Role.WORKER, model.Role.SENTINEL) and not any(
+    """Whether a worker has no live manager, or its `-next` successor, in its workspace."""
+    return model.role_of(me.get("name")) == model.Role.WORKER and not any(
         model.role_of((agent.get("name") or "").removesuffix("-next")) == model.Role.MANAGER and agent.get("workspace_id") == me.get("workspace_id") for agent in listed)
 
 
@@ -314,7 +314,7 @@ def covered_files(task):
 
 def rebalance_lines(team, found, open_tasks, blockers):
     """`rebalance` lines for the manager's tasks FOUND: a worker with a queue of waiting tasks, and a task that waits on another only for a file both change."""
-    workers = [name for name in team if not name.endswith("-sentinel")]
+    workers = list(team)
     parked = {number for number, task in open_tasks.items() if model.status(task).parked}
     # a parked task joins no queue, and a wait on it is none a rebalance can move
     waits = {task["number"]: [blocker for blocker in blockers.get(task["number"], []) if blocker not in parked] for task in found if task["number"] not in parked}
@@ -363,7 +363,7 @@ def manager_gaps(me, listed, data, live, clock, limits=LIMITS, readings=None, fe
             lines.append(f"blocked {name} (pane {by[name].get('pane_id')}): it waits at a tool-use prompt; tell the owner this screen, then answer by the manager's Triage row for a tool prompt once the owner says so: {choices}")
         elif merged and not held:  # a merged change is news only once its worker has nothing left to do
             lines.append(f"merged {' '.join(f'#{number}' for number in merged)} by {name}: it holds nothing open; close it and clean its worktree")
-        elif status in ("idle", "done") and model.role_of(name) != model.Role.SENTINEL and not live["background"].get(name) \
+        elif status in ("idle", "done") and not live["background"].get(name) \
                 and (not held or any(not waiting(task, open_tasks, blockers) and not model.status(task).asking for task in held)):
             lines.append(f"idle {name}: holds {' '.join(f'#{task['number']}' for task in held) or 'nothing open'}; give it its next step, answer what it waits on, or close it when it holds nothing open")
     lines += rebalance_lines(team, found, open_tasks, blockers)
@@ -421,8 +421,8 @@ def worker_gaps(me, data, clock, epoch, waited, read_of, limits=LIMITS):
 
 ANY, OWN = "any", "own"  # OWN: only on a change whose branch the writer's name owns
 TEAM = {"manager": ANY, "worker": ANY, None: ANY}
-# kind of record -> {role: where it may write it}; None is a session in no team, such as the owner's own; a sentinel only reports
-MAY = {"comment": {**TEAM, "sentinel": ANY},
+# kind of record -> {role: where it may write it}; None is a session in no team, such as the owner's own
+MAY = {"comment": TEAM,
        "decision": TEAM,
        "hold": TEAM,  # who holds a task, which `hold` sets with no decider named
        "owner decision": {"manager": ANY, "worker": ANY},  # the typed-words check, not the role, keeps it the owner's

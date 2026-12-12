@@ -160,29 +160,27 @@ def two_managers(box):
 
 
 def worker_placement(box):
-    """A worker and a sentinel started from a pane in another workspace land in their manager's; one naming a manager not live
+    """A worker started from a pane in another workspace lands in its manager's; one naming a manager not live
     is refused with nothing opened, and no placement flag is taken."""
     box.herdr([*TEAM, agent("other-task-worker", 1, "idle", "w2")])
     before = workspaces(box)
-    outs = [start(box, "w2:p1", "place-task-worker", "worker place-task-worker manager teamwork-manager git+file:///tmp/board/.git/refs/teamwork-blackboard/teamwork/1"),
-            start(box, "w2:p1", "place-duty-sentinel", "sentinel place-duty-sentinel manager teamwork-manager x")]
+    outs = [start(box, "w2:p1", "place-task-worker", "worker place-task-worker manager teamwork-manager git+file:///tmp/board/.git/refs/teamwork-blackboard/teamwork/1")]
     tabs_before = tabs(box)
     refused = [start(box, "w1:p1", "lost-task-worker", "worker lost-task-worker manager gone-manager git+file:///tmp/board/.git/refs/teamwork-blackboard/teamwork/1"),
                *(start(box, "w1:p1", "flag-task-worker", "worker flag-task-worker manager teamwork-manager git+file:///tmp/board/.git/refs/teamwork-blackboard/teamwork/1", *flags)
                  for flags in (["--team"], ["--beside", "teamwork-manager"]))]
-    ok = all(code == 0 for code, _ in outs) and listed(box, "place-task-worker").get("workspace_id") == listed(box, "place-duty-sentinel").get("workspace_id") == "w1" \
+    ok = all(code == 0 for code, _ in outs) and listed(box, "place-task-worker").get("workspace_id") == "w1" \
         and workspaces(box) == before and tabs(box) == tabs_before \
         and refused[0][0] == 1 and "gone-manager is not live" in refused[0][1] and all(code == 2 for code, _ in refused[1:])
     return ok, "\n".join(out for _, out in outs + refused)
 
 
 def worker_workspace(box):
-    """A name ending in one role whose kick-off arguments name another is refused with nothing opened, since a worker or sentinel
+    """A name ending in one role whose kick-off arguments name another is refused with nothing opened, since a worker
     read as a manager would get a workspace of its own outside its team."""
     box.herdr(TEAM)
     before, tabs_before = workspaces(box), tabs(box)
     refused = [start(box, "w1:p1", "stray-task-worker", "manager stray-task-worker"),
-               start(box, "w1:p1", "stray-duty-sentinel", "teamwork-manager"),
                start(box, "w1:p1", "stray-other-manager", "worker stray-other-manager manager teamwork-manager git+file:///tmp/board/.git/refs/teamwork-blackboard/teamwork/1")]
     ok = all(code == 2 and "kick-off arguments start a" in out for code, out in refused) and workspaces(box) == before and tabs(box) == tabs_before
     return ok, "\n".join(out for _, out in refused)
@@ -194,7 +192,6 @@ def role_names(box):
     box.herdr([agent("teamwork-manager", 1, "idle", **recorded(box, "teamwork-manager")), *TEAM[1:]])
     long_stem = "x" * 40
     allowed = [start(box, "w1:p1", f"{long_stem}-worker", f"worker {long_stem}-worker manager teamwork-manager git+file:///tmp/board/.git/refs/teamwork-blackboard/teamwork/1"),
-               start(box, "w1:p1", "duty-sentinel", "sentinel duty-sentinel manager teamwork-manager x"),
                start(box, "w1:p1", "odd-manager", "odd"),
                start(box, "w1:p1", "teamwork-manager-next", "succeed teamwork-manager")]
     tabs_before = tabs(box)
@@ -342,18 +339,18 @@ def heartbeat_start(box):
 
 
 def startup_context(box):
-    """The SessionStart context of a worker or sentinel at a fresh start, one whose board read fails included, names the kick-off skill and holds it off every
+    """The SessionStart context of a worker at a fresh start, one whose board read fails included, names the kick-off skill and holds it off every
     heartbeat line until its prompt arrives; on a resume, a compaction or a clear, with no source, or for a manager, it names the playbook."""
-    box.herdr((*TEAM, agent("fixture-duty-sentinel", 4, "idle")))
+    box.herdr(TEAM)
 
     def context(pane, source=None, **options):
         return hook(box, pane, {"hook_event_name": "SessionStart", "session_id": "", **({"source": source} if source else {})}, **options)
 
-    held = [context("w1:p2", "startup"), context("w1:p4", "startup"), context("w1:p2", "startup", cwd=box.work)]
-    followed = [*(context(pane, source) for pane in ("w1:p2", "w1:p4") for source in ("resume", "compact", "clear", None)), context("w1:p1", "startup", cwd=box.work)]
+    held = [context("w1:p2", "startup"), context("w1:p2", "startup", cwd=box.work)]
+    followed = [*(context(pane, source) for pane in ("w1:p2",) for source in ("resume", "compact", "clear", None)), context("w1:p1", "startup", cwd=box.work)]
     hold = "run the teamwork:kick-off skill with the arguments of your kick-off prompt, and act on no heartbeat line before that prompt arrives."
-    return all(re.fullmatch(rf"You are \S+, a teamwork (worker|sentinel): {re.escape(hold)}", (out.splitlines() or [""])[0]) for out in held) \
-        and all(re.match(r"You are \S+, a teamwork (worker|sentinel|manager): follow \S+/\1\.md\.", out) for out in followed), "\n".join([*held, *followed])
+    return all(re.fullmatch(rf"You are \S+, a teamwork worker: {re.escape(hold)}", (out.splitlines() or [""])[0]) for out in held) \
+        and all(re.match(r"You are \S+, a teamwork (worker|manager): follow \S+/\1\.md\.", out) for out in followed), "\n".join([*held, *followed])
 
 
 def resumed_without_name(box):

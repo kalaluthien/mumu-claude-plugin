@@ -356,7 +356,7 @@ theorem changes_inv (es : List Event) (ht : ∀ e ∈ es, e.tool = true) : Chang
 
 /-! Each session and worktree step's promise. -/
 
-/-- G19, A6: a start refuses a live name, a name of another role, a worker with no task, and a worker or sentinel with no live manager. -/
+/-- G19, A6: a start refuses a live name, a name of another role, a worker with no task, and a worker with no live manager. -/
 theorem start_refusals {w w' : World} {n : Name} {role : Role} {task : Bool} {m : Option Name}
     (h : step w (.start n role task m) = .ok w') :
     w.sessions[n]? ≠ some .live ∧ w.sessions[n]? ≠ some .starting ∧ strictRole n = some role ∧
@@ -445,7 +445,7 @@ theorem one_open_change_per_branch {w w' : World} {n : Nat} {br base : Name} {wr
     · rename_i ho; simpa using ho
 
 /-- D10: a merge is kept only from a worker on a branch it owns or holding an open task the change cites, or from a session in no team; never
-from a manager or a sentinel. -/
+from a manager. -/
 theorem merge_requires_owner {w w' : World} {n named head : Nat} {sd an mb cl po : Bool} {ea : Option Nat} {wr : Writer} {cited : List Nat}
     (h : step w (.merge n named head sd an mb cl po ea wr cited) = .ok w') : ∃ c, w.changes[n]? = some c ∧ (mayLand wr c.branch = true ∨
       wr.role = some .worker ∧ ∃ t ∈ cited, ∃ x, w.board[t]? = some x ∧ x.state = .open ∧ ((holders x.comments).getD []).contains wr.name = true) := by

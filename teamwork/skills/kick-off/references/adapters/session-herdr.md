@@ -4,7 +4,7 @@ Each session is a herdr agent in a pane, shown by a tab, a team's tabs sharing o
 
 | operation | how |
 | --- | --- |
-| `start` | `use-session.py start <name> <cwd> "<kick-off arguments>" --model <m> --effort <e> [--allow <tool>] [--steer <key>] [--channel <plugin>]`, the model by tier, `--channel` a sentinel's alone; a start it cannot finish names the read that shows it (`herdr pane read <pane>`), so start no second one while it is live |
+| `start` | `use-session.py start <name> <cwd> "<kick-off arguments>" --model <m> --effort <e> [--allow <tool>] [--steer <key>]`, the model by tier; a start it cannot finish names the read that shows it (`herdr pane read <pane>`), so start no second one while it is live |
 | `close` | `use-session.py close <name>` |
 | `rename` | `use-session.py rename <name>`; a manager also `herdr workspace rename <workspace> <project>` |
 | `list` | `use-session.py list` |

@@ -52,11 +52,11 @@ class Refused(LookupError):
 
 
 class Role(enum.StrEnum):
-    MANAGER, WORKER, SENTINEL = "manager", "worker", "sentinel"
+    MANAGER, WORKER = "manager", "worker"
 
 
-# `<project>-manager`, `<task>-worker`, `<duty>-sentinel`, each `-next` for a successor
-NAME_FORM = re.compile(r"([a-z0-9]+(?:-[a-z0-9]+)*?)-(manager|worker|sentinel)(-next)?")
+# `<project>-manager`, `<task>-worker`, each `-next` for a successor
+NAME_FORM = re.compile(r"([a-z0-9]+(?:-[a-z0-9]+)*?)-(manager|worker)(-next)?")
 
 
 def role_of(name):

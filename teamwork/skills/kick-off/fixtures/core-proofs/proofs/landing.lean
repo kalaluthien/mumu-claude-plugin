@@ -41,7 +41,7 @@ def sentBackAfter (c : Change) (sha : Nat) : Option Nat :=
   | some v => if v.approve then none else some v.sha
   | none => none
 
-/-- `rules.MAY` for `change` and `merge`: a worker on a branch it owns, or a session in no team; never a manager or a sentinel (D10, D12). -/
+/-- `rules.MAY` for `change` and `merge`: a worker on a branch it owns, or a session in no team; never a manager (D10, D12). -/
 def mayLand (w : Writer) (branch : Name) : Bool :=
   match w.role with
   | none => true

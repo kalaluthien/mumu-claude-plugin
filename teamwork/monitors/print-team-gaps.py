@@ -30,7 +30,7 @@ REFRESH = 900  # a change made outside the team sends no signal
 SKEW = 5  # seconds the board's clock may differ from ours
 
 MANAGER_GONE = ("manager gone: no manager lives in your workspace, so no one reads your reports or answers your asks; finish the step at hand, "
-                "then tell the owner in your tab and wait for the next manager, or, as a sentinel, do as your playbook's Manager ends says")
+                "then tell the owner in your tab and wait for the next manager")
 
 
 def main(options):

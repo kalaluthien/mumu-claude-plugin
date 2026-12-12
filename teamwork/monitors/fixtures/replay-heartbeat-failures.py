@@ -11,7 +11,7 @@ commands that fail while a flag file exists, and print `ok <case>` or `fail <cas
   polls fail and keeps running, then routes a task filed after the list is whole again;
 - `no-repository`: a manager's heartbeat run outside a repository prints nothing;
 - `start-role`: SessionStart prints a manager's role line and its gaps, the role line and one `error gaps:` line when the gap read fails, and the role line alone outside a repository;
-- `manager-gone`: a sentinel's and a worker's heartbeat print one `manager gone` line each time no manager lives in their workspace, none while only the successor `-manager-next` and a nameless pane live, a manager in another workspace not counting,
+- `manager-gone`: a worker's heartbeat prints one `manager gone` line each time no manager lives in its workspace, none while only the successor `-manager-next` and a nameless pane live, a manager in another workspace not counting,
   and a session with no team role prints none; no heartbeat prints an `error` line, and the worker, which holds nothing, gets one `holds nothing` line;
 - `sub-folder question`: the heartbeat of a manager at the repository root prints one `answer`, `feed` and `route` line each for tasks filed in a sub-folder, owner question included, and no `superseded twice` line, as `decide` refuses a second supersede,
   though the folder's own manager watches a worker, and no `route` line for a sub-folder task held by that manager's worker or by a tab of its workspace, but one for a root task its worker holds; the folder's manager prints its own tasks' lines, a `route` line for one held outside its workspace included, and none of the root's, its idle worker holding a root task;
@@ -158,32 +158,32 @@ def start_role(cases):
 def manager_gone(cases):
     with replay_probe.scratch("heartbeat-gone-") as work:
         sandbox, manager, worker = Team(work).sandbox, MANAGER, WORKER
-        sentinel, plain = replay_probe.agent("x-sentinel", 3, "idle"), replay_probe.agent("probe-shell", 4, "idle")
+        plain = replay_probe.agent("probe-shell", 4, "idle")
         elsewhere = replay_probe.agent("y-manager", 5, "working", workspace="w2")
-        sandbox.herdr([manager, worker, sentinel, plain, elsewhere])
-        panes = {"sentinel": "w1:p3", "worker": "w1:p2", "plain": "w1:p4"}
-        with sandbox.monitor(panes["sentinel"], POLLS, work / "sentinel.log") as watch, sandbox.monitor(panes["worker"], POLLS, work / "worker.log") as mine, \
+        sandbox.herdr([manager, worker, plain, elsewhere])
+        panes = {"worker": "w1:p2", "plain": "w1:p4"}
+        with sandbox.monitor(panes["worker"], POLLS, work / "worker.log") as mine, \
                 sandbox.monitor(panes["plain"], POLLS, work / "plain.log") as other:
-            live = {"sentinel": watch, "worker": mine, "plain": other}
+            live = {"worker": mine, "plain": other}
             def gone_lines(settled):
                 return settled and {name: monitor.text().count("manager gone") for name, monitor in live.items()}
 
             def left(times):
-                sandbox.herdr([worker, sentinel, plain, elsewhere])
-                return gone_lines(all(monitor.until(lambda: monitor.text().count("manager gone") == times) for monitor in (watch, mine))
+                sandbox.herdr([worker, plain, elsewhere])
+                return gone_lines(all(monitor.until(lambda: monitor.text().count("manager gone") == times) for monitor in (mine,))
                                   and all(monitor.polls(3) for monitor in live.values()))
 
             calm = gone_lines(all(monitor.polls(3) for monitor in live.values()))
             nameless = {**replay_probe.agent("shell", 7), "name": None}  # herdr lists a pane no session named with no name
-            sandbox.herdr([nameless, replay_probe.agent("x-manager-next", 1, "working"), worker, sentinel, plain, elsewhere])
+            sandbox.herdr([nameless, replay_probe.agent("x-manager-next", 1, "working"), worker, plain, elsewhere])
             successor = gone_lines(all(monitor.polls(3) for monitor in live.values()))
             first = left(1)
-            sandbox.herdr([manager, worker, sentinel, plain, elsewhere])
+            sandbox.herdr([manager, worker, plain, elsewhere])
             back = gone_lines(all(monitor.polls(3) for monitor in live.values()))
             counts = left(2)
             errors = [line for monitor in live.values() for line in monitor.text().splitlines() if line.startswith("error ")]
-            none = {"sentinel": 0, "worker": 0, "plain": 0}
-            cases.step("manager-gone", calm == none and successor == none and first == back == {"sentinel": 1, "worker": 1, "plain": 0} and counts == {"sentinel": 2, "worker": 2, "plain": 0}
+            none = {"worker": 0, "plain": 0}
+            cases.step("manager-gone", calm == none and successor == none and first == back == {"worker": 1, "plain": 0} and counts == {"worker": 2, "plain": 0}
                        and mine.text().count("holds nothing:") == 1 and not errors,
                        f"with the manager: {calm}; with only its successor: {successor}; after it left: {first}; back: {back}; after it left again: {counts}; errors: {errors};"
                        f" the worker's: {mine.text()!r}")

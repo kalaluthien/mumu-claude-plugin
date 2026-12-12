@@ -37,7 +37,6 @@ The words below name the parts of a team.
 - **task**: one unit of work, with a goal and checks that fail before the change and pass after it.
 - **worker**: a session that builds one task in its own git worktree, a separate copy of the repository.
 - **judge**: a fresh reviewer that runs the task's checks and answers `approve` or `fix`.
-- **sentinel**: a light session for one duty that never ends, such as answering comments on a page.
 - **board**: the tasks and their comments, kept in your repository's git under `refs/teamwork-blackboard`, never on GitHub.
 - **`BLOCKED:` and `DECIDED:`**: a worker's question on a task, and the answer that binds every later session until a newer one replaces it.
 
@@ -61,11 +60,11 @@ One task spends several sessions' worth of usage, since each worker is a session
 
 ### What runs by itself
 
-You call none of these. The [`kick-off` skill](teamwork/skills/kick-off/SKILL.md) starts the manager, worker and sentinel roles. Ask the manager for a sentinel, or to hand over to a fresh manager when its context grows long.
+You call none of these. The [`kick-off` skill](teamwork/skills/kick-off/SKILL.md) starts the manager and worker roles. Ask the manager to hand over to a fresh manager when its context grows long.
 
 | part | when it runs | what it does |
 | --- | --- | --- |
-| [`route-event.py`](teamwork/hooks/route-event.py) hook | a session starts | tells a manager, worker or sentinel its role and what waits on it |
+| [`route-event.py`](teamwork/hooks/route-event.py) hook | a session starts | tells a manager or worker its role and what waits on it |
 | `route-event.py` hook | a session runs a shell command | refuses a call of a teamwork script that does not exist; in a team session, also a write to a GitHub issue and a worker's `cd` into your main checkout |
 | `route-event.py` hook | a worker tries to stop | sends it back once while a task it holds waits on the worker and no subagent, background command, monitor or workflow of it still runs |
 | [`print-team-gaps.py`](teamwork/monitors/print-team-gaps.py), the `heartbeat` monitor | a manager has a worker, and in each worker | shows the manager new reports and where the board and the team disagree, and tells a worker of an answer, a changed task or an ended wait |

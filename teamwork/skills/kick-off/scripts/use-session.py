@@ -4,7 +4,7 @@
 # ///
 """Do one session operation in herdr: start, close, list, answer, rename or tell a session, and print the steering lines, the pane call, Remote Control or a hand-off's history.
 
-usage: use-session.py start <name> <cwd> <kick-off arguments> --model <model> --effort <effort> [--allow <tool>]... [--steer <key>]... [--channel <plugin>]...
+usage: use-session.py start <name> <cwd> <kick-off arguments> --model <model> --effort <effort> [--allow <tool>]... [--steer <key>]...
 usage: use-session.py close <name> [--force] [--remove-worktree]
 usage: use-session.py list [--me]
 usage: use-session.py answer <name> <choice>
@@ -15,7 +15,7 @@ usage: use-session.py pane
 usage: use-session.py remote
 usage: use-session.py history <hand-off> [--grep <regex>] [--last <n>]
 
-`--repository <folder>` names the checkout whose repository a session joins. `start` places a worker or sentinel in its manager's workspace, a successor
+`--repository <folder>` names the checkout whose repository a session joins. `start` places a worker in its manager's workspace, a successor
 `<p>-next` (`succeed <p>`) in p's unless another project's manager shares it, any other manager in a workspace of its own, and sends its kick-off; a successor's
 kick-off ends `hand-off: <file>`, the file `.teamwork/succession/<p>-next.md` it writes first from herdr's session id of p and the board: a summary of the open
 tasks, p's live team and the open questions, then p's transcript and those p succeeded from, newest first, refusing to start with a field it cannot fill; a worker
@@ -44,7 +44,7 @@ import session  # noqa: E402
 import shell  # noqa: E402
 
 TIERS = {"open": "fable", "deep": "opus", "mid": "sonnet", "light": "haiku"}  # agent-claude.md's Tier by work table
-FORMS = "`<task>-worker`, `<duty>-sentinel`, `<project>-manager` or `<manager>-next`"
+FORMS = "`<task>-worker`, `<project>-manager` or `<manager>-next`"
 WORKER_KICKOFF = re.compile(r"worker \S+ manager \S+ git\+file://\S*/refs/teamwork-blackboard/(\S+/)?\d+(#comment-\d+)?")
 # kept TEAMWORK_START_SESSION_TIMEOUT as a seam: a replay waits seconds, not the time a live session gets
 # kept TEAMWORK_CLOSE_SESSION_TIMEOUT as a seam: the same
@@ -79,20 +79,16 @@ def wait(seconds, done, nudge=lambda: None):
 
 def start(options):
     name, args = options.name, options.kick_off_arguments
-    role = next((each for each in ("worker", "sentinel") if args.startswith(each + " ")), "manager")
+    role = "worker" if args.startswith("worker ") else "manager"
     off = agent.TOOLS_OFF[role].split(",")
     if (named := model.role_of(name.removesuffix("-next"))) is None:  # the heartbeat and hooks know a role by its name's suffix
         return refuse(f"{name} ends in no role suffix: name it {FORMS}.")
     if named != role:  # a worker read as a manager would get a workspace of its own, outside its team
-        return refuse(f"{name} is named a {named} but its kick-off arguments start a {role}: a worker or sentinel kick-off begins `{named} <name> manager <manager>`.")
+        return refuse(f"{name} is named a {named} but its kick-off arguments start a {role}: a worker kick-off begins `{named} <name> manager <manager>`.")
     if role == "worker" and not WORKER_KICKOFF.fullmatch(args):
         return refuse("a worker starts on its task: its kick-off arguments are exactly `worker <name> manager <manager> <task url>`, the url copied from the board.")
     if options.model in TIERS:  # a tier word reaches claude as a model name, which it refuses
         return refuse(f"--model {options.model}: a tier, not a model; pass {TIERS[options.model]}.")
-    if options.channel and role != "sentinel":  # a channel delivers messages at any time, which only a standing duty waits for
-        return refuse(f"--channel: only a sentinel listens on a channel, and {name} is a {role}.")
-    if "" in options.channel:
-        return refuse("--channel: a plugin name is empty.")
     if stray := sorted(set(options.allow) - set(off)):
         return refuse(f"--allow {', '.join(stray)}: not a tool this role has off, which is {', '.join(off)}")
     try:
@@ -139,7 +135,7 @@ def start(options):
         place = session.open_tab(workspace, cwd, name) if workspace else session.open_workspace(cwd, model.project(name))
         session.rename(place, name)
         pane = place["pane_id"]
-        session.start(name, pane, agent.KIND, agent.command(name, str(PLUGIN), *model_effort, [tool for tool in off if tool not in options.allow], list(dict.fromkeys(options.channel))), START_TIMEOUT)
+        session.start(name, pane, agent.KIND, agent.command(name, str(PLUGIN), *model_effort, [tool for tool in off if tool not in options.allow]), START_TIMEOUT)
         # a session a heartbeat event set working before herdr read it ready takes a typed prompt all the same
         if not wait(START_TIMEOUT, lambda: ((session.agent(name) or {}).get("interactive_ready") or status() == "working") and status() != "blocked", trust):
             raise RuntimeError(f"{name} not ready after {START_TIMEOUT:g}s")
@@ -375,7 +371,7 @@ def remote(_options):
           "inactive: Remote Control is off in this session; send no push, and keep the step in your tab.")
 
 
-shell.command(__doc__, {"start": (start, "<name> <cwd> <kick-off-arguments> --model=! --effort=! --allow=* --steer=* --channel=*"),
+shell.command(__doc__, {"start": (start, "<name> <cwd> <kick-off-arguments> --model=! --effort=! --allow=* --steer=*"),
                         "close": (close, "<name> --force --remove-worktree"), "list": (list_sessions, "--me"), "answer": (answer, "<name> <choice>"),
                         "rename": (rename, "<name>"), "tell": (tell, "<name> <text-file>"), "steer": (steer, "<key>..."), "pane": (pane, ""), "remote": (remote, ""),
                         "history": (history, "<hand-off> --grep= --last=")}, types={"last": positive})

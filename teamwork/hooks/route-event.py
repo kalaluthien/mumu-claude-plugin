@@ -183,7 +183,7 @@ def route(kind, event, role, me, listed, rows):
         except Exception as e:  # the role line comes whatever the gap read does
             gaps = [f"error gaps: {type(e).__name__}: {e}; the heartbeat reads them again"]
         step = ("run the teamwork:kick-off skill with the arguments of your kick-off prompt, and act on no heartbeat line before that prompt arrives"
-                if role in ("worker", "sentinel") and event.get("source") == "startup" else f"follow {PLAYBOOKS / (role + '.md')}")
+                if role == "worker" and event.get("source") == "startup" else f"follow {PLAYBOOKS / (role + '.md')}")
         return {"hookSpecificOutput": {"hookEventName": kind, "additionalContext": "\n".join([f"You are {me['name']}, a teamwork {role}: {step}.", *(gaps or [])])}}
     # once, so a real wait still stops; never while background work it waits on still runs
     if kind == "Stop" and role == "worker" and not event.get("stop_hook_active") and not agent.running_work(event.get("transcript_path") or ""):

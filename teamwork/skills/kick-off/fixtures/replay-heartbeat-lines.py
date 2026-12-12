@@ -6,13 +6,12 @@
 monitor run as the manager for a set number of polls, and print `ok <case>` or `fail <case>: <what it saw>` per case, then `PASS` or `FAIL`; exit 1 on any fail.
 Each case is a class of line found in past managers' transcripts (#1202):
 - idle-again, blocked-again: a worker that goes back to idle, or to the same prompt, after working is named again, since each return is news to the manager; a countdown or a footer hint that comes and goes in the prompt does not make it a new line
-- probe-quiet: a session with no `-worker` or `-sentinel` name, such as a worker's `probe-end-manager-49609`, gets no `idle` or `blocked` line
+- probe-quiet: a session with no `-worker` name, such as a worker's `probe-end-manager-49609`, gets no `idle` or `blocked` line
 - blocked-prompt, blocked-empty: a blocked pane names its prompt's choices; one showing an empty input under a banner gets no line
 - merged-later: a merged change is not named while its worker holds an open task, and the worker's `idle` line is named once
 - merged-nothing-open: a merged change is named once its worker holds nothing open, and then without an `idle` line beside it, on a blocked pane with no prompt too
 - unapproved: a merged change record with no approve verdict, as a hand-written one is, gets an `unapproved` line, the change use-landing merged none
-- accepted: `use-landing.py accept` by the manager, quoting words the owner typed in its session, ends that change's `unapproved` line and no other's; a worker,
-  a sentinel, a session in no team,
+- accepted: `use-landing.py accept` by the manager, quoting words the owner typed in its session, ends that change's `unapproved` line and no other's; a worker, a session in no team,
   invented or no words, or a change a judge approved or that never merged are refused, each naming why; the record keeps the words, who and when
 - idle-waits: no `idle` line for a worker whose tasks wait on an open task or on an answer, whose `answer` line is its line
 - idle-background: no `idle` line while the worker's transcript shows a background command still running
@@ -144,10 +143,9 @@ def line_cases(team, cases):
                accept(hand, ["--owner-said", replay_probe.write_text(team.work, "empty.txt", "\n")], **owner)]
     shut = other + 1  # abandoned, so never merged
     (folder / f"{shut}.json").write_text(json.dumps({**record, "number": shut, "verdicts": [], "mergedAt": None}))
-    refused += [accept(shut, said, **owner), sandbox.python(USE_LANDING, "accept", hand, *said, pane="w1:p2", claude=["--name", "m-sentinel"]),
-                sandbox.python(USE_LANDING, "accept", hand, *said, pane="w1:p2", claude=["--name", "probe"]), accept(hand, [], **owner)]
+    refused += [accept(shut, said, **owner), sandbox.python(USE_LANDING, "accept", hand, *said, pane="w1:p2", claude=["--name", "probe"]), accept(hand, [], **owner)]
     why = ["no words the owner typed", "nothing to accept", f"may not write an accept on change {hand}", "an acceptance quotes the owner's words",
-           "nothing to accept", "(sentinel) may not write an accept", "(in no team) may not write an accept", "--owner-said"]
+           "nothing to accept", "(in no team) may not write an accept", "--owner-said"]
     done = accept(hand, said, **owner)
     kept = json.loads((folder / f"{hand}.json").read_text()).get("accepted", {})
     (folder / f"{shut}.json").unlink()

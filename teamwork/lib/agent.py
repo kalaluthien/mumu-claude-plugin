@@ -19,8 +19,8 @@ KIND = "claude"
 SETTINGS = {"disableClaudeAiConnectors": True}
 DEFAULT_COMPACT_WINDOW = 250000  # a worker compacts where the owner chose, else here
 # each tool off saves its description, ~2-11k tokens every turn: a manager publishes nothing and orchestrates by hand, a worker asks the owner through its
-# manager, a sentinel repeats one duty with no helper; subagents get only their session's tools
-TOOLS_OFF = {"worker": "Artifact,AskUserQuestion", "manager": "Artifact,Workflow", "sentinel": "Agent,Artifact,AskUserQuestion,Workflow"}
+# manager; subagents get only their session's tools
+TOOLS_OFF = {"worker": "Artifact,AskUserQuestion", "manager": "Artifact,Workflow"}
 TRUST = ("Yes, I trust this folder", ("down", "enter"))
 EXIT = "/exit"
 TELL = "SendMessage"  # herdr typing reaches a Claude session only once its turn ends
@@ -28,7 +28,7 @@ TELL = "SendMessage"  # herdr typing reaches a Claude session only once its turn
 DIALOGS = [("Background work is running", "enter"), ("unsent feedback draft", "esc"), ("d to discard", "d"), ("No feedback drafts queued", "esc")]
 
 
-def command(name, plugin_folder, model, effort, off, channels=()):
+def command(name, plugin_folder, model, effort, off):
     settings = SETTINGS
     if name.endswith("-worker"):
         try:
@@ -37,7 +37,7 @@ def command(name, plugin_folder, model, effort, off, channels=()):
             window = None
         settings = {**SETTINGS, "autoCompactWindow": window if type(window) is int else DEFAULT_COMPACT_WINDOW}
     return ["--name", name, "--plugin-dir", plugin_folder, "--model", model, "--effort", effort, "--settings", json.dumps(settings),
-            *(["--disallowedTools", ",".join(off)] if off else []), *(["--channels", *channels] if channels else [])]
+            *(["--disallowedTools", ",".join(off)] if off else [])]
 
 
 def kickoff(args):

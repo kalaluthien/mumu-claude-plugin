@@ -3,7 +3,7 @@
 # requires-python = ">=3.14"
 # ///
 """Check that only the owner's own words record an owner decision, that each role writes only the records the gate's table lets it, and that only a
-change's own worker closes it, on a scratch git board with a worker, a manager, a sentinel and a session in no team, each started as its name, under a
+change's own worker closes it, on a scratch git board with a worker, a manager and a session in no team, each started as its name, under a
 stand-in `claude`, with a transcript of what a person typed into it; print `ok <case>` or `fail <case>: <what it saw>` per case, then `PASS write gate`
 or `FAIL write gate`, and exit 1 on any failure:
 - `worker-quote`, `manager-quote`: `decide --by owner --owner-said <file>` with words the owner never typed, which a worker sent the manager as a message
@@ -26,10 +26,9 @@ or `FAIL write gate`, and exit 1 on any failure:
 - `worker-span`, `manager-span`: `decide --by owner` with a double-quoted span and no `--owner-said` exits 2 and posts nothing;
 - `worker-as-manager`: a worker's `decide --by <the manager>` exits 2 and posts nothing;
 - `said-without-owner`: `decide --owner-said <file>` without `--by owner` exits 2 and posts nothing;
-- `one-shot-relays`, `outsider-relays`, `sentinel-relays`: words the owner typed, relayed by a `claude -p` run started as the worker, by a session in no
-  team and by a sentinel, exit 2 and post nothing;
-- `manager-holds`: a manager's `hold` names the holders; `sentinel-hold`: a sentinel's exits 2 naming the gate and changes nothing;
-- `sentinel-decides`, `sentinel-<verb>` for `file`, `edit`, `title`, `resolve`, `reopen` and `depend`: each exits 2 naming the gate and changes nothing;
+- `one-shot-relays`, `outsider-relays`: words the owner typed, relayed by a `claude -p` run started as the worker and by a session in no
+  team, exit 2 and post nothing;
+- `manager-holds`: a manager's `hold` names the holders;
 - `raw-as-manager`: a worker's decision by the manager's name written past `use-board.py`, by the board module, is refused and changes nothing;
 - `raw-past-gate`: the board module refuses a write of the git board it does not pass through the gate, and changes nothing;
 - `manager-relays`, `worker-relays`: a manager, then a worker, relaying words the owner typed in its own session, the manager's typed across two lines and its file's words split by a blank line and between blank lines and spaces, each line quoted once and trimmed, records `by: owner` with the words as `>` lines,
@@ -92,7 +91,6 @@ def replay(box, work):
                                                      ("lookalike-1", {"answers": {QUESTION: f"{FAKED} by a lookalike"}})))]
     with (box.config / "projects" / "sandbox" / f"{manager['CLAUDE_CODE_SESSION_ID']}.jsonl").open("a") as transcript:
         transcript.write("".join(json.dumps(row) + "\n" for row in dialog))
-    sentinel = box.session("probe-sentinel", TYPED)
     outsider = box.session("probe-owner", TYPED)
     capitals = {name: box.session(name, TYPED) for name in ("Probe-Manager", "Probe-manager")}
     one_shot = {**worker, "claude": ["-p", "--name", "probe-worker"]}
@@ -142,8 +140,6 @@ def replay(box, work):
                                      ("said-without-owner", worker, "goes only with `--by owner`", ("--decision", "ship it on friday.", "--owner-said", said["typed"])),
                                      ("one-shot-relays", one_shot, unsaid, ("--decision", "ship it on friday.", "--by", "owner", "--owner-said", said["typed"])),
                                      ("outsider-relays", outsider, f"probe-owner (in no team) may not write an owner decision on #{task}: {barred['owner decision']}", ("--decision", "ship it on friday.", "--by", "owner", "--owner-said", said["typed"])),
-                                     ("sentinel-relays", sentinel, f"probe-sentinel (sentinel) may not write an owner decision on #{task}: {barred['owner decision']}", ("--decision", "ship it on friday.", "--by", "owner", "--owner-said", said["typed"])),
-                                     ("sentinel-decides", sentinel, f"probe-sentinel (sentinel) may not write a decision on #{task}: {barred['decision']}", ("--decision", "ship it on friday.",)),
                                      *((f"capital-relays-{name.split('-')[1]}", session, f"{name} (in no team) may not write an owner decision on #{task}: {barred['owner decision']}",
                                         ("--decision", "ship it on friday.", "--by", "owner", "--owner-said", said["typed"])) for name, session in capitals.items()),
                                      ("nameless-relays", nameless["unrecorded"], f"this session (in no team) may not write an owner decision on #{task}: {barred['owner decision']}",
@@ -151,23 +147,11 @@ def replay(box, work):
                                      *((f"nameless-{name}", session, "no session name tells who decides", ("--decision", "ship it on friday.")) for name, session in nameless.items())):
         refused(case, session, why, "decide", task, *argv)
 
-    body = box.python(USE, "read", task, "--body", **manager).stdout
-    edited = replay_probe.write_text(work, "edited.md", body.replace("Do it.", "Do it twice."))
-    base = re.search(r"body sha:? `?([0-9a-f]{12})", box.python(USE, "read", task, **manager).stdout)
-    for verb, argv in (("file", ("file", "--title", "Probe a sentinel's task", "--body", work / "body.md")),
-                       ("edit", ("edit", task, "--body", edited, "--reason", "says to do it twice", "--base", base and base.group(1))),
-                       ("title", ("title", task, "--title", "Probe the gate again")),
-                       ("resolve", ("resolve", spare, "--summary", "The spare task is done.")),
-                       ("depend", ("depend", task, "--depends", spare))):
-        place = "the board" if verb == "file" else f"#{argv[1]}"
-        refused(f"sentinel-{verb}", sentinel, f"probe-sentinel (sentinel) may not write {'an' if verb[0] in 'aeiou' else 'a'} {verb} on {place}: only manager, worker, a session in no team may", *argv)
-    refused("sentinel-hold", sentinel, f"probe-sentinel (sentinel) may not write a hold on #{task}: only manager, worker, a session in no team may", "hold", task, "--holders", "probe-sentinel")
     done = use(manager, "hold", task, "--holders", "probe-worker")
     cases.step("manager-holds", done.returncode == 0 and last(task).get("holders") == ["probe-worker"], f"exit {done.returncode} {done.stderr}; stored {last(task)}")
     resolved = use(manager, "resolve", spare, "--summary", "The spare task is done.")
     if resolved.returncode:
         return replay_probe.fail(f"the manager did not resolve the spare task: {resolved.stderr}")
-    refused("sentinel-reopen", sentinel, "may not write a reopen", "reopen", spare)
     raw = f"import board; board.comment({task}, 'ANSWER: ship it today.', {{'decision': 'ship it today.', 'by': 'probe-manager'}})"
     refused("raw-as-manager", worker, "a decision is its writer's own", run=lambda: box.run([sys.executable, "-c", raw], PYTHONPATH=str(LIB), **worker))
     refused("raw-past-gate", worker, "has no attribute 'author'", run=lambda: box.run([sys.executable, "-c", "import board; board.author('probe-manager')"], PYTHONPATH=str(LIB), **worker))

@@ -113,7 +113,6 @@ def may : WriteKind → Option Role → Bool
   | .comment, _ => true
   | .ownerDecision, some .manager | .ownerDecision, some .worker => true
   | .ownerDecision, _ => false
-  | _, some .sentinel => false
   | _, _ => true
 
 structure Writer where
@@ -136,11 +135,6 @@ def parkRefusals (cs : List Comment) (c : Comment) : List String :=
     if names.contains owner then (if names == [owner] then [] else ["owner holds alone"])
     else if c.decider != some owner && parked cs then ["only the owner's word unparks"]
     else []
-
-theorem gate_sentinel_only_comments (w : Writer) (c : Comment) (q : Bool) (h : w.role = some .sentinel)
-    (ok : gateRefusals w c q = []) : commentKind c = .comment := by
-  unfold gateRefusals at ok
-  cases hk : commentKind c <;> simp_all [may]
 
 theorem gate_decision_is_own (w : Writer) (c : Comment) (q : Bool)
     (hk : commentKind c = .decision) (ok : gateRefusals w c q = []) : c.decider = some w.name := by

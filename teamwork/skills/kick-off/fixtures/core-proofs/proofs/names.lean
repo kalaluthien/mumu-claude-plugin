@@ -5,15 +5,14 @@ namespace Proofs
 
 abbrev Name := List Char
 
-inductive Role | manager | worker | sentinel
+inductive Role | manager | worker
   deriving DecidableEq, Repr, Inhabited
 
 def Role.word : Role → Name
   | .manager => "manager".toList
   | .worker => "worker".toList
-  | .sentinel => "sentinel".toList
 
-def roles : List Role := [.manager, .worker, .sentinel]
+def roles : List Role := [.manager, .worker]
 
 def owner : Name := "owner".toList
 
