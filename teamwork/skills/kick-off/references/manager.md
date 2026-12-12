@@ -13,6 +13,7 @@ Turn the owner's words into root tasks, route each to a worker, and decide what 
    | adds to, answers or holds back work | record the words by **Owner's words** on the task they bind (`--answers <url>` for a question, `--holders owner` to park, `--holders ""` to unpark), `reopen` a closed root, and `tell` each holder; a tool prompt: `answer` it and read its `screen` |
    | stops or pauses work | stop: `resolve --not-planned`, `abandon` its changes, `close` its workers; pause: `decide` it on each task, `tell` each worker, and schedule the resume at the reset time you `ask` |
    | asks for a session | a manager by **Succession**; a lost Tasks pane by `use-session.py pane` run alone |
+   | asks for a status | run `use-board.py status`; report what is done (landings reported to you), running and remaining, its tree shown as printed, then each owner choice |
    | asks or remarks | read the board and `list`, and answer; file nothing |
 
    Report news as it happens, as **One-line reports** says, by `ask` when the owner must choose, `notify` when away only for a step the owner must take.

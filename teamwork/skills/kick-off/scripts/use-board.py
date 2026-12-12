@@ -2,7 +2,7 @@
 # /// script
 # requires-python = ">=3.14"
 # ///
-"""Do one board operation: read or write a task, or read the board's past to recall earlier work or estimate a time.
+"""Do one board operation: read or write a task, print what is open, or read the board's past to recall earlier work or estimate a time.
 
 usage: use-board.py read <task> [--as worker|judge] [--full] [--body | --since <k>]
 usage: use-board.py comment <task> (--blocked [<question>] | --reported [<line>]) [--text <file>] [--asks owner --option <answer>...] [--again <url>]
@@ -16,6 +16,7 @@ usage: use-board.py resolve <task> --summary <line> [--text <file>] [--not-plann
 usage: use-board.py reopen <task>
 usage: use-board.py recall [<words>...] [--path <file>]...
 usage: use-board.py additions <task>
+usage: use-board.py status
 usage: use-board.py scope [<manager-name>]
 usage: use-board.py estimate <task>... [--restarts <n>] [--wait <name>=<hours>]...
 usage: use-board.py backtest
@@ -24,6 +25,8 @@ usage: use-board.py backtest
 url; `<names>` and `<numbers>` split by spaces, `""` for none. The script writes each keyword line, so `--text` holds only what follows it; a bare `--blocked`
 or `--reported` takes its line from the first line of `--text`. A write prints its url; a refused one posts nothing, exits 2 and names the fix, the grammar
 being references/task-grammar.md. `read --since <k>` prints only the records after `comment-<k>`, `<k>` a number or that record's url.
+`status` prints the open tasks, a manager's project's alone in its session, as a tree: a task waiting on no open task is a root, and each other sits under
+the last task it waits on; then the live workers.
 `recall` prints the 10 earlier tasks most related to the words and to each path's history, best first, with their first records. `additions` prints
 the owner's decisions on a task that no body edit folded in yet, and its body sha. `scope` prints the folder a manager's roots are filed in, `--scope`'s
 value, this session's when no name is given. `estimate` prints each task's p10-p90 hours from past tasks of its first label (every past task when fewer
@@ -340,6 +343,37 @@ def additions(options):
     return 0
 
 
+def status(_options):
+    name = session.own_name() or ""
+    project = model.project(name) if model.role_of(name) == model.Role.MANAGER else ""
+    listed = board.tasks("open", project if board.scoped(project) else None)  # a project with no folder, the root's, reads every folder
+    found, live, under = {task["number"]: task for task in listed}, session.live_names(), collections.defaultdict(list)
+    for number, task in sorted(found.items()):
+        waits = [on for on in task["depends"] if on in found]
+        under[waits[-1] if waits else None].append(number)
+
+    def show(number, parent, indent):
+        task = found[number]
+        state = model.status(task, live=live)
+        holders = [held for held in state.holders or () if held != model.PARK_HOLDER]
+        gone = [held for held in state.was if held != model.PARK_HOLDER]
+        notes = (["parked"] if state.parked else []) + (["asks the owner"] if state.wait == model.Wait.OWNER else [])
+        other = [f"#{on}" for on in task["depends"] if on in found and on != parent]
+        # a dependency outside the tree still blocks unless it was completed
+        outside = [f"#{on}" for on in task["depends"] if on not in found and board.meta(on)["state"] != "completed"]  # `meta` reads no ref again
+        notes += ([f"also after {' '.join(other)}"] if other else []) + ([f"blocked by unlisted {' '.join(outside)}"] if outside else [])
+        print(f"{'  ' * indent}- #{number} {task['title']} (holder: {' '.join(holders) or 'none'}{', was ' + ' '.join(gone) if gone else ''})"
+              + "".join(f" [{note}]" for note in notes))
+        for child in under[number]:
+            show(child, number, indent + 1)
+
+    print(f"Open tasks: {len(found)}. A task sits under the last task it waits on, so a top line waits on no listed task.")
+    for number in under[None]:
+        show(number, None, 0)
+    print(f"Live workers on this machine: {'unknown, herdr gave no list' if live is None else ' '.join(sorted(name for name in live if model.role_of(name) == model.Role.WORKER)) or 'none'}")
+    return 0
+
+
 def scope(options):
     name = session.own_name() or "" if options.manager_name is None else options.manager_name
     if model.role_of(name) != model.Role.MANAGER or not re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", model.project(name)) or len(model.project(name)) > 22:
@@ -420,6 +454,7 @@ VERBS = {"read": (read, TASK + "--as=worker|judge --full --body --since="),
          "reopen": (reopen, TASK),
          "recall": (recall, "<words>... --path=*"),
          "additions": (additions, TASK),
+         "status": (status, ""),
          "scope": (scope, "<manager-name>?"),
          "estimate": (estimate, "<task>+ --restarts= --wait=*"),
          "backtest": (backtest, "")}
