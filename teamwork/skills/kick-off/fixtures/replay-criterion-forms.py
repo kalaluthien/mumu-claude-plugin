@@ -25,7 +25,9 @@
 - `last-line`: a scenario that prints a case's `PASS` and then fails another case, exit 1, is a `fail` row and the run exits 1, while one that prints
   its cases' lines and then `PASS`, exit 0, is a `pass` row, while one whose `FAIL` line a later stage sorted before its `PASS`, one that prints a line after its `PASS`, and one that prints a
   `fail <case>` line before its `PASS`, each exit 0, are `fail` rows;
-- `status`: a scenario that prints `PASS` alone but exits 1 is a `fail` row, and one that prints nothing and exits 0 is a `fail` row with no traceback.
+- `status`: a scenario that prints `PASS` alone but exits 1 is a `fail` row, and one that prints nothing and exits 0 is a `fail` row with no traceback;
+- `unclear-line`: a scenario printing a line that opens `UNCLEAR:` is an `unclear` row at the head, the run exiting 0, on the base, and on a sample;
+- `slot`: a scenario whose `slot:` command fails, or whose `slot:` names no command in a code span, is an `unclear` row and never runs, while one whose `slot:` command passes runs and passes.
 
 usage: replay-criterion-forms.py"""
 import pathlib
@@ -144,6 +146,22 @@ def replay(box):
     done, empty = run("echo PASS; exit 1"), run("true")
     step("status", done.returncode == 1 and "| fail | PASS |" in done.stdout and empty.returncode == 1 and "| fail |" in empty.stdout and "Traceback" not in empty.stderr,
          (done.returncode, done.stdout, empty.returncode, empty.stdout, empty.stderr))
+    unclear = run("printf 'case a: PASS\\nUNCLEAR: no slot (held by someone)\\n'; exit 3")
+    path = replay_probe.write_text(box.work, "unclear.md", GOAL + criterion("python3 probe.py | sed 's/PASS/UNCLEAR: held/'"))
+    base = box.python(RUNNER, "base", "--ref", "HEAD", path, cwd=box.repository)
+    held = box.python(RUNNER, "sample", f"1={replay_probe.write_text(box.work, 'held.txt', 'PASS\\n')}", path, cwd=box.repository)
+    step("unclear-line", unclear.returncode == 0 and "| unclear |" in unclear.stdout and base.returncode == 0 and "| unclear |" in base.stdout
+         and "| unclear |" in held.stdout, (unclear.returncode, unclear.stdout, base.stdout, held.stdout))
+
+    def gated(gate):
+        path = replay_probe.write_text(box.work, "slot.md", GOAL + criterion("touch ran.txt; echo PASS").replace("; covers:", f"; slot: {gate}; covers:"))
+        return box.python(RUNNER, "run", path, cwd=box.repository)
+
+    outside, bare = gated("`echo held by someone; exit 1`"), gated("tablet")
+    ran_outside = (box.repository / "ran.txt").exists()
+    inside = gated("`true`")
+    step("slot", outside.returncode == 0 and "| unclear |" in outside.stdout and "| unclear |" in bare.stdout and not ran_outside and "| pass |" in inside.stdout and (box.repository / "ran.txt").exists(),
+         (outside.stdout, bare.stdout, ran_outside, inside.stdout))
     return cases.finish()
 
 

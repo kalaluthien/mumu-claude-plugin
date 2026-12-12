@@ -20,14 +20,16 @@ SIGHUP kills its checks, removes its `run-criteria-*` temporary folders and exit
 `lint` prints `<position>: <defects>` per criterion or line of the body's form task-grammar.md refuses, then each defect's fix once, and a `write: <defect>`
 line for each defect `use-board.py file` would refuse in the body, in `--title`, or `edit` in `--reason`; exit 1 on any but `no covers`, a warning.
 `run` prints `REPORTED: criteria at <sha>` and a row per criterion: `pass` or `fail` for a `[check]` in the scenario form (exit 0, last line `PASS`, no line
-`FAIL` or opening `fail `), `unclear` for one in no scenario form, `judged` for a `[score]`; its `sha-256` keys the criterion's kind, name and details. Then
+`FAIL` or opening `fail `), `unclear` for one in no scenario form, one printing a line that opens `UNCLEAR:`, as a project's tool does when it could not
+judge, or one saying `slot: <command in a code span>` whose command, the project's test that the caller holds a scarce resource, exits non-zero, so the
+check never starts outside that slot, `judged` for a `[score]`; its `sha-256` keys the criterion's kind, name and details. Then
 `BLOCKED due: <name>` for a criterion failing with the output an earlier table on the task gave it, `added or reworded since the first table: <n>` and
 `dropped since the first table: <n>` against the task's first table; exit 1 on any `fail`.
 A live check, whose first pipe stage alone runs `claude -p` and which says `watches: <path>...`, saves that stage's output under the git common dir's
 `teamwork-live/`, keyed by the stage and the watched files, and runs the later stages on it, so a fix to them replays it; each new session counts toward the
 task's `decide --live-runs <n>`, else 4, per worktree; at the cap the check is not run and `BLOCKED due: live runs` follows.
 `base` runs each `[check]` in an export of the base, `--ref` else the first of `origin/HEAD`, `origin/main`, `main`: `base ok` when its last line is `FAIL`, or
-every output line says a file the export lacks is missing, `wrong base` otherwise, `unclear` for a git check, since the export has no `.git`; exit 1 on any
+every output line says a file the export lacks is missing, `wrong base` otherwise, `unclear` for a git check, since the export has no `.git`, or as `run` says; exit 1 on any
 `wrong base`. It never fetches.
 `sweep` runs the `[check]`s passing in a clone of the head, then reverts each file the change made from the merge base, and each hunk of a file whose
 revert some check needs, and prints `<file>:<line>: unneeded hunk` for each revert no check fails, exit 1 on any; `--since <sha>` reverts only the hunks
@@ -37,7 +39,7 @@ and a live check at most up to the cap; a revert only such a check could judge p
 parts its `covers:` names, a path, a folder or `<path>#<section>`, a section being a Markdown heading's anchor; a criterion naming none is judged again,
 and when every one names some, each changed line none covers prints `<file>:<line>: covered by no criterion`.
 `sample` runs criterion n at the head with its first pipe stage replaced by `cat <sample-file>`: `pass ok` when it passes, `wrong pass` when it does
-not, `unclear` with no sample or a first stage it cannot split surely; exit 1 on any `wrong pass`."""
+not, `unclear` with no sample, a first stage it cannot split surely, or as `run` says; exit 1 on any `wrong pass`."""
 import concurrent.futures
 import contextlib
 import hashlib
@@ -206,7 +208,11 @@ class Live:
 
 
 def execute(detail, cwd, live):
-    """(status, output) of a `[check]`, its live first stage replayed from a saved transcript."""
+    """(status, output) of a `[check]`, its live first stage replayed from a saved transcript; an `UNCLEAR:` line, never a run, outside its slot."""
+    if (gate := rules.slot(detail)) is not None:
+        status, out = run(gate, cwd) if gate else (1, "`slot:` names no command in a code span")
+        if status != 0:
+            return 3, f"{rules.UNCLEAR} not run outside its slot: `{gate}` exited {status}: {out}"
     stages = rules.live_stage(detail)
     return live.run(*stages, rules.watched(detail), cwd) if stages else run(rules.command_of(detail), cwd)
 
@@ -324,7 +330,7 @@ def run_on_base(options):
             status, out = execute(detail, copy, live)
             missing = [MISSING_FILE.search(line) for line in out.splitlines()]
             absent = out and all(missing) and not any((copy / next(filter(None, hit.groups()))).exists() for hit in missing)
-            rows.append((label, name, "unclear" if "not a git repository" in out else "base ok" if out.splitlines()[-1:] == ["FAIL"] or absent else "wrong base", cell(out)))
+            rows.append((label, name, "unclear" if "not a git repository" in out or rules.check_verdict(status, out) == "unclear" else "base ok" if out.splitlines()[-1:] == ["FAIL"] or absent else "wrong base", cell(out)))
     table(f"{model.INFORM}: base outputs at {ref} {git('rev-parse', '--short', ref, cwd=root)}", ("#", "criterion", "result", "output on base"), rows)
     wrong = any(cells[2] == "wrong base" for cells in rows)
     tail = (WRONG_BASE_FIX if wrong else "") + live.report()
@@ -407,7 +413,8 @@ def sweep(options):
                     return None
                 runs[label] = runs.get(label, 0) + 1
             status, out = execute(detail, copy, live)
-            return None if status is None and out.startswith("live-run cap") else rules.check_verdict(status, out)
+            verdict = rules.check_verdict(status, out)
+            return None if status is None and out.startswith("live-run cap") or verdict == "unclear" else verdict
 
         copy = clones.get()
         passing = []
@@ -523,7 +530,8 @@ def sample(options):
             rows.append((label, name, "unclear", "not run: no sample, or no first stage to replace"))
             continue
         status, out = run(f"cat {shlex.quote(given[int(label)])} |{rest}", root)
-        rows.append((label, name, "pass ok" if rules.check_verdict(status, out) == "pass" else "wrong pass", cell(out)))
+        verdict = rules.check_verdict(status, out)
+        rows.append((label, name, {"pass": "pass ok", "unclear": "unclear"}.get(verdict, "wrong pass"), cell(out)))
     table(f"{model.INFORM}: pass outputs at {git('rev-parse', 'HEAD', cwd=root)}", ("#", "criterion", "result", "output on sample"), rows)
     return 1 if any(cells[2] == "wrong pass" for cells in rows) else 0
 

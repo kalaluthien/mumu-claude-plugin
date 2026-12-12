@@ -16,7 +16,7 @@ A root's body opens with one plain sentence, then the owner's words verbatim and
 - **criterion**: `1. [check] **<name>**: <details>`, a scenario command that runs the real system and prints `PASS`, on base `FAIL`, never only a text scan; or `[score]`, a yes-or-no rubric over a named sample scored at base and head, its pass mark set after measuring the base. A document task's check is a `claude -p` run or a `[score]`. At most 5 per task.
 - **covers**: each criterion names the parts it checks as backticked paths, folders or `<path>#<section>`, a section being a Markdown heading's anchor, so `run-criteria.py since <sha>` re-judges only what a fix touched.
 - **frozen**: after the first judge, only a manager's `DECIDED:` changes a criterion.
-- **paid**: a `[check]` that spends money per run says `paid: <n>`, unquoted, the most runs a sweep gives it.
+- **paid**: a `[check]` that spends money per run says `paid: <n>`, unquoted, the most runs a sweep gives it; one needing a scarce resource says ``slot: `<command>` ``, the project's test that the caller holds its slot, and is never run outside it; a check printing a line that opens `UNCLEAR:` reads `unclear`.
 - **Plain words**: a title, decision, summary line or criterion name is read at once by someone who knows no history: one idea, everyday words, no task number; at most 20 words and one `,`, `;` or `:`, a title at most 40 characters, a criterion name at least 5 words.
 
 ## States

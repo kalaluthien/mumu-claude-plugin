@@ -5,7 +5,7 @@
 - the approval carry of a change: `approved`, `sent_back_after`, `cited`
 - the time estimate: `group`, `bounds`, `total_range`, `restart_hours`, `durations`, `backtest`
 - the worker prompt's steering lines: `steering`, from the table assets/handoff-worker-prompt.md holds
-- the criteria form: `command_of`, `check_verdict`, `live_stage`, `lint` and `body_refusals`, which run-criteria.py and every body write read a criterion by"""
+- the criteria form: `command_of`, `check_verdict`, `slot`, `live_stage`, `lint` and `body_refusals`, which run-criteria.py and every body write read a criterion by"""
 import datetime
 import random
 import re
@@ -603,6 +603,9 @@ QUOTED = re.compile(r"'[^']*'|\"(?:[^\"\\]|\\.)*\"")
 SESSION = re.compile(r"(?<![\w\"'.-])claude(?![\w-])[^|;&\n]*?\s(?:-p|--print)\b")
 WATCHES = re.compile(r"\bwatches:\s*([^;`]*?)(?=\s+(?:on base|prints)(?=\s)|;|\.(?:\s|$)|$)")
 PAID = re.compile(r"\bpaid:\s*(\S*)")
+SLOT = re.compile(r"\bslot:\s*(`+)\s?(.+?)\s?(?<!`)\1(?!`)")
+# a line a project's tool prints when it could not judge, such as a scarce resource held by someone else
+UNCLEAR = "UNCLEAR:"
 COVERS = re.compile(r"\bcovers:\s*((?:`[^`]+`\s*,?\s*)+)")
 MOST = 5
 # programs that only read or reshape text, so a check made of them alone runs nothing of the system it judges
@@ -645,8 +648,11 @@ def command_of(detail):
 
 
 def check_verdict(status, out):
-    """`pass` when a scenario exits 0, its last line is `PASS` and no line is `FAIL` or opens `fail `, so a runner that fails one case after another's `PASS` fails."""
+    """`unclear` when a line opens `UNCLEAR:`, since the project said it could not judge; else `pass` when a scenario exits 0, its last line is `PASS` and no
+    line is `FAIL` or opens `fail `, so a runner that fails one case after another's `PASS` fails."""
     lines = [line.strip() for line in out.strip().splitlines()]
+    if any(line.startswith(UNCLEAR) for line in lines):
+        return "unclear"
     failed = any(line == "FAIL" or line.startswith("fail ") for line in lines)
     return "pass" if status == 0 and lines and lines[-1] == "PASS" and not failed else "fail"
 
@@ -688,6 +694,13 @@ def paid(detail):
     """The most runs a `[check]` that says `paid: <n>` may make in one sweep, its run at the head among them; None when it says none; -1 when not a number."""
     found = PAID.search(re.sub(model.SPAN, "", detail))
     return None if not found else int(found.group(1).rstrip(".;,")) if found.group(1).rstrip(".;,").isdigit() else -1
+
+
+def slot(detail):
+    """The command after `slot:`, which exits 0 only while the caller holds the scarce resource the check needs; "" when `slot:` names no command in a
+    code span, so a typing slip never starts the check; None when it names none."""
+    found = SLOT.search(detail)
+    return found.group(2) if found else "" if re.search(r"\bslot:", re.sub(model.SPAN, "", detail)) else None
 
 
 def live_stage(detail):

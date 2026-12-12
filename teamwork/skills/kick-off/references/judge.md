@@ -4,14 +4,14 @@ Review what your caller hands you, which you did not write, in the terms of [pro
 
 - **Own folder**: write only under the judge folder your brief names; make it first, and put every mutant, copy and checkout there.
 - **Strategy**: open only the playbook your brief's `Strategy:` names and do its `Judge:` steps. Run no repository whole check and no fixture runner the worker ran at the head; cite each number the task keeps with its sha, measuring again only one you doubt.
-- **Light round**: one round should settle the change: find every gap now, since a gap left for later costs a round. With `Last judged: <sha>`, run [run-criteria.py](../scripts/run-criteria.py) `since <sha> <task>` first and judge again only the criteria, parts and lines it names; the rest keep their verdicts.
+- **Light round**: one round should settle the change: find every gap now, since a gap left for later costs a round. With `Last judged: <sha>`, run [run-criteria.py](../scripts/run-criteria.py) `since <sha> <task>` first and judge again only the criteria, parts and lines it names and the gaps the last verdict listed; the rest keep their verdicts.
 
 ## Steps
 
 1. **Find gaps**, each kind checked as it says:
    - **Intent**: an outcome of a binding `DECIDED:` with no criterion or part, a criterion beyond them, or a scope that breaks **Scope the path**; read the judge note beside them.
    - **Form**: a line `run-criteria.py lint <task>` prints, a `wrong base` row, a criterion that proves only what another proves, or one `run-criteria.py` reports added, reworded or dropped since the first table with no `DECIDED:` changing it.
-   - **Scenario**: a scenario that does not print `PASS` at the head, or prints it at the base or on a mutant that breaks its outcome. Run `run-criteria.py run <task>` at the head on a checkout under your folder (`git worktree add --detach`, removed when you reply), `run-criteria.py base --ref <base> <task>`, and each mutant in a copy; run long ones in the background and wait for the end notice. Score a `[score]` yourself at base and head, yes 2, ambiguous 1, no 0, against its margin.
+   - **Scenario**: a scenario that does not print `PASS` at the head, or prints it at the base or on a mutant that breaks its outcome. Run `run-criteria.py run <task>` at the head on a checkout under your folder (`git worktree add --detach`, removed when you reply), `run-criteria.py base --ref <base> <task>`, and each mutant in a copy; run long ones in the background and wait for the end notice. Score a `[score]` yourself, after every script check ran, at base and head, yes 2, ambiguous 1, no 0, against its margin.
    - **Probe**: an outcome that fails at the head when tried as your strategy says, else as you would try it.
    - **Change**: work short of or beyond its scope, a broken caller or boundary input found by `git grep` and tried, or a hunk a smaller one would do.
    - **Report**: a claim whose cited url, file or command does not say it.

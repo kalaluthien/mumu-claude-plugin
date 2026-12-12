@@ -10,6 +10,7 @@ Print `ok <case>` or `fail <case>: <detail>` per case, then `PASS` or `FAIL`, an
 - `since`: `--since` the commit before the last, which changed `b.txt` alone, sweeps only its hunk;
 - `paid`: a check saying `paid: 1`, spent by its run at the head, leaves each revert to be named `not swept by 1`, exit 0;
 - `fails-at-head`: a check that fails at the head prints `1: fails at the head, not swept`;
+- `unclear-revert`: a check whose `slot:` command passes at the head but fails once `b.txt` is reverted names that hunk `not swept by 1`, never unneeded;
 - `table-same`: `run` prints the criteria table alone, its five columns and no hunk line;
 - `killed`: a sweep sent SIGTERM while a revert's check sleeps exits 143 within 30 s, its check killed, and leaves no `run-criteria-*` folder in its
   temporary folder, one a dead run left there removed at its start;
@@ -80,6 +81,8 @@ def replay(folder):
     cases.step("paid", code == 0 and "b.txt:2: not swept by 1" in out and "unneeded hunk" not in out, (code, out, error))
     code, out, error = sweep(("a.txt", "gone"))
     cases.step("fails-at-head", "1: fails at the head, not swept" in out, (code, out, error))
+    code, out, error = sweep(("a.txt", "new"), more="; slot: `grep -q new b.txt`")
+    cases.step("unclear-revert", "b.txt:2: not swept by 1" in out and "b.txt:2: unneeded hunk" not in out, (code, out, error))
     code, out, error = sweep(("a.txt", "new"), options=("run",))
     lines = out.splitlines()
     cases.step("table-same", code == 0 and lines[0].startswith("REPORTED: criteria at ") and lines[2] == "| # | criterion | result | output | sha-256 |"
