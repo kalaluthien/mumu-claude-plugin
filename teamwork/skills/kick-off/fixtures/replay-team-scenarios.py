@@ -75,6 +75,11 @@ def tabs(box):
     return len(box.herdr_state()["tabs"])
 
 
+def recorded(box, name, *typed):
+    """The herdr `agent_session` of a session NAME whose transcript holds each prompt of TYPED, as a successor's hand-off needs."""
+    return {"agent_session": {"value": box.session(name, *typed)["CLAUDE_CODE_SESSION_ID"]}}
+
+
 def lines_about(text, name):
     return [line for line in text.splitlines() if re.search(rf"(^|\s){re.escape(name)}(:|\s)", line)]
 
@@ -186,7 +191,7 @@ def worker_workspace(box):
 def role_names(box):
     """A session starts only under a name ending in a role suffix, however long its stem; any other name is refused with the allowed forms
     named and nothing opened, since the heartbeat lists a session by that suffix."""
-    box.herdr(TEAM)
+    box.herdr([agent("teamwork-manager", 1, "idle", **recorded(box, "teamwork-manager")), *TEAM[1:]])
     long_stem = "x" * 40
     allowed = [start(box, "w1:p1", f"{long_stem}-worker", f"worker {long_stem}-worker manager teamwork-manager git+file:///tmp/board/.git/refs/teamwork-blackboard/teamwork/1"),
                start(box, "w1:p1", "duty-sentinel", "sentinel duty-sentinel manager teamwork-manager x"),
@@ -203,7 +208,8 @@ def role_names(box):
 def manager_placement(box):
     """A manager opens a workspace of its own; a successor joins its predecessor's workspace, or opens its own when another project's
     manager shares that workspace."""
-    box.herdr([*TEAM, agent("crowded-manager", 1, "idle", "w3"), agent("other-manager", 2, "idle", "w3")])
+    box.herdr([agent("teamwork-manager", 1, "idle", **recorded(box, "teamwork-manager")), *TEAM[1:],
+               agent("crowded-manager", 1, "idle", "w3", **recorded(box, "crowded-manager")), agent("other-manager", 2, "idle", "w3")])
     outs = [start(box, "w1:p2", "fresh-manager", "fresh"),
             start(box, "w1:p2", "teamwork-manager-next", "succeed teamwork-manager"),
             start(box, "w1:p2", "crowded-manager-next", "succeed crowded-manager")]
@@ -212,6 +218,60 @@ def manager_placement(box):
     ok = all(code == 0 for code, _ in outs) and placed[0] not in ("w1", "w3", None) and placed[1] == "w1" \
         and placed[2] not in ("w1", "w3", None, placed[0]) and labels.get(placed[0]) == "fresh-manager"
     return ok, "\n".join(out for _, out in outs) + f"\nplaced {placed}"
+
+
+def succeed_twice(box):
+    """(the outputs, the two hand-off texts) of `teamwork-manager` succeeded twice from a board holding a task with an open owner question: first a manager whose
+    owner typed one sentence, then, as if renamed, a successor whose owner typed two more."""
+    def use(*argv):
+        return box.python(SCRIPTS / "use-board.py", *argv, pane="w1:p1").stdout.strip()
+    number = use("file", "--title", "Probe the hand-off task", "--body", replay_probe.write_text(box.work, "body.md", "Probe the hand-off.\n")).rsplit("/", 1)[1]
+    use("comment", number, "--blocked", "may the probe ship", "--asks", "owner", "--option", "yes", "--option", "no")
+    outs, texts = [], []
+    for typed in (["Keep the export in csv only, said once."], ["Ship the pane narrow.", "Then rest."]):
+        box.herdr([agent("teamwork-manager", 1, "idle", **recorded(box, f"teamwork-manager-{len(outs)}", *typed)), *TEAM[1:]])
+        outs.append(start(box, "w1:p1", "teamwork-manager-next", "succeed teamwork-manager"))
+        found = re.search(r"hand-off: (\S+\.md)", outs[-1][1])
+        texts.append(pathlib.Path(found[1]).read_text() if found else "")
+    return number, outs, texts
+
+
+def succession_handoff(box):
+    """A successor started by the script names a hand-off file in its output and kick-off; it opens with a summary naming the open task, its owner question
+    and the live workers, then the predecessor's transcript, and on the second succession the transcript that predecessor succeeded from below it."""
+    number, outs, texts = succeed_twice(box)
+    paths = [str(next((box.config / "projects").glob(f"*/{box.session(name)['CLAUDE_CODE_SESSION_ID']}.jsonl"))) for name in ("teamwork-manager-0", "teamwork-manager-1")]
+    summary, _, deeper = texts[1].partition("## Transcripts")
+    ok = all(code == 0 for code, _ in outs) and f"#{number} Probe the hand-off task" in summary and "asked of owner: " in summary and "may the probe ship" in summary \
+        and "protocol-split-worker" in summary and "fixture-asking-worker" in summary and "use-session.py history" in summary \
+        and paths[0] in texts[0] and 0 <= deeper.find(paths[1]) < deeper.find(paths[0])
+    return ok, "\n".join(out for _, out in outs) + "\n" + "\n---\n".join(texts)
+
+
+def succession_history(box):
+    """`use-session.py history` on the latest hand-off finds an owner sentence present only in the predecessor's transcript, and one only in the transcript it
+    succeeded from, neither in the hand-off itself; `--last 1` prints only the newest owner message."""
+    _, outs, texts = succeed_twice(box)
+    handoff = re.search(r"hand-off: (\S+\.md)", outs[1][1])
+    if not handoff:
+        return False, "\n".join(out for _, out in outs)
+    history = lambda *argv: run(box, [SCRIPTS / "use-session.py", "history", handoff[1], *argv])
+    older, newer, last = history("--grep", "CSV ONLY"), history("--grep", "pane narrow"), history("--last", "1")
+    ok = "csv only" not in texts[1] and "narrow" not in texts[1] and all(code == 0 for code, _ in (older, newer, last)) \
+        and "Keep the export in csv only, said once." in older[1] and "narrow" not in older[1] and "Ship the pane narrow." in newer[1] \
+        and "Then rest." in last[1] and "narrow" not in last[1] and "csv" not in last[1]
+    return ok, "\n".join(out for _, out in (older, newer, last))
+
+
+def succession_refused(box):
+    """A successor of a manager herdr gives no session id, or one whose transcript is missing, is refused naming the missing field, with no tab opened."""
+    outs = []
+    for more, why in (({}, "no session id"), ({"agent_session": {"value": "no-such-session"}}, "has no transcript")):
+        box.herdr([agent("teamwork-manager", 1, "idle", **more), *TEAM[1:]])
+        before = tabs(box)
+        code, out = start(box, "w1:p1", "teamwork-manager-next", "succeed teamwork-manager")
+        outs.append((code == 1 and why in out and "nothing started" in out and tabs(box) == before, out))
+    return all(ok for ok, _ in outs), "\n".join(out for _, out in outs)
 
 
 def moved_me(box):
@@ -391,6 +451,9 @@ SCENARIOS = {
     "role-names": role_names,
     "manager-placement": manager_placement,
     "moved-me": moved_me,
+    "succession_handoff": succession_handoff,
+    "succession_history": succession_history,
+    "succession_refused": succession_refused,
     "kept-draft": kept_draft,
     "hinted-rename": hinted_rename,
     "heartbeat-start": heartbeat_start,

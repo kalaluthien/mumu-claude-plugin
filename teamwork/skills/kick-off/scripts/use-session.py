@@ -2,7 +2,7 @@
 # /// script
 # requires-python = ">=3.14"
 # ///
-"""Do one session operation in herdr: start, close, list, answer, rename or tell a session, and print the steering lines, the pane call or Remote Control.
+"""Do one session operation in herdr: start, close, list, answer, rename or tell a session, and print the steering lines, the pane call, Remote Control or a hand-off's history.
 
 usage: use-session.py start <name> <cwd> <kick-off arguments> --model <model> --effort <effort> [--allow <tool>]... [--steer <key>]... [--channel <plugin>]...
 usage: use-session.py close <name> [--force] [--remove-worktree]
@@ -13,14 +13,19 @@ usage: use-session.py tell <name> <text-file>
 usage: use-session.py steer [<key>...]
 usage: use-session.py pane
 usage: use-session.py remote
+usage: use-session.py history <hand-off> [--grep <regex>] [--last <n>]
 
 `--repository <folder>` names the checkout whose repository a session joins. `start` places a worker or sentinel in its manager's workspace, a successor
-`<p>-next` (`succeed <p>`) in p's unless another project's manager shares it, any other manager in a workspace of its own, and sends its kick-off; a worker
+`<p>-next` (`succeed <p>`) in p's unless another project's manager shares it, any other manager in a workspace of its own, and sends its kick-off; a successor's
+kick-off ends `hand-off: <file>`, the file `.teamwork/succession/<p>-next.md` it writes first from herdr's session id of p and the board: a summary of the open
+tasks, p's live team and the open questions, then p's transcript and those p succeeded from, newest first, refusing to start with a field it cannot fill; a worker
 starts only on `worker <name> manager <manager> <task url>`, a manager always at opus, low; `--allow` turns on a tool its role has off. `close` waits while the
 session works, exits it, answers its dialogs, closes its tab and, once it is gone, drops its name from each open task's holders, refusing while a task it holds has an open
 question unless `--force`; closing itself it runs
 detached, and `--remove-worktree` then runs `use-landing.py remove <name>`, appending to `.teamwork/close-session/closed.log`. `answer` picks a choice that
-allows only the one action asked. `tell` types the file into a non-Claude session once it is idle. `pane` asks the Tasks pane to open or come forward."""
+allows only the one action asked. `tell` types the file into a non-Claude session once it is idle. `pane` asks the Tasks pane to open or come forward.
+`history` prints the owner's typed messages in a hand-off's transcripts, oldest first, only those `--grep` matches (any case), the last `--last` of them, 10 by
+default, so a successor looks up what it needs and never reads a transcript whole."""
 import os
 import pathlib
 import re
@@ -53,6 +58,8 @@ SETTLE = 8  # seconds Claude Code takes to record a name, measured at 1-6
 PROMPTS = ("Do you want to proceed?", "Do you want to make this edit", "Do you want to create")  # the tool prompts a manager may answer
 WIDER = ("don't ask again", "always allow", "allow all", "during this session")  # a choice granting later actions too
 OPTION = re.compile(r"^\s*(?:[>❯›]\s*)?(\d+)\.\s+(.*\S)\s*$")
+TRANSCRIPTS = "## Transcripts"  # the hand-off's deeper layer, below its summary
+TRANSCRIPT_LINE = re.compile(r"^- `([^`]+)`", re.M)
 
 
 def refuse(why):
@@ -112,6 +119,10 @@ def start(options):
         if peer not in live:
             sys.exit(f"use-session.py: {peer} is not live: start {name} only while the manager it succeeds runs.")
         workspace = None if rules.crowding(live[peer], listed) else live[peer]["workspace_id"]
+        try:
+            args = f"{args} — hand-off: {write_handoff(name, peer, listed)}"
+        except ValueError as e:
+            sys.exit(f"use-session.py: no hand-off for {name}: {e}; nothing started.")
     text = agent.kickoff(f"{args} — {steering}" if steering else args)
     cwd, pane, sent = str(pathlib.Path(options.cwd).resolve()), None, False
 
@@ -147,7 +158,50 @@ def start(options):
                  f"{name} is live and its pane shows its kick-off, or it is working; read `{look}` before you send anything" if text[:40] in session.screen(name) or status() == "working" else
                  f"{name} is live and got no kick-off; look at `{look}` and send it: {text}")
         sys.exit(f"use-session.py: {e}. {state}; start no second one.")
-    print(f"{name} started in {f'a new tab of workspace {workspace}' if workspace else 'a new workspace of its own'} (pane {pane}) and took its kick-off.")
+    print(f"{name} started in {f'a new tab of workspace {workspace}' if workspace else 'a new workspace of its own'} (pane {pane}) and took its kick-off"
+          + (f", {args.rsplit(' — ', 1)[1]}." if " — hand-off: " in args else "."))
+
+
+def transcripts(handoff):
+    """The transcript paths a hand-off's text lists, newest first."""
+    return TRANSCRIPT_LINE.findall(handoff.partition(TRANSCRIPTS)[2])
+
+
+def write_handoff(name, peer, listed):
+    """Write the hand-off NAME reads from PEER and return its path; a ValueError names the field it cannot fill, so no successor starts on a partial one."""
+    by_name = {each.get("name"): each for each in listed}
+    session_id = (by_name[peer].get("agent_session") or {}).get("value")
+    if not session_id:
+        raise ValueError(f"herdr gives {peer} no session id, so its transcript cannot be found")
+    transcript = agent.transcript_of(session_id)
+    if transcript is None:
+        raise ValueError(f"{peer}'s session {session_id} has no transcript under {shell.config_folder() / 'projects'}")
+    if (folder := shell.data_folder("succession")) is None:
+        raise ValueError("this folder is in no repository, so it has no board to summarise")
+    try:
+        tasks = board.tasks("open") or []
+    except LookupError as e:
+        raise ValueError(f"the board cannot be read: {e}") from e
+    path = folder / f"{name}.md"
+    try:  # the hand-off PEER itself started on, under this same name, which this one replaces
+        older = transcripts(path.read_text())
+    except OSError:
+        older = []
+    holders = lambda task: ", ".join((model.holder_values(task) or [[]])[-1]) or "nobody"
+    team = [each for each in listed if each.get("name") not in (None, peer, name) and each.get("workspace_id") == by_name[peer].get("workspace_id")]
+    asked = [(task, question) for task in tasks for question in model.open_questions(task)]
+    lines = [f"# Hand-off to {name} from {peer}", "",
+             f"Read this summary first. Look up anything more by `use-session.py history {path}` with `--grep <regex>` or `--last <n>`, which prints only the "
+             "owner's typed messages from the transcripts below; never read a transcript whole.", "", "## Summary", "",
+             f"Open tasks ({len(tasks)}):", *([f"- #{task['number']} {task['title']}; held by {holders(task)}" for task in tasks] or ["- none"]), "",
+             f"Live team ({len(team)}):", *([f"- {each['name']}: {each.get('agent_status', '-')}" for each in team] or ["- none"]), "",
+             f"Open questions ({len(asked)}):", *([f"- #{task['number']}, asked of {question['fields'].get('asks') or 'its manager'}: {model.first_line(question['ask'])}"
+                                                   for task, question in asked] or ["- none"]), "",
+             TRANSCRIPTS, "", f"Newest first: {peer}'s, then each it succeeded from.", "",
+             f"- `{transcript}` ({peer}, session {session_id})", *[f"- `{each}`" for each in older if each != str(transcript)]]
+    folder.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(lines) + "\n")
+    return path
 
 
 def close(options):
@@ -288,6 +342,33 @@ def pane(_options):  # the pane module watches its own session's Bash calls for 
     print("use-session.py: the Tasks pane opens or comes forward as this call ends, in a manager session whose plugins are loaded")
 
 
+def history(options):
+    try:
+        listed = transcripts(pathlib.Path(options.hand_off).read_text())
+    except OSError as e:
+        sys.exit(f"use-session.py: <hand-off> {options.hand_off}: cannot read it: {e.strerror}")
+    if not listed:
+        sys.exit(f"use-session.py: {options.hand_off} lists no transcript under `{TRANSCRIPTS}`; it is no hand-off.")
+    try:
+        pattern = re.compile(options.grep or "", re.IGNORECASE)
+    except re.error as e:
+        return refuse(f"--grep {options.grep}: not a regular expression: {e}")
+    for gone in (each for each in listed if not pathlib.Path(each).is_file()):
+        print(f"use-session.py: {gone} is gone, so its messages are not searched.", file=sys.stderr)
+    found = [(pathlib.Path(each).stem[:8], said) for each in reversed(listed) for said in agent.typed(each) if pattern.search(said)]
+    shown = found[-(options.last or 10):]
+    for session_id, said in shown:
+        print(f"[{session_id}] " + said.strip().replace("\n", "\n    "))
+    print(f"history: the last {len(shown)} of {len(found)} owner messages" + (f" matching {options.grep!r}" if options.grep else "")
+          + f" across {len(listed)} transcript(s), oldest first" + ("; raise --last to see earlier ones." if len(found) > len(shown) else "."))
+
+
+def positive(text):
+    if (n := int(text)) < 1:
+        raise ValueError("not a positive count")
+    return n
+
+
 def remote(_options):
     on = agent.remote_control(agent.own_id())
     print("active: Remote Control is on in this session; send a `notify` push where a step says to." if on else
@@ -296,4 +377,5 @@ def remote(_options):
 
 shell.command(__doc__, {"start": (start, "<name> <cwd> <kick-off-arguments> --model=! --effort=! --allow=* --steer=* --channel=*"),
                         "close": (close, "<name> --force --remove-worktree"), "list": (list_sessions, "--me"), "answer": (answer, "<name> <choice>"),
-                        "rename": (rename, "<name>"), "tell": (tell, "<name> <text-file>"), "steer": (steer, "<key>..."), "pane": (pane, ""), "remote": (remote, "")})
+                        "rename": (rename, "<name>"), "tell": (tell, "<name> <text-file>"), "steer": (steer, "<key>..."), "pane": (pane, ""), "remote": (remote, ""),
+                        "history": (history, "<hand-off> --grep= --last=")}, types={"last": positive})
