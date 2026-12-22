@@ -139,7 +139,7 @@ def sh(*argv, cwd, environment, check=True, timeout=120):
 
 def agent(name, pane, status="idle", workspace="w1", **more):
     """A herdr agent NAME in pane `<WORKSPACE>:p<PANE>` of its own tab, a Claude session unless its name ends in `codex`."""
-    return {"name": name, "pane_id": f"{workspace}:p{pane}", "tab_id": f"{workspace}:t{pane}", "workspace_id": workspace,
+    return {"name": name, "pane_id": f"{workspace}:p{pane}", "tab_id": f"{workspace}:t{pane}", "workspace_id": workspace, "terminal_id": f"term-{name}",
             "agent": "codex" if name.endswith("codex") else "claude", "agent_status": status, "interactive_ready": True, **more}
 
 

@@ -115,18 +115,22 @@ def answer(pane, choice):
     herdr("pane", "send-text", pane, choice)  # send-keys Enter leaves the prompt open
 
 
+def find(name):
+    """The live session NAME, {} when herdr answers and lists none, or None when it gives no list, as while it restarts, which tells nothing of NAME."""
+    found = agent(name)
+    return found or (None if _latest["statuses"] is None else {})
+
+
 def close(session):
-    """Closes the pane named as SESSION, found in one fresh `pane list`: only that pane while another shares its tab, else its tab, or its workspace when that
-    tab is its last; which it closed, or None when no pane bears the name, since another close already shut it and old ids would shut a neighbour."""
-    out = shell.run_json("herdr", "pane", "list")
-    if out is None:
-        shell.run_json("herdr", "pane", "close", session["pane_id"])  # pane ids are never reused, so a stale one shuts nothing else
-        return "pane"
-    panes = out.get("result", {}).get("panes", [])
-    named = [pane for pane in panes if pane.get("label") == session.get("name")]
-    target = next((pane for pane in named if pane.get("pane_id") == session["pane_id"]), named[0] if named else None)
-    if target is None:
+    """Closes the pane that ran SESSION, found in one fresh `pane list` by its terminal id, which a move keeps and a restarted herdr gives anew, while it numbers
+    panes from 1 again and may restore a label: only that pane while another shares its tab, else its tab, or its workspace when that tab is its last;
+    which it closed, "" when no pane is that one any more, or None when herdr gave no list."""
+    if (out := shell.run_json("herdr", "pane", "list")) is None:
         return None
+    panes = out.get("result", {}).get("panes", [])
+    target = next((pane for pane in panes if pane.get("terminal_id") and pane["terminal_id"] == session.get("terminal_id")), None)
+    if target is None:
+        return ""
     others = [pane for pane in panes if pane.get("workspace_id") == target["workspace_id"] and pane.get("pane_id") != target["pane_id"]]
     kind = "pane" if any(pane.get("tab_id") == target["tab_id"] for pane in others) else "tab" if others else "workspace"
     shell.run_json("herdr", kind, "close", target[f"{kind}_id"])

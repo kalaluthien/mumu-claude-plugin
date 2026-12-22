@@ -6,7 +6,9 @@ and a `blocked` agent with a `screen` the exit dialog of background work; each c
 A prompt to a `blocked` agent is refused `agent_blocked`, an `unblock` agent refuses its first prompt so, and an `unseen` agent
 takes a prompt but never shows it, a `late` agent's start is refused `timeout` and it comes up unnamed in its pane two lists later, a `never` agent's start is refused `timeout` and nothing comes up, and a `refuse` agent refuses every prompt `agent_pane_closed`; `agent wait` ends a working
 agent's turn at once and times out on a blocked one, an agent with `flip` swaps idle and working at each list, or at every `period`th (`"flip": "blocked"` swaps blocked and working), and an agent with `move`, or one started with `moving` in its
-name, moves to that pane after the `move_after`th list that shows it (default the first). `pane list` lists each agent's pane, and a pane, tab or workspace close shuts every agent in it. A target no agent has is refused
+name, moves to that pane after the `move_after`th list that shows it (default the first). `pane list` lists each agent's pane and each empty shell of `shells`, which an agent that exits leaves, and a pane, tab or workspace close shuts
+every one in it. An agent with `exit_state` replaces the whole state by it on `/exit`, as a herdr restarted meanwhile does, and a state with `down` refuses every call, one fewer each;
+one with `silent`, such as ["agent", "list", 3], refuses the third such call alone. A target no agent has is refused
 `agent_not_found`; with TEAMWORK_FAKE_HERDR_CONFIG set to a Claude config folder, a `/rename <name>` prompt is recorded in that folder's transcript, as
 Claude Code does.
 It answers only the calls of CALLS, the ones the plugin makes, with their options; any other is refused as herdr refuses one, exit 1, and appended to
@@ -51,6 +53,17 @@ argv = sys.argv[1:]
 with open(os.environ.get("TEAMWORK_FAKE_HERDR_LOG", os.devnull), "a") as log:
     log.write(json.dumps(argv) + "\n")
 code = 0
+if state.get("down"):  # no server answers
+    state["down"] -= 1
+    state_path.write_text(json.dumps(state))
+    print("error: no herdr server is running", file=sys.stderr)
+    sys.exit(1)
+if argv[:2] == state.get("silent", [])[:2]:
+    state["silent"][2] -= 1
+    state_path.write_text(json.dumps(state))
+    if state["silent"][2] == 0:
+        print("error: the server did not answer", file=sys.stderr)
+        sys.exit(1)
 ok = lambda result=None: print(json.dumps({"result": result or {}}))
 if not known(argv):
     print(json.dumps({"error": {"code": "invalid_command", "message": f"herdr {' '.join(argv)}: no such command or option"}}))
@@ -66,6 +79,12 @@ def new_pane(workspace):
     return {"pane_id": f"{workspace}:p{state['n']}", "tab_id": f"{workspace}:t{state['n']}"}
 
 
+def leave(agent):
+    """AGENT exits, its pane left as the shell it ran in."""
+    state["agents"].remove(agent)
+    state.setdefault("shells", []).append({**{key: agent[key] for key in ("pane_id", "tab_id", "workspace_id")}, "label": agent["name"], "terminal_id": agent.get("terminal_id")})
+
+
 def by_pane(pane):
     return next((agent for agent in state["agents"] if pane in (agent["pane_id"], agent["name"])), {})
 
@@ -78,7 +97,7 @@ head = argv[:2]
 if head == ["agent", "list"]:
     for agent in state["agents"]:
         agent["hidden"] = max(agent.get("hidden", 0) - 1, 0)
-    ok({"agents": [{k: value for k, value in agent.items() if k not in ("ticks", "screen", "move", "move_after", "lists", "hidden")} for agent in state["agents"] if not agent["hidden"]]})
+    ok({"agents": [{k: value for k, value in agent.items() if k not in ("ticks", "screen", "move", "move_after", "lists", "hidden", "exit_state")} for agent in state["agents"] if not agent["hidden"]]})
     for agent in state["agents"]:  # a pane herdr moved, as from w9:p1 to w4:pF
         agent["lists"] = agent.get("lists", 0) + 1
         if agent.get("move") and agent["lists"] >= agent.get("move_after", 1):
@@ -110,6 +129,7 @@ elif head == ["agent", "start"]:
         print(json.dumps({"error": {"code": "timeout", "message": "timed out waiting for agent startup"}}))
         code = 1
     state["agents"].append({"name": None if late else argv[2], "hidden": 3 if late else 0, "pane_id": pane, "tab_id": pane.replace(":p", ":t"), "workspace_id": pane.split(":")[0],
+                        "terminal_id": f"term-{pane}",
                         "agent": "claude", "agent_status": "idle", "interactive_ready": "trust" not in argv[2],
                         "screen": "Yes, I trust this folder" if "trust" in argv[2] else "", **({"move": "w99:p99"} if "moving" in argv[2] else {})})
     if "busy" in argv[2]:  # a pane that took its kick-off by another way and works, never reading ready
@@ -155,8 +175,10 @@ elif head == ["agent", "prompt"]:
     else:
         if argv[3] == "/exit" and agent.get("exit_screen"):  # a dialog /exit raises
             agent["screen"] = agent.pop("exit_screen")
+        elif argv[3] == "/exit" and "exit_state" in agent:
+            state = agent["exit_state"]
         elif argv[3] == "/exit":
-            state["agents"].remove(agent)
+            leave(agent)
         elif "slow" in agent["name"]:  # a heartbeat one shows its box, as a working session's screen tells it apart from a sent prompt
             agent["screen"] = "\n".join(["─" * 40, f"❯ {argv[3][:60]}", argv[3][60:], "─" * 40]) if "heartbeat" in agent["name"] else argv[3]
         if "heartbeat" in agent["name"]:  # the prompts it took, so a replay sees its kick-off typed once
@@ -171,7 +193,7 @@ elif head == ["agent", "send-keys"]:
     if "trust" in agent.get("screen", "") and keys == ["down", "enter"]:
         agent["interactive_ready"], agent["screen"] = True, ""
     elif "Background work" in agent.get("screen", "") and keys == ["enter"]:
-        state["agents"].remove(agent)
+        leave(agent)
     elif agent.get("screen") and keys == ["enter"] and "stale" not in agent["name"]:
         agent["agent_status"], agent["ticks"], agent["screen"] = "working", 2, ""
     ok()
@@ -187,9 +209,11 @@ elif head == ["agent", "wait"]:
 elif head == ["tab", "list"]:
     ok({"tabs": [tab for tab in state["tabs"] if tab["workspace_id"] == option("--workspace")]})
 elif head == ["pane", "list"]:
-    ok({"panes": [{key: agent[key] for key in ("pane_id", "tab_id", "workspace_id")} for agent in state["agents"] if not agent.get("hidden")]})
+    ok({"panes": [{**{key: agent[key] for key in ("pane_id", "tab_id", "workspace_id")}, "label": agent["name"], "terminal_id": agent.get("terminal_id")} for agent in state["agents"] if not agent.get("hidden")]
+        + state.get("shells", [])})
 elif head[1:] == ["close"] and head[0] in ("pane", "tab", "workspace"):  # a close shuts every agent in that place
-    state["agents"] = [agent for agent in state["agents"] if agent[f"{head[0]}_id"] != argv[2]]
+    for kept in ("agents", "shells"):
+        state[kept] = [each for each in state.get(kept, []) if each[f"{head[0]}_id"] != argv[2]]
     state["tabs"] = [tab for tab in state["tabs"] if head[0] == "pane" or tab[f"{head[0]}_id"] != argv[2]]
     ok()
 else:  # a pane rename, which the fake does not show

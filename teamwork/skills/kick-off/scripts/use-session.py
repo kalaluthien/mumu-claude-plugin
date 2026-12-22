@@ -242,14 +242,20 @@ def close(options):
                          env={**os.environ, "TEAMWORK_CLOSE_SESSION_DETACHED": "1"}, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
         print(f"{name} closes once this turn ends" + (", then its worktree is removed" if options.remove_worktree else "") + (f", the output appended to {log.name}." if log != subprocess.DEVNULL else "."))
         return 0
-    if not wait(CLOSE_TIMEOUT, lambda: (session.agent(name) or {}).get("agent_status") != "working"):
+    silent = f"use-session.py: herdr gives no list, so whether {name} lives is unknown; nothing closed."
+    if session.find(name) is None:
+        sys.exit(silent)
+    # a list herdr does not give, as while it restarts, ends no wait below, so a session at work is never typed into nor taken for gone
+    if not wait(CLOSE_TIMEOUT, lambda: (found := session.find(name)) is not None and found.get("agent_status") != "working"):
         sys.exit(f"use-session.py: {name} still at work after {CLOSE_TIMEOUT:g}s; nothing closed.")
-    if listed := session.agent(name):
+    if (listed := session.find(name)) is None:
+        sys.exit(silent)
+    if listed:
         draft = None
 
         def gone_or_box():
             nonlocal draft
-            if not session.agent(name):
+            if session.find(name) == {}:
                 return True
             draft = agent.draft(session.screen(name, styled=True))
             return draft is not None
@@ -257,12 +263,15 @@ def close(options):
         # only an empty box gets a key: telling a dialog from a menu or a draft by its words has sent keys into both
         if listed.get("agent_status") != "blocked":
             wait(DRAFT_WAIT, gone_or_box)
-        if session.agent(name):
+        if (found := session.find(name)) is None:
+            sys.exit(silent)
+        if found:
             if draft:  # a typed /exit would be sent as one line with it
                 sys.exit(f"use-session.py: {name}'s prompt box holds an unsent draft, {draft!r}, which /exit would send; nothing closed.")
             if draft is None:  # Enter in a menu or dialog picks, and may save, its highlighted row
                 sys.exit(f"use-session.py: {name} shows a prompt, dialog or menu, or no prompt box, where /exit and Enter could pick from it; nothing closed.")
-            session.prompt(name, agent.EXIT)
+            if refused := session.prompt(name, agent.EXIT):
+                sys.exit(f"use-session.py: herdr did not type /exit into {name}: {refused}; nothing closed.")
         answered = set()
 
         def dialogs():
@@ -272,10 +281,11 @@ def close(options):
                 if text in screen and text not in answered:
                     answered.add(text)
                     return session.send_keys(name, key)
-        if not wait(CLOSE_TIMEOUT, lambda: not session.agent(name), dialogs):
+        if not wait(CLOSE_TIMEOUT, lambda: session.find(name) == {}, dialogs):
             sys.exit(f"use-session.py: {name} is still live after {CLOSE_TIMEOUT:g}s; its tab stays open.")
         closed = session.close(listed)
-        print(f"{name} exited and its {closed} closed." if closed else f"{name} exited; its pane was already closed, so nothing more closed.")
+        print(f"{name} exited and its {closed} closed." if closed else f"{name} exited; " + (
+            f"herdr gave no list of panes, so its own stays open, labelled {name}; close it by hand." if closed is None else "herdr shows its pane no more, so nothing more closed."))
     else:
         print(f"{name} is not live; nothing to close.")
     for task in [task for task in board.tasks("open") or [] if rules.holds(task, name)] if held else []:  # only once it is gone, so a live session keeps its tasks
