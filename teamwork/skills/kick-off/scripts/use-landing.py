@@ -14,6 +14,7 @@ usage: use-landing.py merge <change> <sha>
 usage: use-landing.py abandon <change> <reason>
 usage: use-landing.py accept <change> --owner-said <file>
 usage: use-landing.py find <task>...
+usage: use-landing.py overlaps [--ref <base>] [<file>...]
 usage: use-landing.py strategy [--ref <base>] [--refactor] [<file>...]
 
 `--repository <folder>` names the checkout to act on. `add` prints the path of `.claude/worktrees/<name>` on BRANCH (default NAME) from BASE, refusing a
@@ -29,7 +30,9 @@ or picked in its session.
 `other`); `--change <n>` names a change record here or a GitHub pull request, whose base each form reads; on a record it keeps the verdict at the judged tip read against the base's sha, and prints `BLOCKED due: ...` once a task's changes
 keep `fix` at three heads. `verdict --since <sha>` prints `merge` when a fix since the approved sha changed only documents, fixtures and a `version`,
 carrying the approval to a record's tip, else `judge again`. `strategy` prints the playbook of references/check.md's first row that fits the changed and
-named files, its `Strategy:` line and the judge's tier."""
+named files, its `Strategy:` line and the judge's tier, then what `overlaps` finds. `overlaps` prints a line per other open branch that changes a file this
+branch changes, committed or not, or FILE, or whose commits conflict with this branch's, naming the files, and a line for BASE, `main` by default, when this
+branch conflicts with it."""
 import fnmatch
 import math
 import pathlib
@@ -133,6 +136,10 @@ def find(options):
         print(url)
 
 
+def overlaps(options):
+    print("\n".join(landing.overlaps(options.ref or "main", options.file)) or "no other open branch changes these files")
+
+
 def strategy(options):
     base = landing.git("merge-base", options.ref or "main", "HEAD").stdout.strip()
     if not base:
@@ -164,6 +171,7 @@ def strategy(options):
             small = tier["small"] and not options.file and lines < int(tier["lines"])
             print(f"playbook: {references / row['playbook']}\nStrategy: {row['playbook']}.\nOpen only this playbook; put the `Strategy:` line in the change's body"
                   f" and in the `judge` brief, and start the judge at {tier['small'] if small else tier['tier']}.")
+            print("".join(f"overlap: {line}\n" for line in landing.overlaps(options.ref or "main", options.file)), end="")
             return 0
     raise LookupError("no row of references/check.md fits this change, so the table lacks a case")
 
@@ -182,5 +190,5 @@ def gap(text):
 
 shell.command(__doc__, {"add": (add, "<name> <base> <branch>?"), "remove": (remove, "<name>+"), "change": (change, "<branch> <title> <body-file> <base>?"),
                         "read": (read, "<change>"), "verdict": (verdict, "<class>... --change= --head= --base= --since="), "merge": (merge, "<change> <sha>"), "abandon": (abandon, "<change> <reason>"), "accept": (accept, "<change> --owner-said=!"), "find": (find, "<task>+"),
-                        "strategy": (strategy, "--ref= --refactor <file>...")},
+                        "overlaps": (overlaps, "--ref= <file>..."), "strategy": (strategy, "--ref= --refactor <file>...")},
               types={"change": landing.number_of, "task": number, "class": gap})

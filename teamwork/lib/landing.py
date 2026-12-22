@@ -159,7 +159,62 @@ def conflicts(number):
     """Whether the change cannot merge cleanly into its base now; None when its branch or base is gone."""
     entry = record(number)
     head, base = tip(f"refs/heads/{entry['headRefName']}"), tip(f"refs/heads/{entry['base']}")
-    return None if not head or not base else bool(git("merge-tree", "--write-tree", "--quiet", base, head).returncode)
+    return None if not head or not base else bool(git("merge-tree", "--write-tree", base, head).returncode)  # `--quiet` calls some conflicts clean
+
+
+def merged(one, other, root, *options):
+    """(the tree of OTHER merged into ONE, the files that conflict, a renamed one by its new name), run in ROOT, since git names files from the folder it
+    runs in; no tree when git cannot merge them."""
+    made = git("merge-tree", "--write-tree", "--no-messages", "--name-only", "-z", *options, one, other, cwd=root, errors="surrogateescape")
+    tree, *files = made.stdout.split("\0")
+    return (tree, set(files) - {""}) if made.returncode in (0, 1) else (None, set())
+
+
+def left_base(base, ref, landings):
+    """The commit whose diff to REF is REF's work not landed yet: the newest head in LANDINGS, `(head, merge commit)` each, whose merge REF has not taken in
+    from BASE, else where REF left BASE; None for a REF that shares no commit with it."""
+    fork = next(iter(forks(base, ref)), None)
+    return next((head for head, merged in landings if fork and holds(head, ref) and not holds(merged, fork)), fork)
+
+
+def changed_files(start, ref, tree):
+    """The files REF changes since START, with those not committed yet in TREE, its worktree or None."""
+    listed = [("diff", "--name-only", "--no-renames", "-z", start, *([] if tree else [ref]))] + ([("ls-files", "--others", "--exclude-standard", "-z")] if tree else [])
+    return {file for argv in listed if start for file in git(*argv, cwd=tree, errors="surrogateescape").stdout.split("\0")} - {""}
+
+
+def overlaps(base, named=()):
+    """A line for BASE when the head conflicts with it, then one per other branch, in a worktree or an open change and not landed, that changes a file the
+    head's branch changes or NAMED holds; a conflict is read from commits alone."""
+    root = git("rev-parse", "--show-toplevel").stdout.strip()
+    if not root or not tip(base):
+        raise LookupError(f"no branch {base} in this repository" if root else "run it inside the repository")
+    trees, landed, path = {}, {}, None
+    for line in git("worktree", "list", "--porcelain").stdout.splitlines():
+        if line.startswith("worktree "):
+            path = line[9:]
+        elif line.startswith("branch refs/heads/") and os.path.isdir(path):
+            trees[line.removeprefix("branch refs/heads/")] = path
+    for entry in reversed(records(skip=True)):
+        if entry["state"] == "OPEN":
+            trees.setdefault(entry["headRefName"], None)
+        elif entry.get("mergeOid"):
+            landed.setdefault(entry["headRefName"], []).append((entry["headRefOid"], entry["mergeOid"]))
+    own = git("symbolic-ref", "--quiet", "--short", "HEAD").stdout.strip()
+    start = left_base(base, "HEAD", landed.get(own, ()))
+    mine = changed_files(start, "HEAD", root) | {os.path.relpath(os.path.realpath(file), os.path.realpath(root)) for file in named}
+    work, clash = merged(base, "HEAD", root)
+    lines = [f"{base}: this branch conflicts with it in {', '.join(sorted(clash))}; rebase onto it"] if clash else []
+    for branch in sorted(set(trees) - {own, base}):
+        ref = f"refs/heads/{branch}"
+        if not tip(ref) or not (start := left_base(base, ref, landed.get(branch, ()))):
+            continue
+        shared, theirs = mine & changed_files(start, ref, trees[branch]), merged(base, ref, root)[0]
+        # both on the base first, since commits a merge squashed would conflict with the other branch though they landed
+        clash = merged(work, theirs, root, f"--merge-base={base}")[1] if work and theirs else set()
+        said = [f"also changes {', '.join(sorted(shared))}"] * bool(shared) + [f"conflicts with this branch in {', '.join(sorted(clash))}"] * bool(clash)
+        lines += [f"{branch}: {'; '.join(said)}"] if said else []
+    return lines
 
 
 def change(branch, title, body, writer, base=None):
