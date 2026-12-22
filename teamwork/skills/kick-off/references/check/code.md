@@ -9,7 +9,7 @@ Build and judge a change to a script, module, fixture, hook, monitor, live pane,
 3. Build, a hook, monitor, live pane, start script or service: probe the live copy in a new session or on its host, never only its fixture; compile a pane first, quote beside each of the owner's layout words the live row that meets it, and keep text whole in a narrow width, the owner checking the looks; while your branch changes board code, call the live checkout's `use-board.py`; a check over a shell command takes its spellings from the shell's own tokenizer.
 4. Build, a refactor: list every user of the old form by `git grep -nw <name>`, give each one verdict (merge, delete, move, guard or keep), apply them by script, and report the counts before and after; done when the suite passes as on the base, `git grep` finds no old name, and the live copy loads.
 5. Judge: run the sweep, with `--since <sha>` when your brief names `Last judged: <sha>`, then make every mutant of the rest in this round, such as a changed call, string or path and an input of each form a caller meets, batched one copy per file, and name each that survives.
-6. Judge, a hook, monitor, live pane or guard: delegate one probe at `mid`, `medium`, briefed with every outcome and the head tree without the worker's scenarios, to combine behaviours as a user would and reply `PASS` or `FAIL` per outcome; rerun one of its steps before you count it.
+6. Judge, a hook, monitor, live pane or guard: delegate one probe, briefed with every outcome, its limit and the head tree without the worker's scenarios, to combine behaviours as a user would and reply `PASS` or `FAIL` per outcome; rerun one of its steps before you count it.
 
 ## Rules
 

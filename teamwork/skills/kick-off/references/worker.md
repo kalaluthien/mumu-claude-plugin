@@ -4,12 +4,12 @@ Own your work from its root task to its end: the owner's intent met, shown by sc
 
 ## Steps
 
-1. **Define**: call ListAgents once to see who may share your files, then read your task by [use-board.py](../scripts/use-board.py) `read <task> --as worker`. Work under 10 changed lines is one change under it; else `file` each task with `--parent <parent>`:
-   - a Goal saying what the owner wants and what the work does, scoped by **Scope the path**, citing the owner's words by url; a wider option goes in your report;
+1. **Define**: call ListAgents once to see who may share your files, then read your task by [use-board.py](../scripts/use-board.py) `read <task> --as worker`, and ask your manager by `BLOCKED:` when an outcome covers an open set of inputs and says neither its **limit** nor `No limit:`, or a limit drops what the owner's words ask for, while you define the rest. Work under 10 changed lines is one change under it; else `file` each task with `--parent <parent>`:
+   - a Goal saying what the owner wants and what the work does, scoped by **Scope the path**, citing the owner's words by url; a wider option goes in your report; an open-ended constraint you add yourself ends with its **limit** too;
    - one criterion per outcome, run as its user would, naming the parts it covers;
    - no line left by [run-criteria.py](../scripts/run-criteria.py) `lint <body-file> --title <title>` (`--reason <what changed>` before an `edit`) or `run-criteria.py base <body-file>`.
 
-   Then `comment` `REPORTED: task filed`, `tell` your manager the url, and build at once, each criterion's failing check first. Fold later owner additions `use-board.py additions <task>` lists in one `edit`.
+   Then `comment` `REPORTED: task filed`, `tell` your manager the url, and build at once, each criterion's failing check first; your manager reviews the task beside you, so fix each gap its `DECIDED:` names. Fold later owner additions `use-board.py additions <task>` lists in one `edit`.
 2. **Build** each task on its own branch from the base, named `<your name>` or `<your name>-<word>`, following the playbook [check.md](check.md) picks. When your tasks turn sequential, fold them into one branch, one check and one judge round.
 3. **Land**: iterate on the fast checks, the fixture runners of the parts you touched and `run-criteria.py run <task>`, every script check before any model-scored one; once they pass, walk each criterion, each binding outcome and the gap kinds of [judge.md](judge.md) over your diff yourself, comment the table on the task, `change`, and start the `judge`; run the repository's whole check only where its rules ask, once, beside the judge. Bump a version only when the repository's rules ask.
    - One round is the default; brief a later one with `Last judged: <sha>`. After two `fix` rounds, fix only the gaps that made them `fix`, land, and send every other gap as the **Filing bar** says; a `BLOCKED due` line is your ask to your manager.

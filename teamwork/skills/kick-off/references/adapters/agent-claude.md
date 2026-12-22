@@ -10,13 +10,21 @@ A subagent is an `Agent` call of a Claude Code session.
 - **Publishing tool**: `Artifact`.
 - **Refused step**: auto mode refuses by outcome, and no `DECIDED:` lifts it, such as `rm` outside a worktree or a `close` of a live session; hand the owner `! <command>`, or for a rule or guard file `! git -C <worktree> apply <patch-path>`, checked first by `git apply --check`. A refused or interrupted call may still have run: read its effect back before redoing it.
 
-## Tier by work
+## Who does what
 
-Pick the tier per step, never per session, by one test: before starting, can you name every file the step changes and the check that proves it, with nothing left to design, prove or diagnose? Yes takes `mid`, or `light` for a mechanical edit to a fixed spec or a run of named checks; no or unsure takes `deep`, and no known answer `open`. A worker starts at its root's tier, at effort `medium`, `high` for a high risk, gives each subagent the tier and effort of its own step, and moves up one tier when the work proves harder, as the manager's **Swap up** says.
+This table alone says who writes a task, which session does a piece of work and when a subagent does, at what tier, model and effort.
 
-| tier | model | a worker's root | a subagent's work, effort |
-| --- | --- | --- | --- |
-| `light` | `haiku` | a mechanical edit to a fixed spec | running tests or a long check, a mechanical check or suggestion, code search, reading named files, `low`; a mechanical edit, `medium` |
-| `mid` | `sonnet` | passes the test above: every file and check named before starting | an experiment, a web search, an edit needing judgement, reading captures, a probe, `medium`; writing tests or scoring by a rubric, `low` |
-| `deep` | `opus` | needs a design only reading the code settles, or an order of tasks that is a judgement | planning, an unsettled design, a formal proof, debugging an unknown cause, any step the test leaves unsure, `high` |
-| `open` | `fable` | has no known answer, an open meaning, or a UX design with no layout words | the same as a worker's root |
+| work | who | tier, effort |
+| --- | --- | --- |
+| writing a root, its outcomes and their limits | the project's one manager, started by the owner or another manager; its worker checks them before building | `deep` `opus`, `low` |
+| writing a part's Goal and criteria | the worker that builds it, checked by itself with the lint and the base run before it builds, and by its manager's **Task review** while it builds | its own session's |
+| writing a follow-up task | the worker that found the gap; its manager reviews it before routing it | its own session's |
+| building a root | a new worker the manager starts, even when a live one changes the same files, the later ordered by `depend`; a live worker takes only a part of its own root that builds on what it built, or work a `rebalance` line has the manager fold into its change | by the test below, `medium`; `high` for a high risk |
+| building its own change, whatever its size; a few reads, 20 lines of a file for a manager; any step quicker done than briefed | the session itself | its own |
+| code search, reading named files beyond that, running tests or a long check, a mechanical check or suggestion | a subagent | `light` `haiku`, `low`; a mechanical edit, `medium` |
+| a track independent of the change at hand: an experiment, a web search, one source set of a report, one lens of a cleanup, each page's captures, read-only, when a change has more than 3 pages, a probe, an edit needing judgement | a subagent each | `mid` `sonnet`, `medium`; writing tests or scoring by a rubric, `low` |
+| planning, an unsettled design, a second opinion or red team, a formal proof, an unknown cause, any step the test leaves unsure | a fresh subagent | `deep` `opus`, `high`; with no known answer, an open meaning or a UX design with no layout words, `open` `fable` |
+| judging a change or report | a fresh subagent of its worker | what `use-landing.py strategy` prints |
+
+- **Test for a worker's tier**: before starting, can you name every file the work changes and the check that proves it, with nothing left to design, prove or diagnose? Yes takes `mid` `sonnet`, or `light` `haiku` for a mechanical edit to a fixed spec; no or unsure takes `deep` `opus`; no known answer, an open meaning or a UX design with no layout words takes `open` `fable`. Work that proves harder moves up one tier, as the manager's **Swap up** says.
+- **Subagent's bounds**: brief it with the ask verbatim, its bounds and its inputs as links, and leave your own view out of a brief for a judgement. It writes no board record, asks nobody but its caller and starts no subagent, but for a judge's one probe and the fresh readers a rubric it scores needs.

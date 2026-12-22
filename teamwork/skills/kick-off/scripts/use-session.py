@@ -45,7 +45,7 @@ import session  # noqa: E402
 import shell  # noqa: E402
 import store  # noqa: E402
 
-TIERS = {"open": "fable", "deep": "opus", "mid": "sonnet", "light": "haiku"}  # agent-claude.md's Tier by work table
+TIERS = {"open": "fable", "deep": "opus", "mid": "sonnet", "light": "haiku"}  # agent-claude.md's Who does what table
 FORMS = "`<task>-worker`, `<project>-manager` or `<manager>-next`"
 WORKER_KICKOFF = re.compile(r"worker \S+ manager \S+ git\+file://\S*/refs/teamwork-blackboard/(\S+/)?\d+(#comment-\d+)?")
 # kept TEAMWORK_START_SESSION_TIMEOUT as a seam: a replay waits seconds, not the time a live session gets

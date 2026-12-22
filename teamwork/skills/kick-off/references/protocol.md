@@ -10,6 +10,7 @@ Intent flows owner → manager → root task → worker → tasks → judged cha
 - **task**: a unit of work; a **root** has no parent and holds the owner's intent; a worker **holds** each open task whose `holders` names it
 - **base**: the branch a change starts from and merges into, as the repository's rules say, else the default branch
 - **outcome**: a behaviour the owner's words ask for, seen by running the system, or a question a report answers
+- **limit**: the end of an outcome, `Leaves out: <the odd inputs or cases>; a miss there costs <what>.` It bounds how far the work goes in cases the owner's words do not name, and never drops, delays or weakens what they ask for, hold fixed or forbid; where only such a limit is left, write `No limit: <the words that ask for all>`
 - **tier**: how hard a model reasons: `open`, `deep`, `mid`, `light`
 
 ### Operations
@@ -65,4 +66,4 @@ Intent flows owner → manager → root task → worker → tasks → judged cha
 - **Never idle**: while a judge, check or landing runs, start your next task in its own worktree; ask your manager once a block lasts 10 minutes.
 - **Land on approval**: an approval holds through a rebase, a merge of the base with no conflict hunk, and fixes of its listed gaps touching only documents, fixtures or a version; only new code needs a new, light round on that diff. A worker merges a change on its own branch, or citing a task it holds, so a handed-over change lands with no new round.
 - **Build on the base**: start each change from the base, never an unlanded branch; what others wait on lands first.
-- **Subagents**: hand each lookup or independent track beyond a few reads to a subagent at the tier [agent-claude.md](adapters/agent-claude.md#tier-by-work) gives, briefed with the ask verbatim, its bounds and inputs as links.
+- **Subagents**: [Who does what](adapters/agent-claude.md#who-does-what) says which work a session does itself and which goes to a subagent.

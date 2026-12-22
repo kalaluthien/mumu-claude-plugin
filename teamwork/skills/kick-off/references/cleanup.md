@@ -10,7 +10,7 @@ Tidy a project so it does the same with fewer, more consistent parts; the task's
 
 ## Steps
 
-1. **List** the parts in scope, one lens per subagent (unused, odd, implicit state machines, unenforced invariants), confirming each claim by grep or a read.
+1. **List** the parts in scope, by four lenses (unused, odd, implicit state machines, unenforced invariants), confirming each claim by grep or a read.
 2. **Choose** per finding: remove, merge, narrow, or keep with its reason marked beside the part.
 3. **File** each change as a task, one per finding kind, each with a scenario that fails before and passes after; split a sweep over many files into changes that each hold one kind of edit, so a judge reads each alone.
 
