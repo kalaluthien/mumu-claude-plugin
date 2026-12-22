@@ -19,7 +19,7 @@ import shell
 import store
 
 RELEASE_HOOK, CHECK_HOOK = ".github/plan-release.py", ".github/check-merge.py"
-CHECK_SECONDS = 3600  # a repository's whole check takes far longer than a git call
+CHECK_SECONDS, RELEASE_SECONDS = 3600, 280  # a repository's whole check takes far longer than a git call
 MERGE_LINE = "Teamwork-Merge:"  # the last line of a merge's commit, `<change> <head squashed> <sha asked for>` after it
 WORKER_BRANCH = re.compile(r"-worker(-[A-Za-z0-9]+)?$")  # only such a branch is deleted on `origin`; another may be somebody's live branch
 UNJUDGED = ("*.md", "fixtures/*", "*/fixtures/*")  # what a fix of a listed gap may change with no judge reading it
@@ -380,7 +380,7 @@ def checked(number, base, judged, commit):
         if (added := git("worktree", "add", "-q", "--detach", str(tree), commit)).returncode:
             raise LookupError(f"change {number}: no worktree of the merged tree for {CHECK_HOOK}, so nothing was merged: {added.stderr.strip()}")
         try:
-            done = shell.run([sys.executable, CHECK_HOOK, base, commit], CHECK_SECONDS, cwd=tree, capture_output=True, text=True, errors="replace")
+            done = shell.run([sys.executable, CHECK_HOOK, base, commit], CHECK_SECONDS, whole=True, cwd=tree, capture_output=True, text=True, errors="replace")
         except shell.NoAnswer as e:
             raise LookupError(f"change {number}: {CHECK_HOOK} gave no answer, so nothing was merged: {e}") from e
         finally:
@@ -400,7 +400,7 @@ def release(number, base, commit):
         script, written = pathlib.Path(scratch, "plan-release.py"), pathlib.Path(scratch, "written")
         script.write_text(source.stdout)
         written.mkdir()
-        planned = shell.run([sys.executable, str(script), base, commit, str(written)], 280, capture_output=True, text=True)
+        planned = shell.run([sys.executable, str(script), base, commit, str(written)], RELEASE_SECONDS, whole=True, capture_output=True, text=True)
         if planned.returncode:
             raise LookupError(f"change {number}: the release hook refused, so nothing was merged: {planned.stderr.strip()}")
         index = {**os.environ, "GIT_INDEX_FILE": str(pathlib.Path(scratch, "index"))}

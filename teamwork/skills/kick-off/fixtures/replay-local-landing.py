@@ -17,6 +17,8 @@ usage: replay-local-landing.py [--case <name>]   (no argument: every one in turn
   resolved a conflict, whose resolution no judge read
 - dirty-base: an uncommitted file of the base checkout that the change also edits, its name holding a space, refuses the merge before any push, and nothing moves
 - release: a merge in a repository with a release hook commits the file the hook writes and pushes the tag it prints;
+- hook-timeout: a merge or release hook past its time limit ends with each process it started, one that starts another on SIGTERM and goes on, one in a session of its own that
+  does so and ends, and one that ends at once, leaving a child, among them; the merge exits 1 saying how many it ended, and nothing moves; a server another tool call started outlives that call's limit
 - moved-base-breaks: of two changes from one base, one renaming a definition and one adding a caller of the old name in another file, the first merges without
   running the repository's merge check, as its base did not move, and the second, rebased onto the moved base with no text conflict, is refused naming the check's failure and a byte no UTF-8 reads, the check handed the base first, main unchanged here and on `origin` and only the check's last lines named, while a third, onto the moved base, passes the check, slower than a tool call's limit, run on the merged tree and not its own unrebased one, and merges,
   leaving no worktree of the merged tree;
@@ -33,8 +35,11 @@ usage: replay-local-landing.py [--case <name>]   (no argument: every one in turn
 - draft: an approved change is refused while the second of two tasks its title cites, or the one its body cites, has an open question to the owner, naming it, after a manager's answer too, and lands once the owner's decision answers it, a question to the manager still open
 - pull-request: on a repository landing by GitHub, `verdict --since <sha> --change <n>`, `<n>` a pull request the `gh` stand-in knows, prints `merge` after a document fix
   and `judge again` after a code fix, and `verdict <class> --change <n> --head <sha> --base <sha>` prints its verdict, keeping no record, while a number neither names exits 1"""
+import concurrent.futures
+import os
 import pathlib
 import re
+import subprocess
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "lib"))
@@ -601,7 +606,82 @@ def case_release(work):
     return 0
 
 
-CASES = {"draft": case_draft, "release": case_release, "finder": case_finder, "fix-count": case_fix_count, "pushes": case_pushes, "push-refused": case_push_refused, "no-gh": case_no_gh, "no-origin": case_no_origin, "swap-retired": case_swap_retired, "rebased": case_rebased, "merged-base": case_merged_base,
+# each process it starts leaves a file named by its pid; `true` ends unread, so it is no process the landing ends
+HANGING = """import os, pathlib, signal, subprocess, sys, time
+folder, role = pathlib.Path({folder!r}), sys.argv[1]
+def start(*_):
+    (folder / str(subprocess.Popen(["sleep", "600"]).pid)).touch()
+def clean(*_):
+    (folder / "cleaned").touch()
+    start()
+    time.sleep(1.5)  # long enough to be seen as the parent of what it started
+    sys.exit()
+if role == "goes-on":
+    signal.signal(signal.SIGTERM, start)
+elif role == "cleans":
+    signal.signal(signal.SIGTERM, clean)
+elif role == "ends":
+    start()
+else:
+    for name in ("goes-on", "cleans", "ends"):
+        child = subprocess.Popen([sys.executable, __file__, name], stdout=subprocess.PIPE, start_new_session=name == "cleans")
+        child.stdout.readline()
+        (folder / str(child.pid)).touch()
+    (folder / str(os.getpid())).touch()
+    ended = subprocess.Popen(["true"])
+print(flush=True)
+while True:
+    time.sleep(600)
+"""
+# the command as a session runs it, its hooks' limits cut to the tool limit alone
+SHORT = "import runpy, sys; sys.argv = sys.argv[1:]; sys.path.insert(0, sys.argv.pop(0)); import landing; landing.CHECK_SECONDS *= 0; landing.RELEASE_SECONDS *= 0; runpy.run_path(sys.argv[0], run_name='__main__')"
+
+
+def alive(pid):
+    return subprocess.run(["ps", "-o", "stat=", "-p", pid], capture_output=True, text=True).stdout.strip()[:1] not in ("", "Z")
+
+
+def hang(work, hook):
+    """What differed when HOOK ran past its limit in a merge, else None."""
+    folder = work / hook / "started"
+    folder.mkdir(parents=True)
+    sandbox = setup(work / hook)
+    (sandbox.repository / ".github").mkdir()
+    commit_in(sandbox, sandbox.repository, f".github/{hook}", HANGING.format(folder=str(folder)), "a hanging hook")
+    sandbox.git("push", "-q", "origin", "main")
+    tree, head = worker(sandbox)
+    commit_in(sandbox, sandbox.repository, "c.txt", "moved\n", "the base moves")  # the merge check runs only onto a moved base
+    sandbox.git("push", "-q", "origin", "main")
+    before = bases(sandbox)
+    sandbox.environment["TEAMWORK_TOOL_TIMEOUT"] = "4"
+    run = sandbox.run(sandbox.command([sys.executable, "-c", SHORT, replay_probe.PLUGIN / "lib", LANDING, "merge", "1", head], claude=["--name", "probe-worker"]), cwd=tree)
+    started = [path.name for path in folder.glob("[0-9]*")]
+    left = [pid for pid in started if alive(pid)]
+    for pid in left:
+        subprocess.run(["kill", "-9", pid])
+    if len(started) != 7 or left or not (folder / "cleaned").exists() or run.returncode != 1 or "it and the 6 processes below it were ended" not in run.stderr or bases(sandbox) != before:
+        return f"{hook} past its limit: exit {run.returncode}, started {started}, still alive {left}, cleaned {(folder / 'cleaned').exists()}, main {before} then {bases(sandbox)}: {run.stderr.strip()[-300:]}"
+    return None
+
+
+def outlived(work):
+    """What differed when a tool call other than a hook ran past its limit, else None: the server it started lives on."""
+    code = f"import sys; sys.path.insert(0, {str(replay_probe.PLUGIN / 'lib')!r}); import shell; shell.run(['sh', '-c', 'sleep 600 >/dev/null 2>&1 & echo $! >{work}/server; wait'])"
+    run = subprocess.run([sys.executable, "-c", code], env={**os.environ, "TEAMWORK_TOOL_TIMEOUT": "1"}, capture_output=True, text=True)
+    server = (work / "server").read_text().strip()
+    lives = alive(server)
+    subprocess.run(["kill", "-9", server], capture_output=True)
+    return None if lives and "NoAnswer" in run.stderr else f"a tool call past its limit: its server alive {lives}: {run.stderr.strip()[-200:]}"
+
+
+def case_hook_timeout(work):
+    with concurrent.futures.ThreadPoolExecutor() as pool:  # each waits out its own limit
+        waits = [pool.submit(hang, work, hook) for hook in ("check-merge.py", "plan-release.py")] + [pool.submit(outlived, work)]
+        differed = [said for wait in waits if (said := wait.result())]
+    return replay_probe.fail("; ".join(differed)) if differed else 0
+
+
+CASES = {"draft": case_draft, "release": case_release, "hook-timeout": case_hook_timeout, "finder": case_finder, "fix-count": case_fix_count, "pushes": case_pushes, "push-refused": case_push_refused, "no-gh": case_no_gh, "no-origin": case_no_origin, "swap-retired": case_swap_retired, "rebased": case_rebased, "merged-base": case_merged_base,
          "dirty-base": case_dirty_base, "owned-branches": case_owned_branches,
          "moved-base-breaks": case_moved_base_breaks, "closed": case_closed, "strategy": case_strategy, "approved": case_approved, "pull-request": case_pull_request, "old-record": case_old_record}
 

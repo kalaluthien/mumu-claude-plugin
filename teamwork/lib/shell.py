@@ -9,6 +9,7 @@ import os
 import pathlib
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -158,8 +159,9 @@ class NoAnswer(RuntimeError):
     """A call stopped at its limit, which may have done part of what it was asked."""
 
 
-def run(argv, extra=0, **options):
-    """subprocess.run of ARGV, stopped at its tool's limit plus EXTRA seconds, the wait the call itself asks of the tool, by a NoAnswer naming the call and the limit."""
+def run(argv, extra=0, whole=False, **options):
+    """subprocess.run of ARGV, stopped at its tool's limit plus EXTRA seconds, the wait the call itself asks of the tool, by a NoAnswer naming the call and the limit.
+    WHOLE stops every process below it too, for a script that starts only what it waits on; a tool such as herdr may start a server that must live on."""
     # git and gh move whole repositories over the network
     # kept TEAMWORK_TOOL_TIMEOUT as a seam: a replay waits seconds on a stand-in that never answers
     seconds = float(os.environ.get("TEAMWORK_TOOL_TIMEOUT") or (300 if pathlib.Path(str(argv[0])).name in ("git", "gh") else 20)) + extra
@@ -173,8 +175,8 @@ def run(argv, extra=0, **options):
         try:
             out, err = process.communicate(sent, timeout=seconds)
         except subprocess.TimeoutExpired as e:
-            stop(process)
-            raise NoAnswer(f"{' '.join(str(word) for word in argv[:3])}: no answer within {seconds:g}s; check the state it acts on before you retry") from e
+            ended = f", so it and the {stop_all(process)} processes below it were ended" if whole else stop(process) or ""
+            raise NoAnswer(f"{' '.join(str(word) for word in argv[:3])}: no answer within {seconds:g}s{ended}; check the state it acts on before you retry") from e
     done = subprocess.CompletedProcess(argv, process.returncode, out, err)
     if check:
         done.check_returncode()
@@ -188,6 +190,50 @@ def stop(process):
         process.wait(5)
     except subprocess.TimeoutExpired:
         process.kill()
+
+
+def stop_all(process):
+    """Ends PROCESS and all below it as `stop` ends one, with what they start while they end; how many were below it."""
+    found = [process.pid]
+    try:
+        pause_all(found)
+        for pid in found:
+            send(pid, signal.SIGTERM)
+            send(pid, signal.SIGCONT)
+        end = time.monotonic() + 5
+        while time.monotonic() < end and (process.poll() is None or any(send(pid, 0) for pid in found[1:])):
+            time.sleep(0.05)
+            found += below(found)  # now, since one whose parent ends first is no longer below it
+        pause_all(found)
+    finally:  # a failed ps must leave none of them paused
+        for pid in found:
+            send(pid, signal.SIGKILL)
+    return len(found) - 1
+
+
+def pause_all(found):
+    """Pauses FOUND and all below it, which it adds to FOUND, each once found, so none starts another or leaves the tree meanwhile."""
+    new = found
+    while new:
+        for pid in new:
+            send(pid, signal.SIGSTOP)
+        new = below(found)
+        found += new
+
+
+def below(found):
+    """The running processes that one of FOUND started, less those in FOUND."""
+    rows = [line.split() for line in run(["ps", "-A", "-o", "pid=,ppid=,stat="], capture_output=True, text=True).stdout.splitlines()]
+    return [int(pid) for pid, parent, state in rows if int(parent) in found and int(pid) not in found and state[0] != "Z"]
+
+
+def send(pid, number):
+    """Whether the signal NUMBER reached PID, which may have ended or run as another user."""
+    try:
+        os.kill(pid, number)
+    except (ProcessLookupError, PermissionError):
+        return False
+    return True
 
 
 def run_json(*argv):
