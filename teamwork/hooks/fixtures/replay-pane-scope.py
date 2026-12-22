@@ -3,8 +3,8 @@
 # requires-python = ">=3.14"
 # ///
 """Run `route-event.py rows <project> --json --pane` on a sandbox board with a held task at the repository root and one in `sub/`: the root
-project's pane lists both, the second titled with its folder, and counts and names both holders; the `sub` project's pane lists its own task
-alone with no folder after its title. A part three deep in a nested folder, drawn narrow, names its whole folder before the parent it names. Prints `ok <case>` or `fail <case>: <what it saw>` per case, then `PASS pane scope` or `FAIL pane scope`; exit 1 on any failure.
+project's pane lists and counts both, each with its worker; the `sub` project's pane lists and counts its own task alone.
+Prints `ok <case>` or `fail <case>: <what it saw>` per case, then `PASS pane scope` or `FAIL pane scope`; exit 1 on any failure.
 
 usage: replay-pane-scope.py"""
 import json
@@ -37,30 +37,19 @@ def main(args):
             numbers.append(filed.stdout.strip().rsplit("/", 1)[-1])
             sandbox.python(USE_BOARD, "hold", numbers[-1], "--holders", holder, pane="w1:p1")
 
-        def pane(project, width=88):
-            run = sandbox.python(LISTER, "rows", project, "--json", "--pane", "--width", str(width), pane="w1:p1")
+        def pane(project):
+            run = sandbox.python(LISTER, "rows", project, "--json", "--pane", "--width", "88", pane="w1:p1")
             if run.returncode:
-                return [], [], run.stderr
+                return [run.stderr]
             listed = json.loads(run.stdout)
-            return [" ".join(row["lines"]["title"]) for row in listed["rows"]], [line["line"] for line in listed["summary"]], ""
+            return [" ".join("".join(text for text, _ in line).split()) for line in listed["counts"] + [line for row in listed["rows"] for line in row["lines"]]]
 
-        def named(titles):
-            return sorted(title.split(" ", 1)[1] for title in titles)
-
-        titles, summary, error = pane("top")
-        said = "\n".join(summary)
-        cases.step("root-lists-all", named(titles) == [f"#{numbers[0]} Probe at the root", f"#{numbers[1]} Probe in the folder · sub"], f"rows {titles} {error}")
-        cases.step("root-counts-all", summary[:1] == ["2 open · 0 wait on the owner · 0 blocked"] and "a-worker" in said and "b-worker" in said, f"summary {summary} {error}")
-        titles, summary, error = pane("sub")
-        cases.step("folder-keeps-view", named(titles) == [f"#{numbers[1]} Probe in the folder"] and summary[:1] == ["1 open · 0 wait on the owner · 0 blocked"],
-                   f"rows {titles} summary {summary} {error}")
-        (sandbox.repository / "sub" / "deep").mkdir()
-        deep = []
-        for title in ("Top", "Middle", "Leaf"):
-            parent = ["--parent", deep[-1]] if deep else ["--scope", "sub/deep"]
-            deep.append(sandbox.python(USE_BOARD, "file", "--title", title, "--body", body, *parent, pane="w1:p1").stdout.strip().rsplit("/", 1)[-1])
-        titles, _, error = pane("top", 24)
-        cases.step("deep-folder-whole", f"#{deep[2]} Leaf · sub/deep (in #{deep[1]})" in named(titles), f"rows {titles} {error}")
+        root, folder = (f"● #{number} {title} {worker} working" for number, title, worker in
+                        zip(numbers, ("Probe at the root", "Probe in the folder"), ("a-worker", "b-worker")))
+        shown = pane("top")
+        cases.step("root-lists-all", shown[:1] == ["● 2 held"] and sorted(shown[1:]) == [root, folder], f"rows {shown}")
+        shown = pane("sub")
+        cases.step("folder-keeps-view", shown == ["● 1 held", folder], f"rows {shown}")
     return cases.finish()
 
 

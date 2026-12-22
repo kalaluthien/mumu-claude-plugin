@@ -16,7 +16,7 @@ NEEDS = ("herdr",)
 POLL, SEEN = 1.0, 10.0  # SEEN: how long a taken prompt may take to show
 START_WAIT = (3.001, 300)  # the shortest and the longest wait `herdr agent start --timeout` takes
 LIVE_SECONDS = 2.0  # how long `live_names` reuses a list, since a reader composes every task of a board in one pass
-_latest = {"at": None, "names": None}
+_latest = {"at": None, "statuses": None}
 
 
 def sessions(session_id=None):
@@ -33,18 +33,18 @@ def sessions(session_id=None):
 
 def remember(out):
     listed = (out or {}).get("result", {}).get("agents", [])
-    _latest.update(at=time.monotonic(), names=None if out is None else {live["name"] for live in listed if live.get("name")})
+    _latest.update(at=time.monotonic(), statuses=None if out is None else {live["name"]: live.get("agent_status") or "" for live in listed if live.get("name")})
     return listed
 
 
 def live_names():
-    """The live agents' names, or None when herdr gave no list, such as outside herdr."""
+    """The live agents' names, each with its `agent_status`, or None when herdr gave no list, such as outside herdr."""
     if _latest["at"] is None or time.monotonic() - _latest["at"] > LIVE_SECONDS:
         try:
             remember(shell.run_json("herdr", "agent", "list"))
         except RuntimeError:  # a herdr that never answers gave no list either
             remember(None)
-    return _latest["names"]
+    return _latest["statuses"]
 
 
 def agent(name):

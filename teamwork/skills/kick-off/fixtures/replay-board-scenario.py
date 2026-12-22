@@ -9,10 +9,10 @@ by names, then each task's stored `state`, one of open, completed and stopped, s
 The board is a scratch repository whose holder is a live session of the fake herdr.
 Then it runs the parked cases on a board of their own, printing `ok <case>` or `fail <case>: <what it saw>` per case, then `PASS` or `FAIL`; exit 1 on any fail.
 - parked-task-owner: a task the owner parked, by `decide --by owner --holders owner`, reads as held by the owner and waiting on their word, in `use-board.py read`
-  and the pane's rows, with no summary line naming `owner` as a worker; the owner's word to start leaves it with no holder. `hold` and a `decide` by another
+  and the pane's rows, counted as parked and as no other; the owner's word to start leaves it with no holder. `hold` and a `decide` by another
   refuse to unpark it or to name `owner` beside a worker. While a question to the owner is open it reads as that question; the answer that keeps it parked
   prints no `start` line for its closed asker, one that frees it does, a live asker gets none
-- parked-task-orange: the pane draws that row's `parked` label in orange, which it draws on no other task's text
+- parked-task-orange: the pane draws that row's mark and number, and the count of parked tasks, in orange, which it draws on no other task's text
 
 usage: replay-board-scenario.py [parked-task-owner | parked-task-orange]
 With a case name, only that case runs."""
@@ -116,13 +116,13 @@ def parked_cases(cases):
             listed = board_rows("--pane")
             found = next(task for task in listed["rows"] if task["number"] == number("parked"))
             others = {name: next(task for task in listed["rows"] if task["number"] == number(name)) for name in ("held", "asked", "waits")}
-            seen.update({name: (task["state"], " ".join(task["lines"]["status"])) for name, task in others.items()})
-            return found, [line["line"] for line in listed["summary"]], use("read", number("parked"))
+            said = lambda lines: " ".join(text.strip() for line in lines for text, kind in line if kind not in ("guide", "gap", "title") and "#" not in text.split("←")[0])
+            seen.update({name: (task["state"], said(task["lines"])) for name, task in others.items()})
+            return {"state": found["state"], "said": said(found["lines"])}, said(listed["counts"]), use("read", number("parked"))
 
         decide("owner", "hold this, do not start")
         if cases.wanted("parked-task-owner"):
             parked, summary, read = row()
-            status = " ".join(parked["lines"]["status"])
             decide("", "start it now")
             started, unparked, _ = row()
             decide("owner", "hold it again")
@@ -145,16 +145,13 @@ def parked_cases(cases):
             unlisted = use("decide", target, "--decision", "set who holds this task", "--holders", "", "--answers", asked, *words, **owner)
             herdr.unlink()
             decide("owner", "hold it once more")
-            kinds = [kind for spans in parked["lines"]["status_parts"] for _, _, kind in spans]
-            ok = (parked["state"] == "parked" and parked["holder"] == "owner" and status == "parked held by the owner, waits on their word"
+            ok = (parked["state"] == "parked" and parked["said"] == "owner"
                   and "state: open, held by the owner, waits on their word\nholders: owner\n" in read
-                  and not any(" owner " in line.replace("\xa0", " ") and f"#{number('parked')}" in line for line in summary if "parked" not in line)
-                  and "start #" not in unlisted and kinds == ["parked", "word"] and summary[0] == "4 open · 1 wait on the owner · 1 blocked"
-                  and all(done.returncode for done in refused) and answered == [("owner", False, "parked"), ("owner", True, "ready"), ("owner", False, "ready")] and any(line.endswith(f"parked: #{number('parked')}") for line in summary)
-                  and started["state"] == "ready" and not started["holder"] and not started["wait"] and not any("parked:" in line for line in unparked)
-                  and [line.split()[1].split("\xa0")[0] for line in summary if line.startswith("● ")] == sorted(team)
-                  and seen == {"held": ("held", " ".join(team)), "asked": ("owner", "waits on the owner"), "waits": ("blocked", f"blocked by #{number('held')}")})
-            cases.step("parked-task-owner", ok, f"{parked['state']} {parked['holder']!r} {status!r} {summary} {read[:200]!r} started {started['state']} {unparked} {seen} {[done.returncode for done in refused]} {answered} {kinds}")
+                  and "start #" not in unlisted and summary == "! 1 asks you ● 1 held ⊘ 1 waits ‖ 1 parked"
+                  and all(done.returncode for done in refused) and answered == [("owner", False, "parked"), ("owner", True, "ready"), ("owner", False, "ready")]
+                  and started == {"state": "ready", "said": "unassigned"} and "parked" not in unparked
+                  and seen == {"held": ("held", " ".join([*(f"{name} idle" for name in team), "gone-worker gone"])), "asked": ("owner", "unassigned"), "waits": ("blocked", f"unassigned ← #{number('held')}")})
+            cases.step("parked-task-owner", ok, f"{parked} {summary} {read[:200]!r} started {started} {unparked} {seen} {[done.returncode for done in refused]} {answered}")
         if cases.wanted("parked-task-orange"):
             nodes = box.run([sys.executable, "-c", f"import json, sys; sys.path.insert(0, {str(HERE.parents[2] / 'lib')!r}); import board; print(json.dumps(board.tree(None)))"])
             if nodes.returncode:
@@ -163,8 +160,7 @@ def parked_cases(cases):
             drawn = box.run(["bun", str(PANE), str(file), "--styled"])
             orange = [line.removeprefix(ORANGE) for line in drawn.stdout.splitlines() if line.startswith(ORANGE)]
             own = f"#{number('parked')}"
-            ok = (not drawn.returncode and "parked" in orange and own in orange
-                  and not any(f"#{number(name)}" in " ".join(orange) for name in ("held", "asked", "waits")))
+            ok = (not drawn.returncode and orange == ["‖ 1 parked", f"‖ {own}"])
             cases.step("parked-task-orange", ok, f"orange {orange} exit {drawn.returncode} {drawn.stderr[-200:]}")
 
 

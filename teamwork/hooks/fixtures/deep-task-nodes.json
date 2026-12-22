@@ -131,8 +131,10 @@
    ]
   },
   "depends": [
-   9,
-   12
+   12,
+   13,
+   14,
+   15
   ]
  },
  {
@@ -157,7 +159,20 @@
    "nodes": []
   },
   "comments": {
-   "nodes": []
+   "nodes": [
+    {
+     "kind": "question",
+     "line": "x",
+     "text": "",
+     "fields": {
+      "asks": "owner"
+     },
+     "author": "o",
+     "created": "2026-11-01T00:00:00Z",
+     "ref": "17#comment-1",
+     "url": "u/17#comment-1"
+    }
+   ]
   }
  },
  {
@@ -172,12 +187,27 @@
    "nodes": []
   },
   "comments": {
-   "nodes": []
+   "nodes": [
+    {
+     "kind": "event",
+     "line": "x",
+     "text": "",
+     "fields": {
+      "holders": [
+       "gone-worker"
+      ]
+     },
+     "author": "o",
+     "created": "2026-11-01T00:00:00Z",
+     "ref": "18#comment-1",
+     "url": "u/18#comment-1"
+    }
+   ]
   }
  },
  {
   "number": 19,
-  "title": "Keep a long title readable when the pane wraps it beside the blocked-by text it draws after the title",
+  "title": "Keep a long title readable when the pane wraps it",
   "url": "u/19",
   "body": "## Goal\n\nx",
   "depends": [

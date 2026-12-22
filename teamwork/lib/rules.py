@@ -1,5 +1,5 @@
 """The team's pure control, each rule a function of `model` values and of what a caller read, never reading anything itself:
-- the task board: `tree(nodes, live)` the open tasks in reading order, `layout`, `heading` and `board_text` laid out by display cells, `summary` the lines above it
+- the task board: `tree(nodes, live)` the open tasks in reading order, `layout` its rows laid out by display cells, `counts` the lines above them
 - the heartbeat: `manager_gaps` and `worker_gaps`, each gap a line naming the act that closes it, `goals`, `change_line`, `rebalance_lines`
 - the write gate `write_refusals`, by the one table `MAY` of which role may write which kind of record
 - the approval carry of a change: `approved`, `sent_back_after`, `cited`
@@ -43,63 +43,28 @@ def wrap(text, width, first=None):
     return lines + [line]
 
 
-def cut(lines, width, limit):
-    """LINES kept to LIMIT, the last ending `…` when any was dropped."""
-    if len(lines) <= limit:
-        return lines
-    last = lines[limit - 1]
-    while last and cells(last) + 1 > width:
-        last = last[:-1].rstrip()
-    return lines[:limit - 1] + [last + "…"]
-
-
-def note(mark, text, room, limit=None):
-    """MARK and its text, later lines indented past the mark, at most LIMIT lines."""
-    indent = cells(mark) + 1
-    inner = None if room is None else room - indent
-    lines = cut(wrap(text, inner), inner, limit) if limit else wrap(text, inner)
-    return [f"{mark} {lines[0]}"] + [" " * indent + line for line in lines[1:]]
-
-
-def one_line(text, width):
-    return cut(wrap(text, width), width, 1)[0] if width else text
-
-
 # --- the task board
 
-SHOWN_CLOSED = 4  # the latest closed parts a parent lists, newest first
-SHOWN_DECISIONS = 5
 PANE_WIDTH = 40  # a narrow docked pane, for a listing given no width
 MIN_TEXT = 16  # cells a row keeps for its text before its depth stops growing
-NOTE_LINES = 3  # lines a question or decision takes at most, so one long text leaves room for the next task
-MARKS = {"owner": "!", "parked": "‖", "blocked": "⊘", "held": "●", "ready": "○", "landed": "✓", "stopped": "✗"}
+SHOWN_WAITS = 3  # the tasks a row names among those it waits on, the rest counted
+MARKS = {"owner": "!", "held": "●", "blocked": "⊘", "ready": "○", "parked": "‖"}
+COUNTED = {"owner": "asks you", "held": "held", "blocked": "waits", "ready": "free", "parked": "parked"}  # each state's word in the line of counts, the marks' key
 
 
-def blockers_of(node):
-    return [{"number": blocker["number"], "closed": model.completed(blocker)} for blocker in node["blockedBy"]["nodes"]]
-
-
-def entry(node, superseded=frozenset(), live=None):
-    """One task as the board shows it, its holders among LIVE: its state, status, open questions, decisions, criteria and closed parts."""
-    every = blockers_of(node)
-    state = model.status(node, [blocker["number"] for blocker in every if not blocker["closed"]], live,
-                         [any(wait["state"] != "completed" for wait in part["blockedBy"]["nodes"]) for part in node["parts"]["nodes"] if part["state"] == "open"])
-    parts, comments = node["partsSummary"], model.as_task(node)["comments"]
-    closed = sorted(({"number": task["number"], "title": task["title"], "url": task["url"], "blockers": blockers_of(task), "stopped": task["state"] == "stopped",
-                      "closedAt": task.get("closedAt", ""), "time": model.pane_time(task.get("closedAt", ""))} for task in node["parts"]["nodes"] if task["state"] != "open"),
-                    key=lambda task: task["closedAt"], reverse=True)
-    progress = f"{parts['completed']}/{parts['total']} parts done" if parts.get("total") else ""
-    return {"number": node["number"], "title": node["title"], "url": node["url"], "scope": node.get("scope", ""),
-            "state": state.wait.value, "holder": " ".join(state.holders or []), "wait": state.waits if state.wait in (model.Wait.OWNER, model.Wait.PARKED) else "",
-            "progress": progress, "done": [item for item in state.done if item["kind"] != "task"],
-            "latest": max((comment["created"] for comment in comments), default=""), **model.shown_decisions(node, superseded), "tasks": [], "blockers": every,
-            "closed": closed[:SHOWN_CLOSED], "earlier": max(len(closed) - SHOWN_CLOSED, 0)}
+def entry(node, live=None):
+    """One task as the board shows it: its state, each assigned session with what it does now by LIVE, each live session's status by name, and the open tasks it waits on."""
+    waits = [blocker["number"] for blocker in node["blockedBy"]["nodes"] if not model.completed(blocker)]
+    state = model.status(node, waits, live, [any(not model.completed(wait) for wait in part["blockedBy"]["nodes"]) for part in node["parts"]["nodes"] if part["state"] == "open"])
+    # herdr calls a session that ended its turn `done`, which on a task's row would read as the task done
+    doing = lambda name: "" if live is None or name == model.PARK_HOLDER else {"done": "idle"}.get(now := live.get(name, "gone"), now)
+    return {"number": node["number"], "title": node["title"], "state": state.wait.value, "workers": [(name, doing(name)) for name in state.recorded or ()], "waits": waits,
+            "latest": max((comment["created"] for comment in model.as_task(node)["comments"]), default=""), "tasks": []}
 
 
 def tree(nodes, live=None):
     """The open tasks as a tree, parts under their parent by number, roots by need: waiting on the owner first, then held, then the rest, latest comment first in each."""
-    superseded = model.superseded_in(nodes)
-    items = {node["number"]: entry(node, superseded, live) for node in nodes}
+    items = {node["number"]: entry(node, live) for node in nodes}
     top = []
     for node in nodes:
         (items[parent]["tasks"] if (parent := (node["parent"] or {}).get("number")) in items else top).append(items[node["number"]])
@@ -118,113 +83,70 @@ def walk(tasks):
         yield from walk(task["tasks"])
 
 
-def blocked_by(blockers):
-    return "blocked by " + " ".join(open_ones) if (open_ones := [f"#{blocker['number']}" for blocker in blockers if not blocker["closed"]]) else ""
+def plain(spans):
+    return "".join(text for text, _ in spans)
 
 
-def status_parts(task):
-    """A task's status as named parts: who holds it, what it waits on, how far its parts are."""
-    parked = task["state"] == "parked"  # its wait names who holds it, so the holder part would say `owner` twice
-    parts = [("parked", "parked" if parked else ""), ("holder", "" if parked else task["holder"]), ("word" if parked else "owner", task["wait"]),
-             ("blocked", blocked_by(task["blockers"])), ("progress", task["progress"])]
-    return [(kind, text) for kind, text in parts if text]
+def flow(pieces, room):
+    """Lines of `[text, kind]` spans holding PIECES, each a list of spans kept on one line, two cells apart; a piece wider than ROOM is wrapped."""
+    lines = []
+    for piece in pieces:
+        if lines and cells(plain(lines[-1])) + 2 + cells(plain(piece)) <= room:
+            lines[-1] = lines[-1] + [["  ", "gap"]] + piece
+        elif cells(plain(piece)) <= room:
+            lines.append(piece)
+        else:
+            lines += [[[text, piece[0][1]]] for text in wrap(plain(piece), room)]
+    return lines
 
 
-def layout(tasks, width=PANE_WIDTH):
-    """Each task in reading order as a row with its `guide` before its first line, `pad` before later ones, and `home`, the parent a row too deep names."""
+def assigned(task):
+    """TASK's pieces after its title: each worker by its whole name with what it does now, then the open tasks it waits on."""
+    more = len(task["waits"]) - SHOWN_WAITS
+    waits = " ".join(["←", *(f"#{number}" for number in task["waits"][:SHOWN_WAITS]), *([f"+{more}"] if more > 0 else [])])
+    return [[[name, "worker"], *([[f" {doing}", doing]] if doing else [])] for name, doing in task["workers"]] + ([] if task["workers"] else [[["unassigned", "none"]]]) \
+        + ([[[waits, "blocked"]]] if task["waits"] else [])
+
+
+def layout(tasks, width=None):
+    """Each task in reading order as a row: `lines` of `[text, kind]` spans, `ancestors` the tasks whose fold hides it, `parts` whether it has any. The workers share one column
+    beside the titles where WIDTH holds it, else each row's sit under its title."""
     placed = []
 
-    def place(task, depth, ancestors):
-        home = None
-        if depth and width is not None and width - (2 + 4 * depth) < MIN_TEXT:
-            depth, home = depth - 1, ancestors[-1]
-        placed.append((task, depth, home))
+    def place(task, ancestors):
+        depth = len(ancestors) if width is None else min(len(ancestors), max((width - MIN_TEXT) // 2, 0))
+        placed.append((task, depth, ancestors))
         for part in task["tasks"]:
-            place(part, depth + 1, ancestors + [task["number"]])
+            place(part, ancestors + [task["number"]])
     for task in tasks:
-        place(task, 0, [])
+        place(task, [])
 
     def more_at(index, depth):
         return next((later == depth for _, later, _ in placed[index + 1:] if later <= depth), False)
+    label = lambda task: f"{MARKS[task['state']]} #{task['number']} {task['title']}"
+    column = max((2 * depth + cells(label(task)) for task, depth, _ in placed), default=0) + 2
+    beside = width is None or column + max((cells(plain(piece)) for task, _, _ in placed for piece in assigned(task)), default=0) <= width
     out = []
-    for index, (task, depth, home) in enumerate(placed):
-        guide, pad = "", "  "
-        if depth:
-            lead = "  " + "".join("│   " if more_at(index, level) else "    " for level in range(1, depth))
-            last = not more_at(index, depth)
-            guide, pad = lead + ("└ " if last else "├ "), lead + ("    " if last else "│   ")
-        out.append({**task, "done": [{**item, "line": f"☐ {item['name']}"} for item in task["done"]],
-                    "closed": [{**part, "line": closed_line(part)} for part in task["closed"]], "tasks": [], "guide": guide, "pad": pad, "home": home})
+    for index, (task, depth, ancestors) in enumerate(placed):
+        lead = "".join("│ " if more_at(index, level) else "  " for level in range(1, depth))
+        guide, pad = (lead + "├ ", lead + "│ ") if depth and more_at(index, depth) else (lead + "└ ", lead + "  ") if depth else ("", "  ")
+        head = f"{MARKS[task['state']]} #{task['number']}"
+        if beside:
+            first = [[guide, "guide"], [head, task["state"]], [label(task)[len(head):], "title"], [" " * (column - 2 * depth - cells(label(task))), "gap"]]
+            under = flow(assigned(task), float("inf") if width is None else width - column)
+            lines = [first + under[0]] + [[[pad + " " * (column - cells(pad)), "guide"], *line] for line in under[1:]]
+        else:
+            first, *rest = wrap(label(task), width - cells(pad), width - cells(guide))
+            lines = [[[guide, "guide"], [first[:len(head)], task["state"]], [first[len(head):], "title"]]] \
+                + [[[pad, "guide"], *line] for line in [[[text, "title"]] for text in rest] + flow(assigned(task), width - cells(pad))]
+        out.append({"number": task["number"], "state": task["state"], "ancestors": ancestors, "parts": bool(task["tasks"]), "lines": lines})
     return out
 
 
-def closed_line(part):
-    return " ".join(filter(None, [MARKS["stopped" if part["stopped"] else "landed"], part["time"] and f"[{part['time']}]", f"#{part['number']} {part['title']}", blocked_by(part["blockers"])]))
-
-
-def heading(row, width):
-    """A row's `title`, `status` with `status_parts` spans `[start, end, kind]`, `notes`, `questions` the notes a folded row shows, `quiet` the dim notes."""
-    room = None if width is None else width - max(cells(row["guide"]), cells(row["pad"]))
-    parts = status_parts(row)
-    said = " ".join(text for _, text in parts)
-    if room is None or cells(said) <= room:  # parts share a line when they fit; else each takes its own lines
-        status, spans, at = [said] if parts else [], [[]] if parts else [], 0
-        for kind, text in parts:
-            spans[0].append([at, at + len(text), kind])
-            at += len(text) + 1
-    else:
-        pieces = [(line, kind) for kind, text in parts for line in wrap(text, room)]
-        status, spans = [line for line, _ in pieces], [[[0, len(line), kind]] for line, kind in pieces]
-    notes, quiet = [], []
-
-    def add(lines, dim=False):
-        quiet.extend(range(len(notes), len(notes) + len(lines)) if dim else [])
-        notes.extend(lines)
-    for k, question in enumerate(row.get("questions", [])):
-        add(note("?", question, room, NOTE_LINES), k in row.get("team_questions", ()))
-    shown = len(notes)
-    offered = [(question, options) for question, options in zip(row.get("questions", []), row.get("options", [])) if options]
-    for question, options in offered:  # with two questions open, each list repeats its question, so a number names one answer
-        notes += (note("?", question, room, NOTE_LINES) if len(offered) > 1 else []) + [line for place, option in enumerate(options, 1) for line in note(f"{place}.", option, room)]
-    decided = row.get("decided", [])
-    for decision in decided[:SHOWN_DECISIONS]:
-        add(note(decision["mark"], (f"[{decision['time']}] " if decision["time"] else "") + decision["decision"], room, NOTE_LINES), decision["mark"] == "◇")
-    add(wrap(f"+ {len(decided) - SHOWN_DECISIONS} older decisions", room) if len(decided) > SHOWN_DECISIONS else [], True)
-    label = f"{MARKS[row['state']]} #{row['number']} {row['title']}" + (f" · {row['scope']}" if row.get("scope") else "") + (f" (in #{row['home']})" if row["home"] else "")
-    # the first line sits after the guide, the later ones after the wider pad
-    return {"title": wrap(label, room, None if width is None else width - cells(row["guide"])), "status": status, "status_parts": spans, "notes": notes,
-            "questions": shown, "quiet": quiet}
-
-
-def board_text(tasks, width=None):
-    """The board as text, every row unfolded, each line wrapped to WIDTH."""
-    for row in layout(tasks, width):
-        room = None if width is None else width - max(cells(row["guide"]), cells(row["pad"]))
-        head = heading(row, width)
-        yield row["guide"] + head["title"][0]
-        yield from (row["pad"] + line for line in head["title"][1:] + head["status"] + head["notes"])
-        details = [item["line"] for item in row["done"]] + [part["line"] for part in row["closed"]] + ([f"+ {row['earlier']} earlier parts"] if row["earlier"] else [])
-        yield from (row["pad"] + line for detail in details for line in wrap(detail, room))
-
-
-def summary(tasks, width=None):
-    """The lines above the open tasks, each `{line, kind}`: the counts, each question to the owner, each holder's current task, the blocked and parked tasks, the latest landing."""
-    every = list(walk(tasks))
-    of = lambda state: [task for task in every if task["state"] == state]
-    out = [{"line": f"{len(every)} open · {len(of('owner'))} wait on the owner · {len(of('blocked'))} blocked", "kind": "count"}]
-    for task in of("owner"):
-        asked = next((question for k, question in enumerate(task.get("questions", [])) if k not in task.get("team_questions", ())), task["title"])
-        out.append({"line": one_line(f"{MARKS['owner']} #{task['number']} {asked}", width), "kind": "owner"})
-    names = sorted({name for task in every for name in task["holder"].split()} - {model.PARK_HOLDER})
-    column = max(map(cells, names), default=0)
-    for name in names:
-        # the task a holder works on now: of those it holds, one with no part it also holds, the latest commented on first
-        held = [task for task in every if name in task["holder"].split() and not any(name in part["holder"].split() for part in walk(task["tasks"]))]
-        task = max(held, key=lambda task: (task["latest"], -task["number"]))
-        out.append({"line": one_line(f"{MARKS['held']} {name}{chr(0xa0) * (column - cells(name) + 1)} #{task['number']} {task['title']}", width), "kind": "held"})
-    out += [{"line": line, "kind": state} for state in ("blocked", "parked") if of(state) for line in note(MARKS[state], f"{state}: " + " ".join(f"#{task['number']}" for task in of(state)), width)]
-    landed = max((part for task in every for part in task["closed"] if not part["stopped"]), key=lambda part: part["closedAt"], default=None)
-    return out + ([{"line": one_line(f"{MARKS['landed']} " + (f"[{landed['time']}] " if landed["time"] else "") + f"#{landed['number']} {landed['title']}", width), "kind": "landed"}] if landed else [])
+def counts(tasks, width):
+    """The lines above the rows: how many tasks are in each state, which tells what each mark means."""
+    states = [task["state"] for task in walk(tasks)]
+    return flow([[[f"{MARKS[state]} {states.count(state)} {word}", state]] for state, word in COUNTED.items() if state in states], width)
 
 
 # --- the heartbeat

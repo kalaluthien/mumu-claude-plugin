@@ -7,12 +7,11 @@
 usage: route-event.py
 usage: route-event.py watch <command>
 usage: route-event.py rows (<project> | --nodes <file>) [--json [--pane]] [--width <n>] [--repository <folder>]
-usage: route-event.py task <number> [--nodes <file>] [--repository <folder>]
 usage: route-event.py wait
 
 With no verb it answers one hook event read as JSON on stdin. `watch` runs a background wait loop and ends its process group once its session's process,
 or a folder it runs in or names, is gone for GRACE seconds. `rows` prints the open tasks as text, or with `--json` the pane's rows, `--pane` adding the shape
-and summary; `task` prints one task as Markdown; `--nodes` reads nodes from a file. `wait` prints `changed` at start and once per burst of board writes."""
+and counts; `--nodes` reads nodes from a file. `wait` prints `changed` at start and once per burst of board writes."""
 # kept watch as a seam: the hook itself wraps a background wait loop in this verb
 # kept --nodes as a seam: a replay feeds the pane's reads from a file of task nodes
 import json
@@ -36,7 +35,7 @@ import shell  # noqa: E402
 
 PLAYBOOKS = ROOT / "skills" / "kick-off" / "references"
 WORKTREES = "/.claude/worktrees/"
-SHAPE = 2  # the pane's row shape; raise it with the pane's SHAPE when a field it reads changes, since a session keeps its pane module until /reload-plugins
+SHAPE = 3  # the pane's row shape; raise it with the pane's SHAPE when a field it reads changes, since a session keeps its pane module until /reload-plugins
 # said as a report arrives, since the same rule kept in memory is not recalled while the reply is written
 CLAIMS = ("Before you pass on what a report, message or document says (a state, version, cause, fix, or where to find or how to do something), open the thing it is about "
           "(the file, log, commit, device or live system), unless you read it since it last changed. State what you read there plainly, with no caveat. "
@@ -306,25 +305,13 @@ def rows(options):
     read = board.tree(None, nodes) if nodes is not None else board.tree(options.project if board.scoped(options.project) else None)
     if read is None:
         sys.exit("route-event.py: the git board read failed, so no board is shown")
-    tree = rules.tree(read, None if nodes is not None else session.live_names())
+    tree = rules.tree(read, session.live_names())
     if options.json:
         laid = options.width or rules.PANE_WIDTH
-        rows = [{**row, "lines": rules.heading(row, laid)} for row in rules.layout(tree, laid)]
-        print(json.dumps({"shape": SHAPE, "summary": rules.summary(tree, laid), "rows": rows} if options.pane else rows))
+        rows = rules.layout(tree, laid)
+        print(json.dumps({"shape": SHAPE, "counts": rules.counts(tree, laid), "rows": rows} if options.pane else rows))
     else:
-        print("\n".join(rules.board_text(tree, options.width)))
-    return 0
-
-
-def task(options):
-    nodes = json.loads(pathlib.Path(options.nodes).read_text()) if options.nodes else None
-    found = board.fresh(options.number) if nodes is None else next(({**node, "state": node.get("state", "open"), "comments": node["comments"]["nodes"]}
-                                                                    for node in nodes if node["number"] == options.number), None)
-    if not found:
-        sys.exit(f"route-event.py: cannot read #{options.number}")
-    print(f"# #{found['number']} {found['title']}\n\n{found['state']}\n\n{found['body'].strip()}")
-    for note in found["comments"]:
-        print(f"\n---\n\n{model.shown(note).strip()}" + (f"\n\nJudge note: {judge}" if (judge := note["fields"].get("judge_note")) else ""))
+        print("\n".join(rules.plain(line) for row in rules.layout(tree, options.width) for line in row["lines"]))
     return 0
 
 
@@ -351,5 +338,5 @@ def number(text):
 if __name__ == "__main__":
     if not sys.argv[1:]:
         sys.exit(hook())
-    shell.command(__doc__, {"watch": (watch, "<command>"), "rows": (rows, "<project>? --nodes= --json --pane --width="), "task": (task, "<number> --nodes="), "wait": (wait, "")},
-                  types={"width": number, "number": number})
+    shell.command(__doc__, {"watch": (watch, "<command>"), "rows": (rows, "<project>? --nodes= --json --pane --width="), "wait": (wait, "")},
+                  types={"width": number})

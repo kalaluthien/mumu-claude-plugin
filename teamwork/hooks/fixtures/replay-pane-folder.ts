@@ -26,7 +26,7 @@ const $ = {
     run: async (argv: string[], options: { cwd?: string } = {}) => {
       if (argv[0].endsWith('use-session.py')) return { exitCode: 0, stdout: 'probe-manager\n', stderr: '' }
       reads.push(options.cwd ?? '')
-      return { exitCode: 0, stdout: '{"shape":2,"summary":[],"rows":[]}', stderr: '' }
+      return { exitCode: 0, stdout: '{"shape":3,"counts":[],"rows":[]}', stderr: '' }
     },
     spawn: ({ cwd }: { cwd: string }) => {
       waits.push(cwd)

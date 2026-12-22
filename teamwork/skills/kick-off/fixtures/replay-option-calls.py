@@ -20,7 +20,7 @@ PLUGIN = "teamwork"
 UNKNOWN = ("--help", "--x")
 # the valid calls of each script, each word either a file the sandbox holds (`body`, `diff`) or a name; an option goes in at every position
 CALLS = {
-    "hooks/route-event.py": [["rows", "project", "--width", "80"], ["rows", "--nodes", "body", "--json"], ["task", "1"], ["task", "--nodes", "body", "1"], ["watch", "true"]],
+    "hooks/route-event.py": [["rows", "project", "--width", "80"], ["rows", "--nodes", "body", "--json"], ["watch", "true"]],
     "monitors/print-team-gaps.py": [["--polls", "1"]],
     "skills/kick-off/scripts/run-criteria.py": [["lint", "--title", "Add thing", "body"], ["base", "--ref", "main", "1"], ["since", "main", "body"]],
     "skills/kick-off/scripts/use-board.py": [
@@ -128,8 +128,6 @@ NAMED = ((LANDING, [], "required: verb"),
          ("hooks/route-event.py", ["rows", "a", "b"], "unrecognized arguments: b"),
          ("hooks/route-event.py", ["rows", "a", "--width", "abc"], "--width: 'abc': is no number"),
          ("hooks/route-event.py", ["rows", "a", "--width"], "--width: expected one argument"),
-         ("hooks/route-event.py", ["task"], "required: number"),
-         ("hooks/route-event.py", ["task", "1x"], "'1x': is no number"),
          ("hooks/route-event.py", ["wait", "x"], "unrecognized arguments: x"),
          ("hooks/route-event.py", ["frob"], "frob: no verb"),
          ("monitors/print-team-gaps.py", ["x"], "unrecognized arguments: x"),

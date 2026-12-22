@@ -123,15 +123,6 @@ def seconds(stamped):
     return datetime.datetime.strptime(stamped, STAMP).replace(tzinfo=datetime.timezone.utc).timestamp()
 
 
-def pane_time(created):
-    """A board time as `MM/DD HH:MM` in UTC+9, the owner's zone; empty when it cannot be read."""
-    try:
-        when = datetime.datetime.fromisoformat((created or "").replace("Z", "+00:00"))
-    except ValueError:
-        return ""
-    return when.replace(tzinfo=when.tzinfo or datetime.timezone.utc).astimezone(datetime.timezone(datetime.timedelta(hours=9))).strftime("%m/%d %H:%M")
-
-
 # --- links
 
 REF = "refs/teamwork-blackboard"
@@ -206,7 +197,7 @@ def cycle(number, targets, read):
 
 
 def derive_tree(nodes, read):
-    """The open NODES in the shape the task pane draws, with `parent`, `parts`, `partsSummary` and `blockedBy` from their bodies; READ(n) gives a task the nodes lack."""
+    """The open NODES in the shape the task pane draws, with `parent`, `parts` and `blockedBy` from their bodies; READ(n) gives a task the nodes lack."""
     by_number = {node["number"]: node for node in nodes}
     lookup = lambda n: by_number.get(n) or read(n)
     owner = {part: node["number"] for node in nodes for part in parts(node["body"])}
@@ -215,9 +206,8 @@ def derive_tree(nodes, read):
         node["parent"] = {"number": owner[node["number"]]} if node["number"] in owner else None
         node["blockedBy"] = {"nodes": [{"number": record["number"], "state": state(record)} for record in map(lookup, depends(node)) if record]}
         found = [record for record in map(lookup, parts(node["body"])) if record]
-        node["parts"] = {"nodes": [{"number": record["number"], "title": record["title"], "url": record["url"], "state": state(record), "closedAt": record.get("closedAt", ""),
+        node["parts"] = {"nodes": [{"number": record["number"], "state": state(record),
                                     "blockedBy": {"nodes": [{"number": n, "state": state(wait)} for n in depends(record) if (wait := lookup(n))]}} for record in found]}
-        node["partsSummary"] = {"total": len(found), "completed": sum(map(completed, found))}
     return [node for node in nodes if state(node) == "open"]
 
 
@@ -357,7 +347,7 @@ PARKED_WAIT = "held by the owner, waits on their word"
 @dataclasses.dataclass(frozen=True)
 class Status:
     """`recorded` the names the latest holders record set (None when none did), `holders` those still live, `was` those gone, `wait`, `blockers`, `asking` any open question,
-    `owner_since` when the oldest open question to the owner was asked, `done` the body's criteria."""
+    `owner_since` when the oldest open question to the owner was asked."""
     recorded: typing.Optional[tuple]
     holders: typing.Optional[tuple]
     was: tuple
@@ -365,7 +355,6 @@ class Status:
     blockers: tuple
     asking: bool
     owner_since: typing.Optional[str]
-    done: tuple
 
     @property
     def parked(self):
@@ -390,10 +379,8 @@ def status(task, blockers=(), live=None, parts=()):
     asked = open_questions(task)
     owner = [question["ask"]["created"] for question in asked if question["fields"].get("asks") == "owner"]
     wait = Wait.OWNER if owner else Wait.PARKED if PARK_HOLDER in (recorded or ()) else Wait.BLOCKED if waiting(blockers, parts) else Wait.HELD if holders else Wait.READY
-    done = tuple({"met": box not in (None, " "), "kind": kind or "", "name": name or detail, "detail": detail if name else ""}
-                 for box, kind, name, detail in (CRITERION.match(item).groups() for item in ITEM.findall(sections(task.get("body")).get("done", ""))))
     return Status(recorded, holders, tuple(name for name in recorded or () if name not in (holders or ())), wait, tuple(blockers),
-                  bool(asked), min(owner) if owner else None, done)
+                  bool(asked), min(owner) if owner else None)
 
 
 # --- decisions across a root's tree; TASKS is {number: task}, each with `body`, `state`, `parent` (a number, a {number} node or None) and `comments`
@@ -506,22 +493,6 @@ def binding_lines(number, tasks, asked=True):
         found.append(f"open questions: {len(open_ones)}")
         found += [f"- #{task} to the {question['fields'].get('asks') or 'manager'}: {first_line(question['ask'])} ({question['ask']['url']})" for task, question in open_ones]
     return found
-
-
-def superseded_in(nodes):
-    return replaced([decision for node in nodes for decision in decisions_of(node["number"], node)])
-
-
-def shown_decisions(node, superseded=frozenset()):
-    """What the pane draws under a task: its open questions, which the team answers, the options one to the owner offers, and its live decisions newest first,
-    `◆` the owner's and `◇` another's."""
-    live = sorted((decision for decision in decisions_of(node["number"], node) if stored(decision["ref"]) not in superseded),
-                  key=lambda decision: (decision["created"], decision["index"]), reverse=True)
-    asked = open_questions(node)
-    return {"questions": [first_line(question["ask"]) for question in asked],
-            "team_questions": [k for k, question in enumerate(asked) if question["fields"].get("asks") != "owner"],
-            "options": [question["fields"].get("options", []) if question["fields"].get("asks") == "owner" else [] for question in asked],
-            "decided": [{"decision": decision["decision"], "time": pane_time(decision["created"]), "mark": "◆" if decision["role"] == "owner" else "◇"} for decision in live]}
 
 
 # --- the text a writer hands in

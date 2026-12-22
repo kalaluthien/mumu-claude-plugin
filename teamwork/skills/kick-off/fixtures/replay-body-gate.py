@@ -10,7 +10,6 @@
   whose only other defect is a `write:` line;
 - `caps`: `use-board.py --help` and a call it cannot read state the Plain words caps by the numbers the write path refuses by, and a filing whose
   title is one character past that cap exits 2 and posts nothing;
-- `shown`: the pane's list shows the filed task's criterion sentence on its `☐` line;
 - `shared`: the Goal fix a refused filing prints is the one the lint prints for the same body, and no script holds a second copy of the rule;
 - `held <row>`: an edit of another line of a body written straight to the board with the row's defect, as a body filed before the rule was, is stored;
 - `other`: a body with no Goal is filed, a decision on a task whose Goal lacks a path is stored, and an edit of a task to a Goal with no path is refused;
@@ -33,7 +32,6 @@ import replay_probe  # noqa: E402
 
 USE = SKILL / "scripts" / "use-board.py"
 CHECKER = SKILL / "scripts" / "run-criteria.py"
-LISTER = SKILL.parents[1] / "hooks" / "route-event.py"
 GOOD = replay_probe.BODY
 NAME = "The probe prints PASS when it runs"
 UNCOVERED = GOOD.replace("; covers: `probe.py`", "")
@@ -91,9 +89,6 @@ def replay(box):
     caps = [f"at most {model.TITLE_CHARS} characters", f"at most {model.SENTENCE_WORDS} words and {model.SENTENCE_BREAKS} `,`, `;` or `:`"]
     usages = [use("--help").stdout, use("file", "--title").stderr]
     step("caps", all(cap in usage for cap in caps for usage in usages) and long.returncode == 2 and ref() == before, [caps, usages[-1][-400:], long.returncode, long.stderr])
-
-    shown = box.python(LISTER, "rows", "").stdout
-    step("shown", f"☐ {NAME}" in shown and f"○ {NAME}" not in shown, shown)
 
     advice = "posted, with advice to weigh"
     posted = use("file", "--title", "Probe an uncovered body", "--body", body("uncovered", UNCOVERED))
