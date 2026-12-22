@@ -11,6 +11,7 @@ folder of the first project, or the prose a project tracks, folded by folder. On
 `place <path>: <when it loads>, <n> files, <w> words; change it <way>`, and one `code <folder>: change it <way>` per project.
 The way is `in place`, `by its repository`, or `never: <reason>` for a read-only file, a folder in no repository or ignored by
 one, such as an installed plugin's copy, and a repository whose origin is not the account's `gh` is signed in to.
+It ends with each tactic of references/tactics/ by its `Use when` line, since a step that names them can be skipped and this output cannot.
 """
 import functools
 import os
@@ -23,6 +24,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "lib"))
 import memory_home  # noqa: E402
 import transcript  # noqa: E402
 
+TACTICS = pathlib.Path(__file__).resolve().parents[1] / "references/tactics"
 PROSE = (".md", ".mdx", ".rst", ".adoc")
 MOST_FOLDERS = 40  # past this a project's folders fold one level higher, so the list stays readable
 
@@ -113,6 +115,10 @@ def main(args):
     if entries is None:
         print("no transcript of this session: what loads at start is what your context opened with")
     print(f"{found} places: a place these files name elsewhere, such as a wiki's clone, is listed by naming its folder")
+    print("before each place you change, a second one too, Read the one tactic that fits it, and no other:")
+    for tactic in sorted(TACTICS.glob("*.md")):
+        print(f"tactic {tactic}: {next((line for line in tactic.read_text().splitlines() if line.startswith('Use when')), 'no `Use when` line')}")
+    print("a change that lets through what a guard or a permission stops is registered with its reason, never made")
     return 0
 
 

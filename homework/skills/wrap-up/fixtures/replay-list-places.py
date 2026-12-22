@@ -8,6 +8,7 @@ usage: replay-list-places.py"""
 import json
 import os
 import pathlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -128,6 +129,14 @@ def main(args):
         step("a read-only project never takes a change", f"code {locked}: change it never: read-only" in text, text)
         text = listed(dict(environment, CLAUDE_CODE_SESSION_ID="none"), cwd=plain)
         step("with no transcript it says so and still lists the project", "no transcript of this session" in text and f"place {plain}/AGENTS.md: read on demand" in text, text)
+        copy = root / "copy"
+        shutil.copytree(SCRIPT.parents[3], copy, ignore=shutil.ignore_patterns("fixtures", "__pycache__"))
+        tactics = copy / "skills/wrap-up/references/tactics"
+        (tactics / "garden.md").write_text("# Garden\n\nUse when the place is a garden.\n\nMore words.\n")
+        run = subprocess.run([sys.executable, str(copy / "skills/wrap-up/scripts/list-places.py")], capture_output=True, text=True, env=environment, cwd=plain)
+        last = run.stdout.splitlines()[-len(list(tactics.iterdir())) - 2:]
+        step("it ends with each tactic, a new one with no other edit, and the guard line", last[0] == "before each place you change, a second one too, Read the one tactic that fits it, and no other:" and all(line.startswith(f"tactic {tactics}/") and ": Use when " in line for line in last[1:-1])
+             and f"tactic {tactics}/garden.md: Use when the place is a garden." in last and last[-1] == "a change that lets through what a guard or a permission stops is registered with its reason, never made", run.stdout + run.stderr)
         step("a missing folder is named", "no folder" in listed(environment, root / "absent", cwd=plain))
     print("PASS" if all(results) else "FAIL")
     return 0 if all(results) else 1
