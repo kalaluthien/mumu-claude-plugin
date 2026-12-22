@@ -4,6 +4,8 @@
 # ///
 """Read criteria the way a worker writes them with `run-criteria.py lint`, and run them with `run-criteria.py run` on a scratch git repository, and print
 `ok <case>` or `fail <case>: <what it saw>` per case, then `PASS` or `FAIL`, and exit 1 on any failure:
+- `piped-grep`: a program that runs the system piped into a quiet grep is refused in every spelling, while a grep of a file, one behind a stage that
+  reads all its input and the later stages of a replayed live check are kept;
 - `substitution`: a scenario whose test runs the system inside `$(...)`, one holding parentheses, or backticks is no text scan, while a grep of a
   single-quoted `'$(...)'`, which is literal text, is one;
 - `program-path`: a program named by a project path, such as `tools/probe/test`, runs the system though its name is a reader's or a wrapper's, while a
@@ -76,18 +78,46 @@ def replay(box):
     step("substitution", all(done.returncode == 0 and not lines(done) for done in run_forms) and lines(literal) == ["1: text scan"],
          [done.stdout for done in run_forms + [literal]])
 
-    named = [lint(criterion(f"{command} | grep -qx PASS && echo PASS || echo FAIL")) for command in ("tools/probe/test", "./probe/grep -q x", "tools/probe/timeout", "/srv/probe/test")]
+    named = [lint(criterion(f"{command} | grep -cx PASS && echo PASS || echo FAIL")) for command in ("tools/probe/test", "./probe/grep -q x", "tools/probe/timeout", "/srv/probe/test")]
     system = [lint(criterion(f"{command} -q PASS probe.py && echo PASS || echo FAIL")) for command in ("/usr/bin/grep", "/usr/bin/env /opt/homebrew/bin/rg", "/bin/cat")]
     step("program-path", all(done.returncode == 0 and not lines(done) for done in named) and all(lines(done) == ["1: text scan"] for done in system),
          [done.stdout for done in named + system])
 
-    live = [lint(criterion(command)) for command in ("""echo "$(claude -p 'say hi')" | grep -q hi && python3 probe.py""", "echo `claude -p hi` | grep -q hi && python3 probe.py",
-                                                     "npx claude -p hi | grep -q hi && python3 probe.py", "sudo claude -p hi | grep -q hi && python3 probe.py",
-                                                     "{ claude -p hi; } | grep -q hi && python3 probe.py",
-                                                     """echo "$(printf ')'; claude -p hi)" | grep -q hi && python3 probe.py""",
-                                                     'echo "$(echo $(claude -p hi))" | grep -q hi && python3 probe.py',
-                                                     'echo "$(printf \\"x\\"; claude -p hi)" | grep -q hi && python3 probe.py')]
+    live = [lint(criterion(command)) for command in ("""echo "$(claude -p 'say hi')" | grep -c hi && python3 probe.py""", "echo `claude -p hi` | grep -c hi && python3 probe.py",
+                                                     "npx claude -p hi | grep -c hi && python3 probe.py", "sudo claude -p hi | grep -c hi && python3 probe.py",
+                                                     "{ claude -p hi; } | grep -c hi && python3 probe.py",
+                                                     """echo "$(printf ')'; claude -p hi)" | grep -c hi && python3 probe.py""",
+                                                     'echo "$(echo $(claude -p hi))" | grep -c hi && python3 probe.py',
+                                                     'echo "$(printf \\"x\\"; claude -p hi)" | grep -c hi && python3 probe.py')]
     step("live-forms", all(lines(done) == ["1: live stage not replayable"] for done in live), [done.stdout for done in live])
+
+    piped = [lint(criterion(f"{command} && echo PASS || echo FAIL")) for command in (
+        'python3 probe.py | grep -qx PASS', 'python3 probe.py 2>&1 | grep -Eq PASS', 'python3 probe.py |& /usr/bin/grep --quiet PASS',
+        'python3 probe.py | egrep --silent PASS', 'python3 probe.py | cat | grep -q PASS', 'python3 probe.py | grep PASS | grep -q S',
+        '(cd . && python3 probe.py) | grep -q PASS', 'python3 probe.py | { grep -q PASS; }', 'if python3 probe.py | grep -q PASS; then true; fi',
+        'python3 probe.py | { grep -q PASS || cat >/dev/null; }', 'python3 probe.py | { grep -q PASS && exit 0; cat >/dev/null; }',
+        'python3 probe.py | { grep -q PASS; cat >/dev/null & }', 'python3 probe.py | { grep -q PASS; cat < probe.py; }',
+        'python3 probe.py | grep --color=never -q PASS', 'python3 probe.py | grep -q PASS 2>/dev/null', 'echo Q0Q; python3 probe.py | grep -q PASS',
+        'python3 probe.py | fgrep -q PASS', 'python3 probe.py | grep -c -q PASS', 'python3 probe.py | 2>/dev/null grep -q PASS',
+        'python3 probe.py | grep -q PASS || cat probe.py', 'python3 probe.py | grep -q PASS | cat', '{ python3 probe.py | grep -q PASS; cat; }',
+        'python3 probe.py | { grep -q PASS; cat probe.py; }', "python3 probe.py | grep -q '{'", "python3 probe.py | grep -q '('",
+        "python3 probe.py --sep ';' | grep -q PASS", 'python3 probe.py | grep -e done -q', 'case a in a) python3 probe.py;; esac | grep -q PASS',
+        'true; ! python3 probe.py | LC_ALL=C grep -i -e x -q')]
+    kept = [lint(criterion(f"{command} && echo PASS || echo FAIL")) for command in (
+        'python3 probe.py | tail -1 | grep -qx PASS', 'python3 probe.py | sort | grep -q PASS', 'python3 probe.py > out; grep -q PASS out',
+        'python3 probe.py > out && cat out | grep -q PASS', 'echo "$(python3 probe.py)" | grep -q PASS', 'python3 probe.py | grep -c PASS',
+        'python3 probe.py | grep -q -e PASS probe.py', 'python3 probe.py | grep -q -- PASS probe.py',
+        'python3 probe.py # | grep -q PASS', 'python3 probe.py | wc -l | grep -q 1', 'python3 probe.py | (cat > out; grep -q PASS out)',
+        'python3 probe.py | { x=$(cat); grep -q PASS <<<"$x"; }', 'python3 probe.py | (sort) | grep -q PASS', 'python3 probe.py | { tail -1; } | grep -q PASS',
+        '(cd . && cat probe.py) | grep -q PASS; python3 probe.py', 'for a in b c; do echo $a; done | grep -q b; python3 probe.py',
+        'python3 probe.py || grep -q PASS probe.py', "python3 probe.py '| grep -q x'", 'for word in a b; do echo $word; done | grep -q a; python3 probe.py')]
+    step("piped-grep", all(lines(done) == ["1: early-exiting grep"] for done in piped) and all("> out && grep -q" in done.stdout for done in piped)
+         and all(done.returncode == 0 and not lines(done) for done in kept),
+         [done.stdout for done in piped + kept])
+
+    session = lint(criterion("claude -p 'say hi' | grep -q hi && python3 probe.py").replace("on base `FAIL`;", "on base `FAIL`; watches: probe.py;"))
+    later = lint(criterion("claude -p 'say hi' | python3 probe.py | grep -q hi").replace("on base `FAIL`;", "on base `FAIL`; watches: probe.py;"))
+    step("piped-live", session.returncode == 0 and not lines(session) and lines(later) == ["1: early-exiting grep"], session.stdout)
 
     many = lint("".join(criterion("python3 probe.py", name=f"The probe prints PASS on run {n}").replace("1. ", f"{n}. ", 1) for n in range(1, 7)))
     step("many", "body: more than 5 criteria" in many.stdout, many.stdout)
@@ -132,10 +162,10 @@ def replay(box):
          [done.stdout for done in vague + measured])
 
     watched = box.evaluate("import json, sys, rules; print(json.dumps([rules.watched(detail) for detail in sys.argv[1:]]))",
-                           "`claude -p hi | grep -q hi` watches: probe.py prints `PASS`; on base `FAIL`.",
-                           "`claude -p hi | grep -q hi` prints `PASS`; on base `FAIL`; watches: probe.py notes.md.",
-                           "`claude -p hi | grep -q hi` watches: prints.py probe.py prints `PASS`; on base `FAIL`.",
-                           "`claude -p hi | grep -q hi` watches: probe.py prints.py prints `PASS`; on base `FAIL`.")
+                           "`claude -p hi | grep -c hi` watches: probe.py prints `PASS`; on base `FAIL`.",
+                           "`claude -p hi | grep -c hi` prints `PASS`; on base `FAIL`; watches: probe.py notes.md.",
+                           "`claude -p hi | grep -c hi` watches: prints.py probe.py prints `PASS`; on base `FAIL`.",
+                           "`claude -p hi | grep -c hi` watches: probe.py prints.py prints `PASS`; on base `FAIL`.")
     step("watched-before-prints", watched == [["probe.py"], ["probe.py", "notes.md"], ["prints.py", "probe.py"], ["probe.py", "prints.py"]], watched)
 
     def run(command):

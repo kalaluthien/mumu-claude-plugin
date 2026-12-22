@@ -611,6 +611,9 @@ MOST = 5
 # programs that only read or reshape text, so a check made of them alone runs nothing of the system it judges
 SCANS = {"grep", "egrep", "fgrep", "rg", "awk", "sed", "cat", "head", "tail", "wc", "sort", "uniq", "cut", "tr", "test", "[", "diff", "cmp", "jq", "echo", "printf", "true", "false"}
 WRAPPERS = {"env", "command", "exec", "nice", "nohup", "time", "timeout", "xargs"}
+# programs that write nothing until their input ends, so the program before them finishes its writes
+ABSORBERS = {"tail", "sort", "wc"}
+LEADERS = {"!", "if", "then", "elif", "else", "while", "until", "do", "done", "fi", "{", "}"}  # words of a stage that run nothing
 # a program by a path outside these is the project's own, whatever its name
 SYSTEM_FOLDERS = ("/bin/", "/usr/", "/opt/")
 # a write posts a body with these, since a missing one only costs a fuller judge round later
@@ -632,6 +635,7 @@ FIX = {
     "placeholder in the command": "write the command as run, with no `<word>` in it",
     "elided command": "write the whole command; `...` or `…` as a word outside quotes cannot run",
     "text scan": "run the system and judge its behaviour; a grep, `awk` or file read alone checks words, not what works",
+    "early-exiting grep": "write the output to a file and grep it only when the program succeeds, `<run> > out && grep -q <text> out`, since `grep -q` exits at its first match and the program before it can die of a broken pipe after the check prints `PASS`",
     "whole repository check": "run the fixture runners the change touches; no worker or judge runs the whole check",
     "live stage not replayable": "make the first pipe stage the only `claude -p` run and name the paths it reads, `watches: <path>...`, so its transcript replays",
     "paid not a number": "write the most runs a sweep may make of the check as a number, `paid: 1`",
@@ -725,6 +729,50 @@ def program_name(word):
     return word.rsplit("/", 1)[-1] if word.startswith(SYSTEM_FOLDERS) else word
 
 
+def program_words(words):
+    """The words of a simple command from its program on, past assignments and wrappers."""
+    while words and (re.fullmatch(r"\w+=.*|-\w.*|\d+[smhd]?", words[0]) or program_name(words[0]) in WRAPPERS):
+        words = words[1:]
+    return words
+
+
+def quiet_reader(words):
+    """True when the simple command WORDS is a grep that stops at its first match and reads its input, not a file."""
+    if not words or program_name(words[0]) not in ("grep", "egrep", "fgrep"):
+        return False
+    quiet = any(word in ("--quiet", "--silent") or re.match(r"-[^-efmABCdD]*q", word) for word in words[1:])
+    return quiet and len([word for word in words[1:] if not word.startswith("-")]) <= 1
+
+
+def breaks_pipe(command):
+    """True when a pipeline of COMMAND feeds a program that runs the system into a quiet grep, which may exit while that program still writes.
+    Not read: `sh -c`, backticks, a substitution anywhere in the pipeline, quoted or as an argument, compound commands and `$'..'`."""
+    lexer = shlex.shlex(command, punctuation_chars=True)  # not posix, so quoted text keeps its quotes and is never an operator
+    lexer.whitespace_split = True
+    try:
+        tokens = list(lexer)
+    except ValueError:
+        return False
+    stages, redirected = [[]], False
+    for token in tokens + [";"]:
+        if set(token) & set("<>"):
+            stages[-1], redirected = stages[-1][:-1] if stages[-1] and stages[-1][-1].isdigit() else stages[-1], True
+        elif not set(token) <= set("|&;()"):
+            stages[-1], redirected = stages[-1] + ([] if redirected or not stages[-1] and token in LEADERS else [token]), False
+        else:
+            for operator in re.findall(r"\|\||&&|\|&|[|&;(]", token):
+                if operator in ("|", "|&"):
+                    stages.append([])
+                    continue
+                programs = [program_words(stage) for stage in stages]
+                for at in range(1, len(programs)):
+                    runs = any(words and program_name(words[0]) not in SCANS for words in programs[:at])
+                    if runs and quiet_reader(programs[at]) and not (programs[at - 1] and program_name(programs[at - 1][0]) in ABSORBERS):
+                        return True
+                stages = [[]]
+    return False
+
+
 def scans_only(command):
     """True when every simple command in COMMAND only reads text; a substitution or inline code may run the system, so it counts as a run."""
     if "$(" in SINGLE_QUOTED.sub("", command) or "`" in command:
@@ -738,8 +786,7 @@ def scans_only(command):
     stage = []
     for token in tokens + [";"]:
         if token and set(token) <= set("|&;()\n"):
-            while stage and (re.fullmatch(r"\w+=.*|-\w.*|\d+[smhd]?", stage[0]) or program_name(stage[0]) in WRAPPERS):
-                stage = stage[1:]
+            stage = program_words(stage)
             if stage and program_name(stage[0]) not in SCANS:
                 return False
             stage = []
@@ -760,6 +807,9 @@ def defects(kind, name, detail):
         found += ["elided command"] if re.search(r"(?<!\S)(?:\.\.\.|…)(?!\S)", bare) else []
         found += ["whole repository check"] if "check-repository.py" in bare else []
         found += ["text scan"] if scans_only(command) else []
+        # a sweep feeds a live check's later stages a saved transcript, so no session writes into them
+        live = live_stage(detail)
+        found += ["early-exiting grep"] if breaks_pipe(live[1] if live else command) else []
         found += ["live stage not replayable"] if starts_session(command) and not live_stage(detail) else []
         found += ["paid not a number"] if paid(detail) == -1 else []
     if kind == "score":
