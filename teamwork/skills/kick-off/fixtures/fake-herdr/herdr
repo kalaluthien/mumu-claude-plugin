@@ -126,7 +126,7 @@ elif head == ["agent", "start"]:
     if not late:
         ok()
 elif head == ["agent", "read"] and by_pane(argv[2]) or head == ["pane", "read"]:  # a pane reads even with no agent in it, as use-session.py start tells a reader
-    print(by_pane(argv[2]).get("screen", ""))
+    print(by_pane(argv[2]).get("screen") or f"{'─' * 40}\n❯ \n{'─' * 40}")  # no screen given: an empty prompt box
 elif head[0] in ("agent", "pane") and head[1] in ("prompt", "send-keys", "read", "rename", "send-text") and not (by_pane(argv[2]) and not by_pane(argv[2]).get("hidden")):
     print(json.dumps({"error": {"code": "agent_not_found", "message": f"no agent {argv[2]}"}}))
     code = 1
@@ -153,7 +153,9 @@ elif head == ["agent", "prompt"]:
         print(json.dumps({"error": {"code": "agent_blocked", "message": "agent is blocked"}}))
         code = 1
     else:
-        if argv[3] == "/exit":
+        if argv[3] == "/exit" and agent.get("exit_screen"):  # a dialog /exit raises
+            agent["screen"] = agent.pop("exit_screen")
+        elif argv[3] == "/exit":
             state["agents"].remove(agent)
         elif "slow" in agent["name"]:  # a heartbeat one shows its box, as a working session's screen tells it apart from a sent prompt
             agent["screen"] = "\n".join(["─" * 40, f"❯ {argv[3][:60]}", argv[3][60:], "─" * 40]) if "heartbeat" in agent["name"] else argv[3]

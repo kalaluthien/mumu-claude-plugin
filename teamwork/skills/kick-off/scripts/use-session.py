@@ -20,9 +20,9 @@ usage: use-session.py history <hand-off> [--grep <regex>] [--last <n>]
 kick-off ends `hand-off: <file>`, the file `.teamwork/succession/<p>-next.md` it writes first from herdr's session id of p and the board: a summary of the open
 tasks, p's live team and the open questions, then p's transcript and those p succeeded from, newest first, refusing to start with a field it cannot fill; a worker
 starts only on `worker <name> manager <manager> <task url>`, in a worktree directly under `.claude/worktrees`, a manager always at opus, low; `--allow` turns on a tool its role has off, unless a settings deny rule keeps it off. `close` waits while the
-session works, exits it, answers its dialogs, closes its tab and, once it is gone, drops its name from each open task's holders, refusing while a task it holds has an open
+session works, exits it only once its prompt box reads empty, answers the dialogs that raises, closes its tab and, once it is gone, drops its name from each open task's holders, refusing while a task it holds has an open
 question unless `--force`; closing itself it runs
-detached, and `--remove-worktree` then runs `use-landing.py remove <name>`, appending to `.teamwork/close-session/closed.log`. `answer` picks a choice that
+detached, appending to `.teamwork/close-session/closed.log`, and `--remove-worktree` then runs `use-landing.py remove <name>`. `answer` picks a choice that
 allows only the one action asked. `tell` types the file into a non-Claude session once it is idle. `pane` asks the Tasks pane to open or come forward.
 `history` prints the owner's typed messages in a hand-off's transcripts, oldest first, only those `--grep` matches (any case), the last `--last` of them, 10 by
 default, so a successor looks up what it needs and never reads a transcript whole."""
@@ -54,7 +54,7 @@ WORKER_KICKOFF = re.compile(r"worker \S+ manager \S+ git\+file://\S*/refs/teamwo
 START_TIMEOUT = float(os.environ.get("TEAMWORK_START_SESSION_TIMEOUT", 120))
 CLOSE_TIMEOUT = float(os.environ.get("TEAMWORK_CLOSE_SESSION_TIMEOUT", 3600))
 TELL_TIMEOUT = float(os.environ.get("TEAMWORK_TELL_SESSION_TIMEOUT", 600))
-DRAFT_WAIT = float(os.environ.get("TEAMWORK_RENAME_SESSION_DRAFT_WAIT", 30))  # the owner's time to send or clear a draft before a rename gives up
+DRAFT_WAIT = float(os.environ.get("TEAMWORK_RENAME_SESSION_DRAFT_WAIT", 30))  # the owner's time to send or clear a draft, or a prompt box's to show, before a rename or close gives up
 SETTLE = 8  # seconds Claude Code takes to record a name, measured at 1-6
 PROMPTS = ("Do you want to proceed?", "Do you want to make this edit", "Do you want to create")  # the tool prompts a manager may answer
 WIDER = ("don't ask again", "always allow", "allow all", "during this session")  # a choice granting later actions too
@@ -229,23 +229,39 @@ def close(options):
         return refuse(f"{name} waits on {len(asked)} open question(s) above; answer each by `decide --answers <url>`, or pass --force; nothing closed.")
     if own and not os.environ.get("TEAMWORK_CLOSE_SESSION_DETACHED"):  # detached, so it outlives the Bash call that asked for it
         log = subprocess.DEVNULL
-        if options.remove_worktree and root:  # read after the session is gone, so it goes to a file
+        if root:  # nothing reads the detached run's output, a refusal included, so it goes to a file
             (folder := shell.data_folder("close-session")).mkdir(parents=True, exist_ok=True)
             log = open(folder / "closed.log", "a")
         subprocess.Popen([sys.executable, __file__, "close", name, "--force", *(["--remove-worktree"] if options.remove_worktree else [])],
                          env={**os.environ, "TEAMWORK_CLOSE_SESSION_DETACHED": "1"}, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
-        print(f"{name} closes once this turn ends" + (f", then its worktree is removed, the output appended to {log.name}." if log != subprocess.DEVNULL else "."))
+        print(f"{name} closes once this turn ends" + (", then its worktree is removed" if options.remove_worktree else "") + (f", the output appended to {log.name}." if log != subprocess.DEVNULL else "."))
         return 0
     if not wait(CLOSE_TIMEOUT, lambda: (session.agent(name) or {}).get("agent_status") != "working"):
         sys.exit(f"use-session.py: {name} still at work after {CLOSE_TIMEOUT:g}s; nothing closed.")
     if listed := session.agent(name):
-        if listed.get("agent_status") != "blocked":  # a blocked session already shows a dialog and refuses a prompt
+        draft = None
+
+        def gone_or_box():
+            nonlocal draft
+            if not session.agent(name):
+                return True
+            draft = agent.draft(session.screen(name, styled=True))
+            return draft is not None
+
+        # only an empty box gets a key: telling a dialog from a menu or a draft by its words has sent keys into both
+        if listed.get("agent_status") != "blocked":
+            wait(DRAFT_WAIT, gone_or_box)
+        if session.agent(name):
+            if draft:  # a typed /exit would be sent as one line with it
+                sys.exit(f"use-session.py: {name}'s prompt box holds an unsent draft, {draft!r}, which /exit would send; nothing closed.")
+            if draft is None:  # Enter in a menu or dialog picks, and may save, its highlighted row
+                sys.exit(f"use-session.py: {name} shows a prompt, dialog or menu, or no prompt box, where /exit and Enter could pick from it; nothing closed.")
             session.prompt(name, agent.EXIT)
         answered = set()
 
         def dialogs():
             nonlocal listed
-            listed, screen = session.agent(name) or listed, session.screen(name)
+            listed, screen = session.agent(name) or listed, agent.dialog_region(session.screen(name))
             for text, key in agent.DIALOGS:
                 if text in screen and text not in answered:
                     answered.add(text)

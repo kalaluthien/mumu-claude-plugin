@@ -16,6 +16,7 @@ import pathlib
 import re
 import shlex
 import sys
+import threading
 import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "lib"))
@@ -305,6 +306,52 @@ def kept_draft(box):
     return code == 1 and out.startswith("not renamed to renamed-manager: the prompt box holds an unsent draft") and not typed, out
 
 
+def draft_close(box):
+    """A session is typed `/exit`, --force or not, only once its prompt box reads empty, a late one too, and the dialog that raises is answered: a draft, shown,
+    scrolled or cut off by its pane, a dialog, a menu and a prompt it is blocked at get no key and are named, closing itself too, its refusal logged."""
+    argv = [sys.executable, SCRIPTS / "use-session.py", "close", "draft-manager"]
+
+    def screen(shown, status="idle", **fields):
+        box.herdr([agent("draft-manager", 1, status, "w9", screen=shown, **fields)])
+
+    def close(shown, *flags, wait="2", **fields):
+        screen(shown, **fields)
+        return run(box, [*argv, *flags], seconds=60, TEAMWORK_RENAME_SESSION_DRAFT_WAIT=wait)
+
+    def kept(shown, named, **fields):
+        code, out = close(shown, "--force", **fields)
+        untouched = listed(box, "draft-manager").get("screen") == shown  # a key or `/exit` would change it
+        return code == 1 and named in out and untouched, out
+
+    def closed(shown, **options):
+        code, out = close(shown, **options)
+        return code == 0 and not listed(box, "draft-manager"), out
+
+    def late_box():
+        timer = threading.Timer(3, screen, [BOX.format(draft="")])
+        timer.start()
+        result = closed("starting up", wait="30")
+        timer.join()
+        return result
+
+    def self_kept():
+        screen(BOX.format(draft="my own words"))
+        run(box, argv, "w9:p1", seconds=60, **box.session("draft-manager"))
+        log, until = pathlib.Path(box.repository) / ".teamwork" / "close-session" / "closed.log", time.monotonic() + 30
+        while time.monotonic() < until and not (log.exists() and "'my own words'" in log.read_text()):
+            time.sleep(0.2)
+        return log.exists() and "'my own words'" in log.read_text() and bool(listed(box, "draft-manager")), "self close logged no refusal"
+
+    menu = lambda title: "─" * 40 + f"\n  {title}\n  ❯ 1. first\n  enter to confirm · esc to cancel"
+    scrolled = BOX.format(draft="").replace("─ teamwork-manager ─", "─ ↑ 50 more ─")
+    dialog = "▔" * 40 + "\n  Background work is running"
+    checks = [kept(BOX.format(draft="half a sentence"), "'half a sentence'"), kept(scrolled, "'↑ 50 more'"), kept("a notice\n\n" + "─" * 40, "'cut off by the pane'"),
+              *(kept(shown, "dialog or menu") for shown in (menu("Select model"), menu("Settings  Status  Config"), menu("Resume Session"), dialog)),
+              kept(BOX.format(draft=""), "dialog or menu", status="blocked"), self_kept(),
+              closed(BOX.format(draft="\x1b[2mPress up to edit queued messages\x1b[0m")), late_box(), closed(BOX.format(draft=""), exit_screen=dialog)]
+    return all(passed for passed, _ in checks), "".join(out for passed, out in checks if not passed)
+
+
 def heartbeat_start(box):
     """A worker a heartbeat event set working before herdr read it ready, its pane showing no kick-off, is typed its kick-off once and called started; one whose pane already shows it is typed nothing; one read neither ready nor working, or blocked, is
     called not ready; one that stays idle, or shows no status, after its kick-off is reported as typed, one already showing it that never starts as showing it; a working one that refuses it is not called started, and one that
@@ -451,7 +498,7 @@ SCENARIOS = {
     "succession_handoff": succession_handoff,
     "succession_history": succession_history,
     "succession_refused": succession_refused,
-    "kept-draft": kept_draft,
+    "kept-draft": kept_draft, "draft-close": draft_close,
     "hinted-rename": hinted_rename,
     "heartbeat-start": heartbeat_start,
     "startup-context": startup_context,

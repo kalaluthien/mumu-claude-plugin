@@ -128,14 +128,27 @@ def typed(transcript):
     return found
 
 
+def dialog_region(screen):
+    """The screen below its last rule, where Claude Code draws a dialog, so a dialog's words quoted above a menu are none; all of it with no rule."""
+    lines = screen.splitlines()
+    marks = [at for at, line in enumerate(lines) if line.startswith(("──", "▔▔"))]  # the second tops the background work dialog
+    return "\n".join(lines[marks[-1] + 1:] if marks else lines)
+
+
 def draft(screen):
-    """The text typed in the prompt box, the lines between the last two rules, and not sent; its hints are drawn dim, which typed text never is. None with no box."""
+    """The text typed in the prompt box, the lines between the last two rules, and not sent; its hints are drawn dim, which typed text never is. A box scrolled to blank rows gives its rule's `↑ 50 more`, one
+    whose lower rule the pane cuts off and whose rows in sight are blank `cut off by the pane`. None with no box."""
     plain = lambda line: re.sub(r"\x1b\[[0-9;]*m", "", line)
     lines = screen.splitlines()
     marks = [at for at, line in enumerate(lines) if plain(line).startswith("──")]
-    if len(marks) < 2:
-        return None
-    return re.sub(r"^❯.?", "", "\n".join(plain(re.sub(r"\x1b\[2m.*?\x1b\[0m", "", line)) for line in lines[marks[-2] + 1:marks[-1]])).strip()
+    typed = lambda rows: re.sub(r"^❯.?", "", "\n".join(plain(re.sub(r"\x1b\[2m.*?\x1b\[0m", "", line)) for line in rows)).strip()
+    if len(marks) < 2:  # a short pane shows a box's top rule with its prompt, if any, under it
+        below = lines[marks[-1] + 1:] if marks else []
+        cut = marks and (not plain("".join(below)).strip() or plain(below[0]).startswith("❯"))
+        return (typed(below) or "cut off by the pane") if cut else None
+    text = typed(lines[marks[-2] + 1:marks[-1]])
+    hidden = re.search(r"[↑↓] \d+ more", "".join(plain(lines[at]) for at in marks[-2:]))  # typed lines scrolled out of the box
+    return text or (hidden[0] if hidden else "")
 
 
 # --- background work: a tool's record names what it started, a task notification what ended
