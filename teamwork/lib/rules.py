@@ -611,6 +611,8 @@ MOST = 5
 # programs that only read or reshape text, so a check made of them alone runs nothing of the system it judges
 SCANS = {"grep", "egrep", "fgrep", "rg", "awk", "sed", "cat", "head", "tail", "wc", "sort", "uniq", "cut", "tr", "test", "[", "diff", "cmp", "jq", "echo", "printf", "true", "false"}
 WRAPPERS = {"env", "command", "exec", "nice", "nohup", "time", "timeout", "xargs"}
+# a program by a path outside these is the project's own, whatever its name
+SYSTEM_FOLDERS = ("/bin/", "/usr/", "/opt/")
 # a write posts a body with these, since a missing one only costs a fuller judge round later
 WARNINGS = {"no covers"}
 FIX = {
@@ -718,6 +720,11 @@ def covered_parts(detail):
     return re.findall(r"`([^`]+)`", found.group(1)) if found else []
 
 
+def program_name(word):
+    """The name WORD is matched by in SCANS and WRAPPERS: a system path's basename, else WORD itself."""
+    return word.rsplit("/", 1)[-1] if word.startswith(SYSTEM_FOLDERS) else word
+
+
 def scans_only(command):
     """True when every simple command in COMMAND only reads text; a substitution or inline code may run the system, so it counts as a run."""
     if "$(" in SINGLE_QUOTED.sub("", command) or "`" in command:
@@ -731,9 +738,9 @@ def scans_only(command):
     stage = []
     for token in tokens + [";"]:
         if token and set(token) <= set("|&;()\n"):
-            while stage and (re.fullmatch(r"\w+=.*|-\w.*|\d+[smhd]?", stage[0]) or stage[0].rsplit("/", 1)[-1] in WRAPPERS):
+            while stage and (re.fullmatch(r"\w+=.*|-\w.*|\d+[smhd]?", stage[0]) or program_name(stage[0]) in WRAPPERS):
                 stage = stage[1:]
-            if stage and stage[0].rsplit("/", 1)[-1] not in SCANS:
+            if stage and program_name(stage[0]) not in SCANS:
                 return False
             stage = []
         else:

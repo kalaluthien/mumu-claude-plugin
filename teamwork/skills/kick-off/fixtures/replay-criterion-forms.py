@@ -6,6 +6,8 @@
 `ok <case>` or `fail <case>: <what it saw>` per case, then `PASS` or `FAIL`, and exit 1 on any failure:
 - `substitution`: a scenario whose test runs the system inside `$(...)`, one holding parentheses, or backticks is no text scan, while a grep of a
   single-quoted `'$(...)'`, which is literal text, is one;
+- `program-path`: a program named by a project path, such as `tools/probe/test`, runs the system though its name is a reader's or a wrapper's, while a
+  reader alone by a system path, such as `/usr/bin/grep`, behind `/usr/bin/env` or not, is a text scan;
 - `live-forms`: a check that starts `claude -p` inside a substitution, after a quoted `)`, a nested substitution or an escaped quote there, or inside backticks, or behind `npx`, `sudo` or a brace group, with no replayable
   first stage, is named `live stage not replayable`;
 - `many`: a body of six criteria is named `more than 5 criteria`;
@@ -73,6 +75,11 @@ def replay(box):
     literal = lint(criterion("grep -q '$(python3 probe.py)' probe.py && echo PASS || echo FAIL"))
     step("substitution", all(done.returncode == 0 and not lines(done) for done in run_forms) and lines(literal) == ["1: text scan"],
          [done.stdout for done in run_forms + [literal]])
+
+    named = [lint(criterion(f"{command} | grep -qx PASS && echo PASS || echo FAIL")) for command in ("tools/probe/test", "./probe/grep -q x", "tools/probe/timeout", "/srv/probe/test")]
+    system = [lint(criterion(f"{command} -q PASS probe.py && echo PASS || echo FAIL")) for command in ("/usr/bin/grep", "/usr/bin/env /opt/homebrew/bin/rg", "/bin/cat")]
+    step("program-path", all(done.returncode == 0 and not lines(done) for done in named) and all(lines(done) == ["1: text scan"] for done in system),
+         [done.stdout for done in named + system])
 
     live = [lint(criterion(command)) for command in ("""echo "$(claude -p 'say hi')" | grep -q hi && python3 probe.py""", "echo `claude -p hi` | grep -q hi && python3 probe.py",
                                                      "npx claude -p hi | grep -q hi && python3 probe.py", "sudo claude -p hi | grep -q hi && python3 probe.py",
