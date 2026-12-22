@@ -4,7 +4,7 @@
 # ///
 """Start sessions against a fake herdr and print `PASS` when a tier word as `--model` of a manager or a successor exits 2 naming its model,
 a worker started on a task url of the board, a root task's included, starts, one started on words, on a url not on the board, such as an issue page, or on one naming no task, exits 2,
-and each started runs with its tools off, else `FAIL: <what differed>`.
+and each started runs with its role's tools off, ReportFindings among them unless `--allow` turns it on, else `FAIL: <what differed>`.
 
 usage: replay-start-session.py"""
 import sys
@@ -15,11 +15,11 @@ sys.path.insert(0, str(ROOT / "lib"))
 import replay_probe  # noqa: E402
 
 
-def run(box, name, kickoff):
+def run(box, name, kickoff, *options):
     """The finished start of NAME beside a live manager, and each word of the `agent start` calls it sent."""
     box.herdr([replay_probe.agent("teamwork-manager", 2)])
     box.calls.unlink(missing_ok=True)
-    done = box.run([ROOT / "skills/kick-off/scripts/use-session.py", "start", name, box.repository, kickoff, "--model", "haiku", "--effort", "medium"], TEAMWORK_START_SESSION_TIMEOUT="3")
+    done = box.run([ROOT / "skills/kick-off/scripts/use-session.py", "start", name, box.repository, kickoff, "--model", "haiku", "--effort", "medium", *options], TEAMWORK_START_SESSION_TIMEOUT="3")
     return done, [word for call in box.herdr_calls() if call[:2] == ["agent", "start"] for word in call]
 
 
@@ -54,10 +54,13 @@ def check(box):
         done, words = run(box, "a-worker", kickoff)
         if done.returncode != 2 or words or "starts on its task" not in done.stderr:
             problems.append(f"{kickoff!r} exited {done.returncode}, said {done.stderr.strip()[:200]!r} and ran {words}")
-    for name, kickoff in (("a-worker", "worker a-worker manager teamwork-manager git+file:///tmp/board/.git/refs/teamwork-blackboard/teamwork/1"), ("new-manager", "new")):
-        done, words = run(box, name, kickoff)
-        if done.returncode or not settings_ok(words) or "--disallowedTools" not in words or "," not in words[words.index("--disallowedTools") + 1:][0]:
-            problems.append(f"{name} exited {done.returncode} and ran {words}")
+    for name, kickoff, options, off in (("a-worker", f"worker a-worker manager teamwork-manager {board}/1", (), "Artifact,AskUserQuestion,ReportFindings"),
+                                        ("new-manager", "new", (), "Artifact,Workflow,ReportFindings"),
+                                        ("a-worker", f"worker a-worker manager teamwork-manager {board}/1", ("--allow", "ReportFindings"), "Artifact,AskUserQuestion"),
+                                        ("new-manager", "new", ("--allow", "ReportFindings"), "Artifact,Workflow")):
+        done, words = run(box, name, kickoff, *options)
+        if done.returncode or not settings_ok(words) or "--disallowedTools" not in words or words[words.index("--disallowedTools") + 1:][:1] != [off]:
+            problems.append(f"{name} {' '.join(options)} exited {done.returncode} and ran {words}")
     unnamed = box.run([ROOT / "skills/kick-off/scripts/use-session.py", "start", "b-worker", box.repository, "worker b-worker manager teamwork-manager git+file:///repository/.git/refs/teamwork-blackboard/teamwork/1", "--model", "opus"])
     if unnamed.returncode != 2 or not unnamed.stderr.startswith("use-session.py: ") or "--effort" not in unnamed.stderr.splitlines()[0]:
         problems.append(f"a missing --effort exited {unnamed.returncode} and said {unnamed.stderr.strip()[:200]!r}")

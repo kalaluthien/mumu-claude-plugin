@@ -19,8 +19,8 @@ KIND = "claude"
 SETTINGS = {"disableClaudeAiConnectors": True}
 DEFAULT_COMPACT_WINDOW = 250000  # a worker compacts where the owner chose, else here
 # each tool off saves its description, ~2-11k tokens every turn: a manager publishes nothing and orchestrates by hand, a worker asks the owner through its
-# manager; subagents get only their session's tools
-TOOLS_OFF = {"worker": "Artifact,AskUserQuestion", "manager": "Artifact,Workflow"}
+# manager, neither reports findings to a host UI; subagents get only their session's tools
+TOOLS_OFF = {"worker": "Artifact,AskUserQuestion,ReportFindings", "manager": "Artifact,Workflow,ReportFindings"}
 TRUST = ("Yes, I trust this folder", ("down", "enter"))
 EXIT = "/exit"
 TELL = "SendMessage"  # herdr typing reaches a Claude session only once its turn ends

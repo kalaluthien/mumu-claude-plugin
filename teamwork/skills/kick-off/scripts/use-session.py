@@ -19,7 +19,7 @@ usage: use-session.py history <hand-off> [--grep <regex>] [--last <n>]
 `<p>-next` (`succeed <p>`) in p's unless another project's manager shares it, any other manager in a workspace of its own, and sends its kick-off; a successor's
 kick-off ends `hand-off: <file>`, the file `.teamwork/succession/<p>-next.md` it writes first from herdr's session id of p and the board: a summary of the open
 tasks, p's live team and the open questions, then p's transcript and those p succeeded from, newest first, refusing to start with a field it cannot fill; a worker
-starts only on `worker <name> manager <manager> <task url>`, a manager always at opus, low; `--allow` turns on a tool its role has off. `close` waits while the
+starts only on `worker <name> manager <manager> <task url>`, a manager always at opus, low; `--allow` turns on a tool its role has off, unless a settings deny rule keeps it off. `close` waits while the
 session works, exits it, answers its dialogs, closes its tab and, once it is gone, drops its name from each open task's holders, refusing while a task it holds has an open
 question unless `--force`; closing itself it runs
 detached, and `--remove-worktree` then runs `use-landing.py remove <name>`, appending to `.teamwork/close-session/closed.log`. `answer` picks a choice that
