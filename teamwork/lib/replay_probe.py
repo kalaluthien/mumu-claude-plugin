@@ -198,6 +198,13 @@ class Sandbox:
             self.git("commit", "-q", "--allow-empty", "-m", "start", cwd=folder)
         return pathlib.Path(folder)
 
+    def worktree(self, name="seat"):
+        """The worktree `.claude/worktrees/NAME` of the repository, where a worker starts, made on first use."""
+        tree = self.repository / ".claude" / "worktrees" / name
+        if not tree.exists():
+            self.git("worktree", "add", "-q", "--detach", str(tree))
+        return tree
+
     def git(self, *argv, cwd=None):
         """What `git ARGV` printed in CWD, the repository by default; a failure raises RuntimeError."""
         return sh("git", *argv, cwd=cwd or self.repository, environment=self.environment).stdout

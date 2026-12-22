@@ -19,7 +19,7 @@ usage: use-session.py history <hand-off> [--grep <regex>] [--last <n>]
 `<p>-next` (`succeed <p>`) in p's unless another project's manager shares it, any other manager in a workspace of its own, and sends its kick-off; a successor's
 kick-off ends `hand-off: <file>`, the file `.teamwork/succession/<p>-next.md` it writes first from herdr's session id of p and the board: a summary of the open
 tasks, p's live team and the open questions, then p's transcript and those p succeeded from, newest first, refusing to start with a field it cannot fill; a worker
-starts only on `worker <name> manager <manager> <task url>`, a manager always at opus, low; `--allow` turns on a tool its role has off, unless a settings deny rule keeps it off. `close` waits while the
+starts only on `worker <name> manager <manager> <task url>`, in a worktree directly under `.claude/worktrees`, a manager always at opus, low; `--allow` turns on a tool its role has off, unless a settings deny rule keeps it off. `close` waits while the
 session works, exits it, answers its dialogs, closes its tab and, once it is gone, drops its name from each open task's holders, refusing while a task it holds has an open
 question unless `--force`; closing itself it runs
 detached, and `--remove-worktree` then runs `use-landing.py remove <name>`, appending to `.teamwork/close-session/closed.log`. `answer` picks a choice that
@@ -29,6 +29,7 @@ default, so a successor looks up what it needs and never reads a transcript whol
 import os
 import pathlib
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -77,6 +78,15 @@ def wait(seconds, done, nudge=lambda: None):
     return False
 
 
+def is_worktree(folder):
+    """Whether FOLDER is the top of a worktree of this repository directly under its worktrees folder."""
+    path = pathlib.Path(folder).resolve()
+    if path.parent != shell.worktrees().resolve() or not path.is_dir():
+        return False
+    asked = shell.run(["git", "-C", str(path), "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"], capture_output=True, text=True)
+    return [pathlib.Path(line).resolve() for line in asked.stdout.splitlines()] == [path, shell.common_folder().resolve()]
+
+
 def start(options):
     name, args = options.name, options.kick_off_arguments
     role = "worker" if args.startswith("worker ") else "manager"
@@ -87,6 +97,12 @@ def start(options):
         return refuse(f"{name} is named a {named} but its kick-off arguments start a {role}: a worker kick-off begins `{named} <name> manager <manager>`.")
     if role == "worker" and not WORKER_KICKOFF.fullmatch(args):
         return refuse("a worker starts on its task: its kick-off arguments are exactly `worker <name> manager <manager> <task url>`, the url copied from the board.")
+    if role == "worker":
+        if (root := shell.main_checkout()) is None:
+            return refuse(f"this call stands in no git repository: pass `--repository <checkout>`, so the folder of {name} can be checked.")
+        if not is_worktree(options.cwd):  # a worker elsewhere edits the files every session loads, or another worker's
+            return refuse(f"{options.cwd} is no worktree under {shell.worktrees()}: run `use-landing.py --repository {shlex.quote(str(root))} add {name} <base>` "
+                          f"and start {name} in the folder it prints.")
     if options.model in TIERS:  # a tier word reaches claude as a model name, which it refuses
         return refuse(f"--model {options.model}: a tier, not a model; pass {TIERS[options.model]}.")
     if stray := sorted(set(options.allow) - set(off)):

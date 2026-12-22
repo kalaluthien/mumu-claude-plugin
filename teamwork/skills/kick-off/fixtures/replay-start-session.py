@@ -4,6 +4,9 @@
 # ///
 """Start sessions against a fake herdr and print `PASS` when a tier word as `--model` of a manager or a successor exits 2 naming its model,
 a worker started on a task url of the board, a root task's included, starts, one started on words, on a url not on the board, such as an issue page, or on one naming no task, exits 2,
+a worker at the checkout's root, a plain folder under its worktrees, another repository there, a worktree nested in one, a folder inside a worktree or outside the repository exits 2 naming `use-landing.py --repository <checkout> add` and calls no herdr,
+a worker at a link to a worktree starts, and one started from no repository exits 2 asking for `--repository`,
+a manager and a successor are not refused at the root,
 and each started runs with its role's tools off, ReportFindings among them unless `--allow` turns it on, else `FAIL: <what differed>`.
 
 usage: replay-start-session.py"""
@@ -15,11 +18,11 @@ sys.path.insert(0, str(ROOT / "lib"))
 import replay_probe  # noqa: E402
 
 
-def run(box, name, kickoff, *options):
-    """The finished start of NAME beside a live manager, and each word of the `agent start` calls it sent."""
+def run(box, name, kickoff, *options, cwd=None):
+    """The finished start of NAME at CWD, a worktree by default, beside a live manager, and each word of the `agent start` calls it sent."""
     box.herdr([replay_probe.agent("teamwork-manager", 2)])
     box.calls.unlink(missing_ok=True)
-    done = box.run([ROOT / "skills/kick-off/scripts/use-session.py", "start", name, box.repository, kickoff, "--model", "haiku", "--effort", "medium", *options], TEAMWORK_START_SESSION_TIMEOUT="3")
+    done = box.run([ROOT / "skills/kick-off/scripts/use-session.py", "start", name, cwd or box.worktree(), kickoff, "--model", "haiku", "--effort", "medium", *options], TEAMWORK_START_SESSION_TIMEOUT="3")
     return done, [word for call in box.herdr_calls() if call[:2] == ["agent", "start"] for word in call]
 
 
@@ -61,6 +64,33 @@ def check(box):
         done, words = run(box, name, kickoff, *options)
         if done.returncode or not settings_ok(words) or "--disallowedTools" not in words or words[words.index("--disallowedTools") + 1:][:1] != [off]:
             problems.append(f"{name} {' '.join(options)} exited {done.returncode} and ran {words}")
+    leftover = box.worktree().parent / "leftover"
+    leftover.mkdir()
+    (inside := box.worktree() / "inside").mkdir()
+    box.init(own := box.worktree().parent / "own")
+    box.git("worktree", "add", "-q", "--detach", str(nested := box.worktree() / "nested"))
+    for cwd in (box.repository, leftover, inside, box.work, own, nested):
+        done, words = run(box, "a-worker", f"worker a-worker manager teamwork-manager {board}/12", cwd=cwd)
+        if done.returncode != 2 or words or box.herdr_calls() or f"use-landing.py --repository {box.repository.resolve()} add a-worker" not in done.stderr:
+            problems.append(f"a worker at {cwd} exited {done.returncode}, said {done.stderr.strip()[:200]!r} and called herdr {box.herdr_calls()}")
+    (link := box.work / "link").symlink_to(box.worktree())
+    done, words = run(box, "a-worker", f"worker a-worker manager teamwork-manager {board}/12", cwd=link)
+    if done.returncode:
+        problems.append(f"a worker at a link to a worktree exited {done.returncode} and said {done.stderr.strip()[:200]!r}")
+    box.herdr([replay_probe.agent("teamwork-manager", 2)])
+    box.calls.unlink(missing_ok=True)
+    done = box.run([ROOT / "skills/kick-off/scripts/use-session.py", "start", "a-worker", box.worktree(), f"worker a-worker manager teamwork-manager {board}/12", "--model", "haiku", "--effort", "low"], cwd=box.work)
+    if done.returncode != 2 or box.herdr_calls() or "pass `--repository <checkout>`" not in done.stderr:
+        problems.append(f"a worker started from no repository exited {done.returncode} and said {done.stderr.strip()[:200]!r}")
+    for name, kickoff in (("new-manager", "new"), ("b-manager-next", "succeed b-manager")):
+        box.herdr([replay_probe.agent("b-manager", 2)])
+        done = box.run([ROOT / "skills/kick-off/scripts/use-session.py", "start", name, box.repository, kickoff, "--model", "opus", "--effort", "low"], TEAMWORK_START_SESSION_TIMEOUT="3")
+        if "no worktree" in done.stderr:
+            problems.append(f"{name} at the checkout's root was refused: {done.stderr.strip()[:200]!r}")
+    spaced = box.init(box.work / "a repo")
+    done = box.run([ROOT / "skills/kick-off/scripts/use-session.py", "start", "a-worker", spaced, f"worker a-worker manager teamwork-manager {board}/12", "--model", "haiku", "--effort", "low"], cwd=spaced)
+    if f"--repository '{spaced.resolve()}' add" not in done.stderr:
+        problems.append(f"a checkout path with a space is not quoted in {done.stderr.strip()[:200]!r}")
     unnamed = box.run([ROOT / "skills/kick-off/scripts/use-session.py", "start", "b-worker", box.repository, "worker b-worker manager teamwork-manager git+file:///repository/.git/refs/teamwork-blackboard/teamwork/1", "--model", "opus"])
     if unnamed.returncode != 2 or not unnamed.stderr.startswith("use-session.py: ") or "--effort" not in unnamed.stderr.splitlines()[0]:
         problems.append(f"a missing --effort exited {unnamed.returncode} and said {unnamed.stderr.strip()[:200]!r}")

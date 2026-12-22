@@ -60,7 +60,7 @@ def tell(box, name, note=None):
 
 
 def start(box, pane, name, args, *flags):
-    return run(box, [SCRIPTS / "use-session.py", "start", name, box.repository, args, "--model", "haiku", "--effort", "low", *flags], pane, seconds=30)
+    return run(box, [SCRIPTS / "use-session.py", "start", name, box.worktree() if name.endswith("-worker") else box.repository, args, "--model", "haiku", "--effort", "low", *flags], pane, seconds=30)
 
 
 def listed(box, name):
@@ -310,28 +310,28 @@ def heartbeat_start(box):
     called not ready; one that stays idle, or shows no status, after its kick-off is reported as typed, one already showing it that never starts as showing it; a working one that refuses it is not called started, and one that
     leaves it in its box is sent Enter."""
     box.herdr(TEAM)
-    code, out = run(box, [SCRIPTS / "use-session.py", "start", "heartbeat-worker", box.repository, "worker heartbeat-worker manager teamwork-manager git+file:///tmp/board/.git/refs/teamwork-blackboard/teamwork/1",
+    code, out = run(box, [SCRIPTS / "use-session.py", "start", "heartbeat-worker", box.worktree(), "worker heartbeat-worker manager teamwork-manager git+file:///tmp/board/.git/refs/teamwork-blackboard/teamwork/1",
                           "--model", "haiku", "--effort", "low"], "w1:p1", seconds=60, TEAMWORK_START_SESSION_TIMEOUT="10")
     typed = [prompt.endswith("worker heartbeat-worker manager teamwork-manager git+file:///tmp/board/.git/refs/teamwork-blackboard/teamwork/1") for prompt in listed(box, "heartbeat-worker").get("prompts", [])]
     box.herdr(TEAM)
-    shown_code, shown = run(box, [SCRIPTS / "use-session.py", "start", "busy-heartbeat-worker", box.repository, "worker busy-heartbeat-worker manager teamwork-manager git+file:///tmp/board/.git/refs/teamwork-blackboard/teamwork/1",
+    shown_code, shown = run(box, [SCRIPTS / "use-session.py", "start", "busy-heartbeat-worker", box.worktree(), "worker busy-heartbeat-worker manager teamwork-manager git+file:///tmp/board/.git/refs/teamwork-blackboard/teamwork/1",
                                   "--model", "haiku", "--effort", "low"], "w1:p1", seconds=60, TEAMWORK_START_SESSION_TIMEOUT="10")
     again = listed(box, "busy-heartbeat-worker").get("prompts", [])
     said = {}
     for name, words in (("asleep-worker", "not ready"), ("dialog-worker", "not ready"), ("unseen-worker", "its kick-off was typed"), ("refuse-heartbeat-worker", "herdr refused the kick-off"),
                         ("stale-worker", "its pane shows its kick-off")):
         box.herdr(TEAM)
-        refused, said[name] = run(box, [SCRIPTS / "use-session.py", "start", name, box.repository, f"worker {name} manager teamwork-manager git+file:///tmp/board/.git/refs/teamwork-blackboard/teamwork/1",
+        refused, said[name] = run(box, [SCRIPTS / "use-session.py", "start", name, box.worktree(), f"worker {name} manager teamwork-manager git+file:///tmp/board/.git/refs/teamwork-blackboard/teamwork/1",
                                         "--model", "haiku", "--effort", "low"], "w1:p1", seconds=60, TEAMWORK_START_SESSION_TIMEOUT="3")
         if refused != 1 or words not in said[name] or "Traceback" in said[name]:
             return False, f"{name} exited {refused}: {said[name]}"
     box.herdr(TEAM)
-    muted, silent = run(box, [SCRIPTS / "use-session.py", "start", "mute-worker", box.repository, "worker mute-worker manager teamwork-manager git+file:///tmp/board/.git/refs/teamwork-blackboard/teamwork/1",
+    muted, silent = run(box, [SCRIPTS / "use-session.py", "start", "mute-worker", box.worktree(), "worker mute-worker manager teamwork-manager git+file:///tmp/board/.git/refs/teamwork-blackboard/teamwork/1",
                               "--model", "haiku", "--effort", "low"], "w1:p1", seconds=60, TEAMWORK_START_SESSION_TIMEOUT="3")
     if muted != 1 or "its kick-off was typed" not in silent:
         return False, f"mute-worker exited {muted} with no status after its kick-off: {silent}"
     box.herdr(TEAM)
-    boxed, held = run(box, [SCRIPTS / "use-session.py", "start", "slow-heartbeat-worker", box.repository, "worker slow-heartbeat-worker manager teamwork-manager git+file:///tmp/board/.git/refs/teamwork-blackboard/teamwork/1",
+    boxed, held = run(box, [SCRIPTS / "use-session.py", "start", "slow-heartbeat-worker", box.worktree(), "worker slow-heartbeat-worker manager teamwork-manager git+file:///tmp/board/.git/refs/teamwork-blackboard/teamwork/1",
                             "--model", "haiku", "--effort", "low"], "w1:p1", seconds=60, TEAMWORK_START_SESSION_TIMEOUT="10")
     if boxed or listed(box, "slow-heartbeat-worker").get("screen"):
         return False, f"slow-heartbeat-worker exited {boxed} with its kick-off in its box: {held}"
