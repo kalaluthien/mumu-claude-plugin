@@ -12,7 +12,7 @@
   reader alone by a system path, such as `/usr/bin/grep`, behind `/usr/bin/env` or not, is a text scan;
 - `live-forms`: a check that starts `claude -p` inside a substitution, after a quoted `)`, a nested substitution or an escaped quote there, or inside backticks, or behind `npx`, `sudo` or a brace group, with no replayable
   first stage, is named `live stage not replayable`;
-- `many`: a body of six criteria is named `more than 5 criteria`;
+- `many`: a body of six criteria is named `too many criteria`;
 - `quoted-words`: a scenario that greps a single- or double-quoted `<div>`, runs inline code holding a quoted `...`, hands a script a quoted `...` word or a double-quoted `<div>` behind an escaped quote, or
   hands a prompt naming `claude -p` to a script, is no placeholder, elided command or live session;
 - `unquoted-elision`: a `...` or `…` standing as a word outside quotes is an elided command, named once;
@@ -120,7 +120,7 @@ def replay(box):
     step("piped-live", session.returncode == 0 and not lines(session) and lines(later) == ["1: early-exiting grep"], session.stdout)
 
     many = lint("".join(criterion("python3 probe.py", name=f"The probe prints PASS on run {n}").replace("1. ", f"{n}. ", 1) for n in range(1, 7)))
-    step("many", "body: more than 5 criteria" in many.stdout, many.stdout)
+    step("many", "6 criteria of at most 5: too many criteria" in many.stdout, many.stdout)
 
     quoted = [lint(criterion(command)) for command in ("python3 probe.py > out.html; grep -q '<div>' out.html || python3 probe.py",
                                                        'python3 probe.py > out.html; grep -q "<div>" out.html || python3 probe.py',

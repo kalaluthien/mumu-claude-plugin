@@ -8,8 +8,8 @@ usage: print-team-gaps.py [--polls <n>]
 
 It takes the session's role from herdr and watches while a worker lives for a manager, always for a worker, never for another session; it reads the board when
 a team session signals a change or 15 minutes pass, and polls every TEAMWORK_MONITOR_POLL seconds. A manager at the repository root gets every folder's lines.
-Limits, each `TEAMWORK_<NAME>_SECONDS`: a team run with no CPU for STUCK (900) prints `stuck`, a `run-criteria.py` run past SLOW (3600) `slow`, a worker
-whose every task waits on the owner for CLOSE_WAIT (3600) `close`, and a report or event waits up to BATCH (300) so changes inside it share one `changed` line.
+Limits, each `TEAMWORK_<NAME>_SECONDS`: a team run with no CPU for STUCK ({stuck}) prints `stuck`, a `run-criteria.py` run past SLOW ({slow}) `slow`, a worker
+whose every task waits on the owner for CLOSE_WAIT ({close_wait}) `close`, and a report or event waits up to BATCH ({batch}) so changes inside it share one `changed` line.
 A failed host or board read prints nothing and keeps what was shown; an unexpected error prints one `error heartbeat:` line per message and polling goes on.
 The lines say what each gap is and the act that closes it; confirm a line before a costly act, since a read may lag a write."""
 import os
@@ -21,10 +21,12 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "lib"))
 import board  # noqa: E402
 import landing  # noqa: E402
 import model  # noqa: E402
+import policy  # noqa: E402
 import rules  # noqa: E402
 import session  # noqa: E402
 import shell  # noqa: E402
 
+__doc__ = __doc__.format(**policy.LIMITS)
 POLL = float(os.environ.get("TEAMWORK_MONITOR_POLL", 60))  # the sessions are read each poll, which costs no board read
 REFRESH = 900  # a change made outside the team sends no signal
 SKEW = 5  # seconds the board's clock may differ from ours

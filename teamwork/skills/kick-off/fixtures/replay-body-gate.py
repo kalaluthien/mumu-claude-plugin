@@ -26,7 +26,7 @@ import sys
 SKILL = pathlib.Path(__file__).resolve().parents[1]
 LIB = SKILL.parents[1] / "lib"
 sys.path.insert(0, str(LIB))
-import model  # noqa: E402
+import policy  # noqa: E402
 import shell  # noqa: E402
 import replay_probe  # noqa: E402
 
@@ -37,7 +37,7 @@ NAME = "The probe prints PASS when it runs"
 UNCOVERED = GOOD.replace("; covers: `probe.py`", "")
 PATHLESS = GOOD.replace("Path: caller: the probe run; meets: the owner\n\n", "")
 # each row: its name, a body the lint refuses, the words its refusal holds
-BAD = (("criteria", GOOD + "".join(f"{n}. [check] **The probe prints PASS {n}**: `basename PASS` prints `PASS`; on base `FAIL`.\n" for n in range(2, 7)), "more than 5 criteria"),
+BAD = (("criteria", GOOD + "".join(f"{n}. [check] **The probe prints PASS {n}**: `basename PASS` prints `PASS`; on base `FAIL`.\n" for n in range(2, 7)), "too many criteria"),
        ("label", GOOD.replace(NAME, "Four closed"), "at least 5 words"),
        ("goal", PATHLESS, "no path in the Goal"))
 
@@ -85,8 +85,8 @@ def replay(box):
                  f"filed: {filed.stderr}; exit {done.returncode}, board moved {ref() != before}, {done.stderr}")
 
     before = ref()
-    long = use("file", "--title", "P" * (model.TITLE_CHARS + 1), "--body", body("good", GOOD))
-    caps = [f"at most {model.TITLE_CHARS} characters", f"at most {model.SENTENCE_WORDS} words and {model.SENTENCE_BREAKS} `,`, `;` or `:`"]
+    long = use("file", "--title", "P" * (policy.TITLE_CHARS + 1), "--body", body("good", GOOD))
+    caps = [f"at most {policy.TITLE_CHARS} characters", f"at most {policy.SENTENCE_WORDS} words and {policy.SENTENCE_BREAKS} `,`, `;` or `:`"]
     usages = [use("--help").stdout, use("file", "--title").stderr]
     step("caps", all(cap in usage for cap in caps for usage in usages) and long.returncode == 2 and ref() == before, [caps, usages[-1][-400:], long.returncode, long.stderr])
 

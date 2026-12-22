@@ -32,7 +32,7 @@ the owner's decisions on a task that no body edit folded in yet, and its body sh
 value, this session's when no name is given. `estimate` prints each task's p10-p90 hours from past tasks of its first label (every past task when fewer
 than 5 share it), then a bootstrap total plus `--restarts` at a restart's median cost and each `--wait`; `backtest` how often such ranges held over the closed tasks.
 Plain words caps, a write breaking one refused: a `--title` holds at most {TITLE_CHARS} characters; a body's summary line (its first paragraph), a `--decision`
-and a criterion name at most {SENTENCE_WORDS} words and {SENTENCE_BREAKS} `,`, `;` or `:`; none names a task by its `#n`."""
+and a criterion name at most {SENTENCE_WORDS} words and {SENTENCE_BREAKS} `,`, `;` or `:`, a criterion name at least {SENTENCE_MIN_WORDS} words; none names a task by its `#n`."""
 import collections
 import difflib
 import math
@@ -44,11 +44,12 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "lib"))
 import agent  # noqa: E402
 import board  # noqa: E402
 import model  # noqa: E402
+import policy  # noqa: E402
 import rules  # noqa: E402
 import session  # noqa: E402
 import shell  # noqa: E402
 
-__doc__ = __doc__.format(TITLE_CHARS=model.TITLE_CHARS, SENTENCE_WORDS=model.SENTENCE_WORDS, SENTENCE_BREAKS=model.SENTENCE_BREAKS)  # the caps the write path refuses by
+__doc__ = __doc__.format(TITLE_CHARS=policy.TITLE_CHARS, SENTENCE_WORDS=policy.SENTENCE_WORDS, SENTENCE_BREAKS=policy.SENTENCE_BREAKS, SENTENCE_MIN_WORDS=policy.SENTENCE_MIN_WORDS)  # the caps the write path refuses by
 LINE_OPTIONS = {model.ASK: "--blocked", model.INFORM: "--reported", model.ANSWER: "--decision"}
 STOP = set("a an and as at be by for from in into is it its no not of on or the to with".split())
 # work continues what was filed just before it: a score grows up to 9x, halving per 5 tasks filed since; tuned on 30 past tasks against those each cites

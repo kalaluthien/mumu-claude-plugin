@@ -30,9 +30,10 @@ together land one after another, and `queue` prints them in the order they land.
 or picked in its session.
 `verdict` prints `fix` for a gap of class `code-fault`, `failed-scenario` or `not-run`, else `approve` (`fixture-gap`, `document`, `form`, `scope`, `release`,
 `other`); `--change <n>` names a change record here or a GitHub pull request, whose base each form reads; on a record it keeps the verdict at the judged tip read against the base's sha, and prints `BLOCKED due: ...` once a task's changes
-keep `fix` at three heads. `verdict --since <sha>` prints `merge` when a fix since the approved sha changed only documents, fixtures and a `version`,
+keep `fix` at {FIX_VERDICTS} heads. `verdict --since <sha>` prints `merge` when a fix since the approved sha changed only documents, fixtures and a `version`,
 carrying the approval to a record's tip, else `judge again`. `strategy` prints the playbook of references/check.md's first row that fits the changed and
-named files, its `Strategy:` line and the judge's tier, then what `overlaps` finds. `overlaps` prints a line per other open branch that changes a file this
+named files, its `Strategy:` line and the judge's tier, read from the playbook's line
+``- **Judge tier**: `<tier>`, `<effort>`; under <n> changed lines, `<tier>`, `<effort>`.``, whose part from `; under` is optional, then what `overlaps` finds. `overlaps` prints a line per other open branch that changes a file this
 branch changes, committed or not, or FILE, or whose commits conflict with this branch's, naming the files, and a line for BASE, `main` by default, when this
 branch conflicts with it."""
 import fnmatch
@@ -48,13 +49,14 @@ import agent  # noqa: E402
 import board  # noqa: E402
 import landing  # noqa: E402
 import model  # noqa: E402
+import policy  # noqa: E402
 import rules  # noqa: E402
 import session  # noqa: E402
 import shell  # noqa: E402
 
+__doc__ = __doc__.format(FIX_VERDICTS=policy.FIX_VERDICTS)
 BLOCKING = ("code-fault", "failed-scenario", "not-run")
 LISTED = ("fixture-gap", "document", "form", "scope", "release", "other")
-ASKS = 3  # the `fix` verdicts on one task at which its worker asks the manager
 ROW = re.compile(r"^\| [^|]+ \| (?P<patterns>[^|]+) \| \[[^]]+\]\((?P<playbook>[^)]+)\) \|$")
 TIER = re.compile(r"\*\*Judge tier\*\*: (?P<tier>[^;\n]+?)(?:; under (?P<lines>\d+) changed lines, (?P<small>[^\n]+?))?\.?$", re.M)
 
@@ -94,7 +96,7 @@ def kept(change, said, head, base=None, since=None):
         return ""
     line = f"\nKept on change {change} at {landing.verdict(change, said, head, base, since)}."
     due = landing.sent_back(change) if said == "fix" else {}
-    return line + "".join(f"\nBLOCKED due: a judge returned fix {count} times on #{task}; ask your manager by BLOCKED:" for task, count in due.items() if count >= ASKS)
+    return line + "".join(f"\nBLOCKED due: a judge returned fix {count} times on #{task}; ask your manager by BLOCKED:" for task, count in due.items() if count >= policy.FIX_VERDICTS)
 
 
 def verdict(options):
@@ -111,7 +113,7 @@ def verdict(options):
     files = landing.fix_files(sha, landing.base_of(number) if number else "main")
     if files:
         print(f"judge again\nThe fix changes what no judge read: {', '.join(files)}. Brief the judge with `Last judged: {sha}`;"
-              f" or, for a gap the approval listed, merge {sha} as approved, each such fix going as the Filing bar of worker.md says.")
+              f" or, for a gap the approval listed, merge {sha} as approved, each such fix going as policy.md's Filing bar says.")
     else:
         print(f"merge\nThe fix changes only documents, fixtures and the version, so the approval holds.{kept(number, 'approve', 'HEAD', since=sha)}")
     return 0
@@ -155,6 +157,11 @@ def overlaps(options):
     print("\n".join(landing.overlaps(options.ref or "main", options.file)) or "no other open branch changes these files")
 
 
+def models(tier):
+    """TIER, a playbook's judge tier and effort, with the tier's model beside it."""
+    return re.sub(r"`(\w+)`", lambda word: f"{word[0]} (`{policy.TIERS[word[1]]}`)" if word[1] in policy.TIERS else word[0], tier)
+
+
 def strategy(options):
     base = landing.git("merge-base", options.ref or "main", "HEAD").stdout.strip()
     if not base:
@@ -185,7 +192,7 @@ def strategy(options):
             tier = TIER.search((references / row["playbook"]).read_text())
             small = tier["small"] and not options.file and lines < int(tier["lines"])
             print(f"playbook: {references / row['playbook']}\nStrategy: {row['playbook']}.\nOpen only this playbook; put the `Strategy:` line in the change's body"
-                  f" and in the `judge` brief, and start the judge at {tier['small'] if small else tier['tier']}.")
+                  f" and in the `judge` brief, and start the judge at {models(tier['small'] if small else tier['tier'])}.")
             print("".join(f"overlap: {line}\n" for line in landing.overlaps(options.ref or "main", options.file)), end="")
             return 0
     raise LookupError("no row of references/check.md fits this change, so the table lacks a case")

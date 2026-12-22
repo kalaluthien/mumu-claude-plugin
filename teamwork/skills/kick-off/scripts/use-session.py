@@ -11,6 +11,7 @@ usage: use-session.py answer <name> <choice>
 usage: use-session.py rename <name>
 usage: use-session.py tell <name> <text-file>
 usage: use-session.py steer [<key>...]
+usage: use-session.py policy
 usage: use-session.py pane
 usage: use-session.py remote
 usage: use-session.py history <hand-off> [--grep <regex>] [--last <n>]
@@ -19,11 +20,12 @@ usage: use-session.py history <hand-off> [--grep <regex>] [--last <n>]
 `<p>-next` (`succeed <p>`) in p's unless another project's manager shares it, any other manager in a workspace of its own, and sends its kick-off; a successor's
 kick-off ends `hand-off: <file>`, the file `succession/<p>-next.md` of the repository's `.git/teamwork/` it writes first from herdr's session id of p and the board: a summary of the open
 tasks, p's live team and the open questions, then p's transcript and those p succeeded from, newest first, refusing to start with a field it cannot fill; a worker
-starts only on `worker <name> manager <manager> <task url>`, in a worktree directly under `.claude/worktrees`, a manager always at opus, low; `--allow` turns on a tool its role has off, unless a settings deny rule keeps it off. `close` waits while the
+starts only on `worker <name> manager <manager> <task url>`, in a worktree directly under `.claude/worktrees`, a manager always at {MANAGER}; `--allow` turns on a tool its role has off, unless a settings deny rule keeps it off. `close` waits while the
 session works, exits it only once its prompt box reads empty, answers the dialogs that raises, closes its tab and, once it is gone, drops its name from each open task's holders, refusing while a task it holds has an open
 question or the board cannot be read, unless `--force`; closing itself it runs
 detached, appending to `.git/teamwork/close-session/closed.log`, and `--remove-worktree` then runs `use-landing.py remove <name>`. `answer` picks a choice that
-allows only the one action asked. `tell` types the file into a non-Claude session once it is idle. `pane` asks the Tasks pane to open or come forward.
+allows only the one action asked. `tell` types the file into a non-Claude session once it is idle. `policy` prints each value of the work policy, one the owner
+set with the task that keeps their word. `pane` asks the Tasks pane to open or come forward.
 `history` prints the owner's typed messages in a hand-off's transcripts, oldest first, only those `--grep` matches (any case), the last `--last` of them, 10 by
 default, so a successor looks up what it needs and never reads a transcript whole."""
 import os
@@ -41,12 +43,13 @@ import agent  # noqa: E402
 import board  # noqa: E402
 import landing  # noqa: E402
 import model  # noqa: E402
+import policy  # noqa: E402
 import rules  # noqa: E402
 import session  # noqa: E402
 import shell  # noqa: E402
 import store  # noqa: E402
 
-TIERS = {"open": "fable", "deep": "opus", "mid": "sonnet", "light": "haiku"}  # agent-claude.md's Who does what table
+__doc__ = __doc__.format(MANAGER=", ".join(policy.MANAGER))
 FORMS = "`<task>-worker`, `<project>-manager` or `<manager>-next`"
 WORKER_KICKOFF = re.compile(r"worker \S+ manager \S+ git\+file://\S*/refs/teamwork-blackboard/(\S+/)?\d+(#comment-\d+)?")
 # kept TEAMWORK_START_SESSION_TIMEOUT as a seam: a replay waits seconds, not the time a live session gets
@@ -107,8 +110,8 @@ def start(options):
                 return refuse(f"{options.cwd} is not the worktree of {name}: start {name} in {made}.")
             return refuse(f"{options.cwd} is no worktree under {shell.worktrees()}: run `use-landing.py --repository {shlex.quote(str(root))} add {shlex.quote(name)} <base>` "
                           f"and start {name} in the folder it prints.")
-    if options.model in TIERS:  # a tier word reaches claude as a model name, which it refuses
-        return refuse(f"--model {options.model}: a tier, not a model; pass {TIERS[options.model]}.")
+    if options.model in policy.TIERS:  # a tier word reaches claude as a model name, which it refuses
+        return refuse(f"--model {options.model}: a tier, not a model; pass {policy.TIERS[options.model]}.")
     if stray := sorted(set(options.allow) - set(off)):
         return refuse(f"--allow {', '.join(stray)}: not a tool this role has off, which is {', '.join(off)}")
     try:
@@ -116,9 +119,9 @@ def start(options):
     except ValueError as e:
         return refuse(e)
     model_effort = (options.model, options.effort)
-    if role == "manager" and model_effort != ("opus", "low"):
-        print(f"use-session.py: a manager runs at opus, low: using that, not {options.model}, {options.effort}.", file=sys.stderr)
-        model_effort = ("opus", "low")
+    if role == "manager" and model_effort != policy.MANAGER:
+        print(f"use-session.py: a manager runs at {', '.join(policy.MANAGER)}: using that, not {options.model}, {options.effort}.", file=sys.stderr)
+        model_effort = policy.MANAGER
     listed = session.sessions()[0]
     live = {each.get("name"): each for each in listed}
     if name in live:
@@ -382,6 +385,12 @@ def steer(options):
         return refuse(e)
 
 
+def show_policy(_options):
+    for name, value in vars(policy).items():
+        if name.isupper() and name != "OWNER":
+            print(f"{name} = {value!r}" + (f"  # the owner's word, kept in task {policy.OWNER[name]} of the plugin's own repository" if name in policy.OWNER else ""))
+
+
 def pane(_options):  # the pane module watches its own session's Bash calls for this one
     print("use-session.py: the Tasks pane opens or comes forward as this call ends, in a manager session whose plugins are loaded")
 
@@ -421,5 +430,5 @@ def remote(_options):
 
 shell.command(__doc__, {"start": (start, "<name> <cwd> <kick-off-arguments> --model=! --effort=! --allow=* --steer=*"),
                         "close": (close, "<name> --force --remove-worktree"), "list": (list_sessions, "--me"), "answer": (answer, "<name> <choice>"),
-                        "rename": (rename, "<name>"), "tell": (tell, "<name> <text-file>"), "steer": (steer, "<key>..."), "pane": (pane, ""), "remote": (remote, ""),
+                        "rename": (rename, "<name>"), "tell": (tell, "<name> <text-file>"), "steer": (steer, "<key>..."), "policy": (show_policy, ""), "pane": (pane, ""), "remote": (remote, ""),
                         "history": (history, "<hand-off> --grep= --last=")}, types={"last": positive})

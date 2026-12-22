@@ -14,6 +14,7 @@ import statistics
 import unicodedata
 
 import model
+import policy
 
 # --- display cells
 
@@ -152,12 +153,8 @@ def counts(tasks, width):
 # --- the heartbeat
 
 GOAL_STATES = {"asks": "waits on your manager", "waits": "waits on a task", "open": "is open"}
-BATCHED = {"report", "event"}  # record kinds that wait for a batch; every other kind wakes the worker at once
 CHECK = "then fix any mismatch between its decisions, its `holders` and your progress"
-QUEUE = 3  # tasks one worker holds that each wait on a task, from which its queue is worth rebalancing
-CAP = 6  # live workers per team, the owner's word on #1582
 COVERED = re.compile(r"covers:\s*`([^`]*)`")
-LIMITS = {"stuck": 900, "slow": 3600, "close_wait": 3600, "batch": 300}  # seconds, each a default the heartbeat's environment may override
 
 
 def holds(task, name):
@@ -222,7 +219,7 @@ def goals(held, open_tasks, blockers):
 
 
 def change_line(seen, task, me, now, batch_seconds):
-    """The `changed` line for TASK's new records by others than ME, at once unless all are BATCHED and the first waited under BATCH_SECONDS; a first sight shows nothing."""
+    """The `changed` line for TASK's new records by others than ME, at once unless all are of policy's BATCHED kinds and the first waited under BATCH_SECONDS; a first sight shows nothing."""
     found = task["comments"]
     last = model.comment_number(found[-1]["url"])
     kept = seen.setdefault(task["number"], {"cursor": last, "since": None})
@@ -231,7 +228,7 @@ def change_line(seen, task, me, now, batch_seconds):
         kept["cursor"] = last
         return None
     kept["since"] = now if kept["since"] is None else kept["since"]
-    if all(record["kind"] in BATCHED for record in new) and now - kept["since"] < batch_seconds:
+    if all(record["kind"] in policy.BATCHED for record in new) and now - kept["since"] < batch_seconds:
         return None
     cursor = kept["cursor"]
     kept.update(cursor=last, since=None)
@@ -253,19 +250,17 @@ def rebalance_lines(team, found, open_tasks, blockers):
     lines = []
     for name in workers:
         queue = [number for number, task in open_tasks.items() if holds(task, name) and waits.get(number)]
-        if len(queue) >= QUEUE:
-            room = (f"{len(workers)} of {CAP} live workers: start a worker at the cheapest fitting tier for unrelated waiting work" if len(workers) < CAP
-                    else f"the team is at the cap of {CAP} live workers: ask the owner to pass it")
-            lines.append(f"rebalance {name} holds {' '.join(f'#{number}' for number in queue)}, each waiting on a task: fold the ones that change the same code into one change, split unrelated parts, "
-                         f"keep a wait only for a needed result, move up the task others wait on; {room}; as the manager playbook's Rebalance rule says")
+        if len(queue) >= policy.QUEUE:
+            room = f"{len(workers)} of {policy.LIVE_WORKERS} live workers" if len(workers) < policy.LIVE_WORKERS else f"the team is at the cap of {policy.LIVE_WORKERS} live workers"
+            lines.append(f"rebalance {name} holds {' '.join(f'#{number}' for number in queue)}, each waiting on a task; {room}: act as policy.md's Rebalance says")
     for number, held in waits.items():
         for blocker in (blocker for blocker in held if blocker in open_tasks and not re.search(rf"#{blocker}\b", open_tasks[number]["body"])):
             if shared := covered_files(open_tasks[number]) & covered_files(open_tasks[blocker]):
-                lines.append(f"rebalance #{number} waits on #{blocker} only for {', '.join(sorted(shared))}, which both change: fold them into one change, or split them so each runs at once; as the manager playbook's Rebalance rule says")
+                lines.append(f"rebalance #{number} waits on #{blocker} only for {', '.join(sorted(shared))}, which both change: act as policy.md's Rebalance says")
     return lines
 
 
-def manager_gaps(me, listed, data, live, clock, limits=LIMITS, readings=None, fed=None):
+def manager_gaps(me, listed, data, live, clock, limits, readings=None, fed=None):
     """A manager's gaps between DATA and its team LISTED and LIVE; READINGS keeps each run's CPU reading (none: no run is stuck), FED the report urls fed."""
     team, found, blockers = members(me, listed), data["found"], data["blockers"]
     open_tasks = {task["number"]: task for task in [*data["everything"], *found]}
@@ -321,7 +316,7 @@ def manager_gaps(me, listed, data, live, clock, limits=LIMITS, readings=None, fe
                                report=" | ".join(model.shown(comment).strip().splitlines()[0] for comment in posted)) for task, posted in news.values()]
 
 
-def worker_gaps(me, data, clock, epoch, waited, read_of, limits=LIMITS):
+def worker_gaps(me, data, clock, epoch, waited, read_of, limits):
     """What ended a wait of the worker ME, as the act it needs; WAITED and READ_OF, kept by the caller, hold the tasks seen waiting and what each last showed."""
     name, found = me["name"], data["found"]
     open_tasks = {task["number"]: task for task in found}
@@ -490,7 +485,6 @@ def backtest(rows, seed=0):
 
 # --- the worker prompt's steering lines
 
-WORD_CAP = 100  # the cap on a worker prompt that manager.md's Routing decision states; urls do not count
 URL = re.compile(r"\S+://\S+")
 
 
@@ -515,8 +509,8 @@ def steering(table, keys):
     if alone and len(keys) > 1:
         raise ValueError(f"{alone[0]} takes its line alone: drop the other keys")
     text = " ".join(by_key[key]["line"] for key in keys)
-    if (words := len(URL.sub("", text).split())) > WORD_CAP:
-        raise ValueError(f"these lines hold {words} words, over the cap of {WORD_CAP}: drop a key")
+    if (words := len(URL.sub("", text).split())) > policy.STEERING_WORDS:
+        raise ValueError(f"these lines hold {words} words, over the cap of {policy.STEERING_WORDS}: drop a key")
     return text
 
 
@@ -539,7 +533,6 @@ SLOT = re.compile(r"\bslot:\s*(`+)\s?(.+?)\s?(?<!`)\1(?!`)")
 # a line a project's tool prints when it could not judge, such as a scarce resource held by someone else
 UNCLEAR = "UNCLEAR:"
 COVERS = re.compile(r"\bcovers:\s*((?:`[^`]+`\s*,?\s*)+)")
-MOST = 5
 # programs that only read or reshape text, so a check made of them alone runs nothing of the system it judges
 SCANS = {"grep", "egrep", "fgrep", "rg", "awk", "sed", "cat", "head", "tail", "wc", "sort", "uniq", "cut", "tr", "test", "[", "diff", "cmp", "jq", "echo", "printf", "true", "false"}
 WRAPPERS = {"env", "command", "exec", "nice", "nohup", "time", "timeout", "xargs"}
@@ -575,7 +568,7 @@ FIX = {
     "no rubric": "name the rubric with `rubric:`",
     "no base measure": "state the base's measure on the sample as a number, as in `base scores 0 of 4`",
     "no covers": "name the parts the criterion checks: `covers: `<path>`, `<folder>` or `<path>#<section>``, since a fix re-judges every criterion that names none",
-    "more than 5 criteria": "keep one criterion per outcome, at most 5",
+    "too many criteria": "keep one criterion per outcome",
 }
 
 
@@ -737,7 +730,7 @@ def defects(kind, name, detail):
         bare = QUOTED.sub(" ", command)
         found += ["placeholder in the command"] if PLACEHOLDER.search(bare) else []
         found += ["elided command"] if re.search(r"(?<!\S)(?:\.\.\.|…)(?!\S)", bare) else []
-        found += ["whole repository check"] if "check-repository.py" in bare else []
+        found += ["whole repository check"] if policy.WHOLE_CHECK in bare else []
         found += ["text scan"] if scans_only(command) else []
         # a sweep feeds a live check's later stages a saved transcript, so no session writes into them
         live = live_stage(detail)
@@ -769,7 +762,7 @@ def lint(body):
     criteria = [(number, " ".join(line.split()), groups) for number, line, groups in criteria if groups[0] != "task"]
     flagged = [(number, line, found) for number, line, groups in criteria
                if (found := defects(*groups) + (["no covers"] if groups[0] in ("check", "score") and not COVERS.search(groups[2]) else []))]
-    flagged = [("body", "body", ["more than 5 criteria"])] * (len(criteria) > MOST) + flagged
+    flagged = [(f"body, {len(criteria)} criteria of at most {policy.CRITERIA}", "body", ["too many criteria"])] * (len(criteria) > policy.CRITERIA) + flagged
     flagged = [("body", "body", ["no criterion"])] * ("done" in sections and model.done_items(body) == ([], [])) + flagged
     form = [(f"line {number}", f"form {' '.join(line.split())}", [name]) for number, line, name in model.form_defects(body)]
     return form + ([("goal", "goal", goal_found)] if goal_found else []) + flagged

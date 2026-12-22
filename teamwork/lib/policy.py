@@ -1,0 +1,48 @@
+"""The team's work policy as values: what a new model, price or way of working would change, each in this one place. references/policy.md holds the same policy as
+prose and repeats no value of this file; `use-session.py policy` prints them all. Only values, no logic: a swap of this file changes no other.
+A broken or missing file stops none of the hook's denials or blocks, and a file that lacks a value stops each command before it acts.
+Nothing checks a value's sense: each number is whole and 1 or more, `LIVE_RUNS` alone also 0; 0 is reached at once, so its rule asks, refuses or times out every time,
+and a word ends the command that reads it in an error, what it did before that standing."""
+
+# --- models
+
+TIERS = {"open": "fable", "deep": "opus", "mid": "sonnet", "light": "haiku"}  # each tier's model, the hardest work first
+MANAGER = ("opus", "low")  # the model and effort every manager runs at
+COMPACT_WINDOW = 250000  # tokens at which a worker compacts where the owner chose no other
+
+# --- the team
+
+LIVE_WORKERS = 6
+QUEUE = 3  # tasks one worker holds that each wait on a task, from which its queue is worth rebalancing
+LIMITS = {"stuck": 900, "slow": 3600, "close_wait": 3600, "batch": 300}  # seconds, each a default the heartbeat's environment may override
+BATCHED = {"report", "event"}  # record kinds that wait for a batch; every other kind wakes the worker at once
+
+# --- checks and rounds
+
+CHECK_SECONDS = 900  # a check running longer fails
+LIVE_RUNS = 4  # live sessions a task's checks may start
+WHOLE_CHECK = "check-repository.py"  # the costly check no criterion may run
+CRITERIA = 5  # criteria of one task
+SAME_FAILS = 2  # fails of one criterion with the same output at which its worker asks the manager
+FIX_VERDICTS = 3  # the `fix` verdicts on one task at which its worker asks the manager
+
+# --- words: the live board's plain lines ran to 20 words, and a second `,` `;` or `:` joined a further idea in every dense one
+
+TITLE_CHARS = 40
+SENTENCE_WORDS = 20
+SENTENCE_MIN_WORDS = 5
+SENTENCE_BREAKS = 1
+STEERING_WORDS = 100  # the steering lines of one worker prompt; urls do not count
+EARLIER_DECISIONS = 5  # decisions shown to a worker that stops on a question, the newest first
+
+# --- cues for habits, said by the hook
+
+# said as a report arrives, since the same rule kept in memory is not recalled while the reply is written
+CLAIMS = ("Before you pass on what a report, message or document says (a state, version, cause, fix, or where to find or how to do something), open the thing it is about "
+          "(the file, log, commit, device or live system), unless you read it since it last changed. State what you read there plainly, with no caveat. "
+          "Call what you could not open unchecked, in a few words that name whose claim it is.")
+GO_ON = "Take its next step; stop again only while a subagent, a check or your manager has it."
+
+# --- the values the owner set, each with the number of the task that keeps their words; only their word changes one
+
+OWNER = {"LIVE_WORKERS": 1582, "MANAGER": 1522}

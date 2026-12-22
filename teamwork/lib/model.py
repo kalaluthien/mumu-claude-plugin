@@ -7,6 +7,8 @@ import enum
 import re
 import typing
 
+import policy
+
 # the word a comment's text opens with: a question, a decision or an event, a report
 ASK, ANSWER, INFORM = "BLOCKED", "DECIDED", "REPORTED"
 # the line run-criteria.py opens its table with after `REPORTED: `, a step of the worker's own work the owner's lines leave out
@@ -32,11 +34,6 @@ FENCE = re.compile(r"^```(teamwork|decision)[ \t]*$", re.M)
 FENCE_OPTIONS = {"teamwork": "`hold <task> --holders <names>`, `depend <task> --depends <numbers>`, `comment --asks owner` or `decide --live-runs <n>`",
                  "decision": "`decide --decision <sentence> [--by owner --owner-said <file>] [--judge-note <file>] [--supersedes <url>] [--answers <url>]`"}
 VERB_KEYWORDS = {"comment": (ASK, INFORM), "decide": (ANSWER,), "resolve": (INFORM,)}
-# the Plain words caps: the live board's plain lines ran to 20 words, and a second `,` `;` or `:` joined a further idea in every dense one
-TITLE_CHARS = 40
-SENTENCE_WORDS = 20
-SENTENCE_MIN_WORDS = 5
-SENTENCE_BREAKS = 1
 TASK_NUMBER = re.compile(r"#\d+\b")
 BREAK = re.compile(r"[,;:](?=\s)")
 JUDGE_NOTE = re.compile(r"judge[\s_-]*notes?\b", re.I)
@@ -525,9 +522,9 @@ def _defects(kind, text, after_cd):
         found += plain("summary line", summary_line(text))
         for item in ITEM.findall(sections(text).get("done", "")):
             name = CRITERION.match(item).group(3)
-            words = len(name.split()) if name else SENTENCE_MIN_WORDS
-            found += (plain("criterion name", name) if name else []) + ([] if words >= SENTENCE_MIN_WORDS else [
-                (f"sentence {name}", f"the criterion name `{name}` has {words} words; write a sentence of at least {SENTENCE_MIN_WORDS} words, as Plain words says")])
+            words = len(name.split()) if name else policy.SENTENCE_MIN_WORDS
+            found += (plain("criterion name", name) if name else []) + ([] if words >= policy.SENTENCE_MIN_WORDS else [
+                (f"sentence {name}", f"the criterion name `{name}` has {words} words; write a sentence of at least {policy.SENTENCE_MIN_WORDS} words, as Plain words says")])
     if kind in (*VERB_KEYWORDS, "file", "edit-body") and not re.sub(r"\A(\s*[A-Z]+:)*", "", text).strip():
         found.append(("empty", "the text is empty or holds its keyword alone; write what it says, and check the file was written"))
     elif kind == "decide":
@@ -547,12 +544,12 @@ def plain(what, text):
     """[(signature, sentence)] of the Plain words caps TEXT breaks; the signature holds the text, so an older line left as it was never blocks an edit."""
     raw, text = text or "", " ".join((text or "").split())
     found = [f"the {what} names {' '.join(TASK_NUMBER.findall(text))}; name that task in words"] if TASK_NUMBER.search(text) else []
-    if what == "title" and len(raw) > TITLE_CHARS:
-        found.append(f"the title has {len(raw)} characters; cut it to {TITLE_CHARS}")
-    if what != "title" and len(text.split()) > SENTENCE_WORDS:
-        found.append(f"the {what} has {len(text.split())} words; cut it to {SENTENCE_WORDS} and move the detail to the body")
-    if what != "title" and len(BREAK.findall(text)) > SENTENCE_BREAKS:
-        found.append(f"the {what} joins ideas by {len(BREAK.findall(text))} of `,` `;` `:`; keep at most {SENTENCE_BREAKS}")
+    if what == "title" and len(raw) > policy.TITLE_CHARS:
+        found.append(f"the title has {len(raw)} characters; cut it to {policy.TITLE_CHARS}")
+    if what != "title" and len(text.split()) > policy.SENTENCE_WORDS:
+        found.append(f"the {what} has {len(text.split())} words; cut it to {policy.SENTENCE_WORDS} and move the detail to the body")
+    if what != "title" and len(BREAK.findall(text)) > policy.SENTENCE_BREAKS:
+        found.append(f"the {what} joins ideas by {len(BREAK.findall(text))} of `,` `;` `:`; keep at most {policy.SENTENCE_BREAKS}")
     return [(f"plain {what} {text}", f"{sentence}, as Plain words says") for sentence in found]
 
 

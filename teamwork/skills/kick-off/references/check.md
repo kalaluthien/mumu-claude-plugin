@@ -2,10 +2,7 @@
 
 Route each change to the one playbook that says how its worker builds and checks it and how its judge judges it; the worker and the judge each load only that one.
 
-## Steps
-
-1. Run [use-landing.py](../scripts/use-landing.py) `strategy [--ref <base>] [--refactor] [<file>...]` before building, naming each file the task will change, and with no file before each `judge`, `--refactor` for a refactor or migration; it prints the first row below that fits, its `Strategy:` line and the judge's tier, then an `overlap:` line per open branch that changes the same files: settle with its worker who lands first, or rebase when the line names the base. `use-landing.py overlaps` prints those lines alone, for a look while you build.
-2. Open that playbook alone, and put its `Strategy:` line in the change's body and the `judge` brief.
+`use-landing.py strategy` prints the first row that fits, its `Strategy:` line and the judge's tier, in the form its `--help` gives.
 
 | case | files | playbook |
 | --- | --- | --- |

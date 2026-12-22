@@ -12,7 +12,7 @@ Arguments: $ARGUMENTS
 
 ## Route
 
-`Read` [references/protocol.md](references/protocol.md), then the first row's playbook that fits.
+`Read` [references/protocol.md](references/protocol.md) and [references/policy.md](references/policy.md), then the first row's playbook that fits.
 
 | arguments | role | playbook |
 | --- | --- | --- |

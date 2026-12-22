@@ -9,6 +9,7 @@ import re
 import time
 
 import model
+import policy
 import rules
 import shell
 
@@ -17,7 +18,6 @@ STEERING = pathlib.Path(__file__).resolve().parents[1] / "skills" / "kick-off" /
 KIND = "claude"
 # claude.ai connectors serve no teamwork role, and their tool list costs ~5k tokens every turn
 SETTINGS = {"disableClaudeAiConnectors": True}
-DEFAULT_COMPACT_WINDOW = 250000  # a worker compacts where the owner chose, else here
 # each tool off saves its description, ~2-11k tokens every turn: a manager publishes nothing and orchestrates by hand, a worker asks the owner through its
 # manager, neither reports findings to a host UI; subagents get only their session's tools
 TOOLS_OFF = {"worker": "Artifact,AskUserQuestion,ReportFindings", "manager": "Artifact,Workflow,ReportFindings"}
@@ -35,7 +35,7 @@ def command(name, plugin_folder, model, effort, off):
             window = json.loads((shell.config_folder() / "settings.json").read_text()).get("autoCompactWindow")
         except (OSError, ValueError, AttributeError):
             window = None
-        settings = {**SETTINGS, "autoCompactWindow": window if type(window) is int else DEFAULT_COMPACT_WINDOW}
+        settings = {**SETTINGS, "autoCompactWindow": window if type(window) is int else policy.COMPACT_WINDOW}
     return ["--name", name, "--plugin-dir", plugin_folder, "--model", model, "--effort", effort, "--settings", json.dumps(settings),
             *(["--disallowedTools", ",".join(off)] if off else [])]
 

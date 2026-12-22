@@ -23,9 +23,17 @@ import signal
 import subprocess
 import sys
 import time
+import types
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
+try:
+    import policy
+except Exception as e:  # a policy file swapped wrongly must stop no denial and no block
+    print(f"route-event.py: lib/policy.py: {type(e).__name__}: {e}", file=sys.stderr)
+    sys.modules["policy"] = policy = types.ModuleType("policy")
+for name, unsaid in (("CLAIMS", ""), ("GO_ON", ""), ("EARLIER_DECISIONS", 0)):  # a cue the file lacks goes unsaid, and the answer that would hold it still comes
+    vars(policy).setdefault(name, unsaid)
 import agent  # noqa: E402
 import board  # noqa: E402
 import model  # noqa: E402
@@ -36,11 +44,6 @@ import shell  # noqa: E402
 PLAYBOOKS = ROOT / "skills" / "kick-off" / "references"
 WORKTREES = "/.claude/worktrees/"
 SHAPE = 3  # the pane's row shape; raise it with the pane's SHAPE when a field it reads changes, since a session keeps its pane module until /reload-plugins
-# said as a report arrives, since the same rule kept in memory is not recalled while the reply is written
-CLAIMS = ("Before you pass on what a report, message or document says (a state, version, cause, fix, or where to find or how to do something), open the thing it is about "
-          "(the file, log, commit, device or live system), unless you read it since it last changed. State what you read there plainly, with no caveat. "
-          "Call what you could not open unchecked, in a few words that name whose claim it is.")
-SHOWN = 5  # decisions shown to a worker that stops on a question, the newest first
 # a task as a reply names it, `#7` or a board's url, ended by its number, since a Korean particle, a mark or a period may follow at once
 NAMED = re.compile(r"git\+file://[!-~]*?/teamwork-blackboard/(?:[\w.%-]+/)*\d+(?:#comment-\d+)?(?!\d)|(?<![\w/&])#\d{1,6}(?!\d)", re.A)
 LOOKED_UP = 10  # names looked up, since each reads its task's whole tree and ten took 5 s of the hook's 30
@@ -199,7 +202,7 @@ def earlier_decisions(said, held):
             continue
         if number not in named_own:
             (others if number not in own else rest if ref == str(number) else named_own)[number] = tree
-    found = rules.newest_decisions([others, named_own, rest], SHOWN)
+    found = rules.newest_decisions([others, named_own, rest], policy.EARLIER_DECISIONS)
     return ["You stopped on a question. The newest decisions on the tasks it names and you hold:" if found else "You stopped on a question.", *found,
             "When one of them, a rule or an earlier answer covers this very step, go on and say which. When none does, record the question by `use-board.py comment <task> --blocked`, "
             "once, and do the work its answer does not touch. A like answer to another step, or silence, settles nothing, so a step a rule keeps for the owner still waits."]
@@ -216,16 +219,16 @@ def route(kind, event, role, me, listed, rows):
         except Exception as e:  # the role line comes whatever the gap read does
             gaps = [f"error gaps: {type(e).__name__}: {e}; the heartbeat reads them again"]
         step = ("run the teamwork:kick-off skill with the arguments of your kick-off prompt, and act on no heartbeat line before that prompt arrives"
-                if role == "worker" and event.get("source") == "startup" else f"follow {PLAYBOOKS / (role + '.md')}")
+                if role == "worker" and event.get("source") == "startup" else f"follow {PLAYBOOKS / (role + '.md')} and {PLAYBOOKS / 'policy.md'}")
         return {"hookSpecificOutput": {"hookEventName": kind, "additionalContext": "\n".join([f"You are {me['name']}, a teamwork {role}: {step}.", *(gaps or [])])}}
     # once, so a real wait still stops; never while background work it waits on still runs
     if kind == "Stop" and role == "worker" and not event.get("stop_hook_active") and not agent.running_work(event.get("transcript_path") or ""):
         held, open_ones, blockers = board.goal_read(me)
         goal = [rules.goal_line(task, state) for task, state in rules.goals(held, open_ones, blockers) if state == "open"]
         return goal and {"decision": "block", "reason": "\n".join(["Your goal still waits on you:", *goal, *earlier_decisions(event.get("last_assistant_message"), held),
-                                                                  "Take its next step; stop again only while a subagent, a check or your manager has it."])}
+                                                                  policy.GO_ON])}
     if kind in ("UserPromptSubmit", "PostToolUse"):
-        return {"hookSpecificOutput": {"hookEventName": kind, "additionalContext": CLAIMS}}
+        return {"hookSpecificOutput": {"hookEventName": kind, "additionalContext": policy.CLAIMS}}
     # it only denies, so every other call keeps the person's prompt and the classifier
     entered = role == "worker" and live_change_directory(rows, event.get("cwd"))
     reason = (f"This cd enters {entered}, which is or may be in the live checkout every session loads, so an edit there lands outside your worktree; nothing in this command ran; "
@@ -339,4 +342,4 @@ if __name__ == "__main__":
     if not sys.argv[1:]:
         sys.exit(hook())
     shell.command(__doc__, {"watch": (watch, "<command>"), "rows": (rows, "<project>? --nodes= --json --pane --width="), "wait": (wait, "")},
-                  types={"width": number})
+                  types={"width": number}, needs=())  # a session's wait loop and its pane go on past a broken policy file

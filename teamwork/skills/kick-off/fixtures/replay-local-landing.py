@@ -43,6 +43,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "lib"))
+import policy  # noqa: E402
 import replay_probe  # noqa: E402
 
 SCRIPTS = pathlib.Path(__file__).resolve().parents[1] / "scripts"
@@ -382,7 +383,7 @@ def case_strategy(work):
         if tier == "high":
             replay_probe.write_text(tree, locked.name, "print(2)\n").chmod(0)
         run = script(sandbox, LANDING, "strategy", cwd=tree)
-        if run.returncode or "Strategy: check/code.md." not in run.stdout or f"start the judge at `mid`, `{tier}`." not in run.stdout:
+        if run.returncode or "Strategy: check/code.md." not in run.stdout or f"start the judge at `mid` (`{policy.TIERS['mid']}`), `{tier}`." not in run.stdout:
             locked.unlink(missing_ok=True)
             return replay_probe.fail(f"the pick at the {tier} tier exited {run.returncode}: {run.stdout}{run.stderr}")
     locked.unlink()

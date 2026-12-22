@@ -14,6 +14,7 @@ import sys
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[2] / "lib"))
+import policy  # noqa: E402
 import replay_probe  # noqa: E402
 
 PLUGIN = "teamwork"
@@ -154,7 +155,7 @@ ENDED = ((K + "use-board.py", ["file", "--title", "x", "--body", "nosuch.md", "-
 # a call that is read and what it prints
 READ = ((K + "use-board.py", ["backtest"], "too few closed tasks"),)
 # a start, the model and effort it is asked for, and those it launches; only a manager asked for others is told so
-STARTS = (("a-manager", "hi", "sonnet", "low", "opus", "low"), ("b-manager", "hi", "opus", "high", "opus", "low"), ("c-manager", "hi", "opus", "low", "opus", "low"),
+STARTS = (("a-manager", "hi", "other", "low", *policy.MANAGER), ("b-manager", "hi", policy.MANAGER[0], "other", *policy.MANAGER), ("c-manager", "hi", *policy.MANAGER, *policy.MANAGER),
           ("d-worker", "worker d-worker manager a-manager git+file:///tmp/board/.git/refs/teamwork-blackboard/teamwork/1", "sonnet", "high", "sonnet", "high"))
 # calls near a refused one that are read
 TAKEN = ((K + "run-criteria.py", ["base", "--ref", "main", "body"]), (K + "run-criteria.py", ["run", "body"]))
@@ -174,7 +175,7 @@ def replay_named(root):
             before = len(sandbox.herdr_calls())
             started = sandbox.python(root / PLUGIN / "skills/kick-off/scripts/use-session.py", "start", name, sandbox.worktree() if args.startswith("worker ") else ".", args, "--model", model, "--effort", effort, timeout=30)
             calls = " ".join(str(call) for call in sandbox.herdr_calls()[before:])
-            told = "a manager runs at opus, low" in started.stderr
+            told = f"a manager runs at {', '.join(policy.MANAGER)}" in started.stderr
             if started.returncode or told != ([model, effort] != launched) or not all(re.search(rf"--{flag}\W+{value}\b", calls) for flag, value in zip(("model", "effort"), launched)):
                 starts.append(f"option {PLUGIN}/use-session.py start: {name} at {model}, {effort} gave exit {started.returncode}, {started.stderr[:160]!r}, calls {calls[:600]!r}")
     refused = [f"option {PLUGIN}/{path}: {' '.join(words)} was refused: {answered.stderr[:80]!r}" for path, words, answered in taken if answered.returncode == 2 or "Traceback" in answered.stderr]

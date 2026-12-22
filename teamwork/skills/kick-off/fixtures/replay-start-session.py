@@ -17,6 +17,7 @@ import pathlib
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]  # the plugin
 sys.path.insert(0, str(ROOT / "lib"))
+import policy  # noqa: E402
 import replay_probe  # noqa: E402
 
 
@@ -35,7 +36,7 @@ def settings_ok(words):
 
 def check(box):
     problems = []
-    for word, model in (("open", "fable"), ("deep", "opus"), ("mid", "sonnet"), ("light", "haiku")):
+    for word, model in policy.TIERS.items():
         for name, kickoff in (("b-manager", "route the work"), ("b-manager-next", "succeed b-manager")):
             tier = box.run([ROOT / "skills/kick-off/scripts/use-session.py", "start", name, box.repository, kickoff, "--model", word, "--effort", "low"])
             if tier.returncode != 2 or f"pass {model}" not in tier.stderr:

@@ -3,8 +3,8 @@
 Review what your caller hands you, which you did not write, in the terms of [protocol.md](protocol.md) and [task-grammar.md](task-grammar.md#body), and reply only to your caller. Read each task by `use-board.py read <task> --as judge`, with its parent, and the change at its sha by the commands the landing adapter's `judge` row names. Judge from what you run and read, never from the worker's account.
 
 - **Own folder**: write only under the judge folder your brief names; make it first, and put every mutant, copy and checkout there.
-- **Strategy**: open only the playbook your brief's `Strategy:` names and do its `Judge:` steps. Run no repository whole check and no fixture runner the worker ran at the head; cite each number the task keeps with its sha, measuring again only one you doubt.
-- **Light round**: one round should settle the change: find every gap now, since a gap left for later costs a round. With `Last judged: <sha>`, run [run-criteria.py](../scripts/run-criteria.py) `since <sha> <task>` first and judge again only the criteria, parts and lines it names and the gaps the last verdict listed; the rest keep their verdicts.
+- **Strategy**: open only the playbook your brief's `Strategy:` names, do its `Judge:` steps, and hold to what [policy.md](policy.md#judge) asks of a judge.
+- **Light round**: with `Last judged: <sha>`, run [run-criteria.py](../scripts/run-criteria.py) `since <sha> <task>` first and judge again only the criteria, parts and lines it names and the gaps the last verdict listed; the rest keep their verdicts.
 
 ## Steps
 

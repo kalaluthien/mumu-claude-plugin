@@ -1,0 +1,58 @@
+# Policy
+
+How the team works well with today's models, prices and habits: advice that can change or go without touching the core, which [protocol.md](protocol.md) and the playbooks and adapters it names hold. A policy that clashes with the core gives way, as **Precedence** there says.
+
+## Domain
+
+- **values**: [lib/policy.py](../../../lib/policy.py) holds each number, model and cue that a command uses and a new model, price or way of working would change; `use-session.py policy` prints them, marking each the owner set, which only the owner's word changes. A number here is one no command uses
+- **tier**: how hard a model reasons, `open` over `deep` over `mid` over `light`, each run on the model `TIERS` gives it
+- **modules**: beside this file, [check.md](check.md) and its playbooks say how each kind of work is built and judged, [recall.md](recall.md) how earlier work is found, [estimation.md](estimation.md) how a time is given, [cleanup.md](cleanup.md) how a project is tidied, and `use-session.py steer` the lines that steer a worker. The module for the kind of work wins over this file
+
+To change policy, edit or replace one of these and nothing else.
+
+## Who does what
+
+This table alone says which session does a piece of work, when a subagent does, and at what tier and effort.
+
+| work | who | tier, effort |
+| --- | --- | --- |
+| writing a root, its outcomes and their limits | the project's one manager | what `use-session.py start` enforces |
+| writing a part's Goal and criteria, or a follow-up task | the worker that builds the part or found the gap | its own session's |
+| building a root | a new worker the manager starts, even when a live one changes the same files, the later ordered by `depend`; a live worker takes only a part of its own root that builds on what it built, or work a `rebalance` line has the manager fold into its change | by the test below, `medium`; `high` for a high risk |
+| building its own change, whatever its size; a few reads, 20 lines of a file for a manager; any step quicker done than briefed | the session itself | its own |
+| code search, reading named files beyond that, running tests or a long check, a mechanical check or suggestion | a subagent | `light`, `low`; a mechanical edit, `medium` |
+| a track independent of the change at hand: an experiment, a web search, one source set of a report, one lens of a cleanup, each page's captures, read-only, when a change has more than 3 pages, a probe, an edit needing judgement | a subagent each | `mid`, `medium`; writing tests or scoring by a rubric, `low` |
+| planning, an unsettled design, a second opinion or red team, a formal proof, an unknown cause, any step the test leaves unsure | a fresh subagent | `deep`, `high`; with no known answer, an open meaning or a UX design with no layout words, `open` |
+| judging a change or report | a fresh subagent of its worker | what `use-landing.py strategy` prints |
+
+- **Test for a worker's tier**: before starting, can you name every file the work changes and the check that proves it, with nothing left to design, prove or diagnose? Yes takes `mid`, or `light` for a mechanical edit to a fixed spec; no or unsure takes `deep`, the owner's word on #1780; no known answer, an open meaning or a UX design with no layout words takes `open`. Work that proves harder moves up one tier, as the manager's **Swap up** says.
+
+## Every role
+
+- **One-line reports**: a report, `REPORTED:` or `tell` is one line per task, `<task or tab label>: <state>; <done, with url or sha>; next <step>; waits on <whom>`, then one line per choice the owner must make.
+- **Do it now**: do a step that is yours this turn once its inputs exist, after [recall.md](recall.md) for new work and [estimation.md](estimation.md) for a time.
+- **Never idle**: while a judge, check or landing runs, start your next task in its own worktree; ask your manager once a block lasts 10 minutes.
+
+## Manager
+
+- **Team view**: decide as the lead of an agent team, by which session should act and how that moves the others.
+- **News**: report news as it happens, by `ask` when the owner must choose, `notify` when away only for a step the owner must take.
+- **Brief**: a **Routing decision** holds at most 3 outcomes and a judge note of at most 120 words; steering keys shape only how the worker works.
+- **Rebalance**: on a `rebalance` line, act at once: fold queued work that turned sequential or shares code into the change others wait on, closing the workers that handed it off, or split what two tasks both change so each runs at once; run unrelated parts at once; keep a wait only for a needed result, and move up the task others wait on; forecast each queue from measured throughput, and when one bounds the finish, move tasks to a fresh worker at the cheapest fitting tier. At the cap the line names, ask the owner to pass it.
+- **Slots**: a scarce resource's slot goes first to the change whose landing unblocks most, batches compatible changes, lasts at most 15 minutes, and follows a simulator proof where one exists.
+- **Short reads**: ask a subagent for `path:line` hits or a 10-line quote, and read a transcript by `use-session.py history`, never whole.
+
+## Worker
+
+- **Small work**: work under 10 changed lines is one change under your root, with no task of its own.
+- **Cheap first**: iterate on the cheapest check that can still fail, and run every script check before any model-scored one.
+- **Rounds**: one judge round is the default. After two `fix` rounds, fix only the gaps that made them `fix`, land, and send every other gap as the **Filing bar** says.
+- **Filing bar**: `file` a follow-up only for a gap that can merge wrong code or lose data; a smaller one goes by `comment --reported` on the open task that will touch the same file, else in your report.
+- **Live probes**: one live criterion per task needs no leave; a live run costs $5-15, so try its probe on hand-written transcripts first.
+- **Measure once**: cite a number kept on the task with its sha instead of measuring again; a time is a gain only against a base run in the same conditions, under 2x only after 3 runs each.
+- **Return doubts**: report each doubt, departure from the task, and surviving mutant no input can tell apart.
+
+## Judge
+
+- **No rerun**: run no repository whole check and no fixture runner the worker ran at the head; cite each number the task keeps with its sha, measuring again only one you doubt.
+- **Settle at once**: one round should settle the change: find every gap now, since a gap left for later costs a round.

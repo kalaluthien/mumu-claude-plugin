@@ -14,7 +14,7 @@ usage: run-criteria.py sample <n>=<sample-file>... <body-file>
 
 A task is its number, `#n` or url, read from the board of the checkout `--repository <folder>` names, else of the current one; a body file is read from that folder.
 Each check runs in that checkout's root, a stderr line naming it when the call started in another checkout, or in a copy of it, killed with its process
-group past 900 s, which is a `fail`; in a copy, mise trusts the copy's `mise.toml` and `CARGO_TARGET_DIR` is unset, so each copy builds in its own `target/`. A run ended by SIGTERM or
+group past {CHECK_SECONDS} s, which is a `fail`; in a copy, mise trusts the copy's `mise.toml` and `CARGO_TARGET_DIR` is unset, so each copy builds in its own `target/`. A run ended by SIGTERM or
 SIGHUP kills its checks, removes its `run-criteria-*` temporary folders and exits 128 plus the signal's number; each run first removes those of a dead run.
 
 `lint` prints `<position>: <defects>` per criterion or line of the body's form task-grammar.md refuses, then each defect's fix once, and a `write: <defect>`
@@ -23,11 +23,11 @@ line for each defect `use-board.py file` would refuse in the body, in `--title`,
 `FAIL` or opening `fail `), `unclear` for one in no scenario form, one printing a line that opens `UNCLEAR:`, as a project's tool does when it could not
 judge, or one saying `slot: <command in a code span>` whose command, the project's test that the caller holds a scarce resource, exits non-zero, so the
 check never starts outside that slot, `judged` for a `[score]`; its `sha-256` keys the criterion's kind, name and details. Then
-`BLOCKED due: <name>` for a criterion failing with the output an earlier table on the task gave it, `added or reworded since the first table: <n>` and
+`BLOCKED due: <name>` for a criterion that failed {SAME_FAILS} times with the same output, this run and the task's earlier tables together, `added or reworded since the first table: <n>` and
 `dropped since the first table: <n>` against the task's first table; exit 1 on any `fail`.
 A live check, whose first pipe stage alone runs `claude -p` and which says `watches: <path>...`, saves that stage's output in the git common dir's
 `teamwork/live/`, keyed by the stage and the watched files, and runs the later stages on it, so a fix to them replays it; each new session counts toward the
-task's `decide --live-runs <n>`, else 4, per worktree; at the cap the check is not run and `BLOCKED due: live runs` follows.
+task's `decide --live-runs <n>`, else {LIVE_RUNS}, per worktree; at the cap the check is not run and `BLOCKED due: live runs` follows.
 `base` runs each `[check]` in an export of the base, `--ref` else the first of `origin/HEAD`, `origin/main`, `main`: `base ok` when its last line is `FAIL`, or
 every output line says a file the export lacks is missing, `wrong base` otherwise, `unclear` for a git check, since the export has no `.git`, or as `run` says; exit 1 on any
 `wrong base`. It never fetches.
@@ -58,14 +58,14 @@ import threading
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "lib"))
 import board  # noqa: E402
 import model  # noqa: E402
+import policy  # noqa: E402
 import rules  # noqa: E402
 import shell  # noqa: E402
 import store  # noqa: E402
 
+__doc__ = __doc__.format(CHECK_SECONDS=policy.CHECK_SECONDS, LIVE_RUNS=policy.LIVE_RUNS, SAME_FAILS=policy.SAME_FAILS)
 HEADER = f"{model.INFORM}: {model.CRITERIA_REPORT}"
 CELL = 160
-TIMEOUT = 900
-LIVE_RUNS = 4
 CAPPED = "live-run cap of {} reached"
 # only a program that runs the missing file says so, while a read of it names its own program first
 MISSING_FILE = re.compile(r"can't open file '(?P<python>[^']+)': \[Errno 2\]|^(?:ba|z)?sh(?:: line \d+)?: (?P<shell>[^:]+): No such file or directory$"
@@ -111,7 +111,7 @@ def sample_of(text):
 
 
 def run(command, cwd):
-    """(exit status, or None past TIMEOUT, and stdout and stderr as one text) of COMMAND in bash; its process group is killed when it ends, so a
+    """(exit status, or None past policy.CHECK_SECONDS, and stdout and stderr as one text) of COMMAND in bash; its process group is killed when it ends, so a
     process it left in the group never outlives it."""
     process = subprocess.Popen(["bash", "-c", command], cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                encoding="utf-8", errors="backslashreplace", start_new_session=True)
@@ -119,10 +119,10 @@ def run(command, cwd):
     if ending.is_set():  # a job thread started it as the signal came
         os.killpg(process.pid, signal.SIGKILL)
     try:
-        out, _ = process.communicate(timeout=TIMEOUT)
+        out, _ = process.communicate(timeout=policy.CHECK_SECONDS)
         status = process.returncode
     except subprocess.TimeoutExpired:
-        out, status = f"timed out after {TIMEOUT} s; make the check faster", None
+        out, status = f"timed out after {policy.CHECK_SECONDS} s; make the check faster", None
     with contextlib.suppress(ProcessLookupError):
         os.killpg(process.pid, signal.SIGKILL)
     process.wait()  # never the output after a timeout, which a process that left the group may hold open
@@ -162,7 +162,7 @@ class Live:
 
     def __init__(self, root, task, strict=True):
         cap = model.live_runs(task)
-        self.cap = LIVE_RUNS if cap is None else cap
+        self.cap = policy.LIVE_RUNS if cap is None else cap
         folder = store.home() or pathlib.Path(root)
         self.saved = folder / "live"
         self.counted = folder / "live-runs" / pathlib.Path(git("rev-parse", "--absolute-git-dir", cwd=root)).name
@@ -304,9 +304,9 @@ def run_at_head(options):
         if cells[2] == "pass":
             earlier.pop(cells[4], None)
         elif cells[2] == "fail":
-            earlier.setdefault(cells[4], set()).add(cells[3])
-    notes = [f"BLOCKED due: {name} failed with the same output as in an earlier table; ask your manager by `BLOCKED:`."
-             for _, name, result, out, mark in rows if result == "fail" and out in earlier.get(mark, ())]
+            earlier.setdefault(cells[4], []).append(cells[3])
+    notes = [f"BLOCKED due: {name} failed with the same output {times} times; ask your manager by `BLOCKED:`."
+             for _, name, result, out, mark in rows if result == "fail" and (times := earlier.get(mark, []).count(out) + 1) >= policy.SAME_FAILS]
     if tables(task):
         first = {cells[4]: cells[0] for cells in tables(task)[0]}
         notes += [f"added or reworded since the first table: {label}" for label, *_, mark in rows if mark not in first]
