@@ -132,11 +132,23 @@ def main(args):
         copy = root / "copy"
         shutil.copytree(SCRIPT.parents[3], copy, ignore=shutil.ignore_patterns("fixtures", "__pycache__"))
         tactics = copy / "skills/wrap-up/references/tactics"
-        (tactics / "garden.md").write_text("# Garden\n\nUse when the place is a garden.\n\nMore words.\n")
-        run = subprocess.run([sys.executable, str(copy / "skills/wrap-up/scripts/list-places.py")], capture_output=True, text=True, env=environment, cwd=plain)
-        last = run.stdout.splitlines()[-len(list(tactics.iterdir())) - 2:]
-        step("it ends with each tactic, a new one with no other edit, and the guard line", last[0] == "before each place you change, a second one too, Read the one tactic that fits it, and no other:" and all(line.startswith(f"tactic {tactics}/") and ": Use when " in line for line in last[1:-1])
-             and f"tactic {tactics}/garden.md: Use when the place is a garden." in last and last[-1] == "a change that lets through what a guard or a permission stops is registered with its reason, never made", run.stdout + run.stderr)
+        (tactics / "garden.md").write_text("# Garden\n\nUse when the place is a garden.\n\nRun ${CLAUDE_PLUGIN_ROOT}/run.py, then ${CLAUDE_PLUGIN_ROOT}/end.py.\n")
+        script = copy / "skills/wrap-up/scripts/list-places.py"
+
+        def call(*words):
+            return subprocess.run([sys.executable, str(script), *words], capture_output=True, text=True, env=environment, cwd=plain)
+
+        run = call()
+        names = sorted(path.stem for path in tactics.iterdir())
+        ask = "before each place you change, a second one too, print the one tactic that fits it, and no other"
+        last = run.stdout.splitlines()[-len(names) - 2:]
+        step("it ends with each tactic, a new one with no other edit, and the guard line", last[0] == f"{ask}:" and [line.split(": Use when ")[0] for line in last[1:-1]] == [f"{script} --tactic {name}" for name in names]
+             and f"{script} --tactic garden: Use when the place is a garden." in last
+             and last[-1] == "a change that lets through what a guard or a permission stops is registered with its reason, never made", run.stdout + run.stderr)
+        run = call("--tactic", "garden")
+        step("a tactic is printed whole, its paths filled in, and names the call for the next place", run.returncode == 0
+             and run.stdout.startswith(f"# Garden\n\nUse when the place is a garden.\n\nRun {copy}/run.py, then {copy}/end.py.\n") and run.stdout.endswith(f"\n{ask}: {script} --tactic <name>, of {', '.join(names)}\n"), run.stdout + run.stderr)
+        step("a tactic with no such name is refused", all(call(*words).returncode == 2 for words in (["--tactic", "nothing"], ["--tactic"], ["--tactic", "garden", "code"])))
         step("a missing folder is named", "no folder" in listed(environment, root / "absent", cwd=plain))
     print("PASS" if all(results) else "FAIL")
     return 0 if all(results) else 1

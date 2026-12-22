@@ -23,7 +23,7 @@ Copy these steps into the todo list, a step not done staying as `skip: <reason>`
    - what a check can decide, or a tool's own message can say, goes in code, since it acts where a sentence is only read;
    - a finding already stated yet missed moves to a stronger place: one met earlier, then code;
    - any other goes where its readers are those it holds for, no more and no fewer, and at the latest moment still before its situation; a file loaded at every start takes only what nothing earlier would point to.
-4. **Change**: for each place you chose, a second one too, name it, `Read` the one tactic that output gives for it and no other, and draft the change by it. A change whose failure a command can show carries `Reproduce:`, which prints `FAIL` now and `PASS` once changed.
+4. **Change**: for each place you chose, a second one too, name it, run the one `--tactic` call that output gives for it and no other, and draft the change by what it prints. A change whose failure a command can show carries `Reproduce:`, which prints `FAIL` now and `PASS` once changed.
 5. **End** each finding by the first row that fits, waiting for no one:
 
    | when | end |

@@ -4,14 +4,16 @@
 # ///
 """List the places in reach that shape what a later agent does, with when each loads and how it takes a change.
 
-usage: list-places.py [<folder>...]   the project at each folder, the current one by default
+usage: list-places.py [<folder>...]      the project at each folder, the current one by default
+       list-places.py --tactic <name>    how to edit one kind of place, by the name the list gives
 
 A place is a file this session's transcript (CLAUDE_CODE_SESSION_ID) records as loaded at its start, an auto-memory
 folder of the first project, or the prose a project tracks, folded by folder. One line each:
 `place <path>: <when it loads>, <n> files, <w> words; change it <way>`, and one `code <folder>: change it <way>` per project.
 The way is `in place`, `by its repository`, or `never: <reason>` for a read-only file, a folder in no repository or ignored by
 one, such as an installed plugin's copy, and a repository whose origin is not the account's `gh` is signed in to.
-It ends with each tactic of references/tactics/ by its `Use when` line, since a step that names them can be skipped and this output cannot.
+It ends with the call that prints each tactic of references/tactics/ and its `Use when` line, since a step that names them can be skipped and this
+output cannot, and a path can be mistaken where a call cannot.
 """
 import functools
 import os
@@ -24,7 +26,10 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "lib"))
 import memory_home  # noqa: E402
 import transcript  # noqa: E402
 
-TACTICS = pathlib.Path(__file__).resolve().parents[1] / "references/tactics"
+SCRIPT = pathlib.Path(__file__).resolve()
+PLUGIN = SCRIPT.parents[3]
+TACTICS = {path.stem: path.read_text() for path in sorted((SCRIPT.parents[1] / "references/tactics").glob("*.md"))}
+NEXT = "before each place you change, a second one too, print the one tactic that fits it, and no other"
 PROSE = (".md", ".mdx", ".rst", ".adoc")
 MOST_FOLDERS = 40  # a list longer than this is hard to read
 
@@ -79,6 +84,10 @@ def main(args):
     if {"-h", "--help"} & set(args):
         print(__doc__)
         return 0
+    if len(args) == 2 and args[0] == "--tactic" and args[1] in TACTICS:
+        print(TACTICS[args[1]].replace("${CLAUDE_PLUGIN_ROOT}", str(PLUGIN)))
+        print(f"{NEXT}: {SCRIPT} --tactic <name>, of {', '.join(TACTICS)}")
+        return 0
     if any(arg.startswith("-") for arg in args):
         print(__doc__, file=sys.stderr)
         return 2
@@ -111,9 +120,9 @@ def main(args):
     if entries is None:
         print("no transcript of this session: what loads at start is what your context opened with")
     print(f"{found} places: a place these files name elsewhere, such as a wiki's clone, is listed by naming its folder")
-    print("before each place you change, a second one too, Read the one tactic that fits it, and no other:")
-    for tactic in sorted(TACTICS.glob("*.md")):
-        print(f"tactic {tactic}: {next((line for line in tactic.read_text().splitlines() if line.startswith('Use when')), 'no `Use when` line')}")
+    print(f"{NEXT}:")
+    for name, text in TACTICS.items():
+        print(f"{SCRIPT} --tactic {name}: {next((line for line in text.splitlines() if line.startswith('Use when')), 'no `Use when` line')}")
     print("a change that lets through what a guard or a permission stops is registered with its reason, never made")
     return 0
 
