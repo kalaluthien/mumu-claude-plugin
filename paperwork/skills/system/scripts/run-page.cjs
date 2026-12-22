@@ -10,7 +10,7 @@
 // and 2 on a word it does not know.
 //   diagram  make-page.py builds each example's page and it equals the built page kept beside the contract; a
 //            contract the checker refuses builds none; the page checker prints `follows`; each level fills the
-//            window, draws each node as a rectangle with its label and tag, none over another, nothing outside the
+//            window, draws each node as a rectangle, a data store as a cylinder, with its label and tag, none over another, nothing outside the
 //            window, each state inside its region, one anchor per node, edge and area; no console error, no request;
 //            no edge label shows a brace or a backtick and no card's address an unresolved `{record-id}` or a
 //            backtick, printed as `<n> edge labels and <m> card addresses read, none with a brace or a backtick`; every
@@ -71,7 +71,7 @@ const rest = async (page) => { // a move under way is carried to its end, since 
 // What is wrong with the level the page shows, or nothing.
 const drawn = (page, level) => page.evaluate((level) => {
   const box = (element) => element.getBoundingClientRect(), stage = document.getElementById("stage");
-  const words = (tag) => tag.replace(/[A-Z]/g, (letter) => " " + letter.toLowerCase()); // a tag is shown as the words its id joins
+  const words = (tag) => tag.replace(/-/g, " "); // a tag is shown as the words its id joins
   const one = (id) => { const found = stage.querySelectorAll(`[data-id="${id}"]`); return found.length === 1 ? found[0] : null; };
   const inside = (rect, frame, slack = 0.5) => rect.left >= frame.left - slack && rect.top >= frame.top - slack && rect.right <= frame.right + slack && rect.bottom <= frame.bottom + slack;
   const whole = { left: 0, top: 0, right: innerWidth, bottom: innerHeight }, main = box(document.getElementById("diagram"));
@@ -85,13 +85,16 @@ const drawn = (page, level) => page.evaluate((level) => {
     const rect = box(card), style = getComputedStyle(card), name = card.querySelector("b");
     if (rect.width < 40 || rect.height < 20) return `node ${node.id} is not drawn`;
     const corners = [style.borderTopLeftRadius, style.borderBottomRightRadius].map((value) => { const [across, down = across] = value.split(" "); return [across.endsWith("%") ? parseFloat(across) / 100 * card.offsetWidth : parseFloat(across), parseFloat(down)]; });
-    if (style.clipPath !== "none" || corners.some(([across, down]) => 2 * down >= card.offsetHeight || 2 * across > card.offsetWidth || (node.tag !== "dataStore" && 2 * across >= card.offsetWidth))) return `node ${node.id} is not a rectangle`; // its sides stay straight, and its top and bottom too but a data store's
+    if (style.clipPath !== "none" || corners.some(([across, down]) => 2 * down >= card.offsetHeight || 2 * across > card.offsetWidth || (node.tag !== "data-store" && 2 * across >= card.offsetWidth))) return `node ${node.id} is not a rectangle`; // its sides stay straight, and its top and bottom too but a data store's
+    if (node.tag === "data-store" && corners.some(([across]) => 2 * across < card.offsetWidth - 1)) return `node ${node.id} is a data store not drawn as a cylinder`;
     if (name.textContent !== node.label || name.scrollWidth > name.clientWidth || box(name).top < rect.top || box(card.querySelector("small")).bottom > rect.bottom) return `node ${node.id} does not show its whole label`;
     if (card.querySelector("small").textContent !== words(node.tag)) return `node ${node.id} does not show its tag`;
     if (!inside(rect, whole)) return `node ${node.id} is outside the window`;
     for (const other of rects) if (rect.left < other.rect.right && other.rect.left < rect.right && rect.top < other.rect.bottom && other.rect.top < rect.bottom) return `node ${node.id} is over ${other.id}`;
     rects.push({ id: node.id, rect });
   }
+  const tall = (stores) => level.nodes.filter((node) => (node.tag === "data-store") === stores).map((node) => one(node.id).offsetHeight);
+  if (!stage.classList.contains("dense") && tall(true).length && tall(false).length && Math.min(...tall(true)) <= Math.max(...tall(false))) return "a data store has no room for its lid";
   for (const area of level.areas || []) {
     const frame = one(area.id);
     if (!frame) return `area ${area.id} has not one anchor`;

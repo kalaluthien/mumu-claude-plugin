@@ -8,8 +8,9 @@
 //   mark()          draw the marks and the card again, since the hovered record changed
 //   card            the record card, whose hide() it calls
 // It returns hovered(), drop(), which forgets the hovered record, hide(), which hides the card, park(event), which holds back the card
-// of the record under a pointer that has not moved, and tint(lit, kept, spared, dimming), which marks LIT records on, KEPT pinned and,
-// while DIMMING, every other record SPARED does not keep dimmed.
+// of the record under a pointer that has not moved since EVENT, or since its last move with none, and
+// tint(lit, kept, spared, dimming), which marks LIT records on, KEPT pinned and, while DIMMING, every other record SPARED does not keep
+// dimmed.
 window.paperworkPointer = options => {
   "use strict";
   const $ = id => document.getElementById(id);
@@ -61,5 +62,5 @@ window.paperworkPointer = options => {
   $("diagram").addEventListener("click", event => { if (!event.target.closest("[data-id], [data-edge], [data-for], button")) go({ at: null }); });
   $("card").addEventListener("pointerenter", halt);
   $("card").addEventListener("pointerleave", () => { if (hovered) exit(); });
-  return { hovered: () => hovered, drop: () => { halt(); hovered = null; }, hide, park: event => { parked = [event.clientX, event.clientY]; }, tint };
+  return { hovered: () => hovered, drop: () => { halt(); hovered = null; }, hide, park: event => { parked = event ? [event.clientX, event.clientY] : pointer; }, tint };
 };

@@ -35,4 +35,6 @@ A contract holds the records every paperwork contract holds, as [contract.md](..
 
 - **Order is the record's**: time on an interaction is the edges' list order and `after`, on a plan the edges and `after`; no record holds a date or a duration.
 - **Milestones hold**: nothing a milestone waits on comes after what waits on the milestone; the checker refuses such a crossing as `milestone-order`.
+- **Tag names**: a tag's name is lowercase English, several words joined in kebab-case, such as `data-store`; the checker refuses any other as `tag-name`.
+- **Detail apart from summary**: a record's `purpose` and the `info` the diagram does not draw say what its label, tag, area, node and ends do not, and each record has one detail at least; the checker refuses `detail-repeat` and `detail-empty`.
 - **No drawing field**: no record holds a position, a colour or a size; the page's code decides them.

@@ -18,7 +18,7 @@
     {"id": "developer", "label": "Developer", "tag": "actor", "area": "team", "purpose": "Writes the change and fixes what the review finds.", "evidence": ["release-guide"], "basis": "documented"},
     {"id": "reviewer", "label": "Reviewer", "tag": "actor", "area": "team", "purpose": "Reads the change and approves it or sends it back.", "evidence": ["release-guide"], "basis": "documented"},
     {"id": "ci-runner", "label": "macOS runner", "tag": "job", "area": "automation", "purpose": "Runs the tests and builds the package.", "evidence": ["release-guide"], "basis": "documented"},
-    {"id": "package-registry", "label": "Package registry", "tag": "dataStore", "area": "automation", "purpose": "Holds each published version for users to install.", "evidence": ["release-guide"], "basis": "documented"}
+    {"id": "package-registry", "label": "Package registry", "tag": "data-store", "area": "automation", "purpose": "Holds each published version for users to install.", "evidence": ["release-guide"], "basis": "documented"}
   ],
   "tasks": [
     {"id": "write-code", "level": "release", "node": "developer", "label": "Write the change", "tag": "work", "purpose": "Makes the code change the release ships.", "info": {"done": "the branch builds locally"}, "evidence": ["release-guide"]},

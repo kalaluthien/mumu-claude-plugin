@@ -115,7 +115,7 @@
     const room = node => Math.max(most, Math.ceil(Math.max(...node.label.split(/\s+/).map(word => pen.measureText(word).width)) * 1.1 * grown) + beside(node), tally(node) && need(node)); // a box never narrower than the label's longest word or the tag's line with its badges, so neither is split
     const lines = node => need(node) <= room(node) ? 1 : Math.ceil(text(node) * 1.15 / (room(node) - beside(node))); // a label too long for the widest box goes on over more lines
     const widest = Math.max(Math.min(most, Math.max(196, ...level.nodes.map(need))), ...level.nodes.map(room).filter(width => width > most)), tallest = 22 + parseFloat(token("--leading-03")) * Math.max(...level.nodes.map(lines)) + parseFloat(token("--leading-01")); // padding, border and gap, the label's lines, then the tag's
-    const lid = node => node.tag === "dataStore" ? LID : 0; // a data store's cylinder lid sits above its label
+    const lid = node => node.tag === "data-store" ? LID : 0; // a data store's cylinder lid sits above its label
     return Object.fromEntries(level.nodes.map(node => [node.id, fit.dense ? { w: Math.min(room(node), Math.max(96, need(node))), h: 8 + parseFloat(token("--leading-01")) * (lines(node) + 1) + lid(node) } : { w: widest, h: tallest + lid(node) }]));
   }
   const heading = (area, fit) => { // an area as wide as its header's label, tag and badges, so none reaches past its frame

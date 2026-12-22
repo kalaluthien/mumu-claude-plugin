@@ -75,7 +75,7 @@
   {
    "id": "codes",
    "label": "Code list",
-   "tag": "dataStore",
+   "tag": "data-store",
    "level": "locker",
    "purpose": "Remember which code opens which door.",
    "evidence": ["manual"]

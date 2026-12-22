@@ -349,7 +349,7 @@
    "id": "contract",
    "label": "Contract",
    "aliases": ["계약서", "명세서"],
-   "tag": "dataStore",
+   "tag": "data-store",
    "level": "skill",
    "area": "kept",
    "opens": "parts",
@@ -619,7 +619,7 @@
    "from": "write",
    "to": "catalogue",
    "label": "takes its items from",
-   "tag": "dependsOn",
+   "tag": "depends-on",
    "info": {
     "kind": "while writing"
    },
@@ -645,7 +645,7 @@
    "from": "checker",
    "to": "catalogue",
    "label": "holds each element to",
-   "tag": "dependsOn",
+   "tag": "depends-on",
    "info": {
     "kind": "at run time",
     "on-failure": "does not start"
@@ -733,7 +733,7 @@
    "from": "checker",
    "to": "session",
    "label": "runs in",
-   "tag": "dependsOn",
+   "tag": "depends-on",
    "info": {
     "kind": "at run time"
    },
@@ -746,7 +746,7 @@
    "from": "node",
    "to": "level",
    "label": "is drawn on",
-   "tag": "dependsOn",
+   "tag": "depends-on",
    "evidence": [
     "contract-playbook"
    ]
@@ -756,7 +756,7 @@
    "from": "node",
    "to": "area",
    "label": "sits in",
-   "tag": "dependsOn",
+   "tag": "depends-on",
    "evidence": [
     "contract-playbook"
    ]
@@ -766,7 +766,7 @@
    "from": "area",
    "to": "level",
    "label": "is drawn on",
-   "tag": "dependsOn",
+   "tag": "depends-on",
    "evidence": [
     "contract-playbook"
    ]
@@ -776,7 +776,7 @@
    "from": "edge",
    "to": "node",
    "label": "leaves",
-   "tag": "dependsOn",
+   "tag": "depends-on",
    "evidence": [
     "contract-playbook"
    ]

@@ -210,7 +210,7 @@
     }
    ]
   },
-  "dataStore": {
+  "data-store": {
    "meaning": "data kept and read back later: a database, table, file, folder, cache or registry",
    "items": [
     {

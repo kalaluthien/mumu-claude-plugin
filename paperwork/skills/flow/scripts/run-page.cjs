@@ -2,7 +2,7 @@
 // Build the page of each flow fixture, open it in a headless Chromium as file:// at 1440 by 900 pixels, and drive it as a
 // person with a pointer and a keyboard would.
 //
-// usage: run-page.cjs [interaction] [plan]
+// usage: run-page.cjs [interaction] [plan] [keys]
 // usage: run-page.cjs steps   print the step words, one per line
 // With no word it runs every step; it prints `PASS <step>` or `FAIL <step>: <reason>` per step with the step's seconds,
 // then `PASS in <seconds> s` or `FAIL in <seconds> s` for the whole run, and exits 1 on a failure and 2 on a word it does
@@ -18,7 +18,7 @@
 //                per area with work, its rows in step order, a click on the first step's row bringing that arrow into
 //                view with its card; each milestone a dotted line across every node's line, between the edges before and
 //                after it, its name on it; the pointer on a node's line and on an edge raising that record's card, the
-//                node's area and the edge's step and formula on it; `/` and an edge's name listing that edge first, and
+//                edge's formula on it but nothing the diagram draws; `/` and an edge's name listing that edge first, and
 //                Enter keeping its card; `/` and a question's id listing it as an open question when a claim with a fault
 //                is its every answer; a click on the nested edge's level button drawing the level it opens, a badge per
 //                claim on its edges, with crumbs back, a double-click on the edge doing the same, and the first crumb
@@ -37,6 +37,12 @@
 //                edges exactly the chain `check-contract.py order` prints, as many bold tasks as it counts, each other
 //                task bordered in its area's colour; the pointer on a task raising its card; no console error and no
 //                request.
+//   keys         on both examples, with motion on: with a step kept, Right and Down keep each step after it to the last and Left and
+//                Up each one before it to the first, a plan's tasks by place in time; each comes into view over several frames, its
+//                card beside it, also under a pointer that rests on the diagram; a kept node leaves the arrows to the page; a kept
+//                card comes back when the pointer leaves another record; a plan edge's card keeps the `work` its arrow does not
+//                draw, and a node's its `code` item; Enter acts on the step the arrows reached; an arrow past the last step or
+//                in the search field moves nothing; no card of a fragment or a task repeats the diagram.
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
@@ -45,7 +51,7 @@ const ROOT = path.resolve(__dirname, "..");
 const shell = require(path.join(__dirname, "..", "..", "..", "lib", "run-steps.cjs"));
 const { check, same, python, tags: catalogue } = require(path.join(__dirname, "..", "..", "..", "lib", "check-step.cjs"));
 const SIZE = [1440, 900];
-const STEPS = ["interaction", "plan"];
+const STEPS = ["interaction", "plan", "keys"];
 const asked = shell.asked(STEPS);
 
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "flow-page-"));
@@ -58,8 +64,8 @@ function make(name) { // the page of one fixture contract, and its contract
   return fixture;
 }
 
-async function open(browser, fixture, at = "") {
-  const context = await browser.newContext({ viewport: { width: SIZE[0], height: SIZE[1] }, reducedMotion: "reduce", colorScheme: "light" });
+async function open(browser, fixture, at = "", motion = "reduce") {
+  const context = await browser.newContext({ viewport: { width: SIZE[0], height: SIZE[1] }, reducedMotion: motion, colorScheme: "light" });
   const page = await context.newPage();
   shell.watch(page, fixture.built);
   await page.goto("file://" + fixture.built + at);
@@ -176,7 +182,7 @@ async function interaction(browser) {
     above = one.arrow.bottom;
     check(one.label.bottom <= one.arrow.top + 1, `${edge.id}'s name is not above its arrow`);
     check(one.chips.top >= one.arrow.bottom - 1, `${edge.id}'s chip is not below its arrow`);
-    check(one.chip === edge.tag.replace(/[A-Z]/g, (letter) => " " + letter.toLowerCase()), `${edge.id}'s chip reads "${one.chip}", not its tag ${edge.tag}`);
+    check(one.chip === edge.tag.replace(/-/g, " "), `${edge.id}'s chip reads "${one.chip}", not its tag ${edge.tag}`);
     check(same(one.badges, statuses(edge.id)), `${edge.id} shows the badges ${one.badges.join(" ") || "none"}, not ${statuses(edge.id).join(" ") || "none"}`);
     const toward = edge.from === edge.to ? -1 : Math.sign(seen.lines[edge.to].x - seen.lines[edge.from].x);
     check(Math.abs(one.tip - seen.lines[edge.to].x) < 2 && Math.sign(one.tip - one.back) === toward, `${edge.id}'s arrowhead does not point at ${edge.to}'s line from ${edge.from}'s side`);
@@ -239,14 +245,15 @@ async function interaction(browser) {
   await page.mouse.move(stage.left + line.x + 3, stage.top + gap, { steps: 4 });
   await carded(page, node, `the pointer on ${node}'s line`);
   const rows = await page.evaluate(() => Object.fromEntries([...document.querySelectorAll("#card dt")].map((term) => [term.textContent, term.nextElementSibling.textContent])));
-  const home = areaLabel(contract.nodes.find((one) => one.id === node).area);
-  check(rows.area === home, `${node}'s card gives its area as ${JSON.stringify(rows.area)}, not "${home}"`);
+  check(rows.purpose && !("area" in rows), `${node}'s card gives the rows ${Object.keys(rows).join(", ")}, not its purpose without the area the diagram draws`);
   const edge = edges[edges.length - 1], arrow = seen.edges[edge.id].arrow;
   await page.mouse.move(2, SIZE[1] - 2);
   await page.mouse.move(stage.left + (arrow.left + arrow.right) / 2, stage.top + (arrow.top + arrow.bottom) / 2, { steps: 4 });
   await carded(page, edge.id, `the pointer on ${edge.id}`);
-  const formula = await page.evaluate(() => { const card = document.getElementById("card"); return { math: !!card.querySelector("math"), marks: card.textContent.includes("$"), step: (card.innerText.match(/^step\s+(\d+)$/m) || [])[1] }; });
-  check(formula.step === String(edges.indexOf(edge) + 1), `${edge.id}'s card gives step ${formula.step}, not ${edges.indexOf(edge) + 1}`);
+  const formula = await page.evaluate(() => { const card = document.getElementById("card"); return { math: !!card.querySelector("math"), marks: card.textContent.includes("$"), rows: [...card.querySelectorAll("dt")].map((term) => term.textContent) }; });
+  const items = tags.edge[edge.tag].items, repeated = formula.rows.filter((name) => ["step", "between", "work", ...items.filter((item) => item.form === "code").map((item) => item.label)].includes(name));
+  check(codes(edge) || Object.keys(edge.info).some((name) => items.some((item) => item.name === name && item.form === "code")), `${edge.id} holds no code item to leave off its card`);
+  check(!repeated.length, `${edge.id}'s card repeats ${repeated.join(", ")}, which the diagram draws`);
   check(formula.math && !formula.marks, `${edge.id}'s card draws ${formula.math ? "" : "no formula "}${formula.marks ? "a dollar as text" : ""}`);
   await page.mouse.move(2, SIZE[1] - 2);
 
@@ -255,7 +262,7 @@ async function interaction(browser) {
   await page.evaluate(() => { const box = document.getElementById("diagram"); box.scrollTop = box.scrollHeight; });
   await page.click(`#stage .work-list section[data-area="${tasks[0].area}"] .work-row:first-child`);
   await carded(page, row.for, `a click on the task-list row of step ${row.step}`);
-  const shown = await page.evaluate((id) => { const at = document.querySelector(`#stage .edge-label[data-id="${id}"]`).getBoundingClientRect(); return at.top >= 0 && at.bottom <= innerHeight; }, row.for);
+  const shown = await page.waitForFunction((id) => { const at = document.querySelector(`#stage .edge-label[data-id="${id}"]`).getBoundingClientRect(); return at.top >= 0 && at.bottom <= innerHeight; }, row.for, { timeout: 5000 }).catch(() => null);
   check(shown, `a click on the task-list row of step ${row.step} leaves ${row.for}'s arrow out of view`);
   await page.keyboard.press("Escape");
   await page.evaluate(() => { document.getElementById("diagram").scrollTop = 0; });
@@ -431,4 +438,98 @@ async function plan(browser) {
   console.log(`${tasks.length} tasks, ${edges.length} edges and ${milestones.length} milestones read on ${level.id}; ${bold.length} tasks bold: ${chain.join(" ")}`);
 }
 
-shell.run(asked, { interaction, plan }, scratch).then((code) => process.exit(code));
+function rebuild(fixture, name) { // the fixture's page built again from its changed contract
+  fixture.source = path.join(scratch, name + ".json");
+  fs.writeFileSync(fixture.source, JSON.stringify(fixture.contract));
+  const made = python(path.join(ROOT, "scripts", "make-page.py"), fixture.source, fixture.built);
+  check(made.status === 0, `make-page.py refused the ${name} copy: ${(made.stdout + made.stderr).split("\n")[0]}`);
+}
+
+async function keys(browser) {
+  const rested = (page, id, where) => page.waitForFunction((id) => { // the step kept, its anchor in the window and still, its card within reach of it
+    const card = document.getElementById("card"), at = document.querySelector(`#stage [data-id="${id}"]`).getBoundingClientRect(), box = card.getBoundingClientRect(), place = at.top + " " + at.left;
+    window.still = window.stood === place ? window.still + 1 : 0;
+    window.stood = place;
+    const far = Math.hypot(Math.max(at.left - box.right, box.left - at.right, 0), Math.max(at.top - box.bottom, box.top - at.bottom, 0));
+    return window.still >= 3 && location.hash.endsWith("at=" + id) && card.classList.contains("show") && card.dataset.for === id && at.top >= 0 && at.left >= 0 && at.bottom <= innerHeight && at.right <= innerWidth && far > 0 && far < 200; // a card placed before the scroll covers its own step
+  }, id, { timeout: 5000, polling: 60 }).catch(() => { throw new Error(`${where}: ${id} is not kept in view with its card beside it`); });
+  for (const name of ["name-lookup", "launch-plan"]) {
+    const fixture = make(name), contract = fixture.contract, level = contract.levels[0];
+    if (level.kind === "plan") { // tasks listed last first, so list order and time order differ
+      contract.tasks.reverse();
+      rebuild(fixture, "reversed");
+    }
+    let order = contract.edges.filter((edge) => edge.level === level.id).map((edge) => edge.id);
+    if (level.kind === "plan") {
+      const lines = python(path.join(ROOT, "scripts", "check-contract.py"), "order", fixture.source).stdout.split("\n");
+      const tasks = contract.tasks.filter((task) => task.level === level.id).map((task) => task.id), place = (id) => +lines.find((line) => line.startsWith(`place ${level.id} ${id} `)).split(" ").pop();
+      order = tasks.slice().sort((a, b) => place(a) - place(b));
+      check(!same(order, tasks), "the plan lists its tasks in time order already, so the arrows' order proves nothing");
+    }
+    const page = await open(browser, fixture, `#level=${level.id}&at=${order[0]}`, "no-preference");
+    await page.setViewportSize({ width: 700, height: 500 });
+    await page.mouse.move(600, 150); // the pointer rests on the diagram while the arrows move it
+    await page.evaluate(() => { window.passed = new Set(); document.getElementById("diagram").addEventListener("scroll", (event) => window.passed.add(event.target.scrollTop + " " + event.target.scrollLeft)); });
+    let most = 0; // the places one press scrolls through, a jump making one
+    for (const [k, id] of order.entries()) if (k) {
+      await page.evaluate(() => window.passed.clear());
+      await page.keyboard.press(k % 2 ? "ArrowRight" : "ArrowDown");
+      await rested(page, id, `the arrow on from ${order[k - 1]}`);
+      most = Math.max(most, await page.evaluate(() => window.passed.size));
+    }
+    check(most >= 3, "the arrows jump the page instead of scrolling it smoothly");
+    const scrolled = () => page.evaluate(() => { const at = document.getElementById("diagram"); return at.scrollTop + " " + at.scrollLeft; }), stood = await scrolled();
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("ArrowRight");
+    await rested(page, order[order.length - 1], "the arrows on from the last step");
+    check(await scrolled() === stood, `an arrow past the last step scrolls the page from ${stood} to ${await scrolled()}`);
+    for (const [k, id] of order.slice(0, -1).reverse().entries()) { await page.keyboard.press(k % 2 ? "ArrowLeft" : "ArrowUp"); await rested(page, id, "the arrow back"); }
+    await page.keyboard.press("ArrowUp");
+    await rested(page, order[0], "the arrow back from the first step");
+    await page.keyboard.press("/");
+    await page.keyboard.press("ArrowRight");
+    check((await page.evaluate(() => location.hash)).endsWith("at=" + order[0]), "an arrow in the search field moved the kept step");
+    await page.keyboard.press("Escape");
+    // the kept card comes back when the pointer leaves another record
+    const other = level.nodes[0], from = await page.evaluate((id) => { const at = document.querySelector(`#stage [data-id="${id}"]`); at.scrollIntoView({ block: "center", inline: "center" }); const box = at.getBoundingClientRect(); return [box.left + 8, box.top + 8]; }, other);
+    await page.mouse.move(2, 498);
+    await page.mouse.move(...from, { steps: 4 });
+    await carded(page, other, `the pointer on ${other} with ${order[0]} kept`);
+    await page.mouse.move(2, 498);
+    await carded(page, order[0], `the pointer off ${other} with ${order[0]} kept`);
+    // a kept node is no step
+    await page.goto(`file://${fixture.built}#level=${level.id}&at=${other}`);
+    await page.keyboard.press("ArrowDown");
+    check((await page.evaluate(() => location.hash)).endsWith("at=" + other), "an arrow moved a kept node, which is no step");
+    const nested = contract.edges.find((edge) => edge.level === level.id && edge.opens);
+    if (nested) { // Enter acts on the step the arrows reached, not on the one focused
+      await page.goto(`file://${fixture.built}#level=${level.id}`);
+      const first = order[order.indexOf(nested.id) - 1];
+      await page.focus(`#stage .edge-label[data-id="${first}"]`);
+      await page.keyboard.press("Enter");
+      await page.keyboard.press("ArrowDown");
+      await rested(page, nested.id, `the arrow on from ${first}`);
+      await page.keyboard.press("Enter");
+      await page.waitForFunction((level) => location.hash === "#level=" + level, nested.opens, { timeout: 5000 }).catch(() => { throw new Error(`Enter after an arrow to ${nested.id} did not open ${nested.opens}`); });
+    }
+    for (const [id, name] of [[(contract.fragments || []).map((one) => one.id)[0], "operands"], [(contract.tasks || []).map((one) => one.id)[0], "on"]]) if (id) { // a row the diagram draws
+      await page.goto(`file://${fixture.built}#level=${level.id}&at=${id}`);
+      await carded(page, id, `the address of ${id}`);
+      check(!(await page.evaluate(() => [...document.querySelectorAll("#card dt")].map((term) => term.textContent))).includes(name), `${id}'s card repeats ${name}, which the diagram draws`);
+    }
+    quiet(page, `the keys on ${name}`);
+    await page.context().close();
+  }
+  const copy = make("launch-plan"), source = copy.contract, edge = source.edges[0], node = source.nodes.find((one) => one.tag === "job"); // items the plan does not draw
+  edge.info = { ...edge.info, work: { columns: ["area", "change", "says"], rows: [[source.areas[0].id, "config change", "let the branch start a run"]] } };
+  node.info = { ...node.info, schedule: "0 3 * * *" };
+  rebuild(copy, "undrawn");
+  for (const [id, text] of [[edge.id, "let the branch start a run"], [node.id, "0 3 * * *"]]) {
+    const page = await open(browser, copy, `#level=${edge.level}&at=${id}`);
+    await carded(page, id, `the address of ${id}`);
+    check(await page.evaluate((text) => document.getElementById("card").textContent.includes(text), text), `${id}'s card leaves out "${text}", which the diagram does not draw`);
+    await page.context().close();
+  }
+}
+
+shell.run(asked, { interaction, plan, keys }, scratch).then((code) => process.exit(code));

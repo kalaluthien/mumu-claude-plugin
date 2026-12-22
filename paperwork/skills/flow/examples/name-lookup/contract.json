@@ -21,8 +21,8 @@
     {"id": "gateway", "label": "API gateway", "tag": "service", "area": "registry", "purpose": "Takes public requests, checks their rate and passes them on.",
      "info": {"capacity": "2000 lookups a second", "responsibilities": ["checks the rate of each client", "turns a timeout into `503`"]}, "evidence": ["api-spec"], "basis": "documented"},
     {"id": "name-service", "label": "Name service", "tag": "service", "area": "registry", "purpose": "Turns a name into its owner record.", "evidence": ["runbook"], "basis": "documented"},
-    {"id": "name-cache", "label": "Name cache", "tag": "dataStore", "area": "registry", "purpose": "Keeps recent owner records for a minute.", "evidence": ["runbook"], "basis": "documented"},
-    {"id": "name-store", "label": "Name store", "tag": "dataStore", "area": "registry", "purpose": "Keeps every owner record for good.", "info": {"layout": [{"name": "names", "note": "one row per name", "children": [{"name": "shard-a"}, {"name": "shard-b"}]}]}, "evidence": ["runbook"], "basis": "documented"}
+    {"id": "name-cache", "label": "Name cache", "tag": "data-store", "area": "registry", "purpose": "Keeps recent owner records for a minute.", "evidence": ["runbook"], "basis": "documented"},
+    {"id": "name-store", "label": "Name store", "tag": "data-store", "area": "registry", "purpose": "Keeps every owner record for good.", "info": {"layout": [{"name": "names", "note": "one row per name", "children": [{"name": "shard-a"}, {"name": "shard-b"}]}]}, "evidence": ["runbook"], "basis": "documented"}
   ],
   "edges": [
     {"id": "asks-owner", "level": "lookup", "from": "browser-app", "to": "gateway", "label": "GET /v1/names/{name}", "tag": "call",

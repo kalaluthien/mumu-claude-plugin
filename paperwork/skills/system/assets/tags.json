@@ -274,7 +274,7 @@
     }
    ]
   },
-  "dependsOn": {
+  "depends-on": {
    "meaning": "needs the other to build or run",
    "items": [
     {
@@ -395,7 +395,7 @@
     }
    ]
   },
-  "partOf": {
+  "part-of": {
    "meaning": "is a part the other holds or lists",
    "items": [
     {
@@ -466,7 +466,7 @@
     }
    ]
   },
-  "trustZone": {
+  "trust-zone": {
    "meaning": "parts inside one security boundary",
    "items": [
     {

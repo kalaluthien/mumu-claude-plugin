@@ -15,7 +15,7 @@ Where each tag of [../assets/tags.json](../assets/tags.json) and of the catalogu
 | node | `service` | 14 | Kubernetes, PostgreSQL, Kafka, DNS, OAuth2, OIDC, Chromium, Airflow, Android, Anthropic agents, Bitcoin, Rails, microservices.io, OWASP DFD |
 | node | `job` | 15 | GitHub Actions, Airflow, dbt, AWS Lambda, Linux CFS, Linux initrd boot, Game loop, Anthropic agents, MLflow, PagerDuty, RISC pipeline, Rails, n8n, microservices.io, Camunda BPMN |
 | node | `endpoint` | 10 | Kubernetes, TCP, OAuth2, OIDC, Stripe, Anthropic agents, MLflow, PagerDuty, CAN bus, Rails |
-| node | `dataStore` | 18 | Kubernetes, PostgreSQL, Git, DNS, Airflow, dbt, Elasticsearch, Linux initrd boot, Android arch, Event sourcing, Anthropic agents, MLflow, Cloudflare cache, Classic RISC pipeline, Bitcoin devguide, Rails, microservices.io, OWASP DFD |
+| node | `data-store` | 18 | Kubernetes, PostgreSQL, Git, DNS, Airflow, dbt, Elasticsearch, Linux initrd boot, Android arch, Event sourcing, Anthropic agents, MLflow, Cloudflare cache, Classic RISC pipeline, Bitcoin devguide, Rails, microservices.io, OWASP DFD |
 | node | `queue` | 2 | Kafka, Linux CFS |
 | node | `artifact` | 8 | Git, LLVM IR, Lambda, Linux boot, Event sourcing, MLflow, PagerDuty, Bitcoin |
 | node | `trigger` | 8 | TCP, GitHub Actions, Airflow, Lambda, Stripe, Game loop, GitHub PR review, Camunda BPMN |
@@ -28,15 +28,15 @@ Where each tag of [../assets/tags.json](../assets/tags.json) and of the catalogu
 | edge | `publish` | - | 7 (Kafka, event sourcing, Stripe webhook, Lambda trigger, Airflow, GitHub events, BPMN message) |
 | edge | `access` | - | 14 (Postgres, Git, Airflow metadata, dbt, DNS cache, Android repo, MLflow, event log, Rails, ES, Bitcoin, microservices, DFD, RISC) |
 | edge | `sequence` | - | 9 (BPMN, GH steps, boot, game loop, pipeline, PagerDuty, n8n connection, saga, TCP handshake) |
-| edge | `dependsOn` | - | 8 (Backstage dependsOn, dbt ref, Airflow DAG deps, GH job needs, Android layers, Lambda role, LLVM, Rails) |
+| edge | `depends-on` | - | 8 (Backstage dependsOn, dbt ref, Airflow DAG deps, GH job needs, Android layers, Lambda role, LLVM, Rails) |
 | edge | `transition` | - | Harel's statecharts and SCXML: https://www.w3.org/TR/scxml/ |
 | edge | `produces` | - | 8 (dbt, MLflow, Git commit parent, GH artifacts, Lambda package, boot initrd, Bitcoin, Event sourcing) |
 | edge | `triggers` | - | 8 (as `trigger` node) |
 | edge | `governs` | - | 8 (as `policy` node) |
-| edge | `partOf` | - | 3 (Backstage partOf, UML composition, ArchiMate composition) |
+| edge | `part-of` | - | 3 (Backstage partOf, UML composition, ArchiMate composition) |
 | area | `module` | - | C4 system boundary, Backstage System/Domain, arc42 building blocks, n8n canvas group |
 | area | `deployment` | - | Structurizr deploymentNode, arc42 deployment view, K8s cluster |
-| area | `trustZone` | - | DFD trust boundary (OWASP, MS TMT), Chromium sandbox |
+| area | `trust-zone` | - | DFD trust boundary (OWASP, MS TMT), Chromium sandbox |
 | area | `lane` | - | BPMN lane/pool, Backstage Group |
 | area | `region` | - | Harel's statecharts, where one of a group of states is current: https://www.state-machine.com/doc/Harel87.pdf |
 | area | `phase` | - | boot sequence, CI stages, RISC pipeline stages |

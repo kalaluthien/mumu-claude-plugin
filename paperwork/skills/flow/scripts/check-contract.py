@@ -29,10 +29,15 @@ PLAN_EDGES = ("request", "wait")
 FRAGMENTS = {"alt": 2, "opt": 1, "loop": 1, "par": 2, "break": 1}  # each kind's least operand count; only alt and par hold more
 ARTICLE = re.compile(r"^(?:an?|the)\s+", re.IGNORECASE)
 OWN = re.compile(r"[./_\d]|[a-z][A-Z]")
+TAG = re.compile(r"[a-z]+(?:-[a-z]+)*")  # a tag's name: lowercase English words joined by `-`
+SUMMARY = {"nodes": ("label", "tag", "area"), "edges": ("label", "tag", "from", "to"), "tasks": ("label", "tag", "node"), "milestones": ("label",), "fragments": ("kind",)}  # the fields a detail may not repeat
 RULES = {
     "form": "every part holds its required fields, each of the right type, and no other field",
     "unique-ids": CORE["unique-ids"],
     "tag-known": "a node, an edge or a task carries a tag of its kind from the catalogue; a plan's edge is a `request` or a `wait`, an interaction's never one",
+    "tag-name": "a record's tag is lowercase English, several words joined by `-`, such as `data-store`",
+    "detail-empty": "every node, edge, task, fragment and milestone has a detail, what its card adds to the diagram: a `purpose`, its `evidence`, an `info` item the diagram does not draw, a claim on it, or a plan edge's label",
+    "detail-repeat": "a `purpose`, or an `info` text the diagram does not draw, says something other than the record's label, tag, area, node or ends",
     "info-item": "an `info` key is an item of its record's tag, or an item every record of that kind may hold",
     "info-form": "an `info` value has the shape of its item's form: text, number, list, table, tree or code",
     "area-known": CORE["area-known"],
@@ -182,10 +187,13 @@ def breaks(contract, root=None):
     areas = {area["id"] for area in records["areas"]}
     sources = {source["id"]: source for source in records["sources"]}
     found += source_breaks(sources, root)
+    found += detail_breaks(records)
     for kind, catalogue in (("nodes", "node"), ("edges", "edge"), ("tasks", "task")):
         for record in records[kind]:
             where = f"{kind} {record['id']}"
-            if record["tag"] not in TAGS[catalogue]:
+            if not TAG.fullmatch(record["tag"]):
+                found.append((where, "tag-name", f"the tag `{record['tag']}` is no lowercase English words joined by `-`, such as `data-store`"))
+            elif record["tag"] not in TAGS[catalogue]:
                 found.append((where, "tag-known", f"`{record['tag']}` is no {catalogue} tag; one of {', '.join(TAGS[catalogue])}"))
             elif kind == "edges" and record["level"] in levels and (record["tag"] in PLAN_EDGES) != (levels[record["level"]]["kind"] == "plan"):
                 found.append((where, "tag-known", f"`{record['tag']}` does not fit a {levels[record['level']]['kind']} level; a plan's edge is one of {', '.join(PLAN_EDGES)}, an interaction's any other"))
@@ -257,12 +265,33 @@ def breaks(contract, root=None):
             found += [(f"{kind} {record['id']}", "evidence-source", message) for entry in record.get("evidence", []) for message in cited(entry, sources, root)]
     everywhere = seen - set(sources) - {question["id"] for question in records["questions"]}
     stated = {claim["id"]: claim for claim in records["claims"]}
-    found += given_breaks([(f"{kind} {record['id']}", record) for kind in ("nodes", "edges", "areas", "tasks", "fragments", "milestones") for record in records[kind]],
-                          records["claims"])
+    bare = {where for where, rule, _ in found if rule == "detail-empty"}  # a record with no detail at all breaks detail-empty alone
+    found += [one for one in given_breaks([(f"{kind} {record['id']}", record) for kind in ("nodes", "edges", "areas", "tasks", "fragments", "milestones") for record in records[kind]],
+                                          records["claims"]) if one[0] not in bare]
     found += claim_breaks(records["claims"], sources, root, everywhere - set(stated), {edge["id"]: edge for edge in records["edges"]})
     proven = {record["id"] for kind in LISTED for record in records[kind] if isinstance(record, dict) and record.get("evidence")}
     found += question_breaks(records["questions"], everywhere, proven, stated)
     return found + prose_breaks(contract, records)
+
+
+def detail_breaks(records):
+    """Breaks of `detail-empty` and `detail-repeat`: a record's detail is what its card adds to the diagram, which draws an interaction
+    edge's `code` items and `work` and no label on a plan's arrow."""
+    found, claimed = [], {name for claim in records["claims"] for name in claim.get("on", [])}
+    plans = {level["id"] for level in records["levels"] if level["kind"] == "plan"}
+    labels = {record["id"]: record["label"] for kind in ("areas", "nodes", "tasks") for record in records[kind]}
+    for kind, shown in SUMMARY.items():
+        for record in records[kind]:
+            where, plan = f"{kind} {record['id']}", record.get("level") in plans
+            said = {text.lower() for name in shown for text in (record[name], record[name].replace("-", " "), labels.get(record[name], record[name]))}
+            items = tag_items(TAGS, kind[:-1], record["tag"]) if kind[:-1] in TAGS else {}
+            detail = {"purpose": record.get("purpose"), **{name: value for name, value in record.get("info", {}).items()
+                                                           if kind != "edges" or plan or name != "work" and items.get(name, {}).get("form") != "code"}}
+            if not any(detail.values()) and not record.get("evidence") and record["id"] not in claimed and not (kind == "edges" and plan):
+                found.append((where, "detail-empty", "its card would add nothing to the diagram; give it `evidence`, a `purpose` or an `info` item its kind may hold, or a claim on it"))
+            found += [(where, "detail-repeat", f"`{name}` repeats what the diagram shows; say in it what the label, tag and ends do not") for name, value in detail.items()
+                      if isinstance(value, str) and re.sub(r"\{([a-z0-9-]+)\}", lambda named: labels.get(named[1], named[0]), value).strip().rstrip(".").lower() in said]
+    return found
 
 
 def prose_breaks(contract, records):

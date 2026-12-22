@@ -46,7 +46,7 @@
   {
    "id": "staff-only",
    "label": "Staff only",
-   "tag": "trustZone",
+   "tag": "trust-zone",
    "level": "bakery",
    "evidence": ["handbook"]
   },
@@ -139,7 +139,7 @@
   {
    "id": "order-book",
    "label": "Order book",
-   "tag": "dataStore",
+   "tag": "data-store",
    "level": "bakery",
    "area": "back-room",
    "purpose": "Remember every request and how far it has come.",
@@ -309,7 +309,7 @@
    "from": "order-form",
    "to": "order-desk",
    "label": "is one screen of",
-   "tag": "partOf",
+   "tag": "part-of",
    "evidence": ["handbook"]
   },
   {
@@ -365,7 +365,7 @@
    "from": "night-bake",
    "to": "shop-oven",
    "label": "needs",
-   "tag": "dependsOn",
+   "tag": "depends-on",
    "evidence": ["handbook"]
   },
   {

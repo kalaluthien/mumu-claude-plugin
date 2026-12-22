@@ -55,10 +55,8 @@
   function rows(id) {
     const { kind, record } = records[id], list = [], put = (name, form, data) => data !== undefined && data !== null && data !== "" && !(Array.isArray(data) && !data.length) && list.push([name, form, data]);
     const named = ids => (ids || []).map(one => `{${one}}`);
-    if (kind === "edge") { put("step", "text", String(step(record))); put("between", "text", `{${record.from}} → {${record.to}}`); }
-    if (kind === "task") put("on", "text", `{${record.node}}`);
-    if (kind === "node") put("area", "text", records[record.area].record.label);
-    if (kind === "fragment") put("operands", "list", record.operands.map(operand => (operand.guard ? `[${operand.guard}] ` : "") + named(operand.edges).join(", ")));
+    // a card holds only what the diagram leaves out, so an edge's step and ends, a node's area, a task's node and a fragment's operands stay off it
+    const drawn = kind === "edge" && records[record.level].record.kind === "interaction"; // a plan's arrow draws no `code` item and no `work`
     for (const row of recordCard.rows(id)) put(...row);
     if (kind === "level") put("about", "text", record.about);
     put("purpose", "text", record.purpose);
@@ -66,6 +64,7 @@
     const catalogue = TAGS[kind] && TAGS[kind][record.tag] ? TAGS[kind][record.tag].items.concat(TAGS.common[kind] || []) : [];
     for (const [name, data] of Object.entries(record.info || {})) {
       const item = catalogue.find(one => one.name === name);
+      if (drawn && (name === "work" || item && item.form === "code")) continue;
       put(item ? item.label : name, item ? item.form : Array.isArray(data) ? "list" : "text", data);
     }
     put("after", "list", named(record.after));
@@ -347,13 +346,24 @@
   // ---- the reader's moves ----
   const hit = element => { const one = element.closest && element.closest("#stage [data-id], #stage [data-for]:not(.claims)"); return one && (one.dataset.id || one.dataset.for); };
   const opens = id => records[id] && records[id].record.opens || null;
-  stage.addEventListener("click", event => { // a task-list row brings its arrow into view before its card is placed
-    if (event.target.closest(".work-row")) $("stage").querySelector(`.edge-label[data-id="${CSS.escape(hit(event.target))}"]`).scrollIntoView({ block: "center" });
+  stage.addEventListener("click", event => { // a task-list row brings its arrow into view
+    if (event.target.closest(".work-row")) $("stage").querySelector(`.edge-label[data-id="${CSS.escape(hit(event.target))}"]`).scrollIntoView({ block: "center", behavior: "smooth" });
   }, true);
   const { view, go, start } = paperworkView({ keys: ["level", "at"], fix, show });
   const pointer = paperworkPointer({ view, go, hit, opens, mark, card: recordCard });
   const move = paperworkMove({ face, label: id => records[id].record.label, settled: mark });
   const place = paperworkPlace({ face });
-  paperworkKeys({ view, go, hit, opens, escape: () => { pointer.drop(); mark(); } });
+  $("diagram").addEventListener("scrollend", mark); // the card is placed again by where its record came to rest
+  const steps = () => { // an interaction's edges by step, a plan's tasks by place in time, then in list order
+    const level = records[view.level].record, ids = of(level.kind === "plan" ? "tasks" : "edges", level.id).map(one => one.id);
+    return level.kind === "plan" ? ids.sort((a, b) => ORDER[level.id].ranks[a] - ORDER[level.id].ranks[b]) : ids;
+  };
+  const reveal = id => {
+    pointer.park(); // the drawing moves under a pointer that has not
+    const one = face(id);
+    one.focus({ preventScroll: true }); // Enter then acts on the step the arrows reached
+    one.scrollIntoView({ block: "center", inline: "center", behavior: "smooth" });
+  };
+  paperworkKeys({ view, go, hit, opens, steps, reveal, escape: () => { pointer.drop(); mark(); } });
   start();
 })();

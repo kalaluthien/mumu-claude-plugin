@@ -15,9 +15,9 @@ Find, topic by topic, what a reader needs to rebuild the subject, before any of 
 | layers and hierarchy | what is inside what, and how deep | levels, `opens` |
 | partitioning and boundaries | modules, owners, trust and deployment lines | areas |
 | naming and placement conventions | how a name or a place is chosen | claims with a `source` |
-| coupling and dependency | what breaks when a part changes | `dependsOn` edges, claims with `paths` |
+| coupling and dependency | what breaks when a part changes | `depends-on` edges, claims with `paths` |
 | system documents | specifications, rules and decisions already written | sources |
-| state | what is kept, where, in what layout; each lifecycle | `dataStore` and `queue` nodes, regions of `state` nodes |
+| state | what is kept, where, in what layout; each lifecycle | `data-store` and `queue` nodes, regions of `state` nodes |
 | control | what starts, orders, routes and stops work | `trigger`, `router` and `policy` nodes, transitions |
 | observation | what a run prints, logs or exposes | the `signals` item |
 | interfaces and payloads | addresses, signatures, wire formats, constants | `endpoint` nodes, items of `call`, `publish` and `access` edges |
@@ -28,7 +28,7 @@ Find, topic by topic, what a reader needs to rebuild the subject, before any of 
 | domain terms and coined words | words a reader would not know | terms |
 | rationale | why it is so, and what was turned down | the `why` item |
 | deployment and environment | where it runs, on what, set by what | `host` nodes, `deployment` areas |
-| security and trust | who may do what, with which secret | `credential` and `policy` nodes, `trustZone` areas |
+| security and trust | who may do what, with which secret | `credential` and `policy` nodes, `trust-zone` areas |
 | actors and outside systems | who starts or receives, outside the subject | `actor` nodes |
 | gaps and open questions | what the sources do not settle | claims with a `fault` |
 | evidence | the source behind each finding | each record's `evidence` |
