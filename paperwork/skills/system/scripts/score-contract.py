@@ -10,8 +10,10 @@ The contract is a JSON file or a folder of part files that `check-contract.py sp
 
 Prints `recall <answered> of <asked>` with each question left to a claim whose `fault` says why no source answers it, `precision <found> of <quoted>` with each quote its record's
 sources do not hold, and each source whose path names no file inside the root; exit 1 when a quote or a path is missing, 0 otherwise.
-A quote is a text between backticks, placeholders such as `<port>` left out of it, or a line of an item of the code form, in a record
-that carries evidence; it is looked for in the whole text of the sources that record cites.
+A quote is a text between backticks in the `label`, `purpose`, `statement` or `info` of a node, edge, area or claim whose `evidence` cites
+a source file inside the root, each part between placeholders such as `<port>` that holds two characters or more; it is looked for in
+the whole text of those files. A record that cites no such file, such as none at all or a url alone, is not checked.
+A text without backticks, a line of an item of the code form included, is not checked.
 """
 import pathlib
 import re
