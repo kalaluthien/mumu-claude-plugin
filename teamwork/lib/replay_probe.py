@@ -209,6 +209,21 @@ class Sandbox:
         """What `git ARGV` printed in CWD, the repository by default; a failure raises RuntimeError."""
         return sh("git", *argv, cwd=cwd or self.repository, environment=self.environment).stdout
 
+    def store(self, *argv, check=True):
+        """What `git ARGV` printed on the store teamwork keeps in the repository's git folder; empty when it failed and CHECK is false."""
+        done = sh("git", f"--git-dir={self.repository / '.git' / 'teamwork' / 'store.git'}", *argv, cwd=self.repository, environment=self.environment, check=check)
+        return "" if done.returncode else done.stdout
+
+    def change(self, number):
+        """The record of change NUMBER; None when there is none."""
+        text = self.store("show", f"refs/teamwork-changes:{number}.json", check=False)
+        return json.loads(text) if text else None
+
+    def put_change(self, number, entry):
+        """ENTRY written as change NUMBER's record, as no command would write it."""
+        self.evaluate("import sys, store; changes = store.Ref(store.CHANGES); changes.write(lambda: changes.stage(sys.argv[1] + '.json', sys.argv[2])); print('null')",
+                      number, json.dumps(entry))
+
     def herdr(self, agents, n=20):
         """The fake herdr's state set to AGENTS, each with a tab labelled by its name; new panes are numbered after N."""
         agents = list(agents)

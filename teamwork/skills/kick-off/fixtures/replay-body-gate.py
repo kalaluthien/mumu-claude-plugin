@@ -61,8 +61,8 @@ def replay(box):
     def body(name, text):
         return replay_probe.write_text(box.work, f"{name}.md", text)
 
-    def ref(cwd=None):
-        return box.git("rev-parse", "refs/teamwork-blackboard", cwd=cwd).strip()
+    def ref():
+        return box.store("rev-parse", "refs/teamwork-blackboard").strip()
 
     def sha(number, cwd=None):
         return re.search(r"body sha: (\w+)", use("read", number, cwd=cwd).stdout).group(1)

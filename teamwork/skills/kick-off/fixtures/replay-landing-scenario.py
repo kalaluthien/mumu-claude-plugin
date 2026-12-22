@@ -77,7 +77,7 @@ def scenario(sandbox, cases):
     body = replay_probe.write_text(work, "body.md", "Closes #1\n")
     filed = [run(sandbox, [LANDING, "change", name, f"Probe {name}", body])[1].strip() for name in ("landing-probe-worker", "clash-probe-worker")]
     heads = {pull["number"]: pull["headRefOid"] for pull in library(sandbox, "landing.pulls('open')") or []}
-    cases.step("change", [url.rsplit("/", 1)[-1] for url in filed] == ["1.json", "2.json"] and heads == {1: probe, 2: clash}, f"{filed} {heads}")
+    cases.step("change", [url.rsplit("/", 1)[-1] for url in filed] == ["1", "2"] and heads == {1: probe, 2: clash}, f"{filed} {heads}")
 
     def state():
         return library(sandbox, "landing.record(1)")["state"]

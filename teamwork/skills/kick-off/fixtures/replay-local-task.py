@@ -55,7 +55,7 @@ def use(sandbox, script, *argv, cwd=None, check=True):
 
 
 def commits(sandbox):
-    return int(replay_probe.sh("git", "rev-list", "--count", REF, cwd=sandbox.repository, environment=sandbox.environment, check=False).stdout.strip() or 0)
+    return int(sandbox.store("rev-list", "--count", REF, check=False).strip() or 0)
 
 
 def state(sandbox, number):
@@ -131,8 +131,7 @@ def case_whole(sandbox):
     sandbox.git("add", "-A", cwd=tree)
     sandbox.git("commit", "-q", "-m", "dropped", cwd=tree)
     use(sandbox, "use-landing.py", "change", "probe-worker", "Probe dropped change", replay_probe.write_text(sandbox.work, "dropped.md", "Probe dropped change. Closes #1.\n"), cwd=tree)
-    record = sandbox.repository / ".teamwork" / "changes" / "2.json"
-    record.write_text(json.dumps({**json.loads(record.read_text()), "state": "CLOSED"}))  # closed unmerged, as `abandon` leaves it
+    sandbox.put_change(2, {**sandbox.change(2), "state": "CLOSED"})  # closed unmerged, as `abandon` leaves it
     sandbox.git("worktree", "remove", str(tree))
     dropped = use(sandbox, "use-landing.py", "add", "probe-worker", "main", check=False)
     if dropped.returncode != 1 or "holds commits" not in dropped.stderr:
@@ -193,7 +192,7 @@ def case_base_required(sandbox):
 def case_layout(sandbox):
     part = use(sandbox, "use-board.py", "file", "--title", "Probe the part", "--body", replay_probe.write_text(sandbox.work, "part.md", PART), "--scope", "probe").stdout.strip()
     root = use(sandbox, "use-board.py", "file", "--title", "Probe the root", "--body", replay_probe.write_text(sandbox.work, "root.md", ROOT)).stdout.strip()
-    held = set(sandbox.git("ls-tree", "-r", "--name-only", REF).split())
+    held = set(sandbox.store("ls-tree", "-r", "--name-only", REF).split())
     if not {"probe/1/task.json", "probe/1/body.md", "2/task.json", "2/body.md"} <= held:
         return replay_probe.fail(f"the ref holds {sorted(held)}")
     if replay_probe.sh("git", "rev-parse", "--verify", "-q", "refs/teamwork/board", cwd=sandbox.repository, environment=sandbox.environment, check=False).returncode == 0:

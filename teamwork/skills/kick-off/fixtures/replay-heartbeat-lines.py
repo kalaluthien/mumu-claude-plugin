@@ -118,7 +118,7 @@ def line_cases(team, cases):
     sandbox.git("switch", "-q", "-c", "m-worker")
     sandbox.git("commit", "-q", "--allow-empty", "-m", "the probe change")
     sandbox.git("switch", "-q", "main")
-    change = sandbox.python(USE_LANDING, "change", "m-worker", "Probe a change", replay_probe.write_text(team.work, "change.md", "Probe it.\n")).stdout.strip().rsplit("/", 1)[-1].removesuffix(".json")
+    change = sandbox.python(USE_LANDING, "change", "m-worker", "Probe a change", replay_probe.write_text(team.work, "change.md", "Probe it.\n")).stdout.strip().rsplit("/", 1)[-1]
     sandbox.python(SCRIPTS / "use-landing.py", "verdict", "--change", change, "--head", sandbox.git("rev-parse", "m-worker").strip(), "--base", sandbox.git("rev-parse", "main").strip())
     merged = sandbox.python(USE_LANDING, "merge", change, sandbox.git("rev-parse", "m-worker").strip())
     out = team.heartbeat(replay_probe.agent("m-worker", 2, "idle"))
@@ -128,12 +128,11 @@ def line_cases(team, cases):
     stuck = team.heartbeat(replay_probe.agent("m-worker", 2, "blocked", screen="❯ \n\n  Update installed"))  # no prompt on a blocked pane hides nothing
     cases.step("merged-nothing-open", len(about(out, f"merged #{change} by m-worker: it holds nothing open")) == 1 and not about(out, "idle m-worker")
                and len(about(stuck, f"merged #{change}")) == 1, "\n".join(out + ["--"] + stuck))
-    folder, hand = sandbox.repository / ".teamwork" / "changes", int(change) + 1
-    record = json.loads((folder / f"{change}.json").read_text())
-    (folder / f"{hand}.json").write_text(json.dumps({**record, "number": hand, "verdicts": [{**record["verdicts"][0], "verdict": "fix"}]}))
+    record, hand = sandbox.change(change), int(change) + 1
+    sandbox.put_change(hand, {**record, "number": hand, "verdicts": [{**record["verdicts"][0], "verdict": "fix"}]})
     out = team.heartbeat(replay_probe.agent("m-worker", 2, "idle"))
     other = hand + 1
-    (folder / f"{other}.json").write_text(json.dumps({**record, "number": other, "verdicts": []}))
+    sandbox.put_change(other, {**record, "number": other, "verdicts": []})
     cases.step("unapproved", len(about(out, f"unapproved #{hand}:")) == 1 and f"use-landing.py accept {hand} --owner-said" in about(out, f"unapproved #{hand}:")[0] and not about(out, f"unapproved #{change}:"), "\n".join(out))
     owner, words = sandbox.decider("owner", "let that merge stand", manager="x-manager")
     forged = ["--owner-said", replay_probe.write_text(team.work, "forged.txt", "the owner never said this\n")]
@@ -142,13 +141,12 @@ def line_cases(team, cases):
     refused = [accept(hand, forged, **owner), accept(change, said, **owner), sandbox.python(USE_LANDING, "accept", hand, *said, pane="w1:p2", claude=["--name", "m-worker"]),
                accept(hand, ["--owner-said", replay_probe.write_text(team.work, "empty.txt", "\n")], **owner)]
     shut = other + 1  # abandoned, so never merged
-    (folder / f"{shut}.json").write_text(json.dumps({**record, "number": shut, "verdicts": [], "mergedAt": None}))
+    sandbox.put_change(shut, {**record, "number": shut, "verdicts": [], "mergedAt": None})
     refused += [accept(shut, said, **owner), sandbox.python(USE_LANDING, "accept", hand, *said, pane="w1:p2", claude=["--name", "probe"]), accept(hand, [], **owner)]
     why = ["no words the owner typed", "nothing to accept", f"may not write an accept on change {hand}", "an acceptance quotes the owner's words",
            "nothing to accept", "(in no team) may not write an accept", "--owner-said"]
     done = accept(hand, said, **owner)
-    kept = json.loads((folder / f"{hand}.json").read_text()).get("accepted", {})
-    (folder / f"{shut}.json").unlink()
+    kept = sandbox.change(hand).get("accepted", {})
     out = team.heartbeat(replay_probe.agent("m-worker", 2, "idle"))
     cases.step("accepted", all(run.returncode in (1, 2) and words in run.stderr for run, words in zip(refused, why, strict=True)) and not done.returncode
                and kept.get("said") == "let that merge stand" and kept.get("by") == "x-manager" and kept.get("at") and not about(out, f"unapproved #{hand}:")

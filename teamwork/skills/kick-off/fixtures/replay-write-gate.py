@@ -111,11 +111,11 @@ def replay(box, work):
         return box.python(USE, *map(str, argv), **session)
 
     def ref():
-        return box.git("rev-parse", "-q", "--verify", REF).strip()
+        return box.store("rev-parse", "-q", "--verify", REF).strip()
 
     def last(task):
-        paths = [path for path in box.git("ls-tree", "-r", "--name-only", REF).split() if re.search(rf"(^|/){task}/comments/\d+\.json$", path)]
-        return json.loads(box.git("show", f"{REF}:{max(paths)}")) if paths else {}
+        paths = [path for path in box.store("ls-tree", "-r", "--name-only", REF).split() if re.search(rf"(^|/){task}/comments/\d+\.json$", path)]
+        return json.loads(box.store("show", f"{REF}:{max(paths)}")) if paths else {}
 
     def refused(case, session, why, *argv, run=None):
         before = ref()
@@ -160,7 +160,7 @@ def replay(box, work):
                                        ("worker-relays-blocks", worker, "probe-worker", LISTED), ("worker-relays-queued", worker, "probe-worker", QUEUED)):
         done = use(session, "decide", task, "--decision", "ship it on friday.", "--by", "owner", "--owner-said", said["padded" if session is manager else "typed" if words == TYPED else "queued" if words == QUEUED else "listed"])
         stored = last(task) if done.returncode == 0 else {}
-        author = box.git("log", "-1", "--format=%an", REF).strip()
+        author = box.store("log", "-1", "--format=%an", REF).strip()
         quoted = "> " + (words.replace(", ", ",\n>\n> ") if session is manager else words)
         cases.step(case, stored.get("by") == "owner" and f"ship it on friday.\n\n{quoted}\n" in stored.get("line", "") + stored.get("text", "") + "\n" and " \n" not in stored.get("text", "")
                    and author == name,
@@ -195,7 +195,7 @@ def replay(box, work):
     cases.step("renamed-writer", stored.get("by") == "probe-renamed-worker", f"exit {done.returncode} {done.stderr}; stored {stored}")
 
     done = use(nameless["unrecorded"], "file", "--title", "Probe a nameless task", "--body", work / "body.md")
-    author = box.git("log", "-1", "--format=%an", REF).strip()
+    author = box.store("log", "-1", "--format=%an", REF).strip()
     cases.step("nameless-files", done.returncode == 0 and author == "teamwork", f"exit {done.returncode} {done.stderr}; author {author}")
     done = box.run([sys.executable, "-c", "import agent; agent.record_name('probe-new-worker')"], PYTHONPATH=str(LIB), **outsider)
     kept = sorted(path.name for path in names.iterdir())

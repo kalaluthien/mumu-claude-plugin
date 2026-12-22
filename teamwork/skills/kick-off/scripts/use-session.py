@@ -17,12 +17,12 @@ usage: use-session.py history <hand-off> [--grep <regex>] [--last <n>]
 
 `--repository <folder>` names the checkout whose repository a session joins. `start` places a worker in its manager's workspace, a successor
 `<p>-next` (`succeed <p>`) in p's unless another project's manager shares it, any other manager in a workspace of its own, and sends its kick-off; a successor's
-kick-off ends `hand-off: <file>`, the file `.teamwork/succession/<p>-next.md` it writes first from herdr's session id of p and the board: a summary of the open
+kick-off ends `hand-off: <file>`, the file `succession/<p>-next.md` of the repository's `.git/teamwork/` it writes first from herdr's session id of p and the board: a summary of the open
 tasks, p's live team and the open questions, then p's transcript and those p succeeded from, newest first, refusing to start with a field it cannot fill; a worker
 starts only on `worker <name> manager <manager> <task url>`, in a worktree directly under `.claude/worktrees`, a manager always at opus, low; `--allow` turns on a tool its role has off, unless a settings deny rule keeps it off. `close` waits while the
 session works, exits it only once its prompt box reads empty, answers the dialogs that raises, closes its tab and, once it is gone, drops its name from each open task's holders, refusing while a task it holds has an open
 question unless `--force`; closing itself it runs
-detached, appending to `.teamwork/close-session/closed.log`, and `--remove-worktree` then runs `use-landing.py remove <name>`. `answer` picks a choice that
+detached, appending to `.git/teamwork/close-session/closed.log`, and `--remove-worktree` then runs `use-landing.py remove <name>`. `answer` picks a choice that
 allows only the one action asked. `tell` types the file into a non-Claude session once it is idle. `pane` asks the Tasks pane to open or come forward.
 `history` prints the owner's typed messages in a hand-off's transcripts, oldest first, only those `--grep` matches (any case), the last `--last` of them, 10 by
 default, so a successor looks up what it needs and never reads a transcript whole."""
@@ -43,6 +43,7 @@ import model  # noqa: E402
 import rules  # noqa: E402
 import session  # noqa: E402
 import shell  # noqa: E402
+import store  # noqa: E402
 
 TIERS = {"open": "fable", "deep": "opus", "mid": "sonnet", "light": "haiku"}  # agent-claude.md's Tier by work table
 FORMS = "`<task>-worker`, `<project>-manager` or `<manager>-next`"
@@ -188,7 +189,7 @@ def write_handoff(name, peer, listed):
     transcript = agent.transcript_of(session_id)
     if transcript is None:
         raise ValueError(f"{peer}'s session {session_id} has no transcript under {shell.config_folder() / 'projects'}")
-    if (folder := shell.data_folder("succession")) is None:
+    if (folder := store.data_folder("succession")) is None:
         raise ValueError("this folder is in no repository, so it has no board to summarise")
     try:
         tasks = board.tasks("open") or []
@@ -230,7 +231,7 @@ def close(options):
     if own and not os.environ.get("TEAMWORK_CLOSE_SESSION_DETACHED"):  # detached, so it outlives the Bash call that asked for it
         log = subprocess.DEVNULL
         if root:  # nothing reads the detached run's output, a refusal included, so it goes to a file
-            (folder := shell.data_folder("close-session")).mkdir(parents=True, exist_ok=True)
+            (folder := store.data_folder("close-session")).mkdir(parents=True, exist_ok=True)
             log = open(folder / "closed.log", "a")
         subprocess.Popen([sys.executable, __file__, "close", name, "--force", *(["--remove-worktree"] if options.remove_worktree else [])],
                          env={**os.environ, "TEAMWORK_CLOSE_SESSION_DETACHED": "1"}, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)

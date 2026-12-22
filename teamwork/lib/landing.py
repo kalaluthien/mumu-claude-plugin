@@ -1,8 +1,7 @@
-"""The landing port: worktrees and branches of workers, and the changes a worker proposes for its base, each a record `<n>.json` in the main checkout's
-`.teamwork/changes` holding its title, body, branch and base, each judge verdict by the head it judged, and once merged the head it took. A merge squashes
+"""The landing port: worktrees and branches of workers, and the changes a worker proposes for its base, each a record `<n>.json` of the store's ref
+`refs/teamwork-changes` holding its title, body, branch and base, each judge verdict by the head it judged, and once merged the head it took. A merge squashes
 that head onto the base, pushes it to `origin` first when there is one, then moves the local base; `.github/plan-release.py` and `.github/check-merge.py`,
 when the merge commit tracks them, release and check it. Merged GitHub pull requests count as merged changes for cleanup."""
-import fcntl
 import fnmatch
 import json
 import os
@@ -11,10 +10,13 @@ import re
 import subprocess
 import sys
 import tempfile
+import urllib.parse
 
+import agent
 import model
 import rules
 import shell
+import store
 
 RELEASE_HOOK, CHECK_HOOK = ".github/plan-release.py", ".github/check-merge.py"
 CHECK_SECONDS = 3600  # a repository's whole check takes far longer than a git call
@@ -47,29 +49,37 @@ def holds(ancestor, ref, cwd=None):
 # --- change records
 
 
-def folder():
-    return shell.data_folder("changes")
+LEDGER = store.Ref(store.CHANGES)
 
 
-def read(path):
+def path_of(number):
+    return f"{number}.json"
+
+
+def read(number):
+    path = path_of(number)
     try:
-        entry = json.loads(path.read_text())
-        if not isinstance(entry["title"], str) or entry["number"] != int(path.stem):
+        entry = json.loads(LEDGER.read(path))
+        if not isinstance(entry["title"], str) or entry["number"] != number:
             raise ValueError("wrong title or number")
         return {"verdicts": [], **entry}  # a record older than 2026-12-02 kept no verdicts
-    except Exception as e:  # whatever a hand-edited file raises, the cause to name is that file
-        raise LookupError(f"cannot read {path}: {e!r}") from e
+    except Exception as e:  # whatever a hand-edited record raises, the cause to name is that record
+        raise LookupError(f"cannot read {store.CHANGES}:{path}: {e!r}") from e
+
+
+def numbers():
+    LEDGER.view()
+    return sorted(int(path.removesuffix(".json")) for path in {*LEDGER.files, *(LEDGER.pending or ())})
 
 
 def records(skip=False):
     """Every change record, oldest first; None outside a repository. SKIP leaves out one that cannot be read, for a read a monitor polls."""
-    directory = folder()
-    if directory is None:
+    if shell.common_folder() is None:
         return None
     found = []
-    for path in sorted(directory.glob("[0-9]*.json"), key=lambda path: int(path.stem)) if directory.is_dir() else []:
+    for number in numbers():
         try:
-            found.append(read(path))
+            found.append(read(number))
         except LookupError as e:
             if not skip:
                 raise
@@ -78,13 +88,13 @@ def records(skip=False):
 
 
 def is_record(number):
-    return ((folder() or pathlib.Path("/nonexistent")) / f"{number}.json").is_file()
+    return shell.common_folder() is not None and int(number) in numbers()
 
 
 def record(number):
     if not is_record(number):
         raise LookupError(f"no change {number} in this repository")
-    return read(folder() / f"{number}.json")
+    return read(int(number))
 
 
 def base_of(number):
@@ -98,23 +108,32 @@ def base_of(number):
 
 
 def url(entry):
-    return f"file://{folder()}/{entry['number']}.json"
+    return f"{model.SCHEME}://{urllib.parse.quote(str(LEDGER.folder))}/{store.CHANGES}/{entry['number']}"
+
+
+def number_of(text):
+    """The change number TEXT names, given alone or by this repository's url of it, an older teamwork's included; ValueError for any other text."""
+    common = shell.common_folder()
+    for place, ending in ((f"{model.SCHEME}://{urllib.parse.quote(str(common / store.NAME / store.GIT))}/{store.CHANGES}/", ""),
+                          (f"file://{store.old_folder(common, 'changes')}/", ".json")) if common else ():
+        if text.startswith(place) and text.endswith(ending):
+            text = text.removeprefix(place).removesuffix(ending)
+    if not re.fullmatch(r"[0-9]{1,18}", text):
+        raise ValueError("is no change's number, nor its url in this repository")
+    return int(text)
 
 
 def save(number, update):
-    """Writes change NUMBER, the next free one for None, as UPDATE makes it of the record read again under the folder's lock (None for a new one), so no
-    other session's write since is lost, aside first so a reader never meets half a record; the record written."""
-    folder().mkdir(parents=True, exist_ok=True)
-    with open(folder() / ".lock", "a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)  # released as the file closes
-        number = number or max((entry["number"] for entry in records()), default=0) + 1
-        path = folder() / f"{number}.json"
-        entry = {**update(read(path) if path.exists() else None), "number": number, "updatedAt": shell.stamp()}
-        draft = path.with_name(f".{number}.{os.getpid()}.draft")
-        draft.write_text(json.dumps(entry))
-        os.replace(draft, path)
-    shell.touch()
-    return entry
+    """Writes change NUMBER, the next free one for None, as UPDATE makes it of the newest record (None for a new one), as one commit signed by the writing
+    session's name, run again when another write came first, so none is lost; the record written."""
+    def change():
+        found = numbers()
+        at = number or max(found, default=0) + 1
+        entry = {**update(read(at) if at in found else None), "number": at, "updatedAt": shell.stamp()}
+        LEDGER.stage(path_of(at), json.dumps(entry))
+        return entry
+    LEDGER.author = agent.writer().name
+    return LEDGER.write(change)
 
 
 def find(tasks):
@@ -145,7 +164,7 @@ def conflicts(number):
 
 def change(branch, title, body, writer, base=None):
     """Files BRANCH as a change into BASE, by default the main checkout's branch, when `rules.write_refusals` lets WRITER and no open change holds BRANCH; its url."""
-    if folder() is None:
+    if shell.common_folder() is None:
         raise LookupError("run it inside the repository")
     if refusals := rules.write_refusals("change", None, {"headRefName": branch}, writer):
         raise LookupError("no change filed: " + "; ".join(refusals))
@@ -522,10 +541,12 @@ def remove(names):
     for name in names:
         done, kept, tree = [], [], shell.worktree(name)
         if tree.exists():
+            counted = pathlib.Path(git("rev-parse", "--absolute-git-dir", cwd=tree).stdout.strip()).name
             result = git("worktree", "remove", str(tree), cwd=root)
             if result.returncode:
                 lines.append(f"{name}: worktree kept, {result.stderr.strip()}")
                 continue
+            (store.data_folder("live-runs") / counted).unlink(missing_ok=True)  # a later worktree of this name starts its own count
             done.append("worktree")
         for branch in owned[name]:
             tips = {tip(ref, root) for ref in (f"refs/heads/{branch}", f"refs/remotes/origin/{branch}")} - {None}

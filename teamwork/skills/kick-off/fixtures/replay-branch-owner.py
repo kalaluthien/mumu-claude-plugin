@@ -38,10 +38,7 @@ def script(sandbox, path, *argv, cwd=None, check=False, claude=None):
 
 
 def change_state(sandbox):
-    path = sandbox.repository / ".teamwork" / "changes" / "1.json"
-    if not path.exists():
-        return "missing"
-    return "CLOSED" if '"state": "CLOSED"' in path.read_text() else "OPEN"
+    return (sandbox.change(1) or {"state": "missing"})["state"]
 
 
 def run_case(work, branch, closer, allowed):

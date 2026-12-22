@@ -1,12 +1,12 @@
 # Landing git
 
-A change is a branch filed and merged in local git by [use-landing.py](../../scripts/use-landing.py), the merge pushing the base to `origin`; changes are numbered apart from tasks.
+A change is a branch filed and merged in local git by [use-landing.py](../../scripts/use-landing.py), the merge pushing the base to `origin`; changes are numbered apart from tasks, each a record of `refs/teamwork-changes` in the board's [store](board-git.md), one commit per write.
 
 | operation | how |
 | --- | --- |
 | `branch` | `use-landing.py add <name> <base> [<branch>]` |
 | `change` | `use-landing.py change <branch> <title> <body-file> [<base>]`, the body citing its task; it prints the change's url |
-| `judge` | the judge notes `git rev-parse <base>` first, then reads the change by `git diff <that sha>...<sha>` and `git show <sha>:<path>`, with no fetch |
+| `judge` | the judge reads the record by `use-landing.py read <change>` and notes `git rev-parse <base>` first, then reads the change by `git diff <that sha>...<sha>` and `git show <sha>:<path>`, with no fetch |
 | `merge` | `use-landing.py merge <change> <sha>`, `<sha>` a head whose newest verdict kept by `use-landing.py verdict --change` is `approve`, or carried to the tip by `use-landing.py verdict --since <sha> --change <n>`; it squashes the tip when the tip is that sha's change with no conflict on a moved base, rebased or with the base merged in, else the sha itself when the tip's later commits follow it, and pushes before it moves the local base |
 | `abandon` | `use-landing.py abandon <change> <reason>`, by its own worker or a manager; `use-landing.py find <task>...` prints each open change of the tasks |
 | `accept` | `use-landing.py accept <change> --owner-said <file>`, by a manager, once the owner says a merge its heartbeat names `unapproved` stands |

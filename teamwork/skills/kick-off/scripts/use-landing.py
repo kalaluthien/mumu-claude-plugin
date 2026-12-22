@@ -7,6 +7,7 @@
 usage: use-landing.py add <name> <base> [<branch>]
 usage: use-landing.py remove <name>...
 usage: use-landing.py change <branch> <title> <body-file> [<base>]
+usage: use-landing.py read <change>
 usage: use-landing.py verdict [<class>...] [--change <n> --head <sha> --base <sha>]
 usage: use-landing.py verdict --since <sha> [--change <n>]
 usage: use-landing.py merge <change> <sha>
@@ -20,6 +21,7 @@ branch with commits no merged change holds or one NAME does not own (`<name>` or
 its name owns, abandoning an open change on it, keeping an unclean worktree and an unmerged branch; from inside one, or while its session lives, it removes
 nothing, exit 2. `change` takes a branch no open change holds, and with `merge` only from a worker owning the branch or a session in no team, never a
 manager, though a worker holding a task the change cites merges it too, as on a handoff. `merge` takes a sha whose newest kept verdict is `approve`.
+`read` prints a change's record: its branch, base, verdicts and body. `<change>` is a number or the url `change` printed.
 `accept` keeps the owner's words that a merge with no `approve` verdict stands, so the heartbeat stops naming it; only a manager runs it, with words the owner typed
 or picked in its session.
 `verdict` prints `fix` for a gap of class `code-fault`, `failed-scenario` or `not-run`, else `approve` (`fixture-gap`, `document`, `form`, `scope`, `release`,
@@ -69,6 +71,14 @@ def remove(options):
 
 def change(options):
     print(landing.change(options.branch, options.title, pathlib.Path(options.body_file).read_text(), agent.writer(), options.base))
+
+
+def read(options):
+    entry = landing.record(options.change)
+    said = [f"{kept['verdict']} at {kept['sha']} ({kept['at']})" for kept in entry["verdicts"]]
+    print("\n".join([f"change {entry['number']}: {entry['title']}", f"state: {entry['state']}" + (f", merged as {entry['mergeOid']}" if entry.get("mergeOid") else ""),
+                     f"branch: {entry['headRefName']}, tip {landing.tip('refs/heads/' + entry['headRefName']) or 'gone'}", f"base: {entry['base']}",
+                     f"verdicts: {'; '.join(said) or 'none'}", "", entry["body"].rstrip()]))
 
 
 def kept(change, said, head, base=None, since=None):
@@ -166,6 +176,6 @@ def gap(text):
 
 
 shell.command(__doc__, {"add": (add, "<name> <base> <branch>?"), "remove": (remove, "<name>+"), "change": (change, "<branch> <title> <body-file> <base>?"),
-                        "verdict": (verdict, "<class>... --change= --head= --base= --since="), "merge": (merge, "<change> <sha>"), "abandon": (abandon, "<change> <reason>"), "accept": (accept, "<change> --owner-said=!"), "find": (find, "<task>+"),
+                        "read": (read, "<change>"), "verdict": (verdict, "<class>... --change= --head= --base= --since="), "merge": (merge, "<change> <sha>"), "abandon": (abandon, "<change> <reason>"), "accept": (accept, "<change> --owner-said=!"), "find": (find, "<task>+"),
                         "strategy": (strategy, "--ref= --refactor <file>...")},
-              types={"change": number, "task": number, "class": gap})
+              types={"change": landing.number_of, "task": number, "class": gap})

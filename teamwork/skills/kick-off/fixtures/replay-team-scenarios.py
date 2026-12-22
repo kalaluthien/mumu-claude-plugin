@@ -337,7 +337,7 @@ def draft_close(box):
     def self_kept():
         screen(BOX.format(draft="my own words"))
         run(box, argv, "w9:p1", seconds=60, **box.session("draft-manager"))
-        log, until = pathlib.Path(box.repository) / ".teamwork" / "close-session" / "closed.log", time.monotonic() + 30
+        log, until = pathlib.Path(box.repository) / ".git" / "teamwork" / "close-session" / "closed.log", time.monotonic() + 30
         while time.monotonic() < until and not (log.exists() and "'my own words'" in log.read_text()):
             time.sleep(0.2)
         return log.exists() and "'my own words'" in log.read_text() and bool(listed(box, "draft-manager")), "self close logged no refusal"

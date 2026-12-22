@@ -1,5 +1,5 @@
 """What every command needs from the machine: an argv parser that answers a call it cannot read as AGENTS.md's Script form says, the one `--repository <folder>`
-flag, an outside tool run with a time limit, the folders teamwork keeps its data in, the Claude config folder, the signal file a team write touches, the time now,
+flag, an outside tool run with a time limit, the folders of a repository and of Claude's config, the signal file a team write touches, the time now,
 and the heartbeat's limits from the environment. Importing it replaces the traceback of an uncaught exception by one line naming its cause."""
 import argparse
 import functools
@@ -224,29 +224,6 @@ def asked_common_folder(here):
     return pathlib.Path(done.stdout.strip()) if done.returncode == 0 and done.stdout.strip() else None
 
 
-def exclude(common, name):
-    """Adds `/.teamwork/<name>/` to the common folder's `info/exclude`, so the data never reaches a commit."""
-    line = f"/.teamwork/{name}/"
-    path = common / "info" / "exclude"
-    # bytes, since the person's patterns may be in any encoding
-    old = path.read_bytes() if path.exists() else b""
-    if line.encode() not in old.splitlines():
-        path.parent.mkdir(exist_ok=True)
-        path.write_bytes(old + b"\n" * bool(old and not old.endswith(b"\n")) + line.encode() + b"\n")
-
-
-def data_folder(name):
-    """`<main checkout>/.teamwork/<NAME>`, where a project keeps the data teamwork writes for itself, the same for every worktree, claimed on first use; None outside
-    a repository, or with no git. A common folder that is not a `.git` (a bare repository, a submodule) keeps the data inside itself, where git never lists it."""
-    common = common_folder()
-    if common is None:
-        return None
-    if common.name != ".git":
-        return common / "teamwork" / name
-    exclude(common, name)
-    return common.parent / ".teamwork" / name
-
-
 def main_checkout():
     """The main checkout of the current folder's repository, the same from any of its worktrees; None outside one."""
     common = common_folder()
@@ -278,20 +255,20 @@ def config_folder():
     return pathlib.Path(os.environ.get("CLAUDE_CONFIG_DIR") or pathlib.Path.home() / ".claude")
 
 
-# --- the team's change signal, in the git common folder, so a write wakes only its own repository's readers
+# --- the team's change signal, in teamwork's own folder of the repository, so a write wakes only its own repository's readers
 
 
 @functools.cache
 def signal_file():
     """The signal file of the current folder's repository, found once, since a process stays in one repository; None outside one."""
     common = common_folder()
-    return common and common / "teamwork-tasks-changed"
+    return common and common / "teamwork" / "tasks-changed"
 
 
 def touch():
     """Marks a change, which the task pane and the heartbeat wait on; nothing outside a repository, which has no reader to wake."""
     path = signal_file()
-    if path is not None:
+    if path is not None and path.parent.is_dir():
         path.touch()
 
 

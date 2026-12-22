@@ -94,11 +94,14 @@ writeFileSync(`${work}/herdr.json`, JSON.stringify({ n: 20, agents, tabs: agents
 const env = { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(HERDR_|CLAUDE|TEAMWORK_|GH_|GIT_)/.test(key))), HOME: work, CLAUDE_CONFIG_DIR: `${work}/.claude`,
   PATH: `${import.meta.dir}/../../skills/kick-off/fixtures/fake-herdr:${process.env.PATH}`, TEAMWORK_FAKE_HERDR_STATE: `${work}/herdr.json`,
   TEAMWORK_FAKE_HERDR_REFUSED: `${work}/refused.log`, PYTHONDONTWRITEBYTECODE: '1' }
+// a repository of its own too: the lister settles the store of the repository it runs in, which must never be this checkout's
+const repository = `${work}/repository`
+Bun.spawnSync(['git', 'init', '-q', repository], { env })
 // the lister writes to files, since a pipe would hold the replay while any process the lister left keeps it open
 const listed = (...args: string[]) => {
   const [out, err] = [`${work}/listed.out`, `${work}/listed.err`]
   const [outFile, errFile] = [openSync(out, 'w'), openSync(err, 'w')]
-  const run = Bun.spawnSync(['perl', '-e', BOUNDED, String(SECONDS), lister, ...(standIn ? [] : ['rows']), '--nodes', nodes, ...args], { env, stdout: outFile, stderr: errFile })
+  const run = Bun.spawnSync(['perl', '-e', BOUNDED, String(SECONDS), lister, ...(standIn ? [] : ['rows']), '--nodes', nodes, ...args], { cwd: repository, env, stdout: outFile, stderr: errFile })
   closeSync(outFile)
   closeSync(errFile)
   if (run.exitCode !== 0) throw new Error(`rows ${args.join(' ')} exited ${run.exitCode}: ${readFileSync(err, 'utf8')}`)
@@ -133,7 +136,7 @@ const $ = {
       if (argv[0] === 'git') return { exitCode: 0, stdout: '' }  // the start folder holds no board
       if (argv[0].endsWith('use-session.py')) return { exitCode: 0, stdout: 'probe-manager\n' }
       if (argv[1] === 'task') {
-        const run = Bun.spawnSync([`${import.meta.dir}/../route-event.py`, 'task', argv[2], '--nodes', nodes], { env })
+        const run = Bun.spawnSync([`${import.meta.dir}/../route-event.py`, 'task', argv[2], '--nodes', nodes], { cwd: repository, env })
         return { exitCode: run.exitCode, stdout: run.stdout.toString(), stderr: run.stderr.toString() }
       }
       reads++

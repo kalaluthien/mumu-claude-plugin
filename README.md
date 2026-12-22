@@ -37,7 +37,7 @@ The words below name the parts of a team.
 - **task**: one unit of work, with a goal and checks that fail before the change and pass after it.
 - **worker**: a session that builds one task in its own git worktree, a separate copy of the repository.
 - **judge**: a fresh reviewer that runs the task's checks and answers `approve` or `fix`.
-- **board**: the tasks and their comments, kept in your repository's git under `refs/teamwork-blackboard`, never on GitHub.
+- **board**: the tasks and their comments, kept in the folder `.git/teamwork/` of your repository, never on GitHub. All of teamwork's data for the repository is there, so deleting that folder removes it.
 - **`BLOCKED:` and `DECIDED:`**: a worker's question on a task, and the answer that binds every later session until a newer one replaces it.
 
 The [authority table](teamwork/skills/kick-off/references/protocol.md#authority) lists what each role may decide alone.

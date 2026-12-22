@@ -10,15 +10,14 @@ usage: replay-core-proofs.py [build] [ledger] [replay]
 - build: `lake build` of core-proofs succeeds, its build kept in core-proofs/.lake, and no `.lean` source holds `sorry` or `axiom`
 - ledger: every row of core-proofs/ledger.md ends with `proved:`, `case:`, `violated:` or `out of scope:`, and each theorem a `proved:` or
   `violated:` names in backticks is a theorem of the sources
-- replay: each trace in core-proofs/traces/, then the board and the change records of the checkout this runs in, read from git and the main
-  checkout's `.teamwork/changes` as model events, replays through the Lean `replay` and through model.py and rules.py; the `final` and `breaks`
+- replay: each trace in core-proofs/traces/, then the board and the change records of the checkout this runs in, read from the two refs of
+  its `.git/teamwork/store.git` as model events, replays through the Lean `replay` and through model.py and rules.py; the `final` and `breaks`
   lines and the refusals both compute must agree, and a disagreement prints the trace and both results
 With no case it runs all three. It needs `lake` from elan on PATH, and finds elan's home from that `lake` when HOME is not the owner's.
 Standard library only, Python 3.14."""
 
 import collections
 import datetime
-import glob
 import hashlib
 import json
 import os
@@ -113,7 +112,7 @@ def check_ledger():
 
 # ---------------------------------------------------------------- the live board and changes, as extract-traces.py reads them
 
-REF = "refs/teamwork-blackboard"
+REF, CHANGES = "refs/teamwork-blackboard", "refs/teamwork-changes"
 KEYWORD = re.compile(r"^(BLOCKED|DECIDED|REPORTED):")
 FENCE = re.compile(r"^```(teamwork|decision)[ \t]*\n(.*?)^```", re.M | re.S)
 STORED = re.compile(r"(?:^|refs/teamwork-blackboard/(?:.*/)?)(\d+)(?:#comment-(\d+))?$")
@@ -335,14 +334,16 @@ def cited(entry):
     return sorted({int(number) for number in CITES.findall(entry["title"]) or TASK_URL.findall(entry["body"])[:1]})
 
 
-def change_trace(common, folder):
+def change_trace(common, store):
     """extract-traces.py's change events: filed, verdict, merged or abandoned, the `Teamwork-Merge:` commit that landed it, and the record's state."""
     merges, entries = collections.defaultdict(list), []
-    for path in sorted(glob.glob(os.path.join(folder, "*.json")), key=lambda path: int(pathlib.Path(path).stem) if pathlib.Path(path).stem.isdigit() else 0):
+    kept = subprocess.run(["git", f"--git-dir={store}", "ls-tree", "--format=%(objectname)", CHANGES], capture_output=True, text=True).stdout.split()
+    for text in blobs(store, kept).values() if kept else ():
         try:
-            entries.append(json.loads(pathlib.Path(path).read_text()))
-        except (OSError, ValueError):
+            entries.append(json.loads(text))
+        except ValueError:
             continue
+    entries.sort(key=lambda entry: entry["number"])
     for base in sorted({entry.get("base") or "main" for entry in entries}):
         done = subprocess.run(["git", f"--git-dir={common}", "log", "-z", "--format=%H%x00%aI%x00%B", f"--grep={MERGE_LINE}", f"refs/heads/{base}"], capture_output=True)
         fields = done.stdout.decode(errors="replace").split("\0")
@@ -376,10 +377,10 @@ def live_events():
     if done.returncode:
         return None, "not in a git checkout"
     common = pathlib.Path(done.stdout.strip())
-    if subprocess.run(["git", f"--git-dir={common}", "rev-parse", "--verify", "--quiet", REF], capture_output=True).returncode:
-        return None, f"no {REF} in this repository"
-    folder = common.parent / ".teamwork" / "changes"
-    return normalize(board_trace(common), change_trace(common, folder) if folder.is_dir() else [], []), None
+    store = common / "teamwork" / "store.git"
+    if subprocess.run(["git", f"--git-dir={store}", "rev-parse", "--verify", "--quiet", REF], capture_output=True).returncode:
+        return None, f"no board in {store}"
+    return normalize(board_trace(store), change_trace(common, store), []), None
 
 
 # ---------------------------------------------------------------- raw traces as model events, every name, branch and sha made a token

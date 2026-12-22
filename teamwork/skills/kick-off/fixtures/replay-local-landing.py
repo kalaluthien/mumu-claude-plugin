@@ -32,7 +32,6 @@ usage: replay-local-landing.py [--case <name>]   (no argument: every one in turn
   nothing; a tip whose hunk is the approved one at other lines is refused
 - pull-request: on a repository landing by GitHub, `verdict --since <sha> --change <n>`, `<n>` a pull request the `gh` stand-in knows, prints `merge` after a document fix
   and `judge again` after a code fix, and `verdict <class> --change <n> --head <sha> --base <sha>` prints its verdict, keeping no record, while a number neither names exits 1"""
-import json
 import pathlib
 import re
 import sys
@@ -75,8 +74,7 @@ def script(sandbox, path, *argv, cwd=None, check=False, claude=None):
 
 def noted(sandbox, number):
     """The sha the base of the change NUMBER is at, as a judge notes it before reading; a sha naming nothing when the record or the base is gone."""
-    record = sandbox.repository / ".teamwork" / "changes" / f"{number}.json"
-    base = json.loads(record.read_text()).get("base") if record.is_file() else None
+    base = (sandbox.change(number) or {}).get("base")
     return base and rev(sandbox, sandbox.repository, f"refs/heads/{base}") or "0" * 40
 
 
@@ -110,8 +108,7 @@ def bases(sandbox):
 
 
 def change_state(sandbox):
-    file = sandbox.repository / ".teamwork" / "changes" / "1.json"
-    return json.loads(file.read_text())["state"] if file.exists() else None
+    return (sandbox.change(1) or {"state": None})["state"]
 
 
 def merged(sandbox, tree, head, number="1"):
@@ -335,7 +332,7 @@ def case_closed(work):
         script(sandbox, LANDING, "change", sibling(sandbox, tree, n), title, sandbox.work / "cites.md", cwd=tree, check=True)
     for tasks, numbers in ((("7",), [2]), (("8",), [3]), (("7", "8"), [2, 3]), (("1",), [])):
         found = script(sandbox, LANDING, "find", *tasks, cwd=tree)
-        listed = [int(pathlib.Path(line).stem) for line in found.stdout.split()]
+        listed = [int(line.rsplit("/", 1)[-1]) for line in found.stdout.split()]
         if found.returncode or listed != numbers:
             return replay_probe.fail(f"`find {' '.join(tasks)}` exited {found.returncode} and listed {listed}, not {numbers}: {found.stderr}")
     script(sandbox, LANDING, "abandon", "2", "taken over by another task", cwd=tree, claude=["--name", "probe-worker"], check=True)
@@ -353,7 +350,7 @@ def case_closed(work):
     if blank.returncode != 1 or "an abandon names its reason" not in blank.stderr or change_state(sandbox) != "OPEN":
         return replay_probe.fail(f"its own worker's close with a blank reason exited {blank.returncode}: {blank.stdout}{blank.stderr}; the change is {change_state(sandbox)}")
     own = script(sandbox, LANDING, "abandon", "1", "  taken over by another task ", cwd=tree, claude=["--name", "probe-worker"])
-    entry = json.loads((sandbox.repository / ".teamwork" / "changes" / "1.json").read_text())
+    entry = sandbox.change(1)
     if own.returncode or entry["state"] != "CLOSED" or entry.get("mergedAt") or entry.get("reason") != "taken over by another task" \
             or entry.get("headRefOid") != sandbox.git("rev-parse", "probe-worker").strip() or not re.fullmatch(r"\d{4}-\d\d-\d\dT[\d:.]+(Z|[+-]\d\d:?\d\d)", entry.get("closedAt", "")):
         return replay_probe.fail(f"its own worker's close exited {own.returncode}: {own.stdout}{own.stderr}; the change is {entry}")
@@ -404,7 +401,7 @@ def case_pull_request(work):
     code = script(sandbox, LANDING, "verdict", "--since", approved, "--change", "9", cwd=tree)
     unknown = script(sandbox, LANDING, "verdict", "--since", approved, "--change", "8", cwd=tree)
     said = [(done.returncode, done.stdout.split("\n", 1)[0]) for done in (document, gaps, code, unknown)]
-    if said != [(0, "merge"), (0, "approve"), (0, "judge again"), (1, "")] or (sandbox.repository / ".teamwork" / "changes").exists():
+    if said != [(0, "merge"), (0, "approve"), (0, "judge again"), (1, "")] or sandbox.change(1):
         return replay_probe.fail(f"the verdicts on pull request 9 and on no change 8 were {said}: {[done.stderr for done in (document, gaps, code, unknown)]}")
     return 0
 
@@ -462,7 +459,7 @@ def case_approved(work):
     sandbox.git("rebase", "-q", "main", cwd=tree)
     rebased = rev(sandbox, tree, "HEAD")
     run = merged(sandbox, tree, noted, "2")  # the rebased tip has the approved diff
-    took = json.loads((sandbox.repository / ".teamwork" / "changes" / "2.json").read_text()).get("headRefOid")
+    took = sandbox.change(2).get("headRefOid")
     if elsewhere.returncode != 1 or not carried.stdout.startswith("merge") or rewritten.returncode != 1 or "judge the tip again" not in rewritten.stderr \
             or run.returncode or took != rebased:
         return replay_probe.fail(f"the document fix: read elsewhere exited {elsewhere.returncode}, the verdict said {carried.stdout!r}, a rewritten tip's merge"
@@ -529,12 +526,12 @@ def case_finder(work):
     for number, joint in ((2, ";"), (3, ",")):
         replay_probe.write_text(sandbox.work, "joined.md", f"Task: {urls}{number}{joint}{urls}9\n")
         script(sandbox, LANDING, "change", sibling(sandbox, tree, number), "Joined urls", sandbox.work / "joined.md", cwd=tree, check=True)
-    found = [[int(pathlib.Path(line).stem) for line in script(sandbox, LANDING, "find", task, cwd=tree, check=True).stdout.split()] for task in ("2", "3", "9")]
+    found = [[int(line.rsplit("/", 1)[-1]) for line in script(sandbox, LANDING, "find", task, cwd=tree, check=True).stdout.split()] for task in ("2", "3", "9")]
     if found != [[2], [3], []]:
         return replay_probe.fail(f"`find` of 2, 3 and 9 over urls joined by `;` and `,` listed {found}")
     for n in range(4, 11):  # change 10's file name sorts before change 2's
         script(sandbox, LANDING, "change", sibling(sandbox, tree, n), "Later part (task 2)", sandbox.work / "joined.md", cwd=tree, check=True)
-    listed = [int(pathlib.Path(line).stem) for line in script(sandbox, LANDING, "find", "2", cwd=tree, check=True).stdout.split()]
+    listed = [int(line.rsplit("/", 1)[-1]) for line in script(sandbox, LANDING, "find", "2", cwd=tree, check=True).stdout.split()]
     if listed != [2, 4, 5, 6, 7, 8, 9, 10]:
         return replay_probe.fail(f"`find 2` listed {listed}, not in the changes' order")
     outside = work / "outside"
@@ -549,11 +546,10 @@ def case_old_record(work):
     """A change record from before verdicts were kept, which holds no `verdicts`, read by `remove` and `find` as one with none; every record older than 2026-12-02 is so."""
     sandbox = setup(work)
     worker(sandbox)
-    file = sandbox.repository / ".teamwork" / "changes" / "1.json"
-    entry = json.loads(file.read_text())
+    entry = sandbox.change(1)
     del entry["verdicts"]
     entry["state"] = "CLOSED"  # `pulls("closed")`, which `remove` and the heartbeat read, reads every closed one
-    file.write_text(json.dumps(entry))
+    sandbox.put_change(1, entry)
     runs = [script(sandbox, LANDING, *args, cwd=sandbox.repository) for args in (("find", "1"), ("remove", "probe-worker"))]
     if any("Traceback" in run.stderr or "verdicts" in run.stderr for run in runs):
         return replay_probe.fail("an old record broke " + "; ".join(run.stderr.strip()[-200:] for run in runs))

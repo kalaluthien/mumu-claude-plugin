@@ -25,8 +25,8 @@ judge, or one saying `slot: <command in a code span>` whose command, the project
 check never starts outside that slot, `judged` for a `[score]`; its `sha-256` keys the criterion's kind, name and details. Then
 `BLOCKED due: <name>` for a criterion failing with the output an earlier table on the task gave it, `added or reworded since the first table: <n>` and
 `dropped since the first table: <n>` against the task's first table; exit 1 on any `fail`.
-A live check, whose first pipe stage alone runs `claude -p` and which says `watches: <path>...`, saves that stage's output under the git common dir's
-`teamwork-live/`, keyed by the stage and the watched files, and runs the later stages on it, so a fix to them replays it; each new session counts toward the
+A live check, whose first pipe stage alone runs `claude -p` and which says `watches: <path>...`, saves that stage's output in the git common dir's
+`teamwork/live/`, keyed by the stage and the watched files, and runs the later stages on it, so a fix to them replays it; each new session counts toward the
 task's `decide --live-runs <n>`, else 4, per worktree; at the cap the check is not run and `BLOCKED due: live runs` follows.
 `base` runs each `[check]` in an export of the base, `--ref` else the first of `origin/HEAD`, `origin/main`, `main`: `base ok` when its last line is `FAIL`, or
 every output line says a file the export lacks is missing, `wrong base` otherwise, `unclear` for a git check, since the export has no `.git`, or as `run` says; exit 1 on any
@@ -60,6 +60,7 @@ import board  # noqa: E402
 import model  # noqa: E402
 import rules  # noqa: E402
 import shell  # noqa: E402
+import store  # noqa: E402
 
 HEADER = f"{model.INFORM}: {model.CRITERIA_REPORT}"
 CELL = 160
@@ -162,8 +163,9 @@ class Live:
     def __init__(self, root, task, strict=True):
         cap = model.live_runs(task)
         self.cap = LIVE_RUNS if cap is None else cap
-        self.saved = pathlib.Path(git("rev-parse", "--path-format=absolute", "--git-common-dir", cwd=root), "teamwork-live")
-        self.counted = pathlib.Path(git("rev-parse", "--absolute-git-dir", cwd=root), "teamwork-live-runs")
+        folder = store.home() or pathlib.Path(root)
+        self.saved = folder / "live"
+        self.counted = folder / "live-runs" / pathlib.Path(git("rev-parse", "--absolute-git-dir", cwd=root)).name
         self.replayed, self.capped, self.strict, self.lock = 0, False, strict, threading.Lock()
 
     def used(self):
@@ -190,6 +192,7 @@ class Live:
                 return None, CAPPED.format(self.cap)
             else:
                 status, out = run(first, cwd)
+                self.counted.parent.mkdir(parents=True, exist_ok=True)
                 with self.counted.open("a") as counted:
                     counted.write(transcript.name + "\n")
                 if status is None:

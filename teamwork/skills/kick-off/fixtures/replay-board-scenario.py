@@ -199,7 +199,7 @@ def scenario():
         show("answer")
         use("edit", number("task"), "--body", text("edit.md", body_of("task").replace("Do it.", "Do it twice.")), "--reason", "probe the body edit", "--base", sha_of("task"))
         show("edit")
-        lock = box.repository / ".git" / "refs" / "teamwork-blackboard.lock"
+        lock = box.repository / ".git" / "teamwork" / "store.git" / "refs" / "teamwork-blackboard.lock"
         lock.write_text("")
         locked = box.python(USE, "resolve", str(number("task")), "--summary", "probe landed")
         lock.unlink()
@@ -222,7 +222,7 @@ def scenario():
         filed("stopped", "Probe the board stop", replay_probe.BODY)
         use("resolve", number("stopped"), "--summary", "not needed", "--not-planned")
         show("stop")
-        stored = {name: json.loads(box.git("show", f"refs/teamwork-blackboard:{task_number}/task.json"))["state"] for task_number, name in names.items()}
+        stored = {name: json.loads(box.store("show", f"refs/teamwork-blackboard:{task_number}/task.json"))["state"] for task_number, name in names.items()}
         print("stored states: " + ", ".join(f"{name} {state}" for name, state in sorted(stored.items())))
 
 

@@ -16,7 +16,6 @@ per case, then `PASS remove from inside` or `FAIL remove from inside`; exit 1 on
 - `close-timeout`: a close of a session still at work when its wait ends exits 1 and leaves the task it holds naming it.
 
 usage: replay-remove-from-inside.py"""
-import json
 import pathlib
 import shlex
 import sys
@@ -53,7 +52,7 @@ def close_first(cases, box):
     task = box.python(board, "file", "--title", "Probe a held task", "--body", replay_probe.write_text(box.work, "task.md", replay_probe.BODY)).stdout.strip().rsplit("/", 1)[-1].removesuffix(".json")
     box.python(board, "hold", task, "--holders", "probe-closing-worker")
     closing = box.python(SCRIPTS / "use-session.py", "close", "probe-closing-worker", "--remove-worktree", pane="w1:p2", cwd=tree, TEAMWORK_CLOSE_SESSION_TIMEOUT="20")
-    log = box.repository / ".teamwork" / "close-session" / "closed.log"
+    log = box.repository / ".git" / "teamwork" / "close-session" / "closed.log"
     end = time.monotonic() + 40
     while (tree.exists() or "kept" not in (log.read_text() if log.exists() else "")) and time.monotonic() < end:  # the detached close runs on after the call
         time.sleep(0.2)
@@ -95,12 +94,11 @@ def main(args):
         cases.step("live", live.returncode == 2 and tree.is_dir(), [live.returncode, live.stderr])
         box.herdr([])
         filed = box.python(SCRIPTS / "use-landing.py", "change", "probe-other-worker", "Probe change", replay_probe.write_text(work, "body.md", "Probe.\n"), cwd=box.repository)
-        changes = box.repository / ".teamwork" / "changes"  # a second change, merged at the tip by hand, so remove deletes the branch the first is open on
-        (changes / "2.json").write_text(json.dumps({**json.loads((changes / "1.json").read_text()), "number": 2, "state": "CLOSED", "mergedAt": "2026-12-11T00:00:00Z",
-                                                    "headRefOid": box.git("rev-parse", "probe-other-worker").strip()}))
+        # a second change, merged at the tip by hand, so remove deletes the branch the first is open on
+        box.put_change(2, {**box.change(1), "number": 2, "state": "CLOSED", "mergedAt": "2026-12-11T00:00:00Z", "headRefOid": box.git("rev-parse", "probe-other-worker").strip()})
         outside = box.python(SCRIPTS / "use-landing.py", "remove", "probe-other-worker", cwd=box.repository)
-        record = (box.repository / ".teamwork" / "changes" / "1.json").read_text()
-        cases.step("outside", outside.returncode == 0 and not tree.exists() and '"CLOSED"' in record, [filed.stderr, outside.returncode, outside.stdout, outside.stderr, record])
+        record = box.change(1)
+        cases.step("outside", outside.returncode == 0 and not tree.exists() and record["state"] == "CLOSED", [filed.stderr, outside.returncode, outside.stdout, outside.stderr, record])
         close_timeout(cases, box)
         close_first(cases, box)
     return cases.finish()

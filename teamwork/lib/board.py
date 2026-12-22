@@ -1,4 +1,4 @@
-"""The board: the tree of the commit `refs/teamwork-blackboard` names in the current folder's repository, shared by every worktree. A task is a folder
+"""The board: the tree of the commit `refs/teamwork-blackboard` names in the store of the current folder's repository, shared by every worktree. A task is a folder
 `<scope>/<n>/` (`<n>/` at the root) holding `task.json`, `body.md` and `comments/<k>.json`, each a `model` record; a task's parts live in its body.
 Each write is one commit, swapped in only while the ref still names the commit it read, else run again, so concurrent writers never lose a record,
 and every write passes the gate `rules.write_refusals`, signed by the writing session's name. A record read here has `number`, `title`, `body`, `url`,
@@ -8,9 +8,7 @@ import hashlib
 import json
 import os
 import pathlib
-import random
 import re
-import threading
 import urllib.parse
 
 import agent
@@ -19,6 +17,7 @@ import model
 import rules
 import session
 import shell
+import store
 
 SKILL = pathlib.Path(__file__).resolve().parents[1] / "skills" / "kick-off"
 GRAMMAR = SKILL / "references" / "task-grammar.md"
@@ -26,8 +25,6 @@ REF = model.REF
 RECORD = "task.json"
 FLOOR = "floor"  # the number a copied board's newest task had, so no new task reuses one
 LINKS = ("again", "supersedes", "answers")
-TRIES = 100  # 40 writers racing gc on one task needed at most 34 in the probes
-WRITER = {"GIT_AUTHOR_EMAIL": "teamwork@localhost", "GIT_COMMITTER_NAME": "teamwork", "GIT_COMMITTER_EMAIL": "teamwork@localhost"}
 
 
 @functools.cache
@@ -45,7 +42,8 @@ def body_sha(text):
     return hashlib.sha256(text.replace("\r\n", "\n").encode()).hexdigest()[:12]
 
 
-# --- links: `git+file://<git common dir>/refs/teamwork-blackboard/<scope>/<n>`, percent-encoded, then `#comment-<k>`
+# --- links: `git+file://<git common dir>/teamwork/store.git/refs/teamwork-blackboard/<scope>/<n>`, percent-encoded, then `#comment-<k>`; one an older
+# teamwork wrote names the git common dir alone
 
 
 class ForeignRef(ValueError):
@@ -63,7 +61,7 @@ def common():
 
 
 def url(scope, number, comment=None):
-    path = "/".join(part for part in (common(), REF, scope, str(number)) if part)
+    path = "/".join(part for part in (f"{common()}/{store.NAME}/{store.GIT}", REF, scope, str(number)) if part)
     return f"{model.SCHEME}://{urllib.parse.quote(path)}" + (f"#comment-{comment}" if comment is not None else "")
 
 
@@ -82,7 +80,7 @@ def task_ref(text):
     mine = common()
     if parts.scheme != model.SCHEME or not found_ref:
         raise ForeignRef(f"belongs to {parts.netloc or parts.scheme}, not to this board, which is {mine}")
-    if here != mine:
+    if here not in (mine, f"{mine}/{store.NAME}/{store.GIT}"):
         raise ForeignRef(f"belongs to the board of {here}, not to this board, which is {mine}")
     task, comment = model.TASK.fullmatch(tail), re.fullmatch(r"comment-(\d+)", parts.fragment) if parts.fragment else None
     if not task or parts.query or (parts.fragment and not comment):
@@ -132,39 +130,21 @@ def within(folder, scope):
 # --- the store
 
 
-class GitFailed(Exception):
-    pass
+class Board(store.Ref):
+    """The board's ref, with the folder of each task and what each folder holds."""
 
-
-class Store:
-    """The files of the ref's commit, read whole once per commit, with the writes the running change staged, which its reads see first."""
-    pending = None
-    author = None
-
-    def __init__(self):
-        self.common, self.tip, self.files, self.folders, self.places, self.memo = None, None, {}, {}, {}, {}
-
-    def derived(self, key, build):
-        """BUILD's result, kept per KEY until the files change, but built anew inside a change, whose staged files it must see."""
-        if self.pending is not None:
-            return build()
-        if key not in self.memo:
-            self.memo[key] = build()
-        return self.memo[key]
-
-    def read(self, path):
-        if self.pending is not None and path in self.pending:
-            return self.pending[path]
-        if path not in self.files:
-            raise FileNotFoundError(f"{REF}:{path}")
-        return self.files[path]
+    def loaded(self):
+        self.folders, self.places = {}, {}
+        for path in self.files:
+            parts = path.split("/")
+            for depth in range(len(parts)):
+                self.folders.setdefault("/".join(parts[:depth]), set()).add(parts[depth])
+            if parts[-1] == RECORD and len(parts) >= 2 and parts[-2].isdigit():
+                self.places[int(parts[-2])] = "/".join(parts[:-2])
 
     def children(self, folder):
         staged = {path[len(folder) + 1:].split("/")[0] for path in self.pending or {} if path.startswith(folder + "/")}
         return sorted(set(self.folders.get(folder, ())) | staged)
-
-    def stage(self, path, text):
-        self.pending[path] = text
 
     def staged(self):
         """{number: scope} of the tasks the running change has written so far."""
@@ -174,91 +154,12 @@ class Store:
     def place(self, number):
         return self.staged().get(number, self.places.get(number))
 
-    def write(self, change):
-        """CHANGE's result, its staged files kept as one commit; a change made inside another joins it."""
-        if self.pending is not None:
-            return change()
-        result = self.keep(change)
-        shell.touch()  # the task pane and the heartbeat wake on it
-        return result
-
-    def view(self):
-        if self.pending is None:
-            self.refresh()
-
-    def git(self, *args, data=None, env=None, check=True):
-        if self.common is None:
-            if (found := shell.common_folder()) is None:
-                raise LookupError("the git board needs a git repository: run this inside a project's checkout")
-            self.common = str(found)
-        run = shell.run(["git", f"--git-dir={self.common}", *args], capture_output=True, input=data, env={**os.environ, **(env or {})})
-        if check and run.returncode:
-            raise GitFailed(f"git {args[0]}: {run.stderr.decode(errors='replace').strip()}")
-        return run
-
-    def refresh(self):
-        tip = self.git("rev-parse", "-q", "--verify", f"{REF}^{{commit}}", check=False).stdout.decode().strip()
-        if tip == self.tip:
-            return
-        entries = [line.split("\t", 1) for line in self.git("ls-tree", "-r", "-z", tip).stdout.decode().split("\0") if line] if tip else []
-        ids = [head.split()[2] for head, _ in entries]
-        output = self.git("cat-file", "--batch", data="".join(f"{blob}\n" for blob in ids).encode()).stdout if ids else b""
-        files, at = {}, 0
-        for _, path in entries:
-            end = output.index(b"\n", at)
-            size = int(output[at:end].split()[2])
-            files[path], at = output[end + 1:end + 1 + size].decode(), end + 2 + size
-        self.folders, self.places = {}, {}
-        for path in files:
-            parts = path.split("/")
-            for depth in range(len(parts)):
-                self.folders.setdefault("/".join(parts[:depth]), set()).add(parts[depth])
-            if parts[-1] == RECORD and len(parts) >= 2 and parts[-2].isdigit():
-                self.places[int(parts[-2])] = "/".join(parts[:-2])
-        self.tip, self.files, self.memo = tip, files, {}
-
     def url(self, path):
         scope, _, number = path.rpartition("/")
         return url(scope, int(number))
 
-    def commit(self, staged):
-        """A commit on the read tip with STAGED over its tree, built in an index of its own, since the checkout's index is the person's."""
-        index = pathlib.Path(self.common) / f"teamwork-board-index-{os.getpid()}-{threading.get_ident()}"
-        env = {"GIT_INDEX_FILE": str(index), **WRITER, "GIT_AUTHOR_NAME": self.author or "teamwork"}
-        try:
-            self.git("read-tree", *([self.tip] if self.tip else ["--empty"]), env=env)
-            listing = "".join(f"100644 {self.git('hash-object', '-w', '--stdin', data=text.encode()).stdout.decode().strip()}\t{path}\n" for path, text in staged.items())
-            self.git("update-index", "--index-info", data=listing.encode(), env=env)
-            tree = self.git("write-tree", env=env).stdout.decode().strip()
-            message = "write " + ", ".join(staged)
-            return self.git("commit-tree", tree, *(["-p", self.tip] if self.tip else []), "-m", message, env=env).stdout.decode().strip(), message
-        finally:
-            index.unlink(missing_ok=True)
 
-    def keep(self, change):
-        """Runs CHANGE on the newest board and swaps its commit in, again from the newer board on any git failure, since a lost race and gc both surface as one."""
-        failure = None
-        for _ in range(TRIES):
-            self.refresh()
-            self.pending = {}
-            try:
-                result = change()
-                staged = self.pending
-            finally:
-                self.pending = None
-            if not staged:
-                return result
-            try:
-                new, message = self.commit(staged)
-                self.git("update-ref", "--create-reflog", "-m", message, REF, new, self.tip or "")
-                return result
-            except GitFailed as e:
-                failure = e
-            threading.Event().wait(random.uniform(0, 0.02))
-        raise LookupError(f"the board write failed {TRIES} times; the last failure: {failure}")
-
-
-STORE = Store()
+STORE = Board(REF)
 
 
 def numbers():
