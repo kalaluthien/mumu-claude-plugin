@@ -11,6 +11,7 @@ usage: use-landing.py read <change>
 usage: use-landing.py verdict [<class>...] [--change <n> --head <sha> --base <sha>]
 usage: use-landing.py verdict --since <sha> [--change <n>]
 usage: use-landing.py merge <change> <sha>
+usage: use-landing.py queue
 usage: use-landing.py abandon <change> <reason>
 usage: use-landing.py accept <change> --owner-said <file>
 usage: use-landing.py find <task>...
@@ -22,7 +23,8 @@ branch with commits no merged change holds or one NAME does not own (`<name>` or
 its name owns, abandoning an open change on it, keeping an unclean worktree and an unmerged branch; from inside one, or while its session lives, it removes
 nothing, exit 2. `change` takes a branch no open change holds, and with `merge` only from a worker owning the branch or a session in no team, never a
 manager, though a worker holding a task the change cites merges it too, as on a handoff. `merge` takes a sha whose newest kept verdict is `approve`,
-and refuses while a task the change cites has an open question to the owner.
+and refuses while a task the change cites has an open question to the owner; merges started
+together land one after another, and `queue` prints them in the order they land.
 `read` prints a change's record: its branch, base, verdicts and body. `<change>` is a number or the url `change` printed.
 `accept` keeps the owner's words that a merge with no `approve` verdict stands, so the heartbeat stops naming it; only a manager runs it, with words the owner typed
 or picked in its session.
@@ -117,10 +119,23 @@ def verdict(options):
 
 def merge(options):
     writer = agent.writer()
-    if waits := [question["ask"]["url"] for number in sorted(rules.cited(landing.opened(options.change))) if (task := board.fresh(number))
-                 for question in model.open_questions(task) if question["fields"].get("asks") == "owner"]:
-        raise LookupError(f"change {options.change} stays open: its task asks the owner at {', '.join(waits)}; merge once `decide --by owner --answers <that url>` records the answer")
-    print(landing.merge(options.change, options.sha, writer, [task["number"] for task in board.tasks("open") or [] if rules.holds(task, writer.name)]))
+
+    def holds_now(entry):
+        """The open tasks WRITER holds; LookupError while a task the change ENTRY cites waits on the owner."""
+        if waits := [question["ask"]["url"] for number in sorted(rules.cited(entry)) if (task := board.fresh(number))
+                     for question in model.open_questions(task) if question["fields"].get("asks") == "owner"]:
+            raise LookupError(f"change {options.change} stays open: its task asks the owner at {', '.join(waits)}; merge once `decide --by owner --answers <that url>` records the answer")
+        return [task["number"] for task in board.tasks("open") or [] if rules.holds(task, writer.name)]
+    print(landing.merge(options.change, options.sha, writer, holds_now))
+
+
+def queue(_options):
+    found = landing.tickets()
+    if not found:
+        print("no merge is under way")
+    for ticket in found:
+        state = "past its limit, so the next one passes it" if landing.passed(ticket) else f"landing since {shell.stamp(ticket['turn'])}" if ticket["turn"] else "waiting"
+        print(f"change {ticket['change']}{' by ' + ticket['by'] if ticket['by'] else ''}: {state}, asked {ticket['at']}")
 
 
 def abandon(options):
@@ -189,6 +204,6 @@ def gap(text):
 
 
 shell.command(__doc__, {"add": (add, "<name> <base> <branch>?"), "remove": (remove, "<name>+"), "change": (change, "<branch> <title> <body-file> <base>?"),
-                        "read": (read, "<change>"), "verdict": (verdict, "<class>... --change= --head= --base= --since="), "merge": (merge, "<change> <sha>"), "abandon": (abandon, "<change> <reason>"), "accept": (accept, "<change> --owner-said=!"), "find": (find, "<task>+"),
+                        "read": (read, "<change>"), "verdict": (verdict, "<class>... --change= --head= --base= --since="), "merge": (merge, "<change> <sha>"), "queue": (queue, ""), "abandon": (abandon, "<change> <reason>"), "accept": (accept, "<change> --owner-said=!"), "find": (find, "<task>+"),
                         "overlaps": (overlaps, "--ref= <file>..."), "strategy": (strategy, "--ref= --refactor <file>...")},
               types={"change": landing.number_of, "task": number, "class": gap})

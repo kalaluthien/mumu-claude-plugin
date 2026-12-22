@@ -2,7 +2,7 @@
 # /// script
 # requires-python = ">=3.14"
 # ///
-"""Run the repository's whole check on a merged tree, which a landing onto a base that moved since the judged head asks for before it pushes.
+"""Run the repository's whole check on a merged tree, which a landing onto a base that moved since a judge first read the change asks for before it pushes.
 
 usage: check-merge.py <base-rev> <merge-rev>
 
