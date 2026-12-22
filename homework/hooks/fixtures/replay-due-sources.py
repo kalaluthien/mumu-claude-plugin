@@ -7,8 +7,9 @@
 usage: replay-due-sources.py
 
 Cases: retro is due at 25 calls and then after 100 more, a call repeated in a request's record counted once; a stop the hook caused, an SDK session,
-a folder in no repository, a hung `git` and HOMEWORK_WRAP_UP=off ask nothing; a new module in a copy's `lib/due/` is asked with no other edit; stops
-and an `ended` that run at once lose none of each other's changes; and `--help`, a wrong call and a missing data folder answer as the usage says."""
+a folder in no repository, a hung `git` and HOMEWORK_WRAP_UP=off ask nothing; a new module in a copy's `lib/due/` is asked with no other edit; an
+`ended` changes only the part of a source that takes it; stops and an `ended` that run at once lose none of each other's changes; and `--help`, a wrong call
+and a missing data folder answer as the usage says."""
 import json
 import os
 import pathlib
@@ -77,6 +78,13 @@ def main(args):
         said("s3", 1, hook=copy / "hooks/signal-wrap-up.py")
         text = said("s3", 1, hook=copy / "hooks/signal-wrap-up.py")
         case("a new source is asked with no other edit, its part kept", "garden due, seen 2." in text, text)
+
+        before = kept()
+        refused = subprocess.run([sys.executable, str(HOOK), "ended", "retro"], capture_output=True, text=True, env=environment)
+        case("a source with no `ended` is told so by name, and every session's count stays", refused.returncode == 0 and "retro takes no `ended`" in refused.stdout
+             and kept() == before and said("s1", 126) == "", refused.stdout + refused.stderr)
+        subprocess.run([sys.executable, str(HOOK), "ended", "dream"], capture_output=True, env=environment)
+        case("an `ended` changes only its own source's part", kept()["retro"] == before["retro"] and kept()["dream"]["since"] > before["dream"]["since"])
 
         runs = [start(f"many-{number}", 25) for number in range(AT_ONCE)]
         runs.append(subprocess.Popen([sys.executable, str(HOOK), "ended", "dream"], stdout=subprocess.PIPE, text=True, env=environment))

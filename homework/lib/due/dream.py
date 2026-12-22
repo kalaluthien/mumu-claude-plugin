@@ -26,3 +26,9 @@ def due(stop, kept):
         return None
     asked.append(stop.session)
     return f"{files} memory files changed since the last, of {LIMIT}"
+
+
+def ended(kept):
+    """Count the changed files from now on, and let every session be asked for the next dream."""
+    kept.clear()
+    kept["since"] = time.time()

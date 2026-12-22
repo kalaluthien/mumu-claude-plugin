@@ -17,5 +17,5 @@ The terms homework learns with. None but the two defaults below names a kind of 
 
 ## Rules
 
-- **Three layers**: this file and the `lib/` modules several parts share are the model, `SKILL.md` and the hooks the control, and each policy, with the scripts and modules only it uses, such as its own in `lib/due/`, the policies. A new kind of memory or a new policy changes only policies.
+- **Three layers**: this file and the `lib/` modules several parts share are the model, `SKILL.md` and the Stop hook the control, and each policy, with the scripts, modules and other hooks only it uses, such as its module in `lib/due/`, the policies. A new kind of memory or a new policy changes only policies.
 - **Defaults**: a project with no place for a finding gets it in its `AGENTS.md`, and a finding of no one project goes in the auto-memory.

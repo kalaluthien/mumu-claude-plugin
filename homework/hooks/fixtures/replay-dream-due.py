@@ -9,7 +9,7 @@ usage: replay-dream-due.py
 
 A dream is due once 8 memory files changed since the count began: files a command writes count, in the home, a folder under it and a project's own
 memory folder, never a read, an index or a dead link, a folder linked beside itself once. It is asked once a session, never while another dream runs,
-before a look aged, or with no memory home, and its end starts the count again. Standard library only, Python 3.14."""
+before a look aged, or with no memory home, and its end starts the count, and the asks, again. Standard library only, Python 3.14."""
 
 import json
 import os
@@ -83,6 +83,14 @@ def main(args):
         case("another-session-is-asked", "s2", 8)
         subprocess.run([sys.executable, str(HOOK), "ended", "dream"], check=True, capture_output=True, env=environment)
         case("a-dream-starts-the-count-again", "s3", 0)
+        for number in range(8):
+            (home / f"new-{number}.md").write_text("a later lesson\n")
+            os.utime(home / f"new-{number}.md", (time.time() + 60,) * 2)  # after the end, however coarse the disk's clock
+        case("a-session-asked-before-is-asked-for-the-next-dream", "s1", 8)
+        fresh = root / "fresh"
+        run = subprocess.run([sys.executable, str(HOOK), "ended", "dream"], capture_output=True, text=True, env={**environment, "CLAUDE_PLUGIN_DATA": str(fresh)})
+        held.append(run.returncode == 0 and "since" in json.loads((fresh / "due.json").read_text())["dream"])
+        print("ok an-end-with-no-count-kept-starts-one" if held[-1] else f"FAIL an-end-with-no-count-kept-starts-one: {run.stderr}")
     print("PASS" if all(held) else "FAIL")
     return 0 if all(held) else 1
 
