@@ -99,7 +99,7 @@ def main(args):
         text = listed(environment, rich / "cache", cwd=plain)
         step("an ignored folder shows none of the prose around it", f"code {rich}/cache: change it never: ignored" in text and f"place {rich}" not in text, text)
         linked = project(root, "linked", ["docs/own.md", "docs/fixed.md", "wiki/GUIDE.md"])
-        project(linked, "vendor", ["GUIDE.md"], "https://github.com/someone/vendor.git")  # another owner's clone inside the project
+        project(linked, "vendor", ["GUIDE.md"], "https://github.com/someone/vendor.git")
         (linked / "docs/theirs.md").symlink_to("../vendor/GUIDE.md")
         (linked / "docs/outside.md").symlink_to(other / "AGENTS.md")
         (linked / "docs/gone.md").write_text("words\n")

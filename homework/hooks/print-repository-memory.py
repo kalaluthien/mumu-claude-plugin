@@ -41,8 +41,8 @@ def main(args):
         text = index.read_text(encoding="utf-8", errors="replace").rstrip()
     except OSError:
         return 0
-    # a title alone holds no lesson, so printing it spends start-up context on nothing
-    if memory.index_words(text):
+    lessons = memory.index_words(text)
+    if lessons:
         print(text)
     return 0
 

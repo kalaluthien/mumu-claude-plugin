@@ -1,4 +1,3 @@
-"""Read a Claude Code session transcript: its entries, their blocks and times."""
 import glob
 import json
 import os
@@ -7,17 +6,14 @@ from datetime import datetime
 
 import claude_config
 
-# one constant, so the hook's sentence and the retro's search for it cannot drift apart
 SIGNAL = "Wrap-up signal:"
-# the words code writes when it refuses a step (a hook, a permission check, the auto mode classifier, a script that
-# posts or runs nothing); one constant, so the retro and the dream count the same refusals as handled
+# what Claude Code, its auto mode classifier and the hooks and scripts here print when they refuse a step
 REFUSED_BY_CODE = re.compile(r"hook error|<tool_use_error>Blocked|denied by (?:the )?(?:Claude Code )?auto mode|denied by a built-in"
                              r"|Blocked by classifier|classifier denied|Permission (?:to use \w+|for this \w+)\b.{0,300}? has been denied"
                              r"|requested permissions|contains multiple operations|requires approval|nothing in this command ran|nothing posted")
 
 
 def entries_of(path):
-    """The transcript's entries, None when it cannot be read."""
     try:
         with open(path, encoding="utf-8", errors="ignore") as handle:
             lines = handle.readlines()
@@ -33,7 +29,7 @@ def entries_of(path):
 
 
 def blocks_of(entry, kind):
-    """The blocks of one kind in a reply or a message; a request's record, which repeats earlier ones, holds none."""
+    # Claude Code also records each request, which repeats the blocks of earlier entries
     if entry.get("type", "user") not in ("assistant", "user"):
         return []
     body = (entry.get("message") or {}).get("content")
@@ -46,7 +42,6 @@ def text_of(block):
 
 
 def loaded(entries):
-    """The path of each file the session's start loaded into its context, once each, in order."""
     attachments = [entry.get("attachment") or {} for entry in entries]
     return list(dict.fromkeys(file["path"] for attachment in attachments if attachment.get("type") == "instructions"
                               for file in attachment.get("files") or [] if isinstance(file, dict) and file.get("path")))
@@ -64,13 +59,11 @@ def is_stop(entry):
 
 
 def asked_at(entry, source):
-    """Whether this stop entry carries the hook's ask for a source, which leaves what another source was asked for unlooked at."""
     said = " ".join(entry.get("hookErrors") or [])
     return is_stop(entry) and SIGNAL in said and f"{source} due" in said
 
 
 def find(session):
-    """The transcript of a session id, or the path itself when one is given."""
     if os.path.exists(session):
         return session
     found = glob.glob(os.path.join(glob.escape(str(claude_config.folder())), "projects", "*", f"{glob.escape(session)}.jsonl"))

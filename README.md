@@ -112,7 +112,7 @@ Homework makes each session keep what it learned, a **lesson**, where the next s
 
 ### Dream: the memory clean-up
 
-A **dream** needs 8 or more changed memory files, and a last look for repeated mistakes at least a day old or for your work preferences at least a week old. It backs memory up and reads recent sessions of every project on your machine. It then tidies every memory folder. Each fix it finds outside memory ends without asking you: made, written where that project keeps its open work, or sent to the session that holds it. One that widens a permission or weakens a guard is only written down. The [dream playbook](homework/skills/wrap-up/references/dream.md) lists each step.
+A **dream** needs 8 or more changed memory files, and a last look for repeated mistakes at least a day old or for your work preferences at least a week old. It backs memory up and reads recent sessions of every project on your machine. It then tidies every memory folder. It also reads the code of the project it runs in, the files changed most often first, for comments that only repeat the code and names that no longer match it. Each fix it finds outside memory ends without asking you: made, written where that project keeps its open work, or sent to the session that holds it. One that widens a permission or weakens a guard is only written down. The [dream playbook](homework/skills/wrap-up/references/dream.md) lists each step.
 
 A session that cannot run workflows opens a separate Dreamer session in a new herdr tab, or a new hc terminal in hc. Outside both, it asks you to start that session yourself.
 

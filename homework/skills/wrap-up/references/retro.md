@@ -14,6 +14,7 @@ Find what this session learned.
    - **Steering size**: an instruction file grown large: move detail out, behind a pointer.
    - **No-ops**: an instruction that changed no behaviour: cut it.
    - **Tool economy**: an expensive call that a cheaper command would answer.
+   - **Code**: a comment or name in code this session read or changed that goes or misleads, as [code.md](tactics/code.md#domain) says: one finding per file.
    - **Information access**: a fact the agent could not reach: give it read access.
    - **Steering**: an `owner` or `override` candidate, where the owner corrected or redirected: the instruction or default that would have made it unneeded.
    - **Interface**: a `guard` candidate is handled, so drop it unless the same refusal came again or the code refused a right step. Each `refusal`, `failure` or `hook` candidate, and any other tool, script or hook whose usage line or message misled or cost a step, is a finding about that tool, or is dropped with a reason.

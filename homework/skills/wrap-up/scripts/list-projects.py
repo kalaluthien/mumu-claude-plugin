@@ -69,7 +69,7 @@ def main(args):
             cwd = cwd_of(path)
             if cwd:
                 seen.add(cwd)
-    roots = sorted({str(memory_home.checkout(cwd)) for cwd in seen if os.path.isdir(cwd)})
+    roots = sorted({str(memory_home.main_checkout(cwd)) for cwd in seen if os.path.isdir(cwd)})
     roots = [root for root in roots if not temporary(root)]
     for root in roots:
         print(f"project {root}")

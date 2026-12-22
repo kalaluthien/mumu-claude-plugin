@@ -26,12 +26,11 @@ import transcript  # noqa: E402
 
 TACTICS = pathlib.Path(__file__).resolve().parents[1] / "references/tactics"
 PROSE = (".md", ".mdx", ".rst", ".adoc")
-MOST_FOLDERS = 40  # past this a project's folders fold one level higher, so the list stays readable
+MOST_FOLDERS = 40  # a list longer than this is hard to read
 
 
 @functools.cache
 def login():
-    """The account `gh` is signed in to, empty when it cannot tell."""
     try:
         run = subprocess.run(["gh", "api", "user", "-q", ".login"], capture_output=True, text=True, timeout=10)
     except (OSError, subprocess.SubprocessError):
@@ -39,16 +38,15 @@ def login():
     return run.stdout.strip() if run.returncode == 0 else ""
 
 
-def way(path, loaded=False):
-    """How a change lands at path; a file that loads at start and that no repository tracks is the session's own."""
-    path = path.resolve()  # a link's change lands where it points
+def way(path, own=False):
+    path = path.resolve()
     folder = path if path.is_dir() else path.parent
     if not os.access(path, os.W_OK):
         return "never: read-only"
     top = memory_home.git(folder, "rev-parse", "--show-toplevel")
     ignored = top and memory_home.git(top, "check-ignore", str(path))
     if not top or ignored:
-        return "in place" if loaded else f"never: ignored by {top}" if top else "never: in no repository"
+        return "in place" if own else f"never: ignored by {top}" if top else "never: in no repository"
     url = memory_home.git(top, "remote", "get-url", "origin")
     if url and (memory_home.owner(url) or "?").lower() != login().lower():
         return f"never: origin {url} is not {login() or 'known to be'} yours"
@@ -64,8 +62,6 @@ def prose(folder):
 
 
 def tracked(top, skip):
-    """The prose a project tracks by place: a file at its root or a read-only one alone, any other by the first two folders of its path; one reached
-    through a link, its own or a folder's above it, is no place, since its target is one where it is tracked."""
     top = top.resolve()
     paths = [pathlib.PurePath(name) for name in memory_home.git(top, "ls-files", "-z").split("\0") if name.endswith(PROSE)]
     paths = [path for path in paths if (top / path).is_file() and (top / path).resolve() == top / path and top / path not in skip]
@@ -102,10 +98,10 @@ def main(args):
     entries = transcript.entries_of(transcript.find(session) or "") if session else None
     loaded = [path for path in map(pathlib.Path, transcript.loaded(entries or [])) if path.is_file()]
     for path in loaded:
-        show(path, "loads at start", [path], way(path, loaded=True))
+        show(path, "loads at start", [path], way(path, own=True))
     for folder in memory_home.folders(folders[0]):
         files = [path for path in prose(folder) if path not in loaded]
-        show(folder, "read on demand", files, way(folder, loaded=True) if folder.is_dir() else "in place, making it")
+        show(folder, "read on demand", files, way(folder, own=True) if folder.is_dir() else "in place, making it")
     for folder in folders:
         top = memory_home.git(folder, "rev-parse", "--show-toplevel")
         how = way(folder)

@@ -33,10 +33,8 @@ def main(args):
     if target.exists():
         print(f"not moved: {target} exists; merge the two by hand", file=sys.stderr)
         return 1
-    # only the line whose own link is the file, so a line that mentions it in its text stays
     link = re.compile(rf"^\s*[-*] \[[^\]]*\]\({re.escape(source.name)}\)")
     source_index, destination_index = source.parent / INDEX, destination / INDEX
-    # both indexes are read before the first change, so an unreadable one leaves every file as it was
     try:
         lines = source_index.read_text(encoding="utf-8").splitlines(keepends=True) if source_index.is_file() else []
         before = destination_index.read_text(encoding="utf-8") if destination_index.is_file() else ""
