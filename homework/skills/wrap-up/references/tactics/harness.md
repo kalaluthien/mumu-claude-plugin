@@ -1,6 +1,6 @@
 # Harness
 
-Use when the change is to what steers or serves an agent: a skill, a hook, a script or tool it calls, a workflow, a setting or a brief.
+Use when the part at fault steers or serves an agent, ahead of the code and document tactics: what a skill, hook, workflow, setting, brief, or script or tool an agent calls does or says, its comments and names aside; or when a procedure worked.
 
 ## Steps
 
@@ -10,4 +10,4 @@ Use when the change is to what steers or serves an agent: a skill, a hook, a scr
 
 ## Rules
 
-- **Never loosen**: a change here may narrow what an agent can do, never widen it.
+- **Never loosen**: a change here may narrow what an agent can do, never widen it: register or delegate one that would, its reason and `Reproduce:` written in it.
