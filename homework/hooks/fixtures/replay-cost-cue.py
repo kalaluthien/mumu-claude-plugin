@@ -7,7 +7,7 @@ as the last line when all hold, else `FAIL`.
 
 usage: replay-cost-cue.py
 
-Cases: a stop under the limit counts its replies, never one written before the count began, and asks nothing; a stop past the limit, with the hours passed, asks with `cost report due`, leaving the session's retro ask unspent;
+Cases: a stop under the limit counts its replies, never one written before the count began, and asks nothing; a stop past the limit, with the hours passed, asks with `cost due`, leaving the session's retro ask unspent;
 a stop past the limit within the hours of the last cue asks nothing; a subagent's lines count once across stops; a stop the hook itself
 caused counts its spend but never cues; a kept cost report starts the count again; and `/.homework/` lands in the repository's
 `info/exclude` once. Standard library only, Python 3.14."""
@@ -62,8 +62,9 @@ def main(args):
             """Append REPLIES new replies and a stop, run the hook, and return what it printed."""
             lines.extend(reply(next(counter)) for _ in range(replies))
             transcript.write_text("".join(json.dumps(line) + "\n" for line in lines))
-            environment = {**os.environ, "CLAUDE_CONFIG_DIR": str(config), "HOMEWORK_COST_LIMIT": limit, "HOMEWORK_COST_HOURS": hours}
-            environment.pop("HOMEWORK_WRAP_UP", None)
+            environment = {**os.environ, "CLAUDE_CONFIG_DIR": str(config), "CLAUDE_PLUGIN_DATA": str(root / "data"), "HOMEWORK_COST_LIMIT": limit, "HOMEWORK_COST_HOURS": hours}
+            for name in ("HOMEWORK_WRAP_UP", "HOMEWORK_DATA"):
+                environment.pop(name, None)
             payload = {"session_id": "s1", "transcript_path": str(transcript), "cwd": str(repository), "stop_hook_active": active}
             done = subprocess.run([sys.executable, str(HOOK)], input=json.dumps(payload), capture_output=True, text=True, env=environment, timeout=60)
             lines.append({"type": "system", "subtype": "stop_hook_summary", "hookErrors": [done.stdout]})
@@ -78,22 +79,20 @@ def main(args):
         case("a stop under the limit counts its replies and asks nothing", said == "" and spent() == 2 * REPLY_DOLLARS, f"{said!r} {spent()}")
         (subagents / "agent-1.jsonl").write_text(json.dumps(reply(500)) + "\n" + json.dumps(reply(501)) + "\n")
         said = stop(3)
-        case("a stop past the limit asks for a cost report", "cost report due: $140 spent" in said, said)
-        asked = json.loads((home.parent / "memory.wrap-up.json").read_text())["asked"]
+        case("a stop past the limit asks for a cost report", "cost due, $140 spent" in said, said)
+        asked = json.loads((root / "data" / "due.json").read_text())["retro"]
         case("a cost cue alone leaves the session's retro ask unspent", "s1" not in asked, str(asked))
         said = stop(0)
         case("a subagent's lines count once across stops", spent() == 7 * REPLY_DOLLARS, str(spent()))
-        for _ in range(4):  # past the hook's gap after its own ask
-            stop(0, limit="100", hours="1")
         # the count began long ago, so only the last cue's time can hold the next one back
         state = json.loads(ledger.read_text())
         ledger.write_text(json.dumps(dict(state, since=0.0)))
         said = stop(1, hours="1")
-        case("a stop within the hours of the last cue asks nothing", "cost report due" not in said and json.loads(ledger.read_text())["cued"] == state["cued"], said)
+        case("a stop within the hours of the last cue asks nothing", "cost due" not in said and json.loads(ledger.read_text())["cued"] == state["cued"], said)
         cued = json.loads(ledger.read_text())["cued"]
         said = stop(1, active=True)
         case("a stop the hook caused counts its spend but never cues",
-             "cost report due" not in said and json.loads(ledger.read_text())["cued"] == cued and spent() == 9 * REPLY_DOLLARS, f"{said!r} {spent()}")
+             "cost due" not in said and json.loads(ledger.read_text())["cued"] == cued and spent() == 9 * REPLY_DOLLARS, f"{said!r} {spent()}")
         shelf = repository / ".homework" / "cost-reports" / "repository"
         shelf.mkdir(parents=True)
         (shelf / "2026-12-12T0000.json").write_text("{}")

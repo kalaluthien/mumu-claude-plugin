@@ -110,7 +110,7 @@ def start_on_hc(name, prompt, data):
             return 1
         time.sleep(START_POLL)
     hc("send", address, "--json", prompt)
-    print(f"started {name} in hc terminal {address}; it runs the dream and asks the owner there")
+    print(f"started {name} in hc terminal {address}; it runs the dream there")
     return 0
 
 
@@ -172,7 +172,7 @@ def main(args):
         print(f"failed to start {name}: {tab.get('error') or started.get('error') or started}")
         return 1
     herdr("agent", "prompt", new_pane, prompt)
-    print(f"started {name} in pane {new_pane}; it runs the dream and asks the owner there")
+    print(f"started {name} in pane {new_pane}; it runs the dream there")
     return 0
 
 

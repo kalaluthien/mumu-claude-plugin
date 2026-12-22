@@ -16,8 +16,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "lib"))
 import memory  # noqa: E402
 import memory_home  # noqa: E402
 
-SENTENCE = ("Memory: a lesson goes in the auto-memory root, {root}/, one file each; only a lesson wrong or harmful outside "
-            "{repository} goes in {folder}/, its index line in {folder}/MEMORY.md.")
+SENTENCE = "Memory: a lesson goes in {root}/; only one wrong or harmful outside {repository} goes in {folder}/, with its own MEMORY.md."
 
 
 def main(args):

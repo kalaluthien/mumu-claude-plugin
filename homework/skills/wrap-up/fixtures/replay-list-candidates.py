@@ -53,6 +53,13 @@ def main(args):
         done = run(transcript(folder, ["Which one?"], {"Which one?": "B"}))
         step("a transcript with only a string question finishes with no candidate",
              done.returncode == 0 and "candidates: 0" in done.stdout, done.stdout + done.stderr)
+        for source, wanted in (("retro", 0), ("dream", 1)):
+            path = transcript(folder, [asked], {"Which one?": "B"})
+            with open(path, "a") as out:
+                for said in ([f"Wrap-up signal: {source} due, a reason."], []):
+                    out.write(json.dumps({"type": "system", "subtype": "stop_hook_summary", "hookErrors": said}) + "\n")
+            done = run(path)
+            step(f"work before an ask for {source} alone leaves {wanted} candidates", f"candidates: {wanted}" in done.stdout, done.stdout + done.stderr)
     print(f"probe: {sum(results)} of {len(results)} steps pass")
     return 0 if all(results) else 1
 

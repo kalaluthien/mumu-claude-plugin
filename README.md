@@ -92,7 +92,7 @@ Paperwork describes a subject, such as code, a process or requirements, so that 
 
 ## Homework
 
-Homework makes each session keep what it learned, a **lesson**, where the next session will read it. Claude Code keeps an auto-memory: note files a session reads before it acts, listed in a `MEMORY.md` index. Homework adds each lesson to that memory once, and cleans up older notes now and then.
+Homework makes each session keep what it learned, a **lesson**, where the next session will read it. Claude Code keeps an auto-memory: note files a session reads before it acts, listed in a `MEMORY.md` index. Homework adds each lesson once, to that memory or to the project document that should say it, and cleans up older notes now and then.
 
 **Needs**: Claude Code 2.1.224 or later; macOS or Linux; `git`; GitHub's `gh` tool, signed in; herdr or hc, only for the memory clean-up below.
 
@@ -106,13 +106,13 @@ Homework makes each session keep what it learned, a **lesson**, where the next s
    ```
 
    Every project's sessions now read and write that folder, so copy in any older notes you want to keep. The memory scripts exit with a message naming this setting until you set it.
-3. Correct a session and say "keep this as a lesson". It runs a **retro**: it reviews what went wrong, then files each lesson in the folder.
+3. Correct a session and say "keep this as a lesson". It runs a **retro**: it reviews what went wrong, then puts each lesson in the folder, or in the project's own document or code when it holds only there.
 4. Or work as usual. When a session in a git repository stops after enough happened, a hook asks it for a retro with a line that starts `Wrap-up signal:`.
-5. Read `~/.claude/memory/MEMORY.md` to see what was kept. Each situation is one file with its lessons under it.
+5. Read `~/.claude/memory/MEMORY.md` to see what was kept there. Each situation is one file with its lessons under it.
 
 ### Dream: the memory clean-up
 
-A **dream** needs 8 or more changed memory files, and a last look for repeated mistakes at least a day old or for your work preferences at least a week old. It backs memory up and reads recent sessions of every project on your machine. It then tidies every memory folder. Before it hands over a repeat, a preference or a fix that widens a permission or a guard, it asks you with numbered choices. The [dream playbook](homework/skills/wrap-up/references/dream.md) lists each step.
+A **dream** needs 8 or more changed memory files, and a last look for repeated mistakes at least a day old or for your work preferences at least a week old. It backs memory up and reads recent sessions of every project on your machine. It then tidies every memory folder. Each fix it finds outside memory ends without asking you: made, written where that project keeps its open work, or sent to the session that holds it. One that widens a permission or weakens a guard is only written down. The [dream playbook](homework/skills/wrap-up/references/dream.md) lists each step.
 
 A session that cannot run workflows opens a separate Dreamer session in a new herdr tab, or a new hc terminal in hc. Outside both, it asks you to start that session yourself.
 
@@ -123,15 +123,15 @@ You call none of these.
 | part | when it runs | what it does |
 | --- | --- | --- |
 | [`print-repository-memory.py`](homework/hooks/print-repository-memory.py) hook | a session starts | tells the session where lessons go, and shows the index of lessons true only in this repository |
-| [`signal-wrap-up.py`](homework/hooks/signal-wrap-up.py) hook | a session in a git repository stops | asks for a retro after enough failed or total tool calls, or at the first stop from the session's 25th call on, and counts changed memory files |
+| [`signal-wrap-up.py`](homework/hooks/signal-wrap-up.py) hook | a session in a git repository stops | asks for a retro at the session's 25th tool call and after each further 100, for a dream when one is due, and for a cost report when the spend passed its limit |
 | [`homework:dreaming-workflow`](homework/workflows/dreaming-workflow.js) | a dream starts | maps recent sessions, digs into the most repeated mistakes and your preferences, and tidies every memory folder |
 
 ### What gets written where
 
 - **A lesson true in every project**: the shared memory folder.
 - **A lesson wrong or harmful outside one repository**: `<memory folder>/<repo>/`, where `<repo>` is the origin's name, else the checkout's folder name.
-- **A lesson about a skill**: memory, marked `skill:`, until a dream asks what to do with it.
-- **A fix to a hook, script or instruction file**: the project's own repository, landed the way that project takes changes. For a repository that is not yours, it works around the fault in what you manage, else writes a patch for you to apply.
+- **A lesson one project's document should hold**: that document, such as `AGENTS.md`, `docs/`, a wiki or a skill, whatever the project has and you may change.
+- **A fix to code, a hook, a skill or a document**: the project's own repository, landed the way that project takes changes. For a repository that is not yours, it works around the fault in what you manage, else leaves a patch in the plugin's data folder.
 - **History of every retro and dream**: `~/.claude/memory.git`, a bare git directory beside the folder. `git --git-dir ~/.claude/memory.git log -p` shows each change. It keeps a credential once written, so delete it to purge one.
 - **Dream digests**: the plugin's data folder, readable by you alone, with key-like strings of GitHub, Anthropic, OpenAI, Slack and AWS masked.
 

@@ -6,7 +6,7 @@
 
 usage: list-candidates.py [<transcript|session>]   the session in CLAUDE_CODE_SESSION_ID by default
 
-The candidates are the work since the stop that ended the last wrap-up the hook
+The candidates are the work since the stop that ended the last retro the hook
 asked for: a failed tool result, a step code refused (`guard`: a hook, a
 permission check, the classifier or a script) with no owner message between it
 and the agent's next call, else a `refusal`, as the owner's own denial is, an AskUserQuestion
@@ -56,7 +56,7 @@ def masked(text):
 
 def since_last_ask(entries):
     """Index after the stop that ended the wrap-up the last ask asked for, a running one aside."""
-    asks = [i for i, e in enumerate(entries) if transcript.asked_at(e)]
+    asks = [i for i, e in enumerate(entries) if transcript.asked_at(e, "retro")]
     for ask in reversed(asks):
         after = next((i for i in range(ask + 1, len(entries)) if transcript.is_stop(entries[i])), None)
         if after is not None:

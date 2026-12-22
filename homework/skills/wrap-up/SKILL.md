@@ -1,41 +1,39 @@
 ---
 name: wrap-up
-description: Use when a wrap-up signal arrives, to keep a lesson, or when the owner asks for a project's cost, token or time breakdown.
+description: Use when a wrap-up signal arrives, to keep a lesson, or when the owner asks what a project's work cost.
 user-invocable: false
 ---
 
 # wrap-up
 
-Close a stretch of work so the next session starts ahead: keep what this session learned (retro), tidy what earlier sessions kept, find what keeps going wrong and learn how the owner works (dream), and show what a project's work cost (cost).
+Turn what a stretch of work showed into a change a later agent meets, by one loop over the terms of [references/model.md](references/model.md), which `Read` first.
 
 ## Domain
 
-- **Signal**: the Stop hook's sentence opening `Wrap-up signal:`, carrying lesson points `<p>` of threshold `<t>`, this session's first retro `<f>`: `due`, `asked` or `at <n> of <limit> tool calls`, memory files changed `<m>` of limit `<l>`, and `cost report due` when this repository's spend since its last cost report passed its limit and hours. With none in sight, print this session's: `"${CLAUDE_PLUGIN_ROOT}/hooks/signal-wrap-up.py" ${CLAUDE_SESSION_ID}`.
-- **Memory**: what loads into an agent before it acts: instruction files, auto-memory, whose `MEMORY.md` index loads at start and each file only when read, and project skills, whose descriptions load at start.
-- **Instruction file**: a file that loads whole in every session: `<config>/CLAUDE.md`, and a project's `CLAUDE.md`, `AGENTS.md` and each `.claude/rules/*.md` with no `paths:`; the owner's "rules" means these, and "memory" the auto-memory. The owner keeps `<config>/rules/` empty, so write nothing there; a file found there is one to move to auto-memory.
-- **Memory file**: one situation, its lessons under it, since one lesson per file would push the index past its load limit. Its frontmatter is `name` (the file name without `.md`), `description` (the same words as its index line), and under `metadata:` `type` (`user`, `feedback`, `project` or `reference`), `confirmed` and `last-confirmed`, which Claude Code reads and `list-drift.py` checks; its body ends with a `When it applies:` line, the situation that should recall it, and a `When it is wrong:` line, the condition that would make it false. Its index line is `- [<title>](<file>.md) — <when it applies>`, since only the index is read before the situation arises; a `MEMORY.md` holds a title and index lines only.
-- **Placement test**: a lesson is must-know-first when an agent meets its situation with no sign that would send it to the memory index. One that holds only in one project goes in that project's `AGENTS.md`. Any other, one that holds only on this machine included, is a memory file whose index line names the earlier moment an agent does see, such as the task or command that leads there, since the index loads at start and the file only when read; never put it in the published `<config>/CLAUDE.md`. Every other lesson is a memory file too.
-- **Dig**: find a case's root cause by asking why, each answer the cause of the one before, citing the transcript line or a fresh read of the file, `git log` or usage line it names, never a digest; an uncited answer is a guess no fix rests on. Keep a cause only if removing it would have prevented every example, so a lesson memory held when the case recurred is no root. Stop at the first kept cause an instruction, check, script or tool could change; two causes branch. A mistake code refused rightly, by a hook, guard, script check or classifier, is handled and gets no fix or lesson; a refusal of a right step, or one the owner objected to, is a finding of the code that refused. Cases ending at one cause share one fix. A fix outside memory carries `Reproduce:`, a command replaying the case where the fix lands that prints `FAIL` now and `PASS` once fixed, kept as the change's check; a memory fix names its repeat's key, whose `seen since` shows it failed.
-- **Memory home**: `<home>` is the folder `autoMemoryDirectory` names in `<config>/settings.json`, whose `MEMORY.md` loads in every session and holds the lessons true for every project; a lesson goes there by default, and only one wrong or harmful outside a repository sits in `<home>/<repo>/`, which the SessionStart hook names at start. With no `autoMemoryDirectory` the memory scripts exit 1 and name the setting, since a lesson has no shared home to go to.
-- `<data>` is what Bash prints for `"${HOMEWORK_DATA:-${CLAUDE_PLUGIN_DATA}}"`, since `start-dreamer.py` sets `HOMEWORK_DATA` to the folder of the session that started a Dreamer, whose `--plugin-dir` gives it another `${CLAUDE_PLUGIN_DATA}`; and `<config>` is the folder the owner names, else `${CLAUDE_CONFIG_DIR:-$HOME/.claude}`.
+- **Signal**: the Stop hook's sentence opening `Wrap-up signal:`, which names each source that is due and why.
+- `<config>` is `${CLAUDE_CONFIG_DIR:-$HOME/.claude}`, and `<data>` what Bash prints for `"${HOMEWORK_DATA:-${CLAUDE_PLUGIN_DATA}}"`.
 
-## Route
+## Loop
 
-Take every row whose condition holds, in order, and copy its playbook's steps verbatim into the todo list, a step not done staying as `skip: <reason>`.
+Copy these steps into the todo list, a step not done staying as `skip: <reason>`.
 
-| when | playbook |
-| --- | --- |
-| `<p>` reaches `<t>`, this session's first retro `<f>` is `due`, or the owner asks to keep a lesson | [references/retro.md](references/retro.md) |
-| `<m>` reaches `<l>`, and `${CLAUDE_PLUGIN_ROOT}/skills/wrap-up/scripts/list-sessions.py due "${HOMEWORK_DATA:-${CLAUDE_PLUGIN_DATA}}/dejavu"` or `... due "${HOMEWORK_DATA:-${CLAUDE_PLUGIN_DATA}}/habit"` prints `due`; neither alone starts a dream | [references/dream.md](references/dream.md) |
-| the owner asks in their own words for a project's cost, token, usage or time breakdown, or the signal says `cost report due` | [references/cost.md](references/cost.md) |
-| typed with no signal and no row fits | [references/retro.md](references/retro.md) |
+1. **Notice**: follow each source the signal names, `references/<source>.md`, one that starts a long run last. With no signal, `grep -m1 "^Use when" ${CLAUDE_PLUGIN_ROOT}/skills/wrap-up/references/*.md` prints each source's condition to match with the owner's words. A lesson the owner hands you is a finding already.
+2. **Dig**: settle each finding's cause by asking why, each answer the cause of the one before and citing the transcript line or fresh read that shows it; an uncited answer is a guess no change rests on. Keep a cause only if removing it would have prevented every example, and stop at the first one a change could remove. Findings with one cause are one. A mistake code refused rightly once is handled and gets no change; the same refusal met again is a finding, its cost the repeats, and a refusal of a right step is one about the code that refused.
+3. **Place**: `${CLAUDE_PLUGIN_ROOT}/skills/wrap-up/scripts/list-places.py [<project folder>...]` prints each place in reach and how it takes a change. A finding that a place, a repository or the history of either already states, and that was not missed, gets no new text: confirm it where the place counts that, then drop it with that reason. Else choose:
+   - what a check can decide, or a tool's own message can say, goes in code, since it acts where a sentence is only read;
+   - a finding already stated yet missed moves to a stronger place: one met earlier, then code;
+   - any other goes where its readers are those it holds for, no more and no fewer, and at the latest moment still before its situation; a file loaded at every start takes only what nothing earlier would point to.
+4. **Change**: `grep -m1 "^Use when" ${CLAUDE_PLUGIN_ROOT}/skills/wrap-up/references/tactics/*.md` prints each tactic with the place it is for. Name the place you chose first, then `Read` the one tactic for it and no other, and draft the change by it. A change whose failure a command can show carries `Reproduce:`, which prints `FAIL` now and `PASS` once changed.
+5. **End** each finding by the first row that fits, waiting for no one:
 
-## Rules
+   | when | end |
+   | --- | --- |
+   | the way is `never` | change nothing there and send nothing: put a way around it in a place you may change, else register it as a patch |
+   | it widens a permission or weakens a guard | register it with its reason, never do it |
+   | the way is `in place` | done: make the change now |
+   | a live session, or whoever the project's files name, holds that place or its work, or your own role bars you from landing there | delegate it: send the finding, its evidence, the change and its `Reproduce:`; register it when nothing can carry the message |
+   | you can finish and check it now | done: change it on a branch in a worktree of its own and land it as the project's rules say, leaving no branch, worktree or stash behind |
+   | any other | register it |
 
-- **No waiting**: ask the owner only whether to hand a repeat, a preference or a fix that widens a permission or a guard over and what to do with each skill lesson, since these ask first; do each other step yourself, a slash command only a person types too: with `HERDR_PANE_ID` set, send it by `herdr agent prompt $HERDR_PANE_ID "/<command> <args>"` to the session's own pane, and if it does not run, type it by `pane send-text` then `send-keys enter`; outside herdr, ask the owner. Leave the owner only what no tool can do, and report.
-- **Retro: this project only**: retro writes only `<home>` and this repository's folder. A change to `<config>/CLAUDE.md`, another repository's memory, a hook, a script or a skill is landed by you as its repository takes changes, handing the owner a `!` command only after a tool refuses a step, as [references/retro.md](references/retro.md) step 4 says.
-- **Dream: every project**: dream reads every project, the roots `${CLAUDE_PLUGIN_ROOT}/skills/wrap-up/scripts/list-projects.py <config>` prints, and writes every memory folder in place, since one session's tidy should reach all the owner's work.
-- **Hand over**: dream writes a memory fix itself. Any other fix, to a skill, hook, script, instruction file or document, goes to whoever is in charge of that project: a live session `ListAgents` shows in that project's root, by `SendMessage` with the fix and its reason. With no one in charge, start that project's manager session the way the project's own rules or team skill start one, and hand it the fix; only where the project has no such way, make the fix in that repository and land it the way its `AGENTS.md` takes changes, leaving no branch, worktree or stash of yours behind. Open no GitHub issue and write no GitHub comment for this work: a project's tasks, findings and hand-overs sit on its git-refs board, which its manager session writes, so the `SendMessage` is the hand-over.
-- **Foreign repositories**: before writing, handing over or landing a fix outside memory, run `${CLAUDE_PLUGIN_ROOT}/skills/wrap-up/scripts/check-repository-owner.py "$(gh api user -q .login)" <root>`. On `foreign`, such as an installed plugin's copy or another person's clone, write nothing there, hand nothing over and land nothing: find a way around it in what the owner manages, such as a memory file, a setting, or a wrapper or hook in the owner's own repository; else write the change as a patch in `<data>/patches/` and show its path, applying nothing. Retro follows this rule too.
-- **Repository first**: file nothing the repository or its history already states, and change a repository's file only the way it takes changes, as its `AGENTS.md` says.
-- **Outcome**: when the hook asked, end with `"${CLAUDE_PLUGIN_ROOT}/hooks/signal-wrap-up.py" outcome "<home>" ${CLAUDE_SESSION_ID} filed` if anything was filed, fixed or recorded, else the same with `empty`, so the hook asks less often after empty wrap-ups.
+   Register where the project's files say its open work is kept, never as a GitHub issue or comment; where they name no such place, as a patch `<data>/patches/<today>-<topic>.patch` that `git apply --check` accepts.
+6. **Report** one line per finding: its end, the text, the place and its evidence, then each guess; with none, say nothing.

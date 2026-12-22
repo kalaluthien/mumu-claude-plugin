@@ -3,9 +3,13 @@ import glob
 import json
 import os
 import pathlib
+import re
 import subprocess
 
 import claude_config
+
+# https://host/owner/repo, git@host:owner/repo and ssh://git@host/owner/repo alike
+OWNER = re.compile(r"^(?:[a-z+]+://)?(?:[^@/]+@)?[^/:]+[:/]([^/]+)/[^/]+?/?$")
 
 
 def git(cwd, *args):
@@ -31,6 +35,12 @@ def repository(cwd):
     return checkout(cwd).name
 
 
+def owner(url):
+    """The account an origin's url names, None when it names none."""
+    match = OWNER.match(url)
+    return match.group(1) if match else None
+
+
 def setting(path):
     """The `autoMemoryDirectory` a settings file sets, None when it sets none or cannot be read."""
     try:
@@ -53,6 +63,14 @@ def require(config=None):
         return found
     path = (pathlib.Path(config) if config else claude_config.folder()) / "settings.json"
     raise SystemExit(f"autoMemoryDirectory is not set: add {{\"autoMemoryDirectory\": \"~/.claude/memory\"}} to {path}")
+
+
+def folders(cwd):
+    """The memory folders of the project at cwd: the home and its folder for that repository, else the one Claude Code keeps for the project."""
+    root = home()
+    if root:
+        return [root, root / repository(cwd)]
+    return [claude_config.folder() / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(checkout(cwd))) / "memory"]
 
 
 def pools(config=None):

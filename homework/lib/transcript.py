@@ -33,6 +33,9 @@ def entries_of(path):
 
 
 def blocks_of(entry, kind):
+    """The blocks of one kind in a reply or a message; a request's record, which repeats earlier ones, holds none."""
+    if entry.get("type", "user") not in ("assistant", "user"):
+        return []
     body = (entry.get("message") or {}).get("content")
     return [block for block in body if isinstance(block, dict) and block.get("type") == kind] if isinstance(body, list) else []
 
@@ -40,6 +43,13 @@ def blocks_of(entry, kind):
 def text_of(block):
     body = block.get("content")
     return body if isinstance(body, str) else json.dumps(body, ensure_ascii=False)
+
+
+def loaded(entries):
+    """The path of each file the session's start loaded into its context, once each, in order."""
+    attachments = [entry.get("attachment") or {} for entry in entries]
+    return list(dict.fromkeys(file["path"] for attachment in attachments if attachment.get("type") == "instructions"
+                              for file in attachment.get("files") or [] if isinstance(file, dict) and file.get("path")))
 
 
 def seconds(stamp):
@@ -53,9 +63,10 @@ def is_stop(entry):
     return entry.get("subtype") == "stop_hook_summary"
 
 
-def asked_at(entry):
-    """Whether this stop entry carries the hook's ask."""
-    return is_stop(entry) and SIGNAL in " ".join(entry.get("hookErrors") or [])
+def asked_at(entry, source):
+    """Whether this stop entry carries the hook's ask for a source, which leaves what another source was asked for unlooked at."""
+    said = " ".join(entry.get("hookErrors") or [])
+    return is_stop(entry) and SIGNAL in said and f"{source} due" in said
 
 
 def find(session):
