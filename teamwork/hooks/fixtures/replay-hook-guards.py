@@ -17,6 +17,9 @@ usage: replay-hook-guards.py
 - cd: a worker's `cd` into the live checkout outside its worktrees, by an absolute or relative path, after `&&`, in a subshell or behind a variable, is denied, and one into a worktree, inside quotes, a heredoc or a comment passes
 - quotes: a call with no command, a null one or a command of 30000 quotes, and a command with an escaped quote inside quotes, or any of fifty generated from quotes, escapes, heredocs and joiners, ends 0 with nothing on stderr, never raises or hangs
 - order: a session whose name ends in no role gets no answer and no `ps` run, by the hook or by `use-session.py list --me`, while the worker's own run does call `ps`
+- claims: a worker and a manager are told to check a claim as a peer's message, a subagent's report or a person's prompt arrives and as a foreground subagent's result comes back,
+  and as a notice carries a monitor's event or an agent's result, while any other notice, a monitor's bracketed status line included, a subagent only launched, a result of another shape and a session with no role add nothing;
+  a plain Bash call looks no session up, and a `herdr` that hangs ends a prompt's call within seconds with no error and a guarded call later with one
 - install: a SessionStart with no `herdr` on PATH gets a `systemMessage` naming where to install it, and none with herdr on PATH"""
 import concurrent.futures
 import json
@@ -140,6 +143,53 @@ def order(sandbox, work):
     return None if [(*one[:5], one[5] or 0) for one in outcomes] == expected else f"each of the worker and the unroled session gave {outcomes}, not {expected}"
 
 
+def claims(sandbox, work):
+    """Each event answered with the cue or with nothing, by the session's name."""
+    def cued(name, kind, **event):
+        sandbox.herdr([replay_probe.agent(name, 1)])
+        hook, status, error = ask(sandbox, "", work, {"hook_event_name": kind, "cwd": str(work), **event})
+        return status or error or (hook.get("hookEventName") == kind and "unchecked" in hook.get("additionalContext", ""))
+    peer = 'Another Claude session sent a message:\n<cross-session-message from-name="a-worker">\n#1: done\n</cross-session-message>'
+    notice = lambda said: f"<task-notification>\n<task-id>b1</task-id>\n{said}\n</task-notification>"
+    cases = [("t-worker", "UserPromptSubmit", {"prompt": peer}, True), ("t-manager", "UserPromptSubmit", {"prompt": peer.replace("cross-session", "agent")}, True),
+             ("t-worker", "UserPromptSubmit", {"prompt": "which menu shows it?"}, True), ("t-probe", "UserPromptSubmit", {"prompt": peer}, False),
+             ("t-worker", "UserPromptSubmit", {"prompt": "<b>which menu</b> replaced <task-notification>?"}, True), ("t-worker", "UserPromptSubmit", {"prompt": None}, True),
+             ("t-worker", "UserPromptSubmit", {"prompt": notice("<status>completed</status>")}, False), ("t-worker", "UserPromptSubmit", {"prompt": " \n" + notice("")}, False),
+             ("t-manager", "UserPromptSubmit", {"prompt": notice("<event>feed #1 has a report: REPORTED: landed</event>")}, True),
+             ("t-worker", "UserPromptSubmit", {"prompt": notice("<result>All 212 tests pass.</result>")}, True),
+             ("t-worker", "UserPromptSubmit", {"prompt": notice("<result>This agent's report was delivered to you as a message</result>")}, False),
+             ("t-worker", "UserPromptSubmit", {"prompt": notice("<result>This agent has not reported yet: it is waiting</result>")}, False),
+             ("t-worker", "UserPromptSubmit", {"prompt": notice("<result>This fix is done.</result>")}, True),
+             ("t-worker", "UserPromptSubmit", {"prompt": notice("<summary>a job that prints <event>x</event></summary>")}, False),
+             ("t-worker", "UserPromptSubmit", {"prompt": notice("<event>[exited with code 0]</event>")}, False),
+             ("t-worker", "UserPromptSubmit", {"prompt": notice("<event>[killed]</event>")}, False),
+             ("t-worker", "UserPromptSubmit", {"prompt": notice("<event>[Monitor expired after 30m with no events delivered. Start it again.]</event>")}, False),
+             ("t-worker", "UserPromptSubmit", {"prompt": notice("<event>[#1] landed</event>")}, True),
+             ("t-worker", "UserPromptSubmit", {"prompt": notice("<event>[a]\n#1 landed [b]</event>")}, True),
+             ("t-worker", "PostToolUse", {"tool_name": "Agent", "tool_response": {"status": "failed"}}, False),
+             ("t-worker", "PostToolUse", {"tool_name": "Agent", "tool_response": {"status": "completed"}}, True),
+             ("t-worker", "PostToolUse", {"tool_name": "Agent", "tool_response": {"status": "async_launched"}}, False),
+             ("t-worker", "PostToolUse", {"tool_name": "Agent", "tool_response": "refused"}, False)]
+    wrong = [f"{name} at {kind} {event} gave {got!r}" for name, kind, event, want in cases if (got := cued(name, kind, **event)) is not want]
+    asked = len(sandbox.herdr_calls())
+    ask(sandbox, "ls", work)
+    wrong += ["a plain Bash call looked its session up"] if len(sandbox.herdr_calls()) != asked else []
+    replay_probe.write_text(sandbox.bin, "herdr", "#!/bin/sh\nexec sleep 15\n").chmod(0o755)
+    began = time.monotonic()
+    slow = ask(sandbox, "", work, {"hook_event_name": "UserPromptSubmit", "cwd": str(work), "prompt": "hi"})
+    wrong += [f"with a herdr that hangs a prompt got {slow} after {time.monotonic() - began:.0f} s"] if slow != ({}, 0, "") or time.monotonic() - began > 8 else []
+    began = time.monotonic()
+    denied = ask(sandbox, "gh issue create", work)
+    wrong += [f"with a herdr that hangs a guarded call got {denied} after {time.monotonic() - began:.0f} s"] if not denied[1] or time.monotonic() - began < 9 else []
+    (sandbox.bin / "herdr").unlink()
+    # the router answers only the events Claude Code is told to send it
+    listed = json.loads((PLUGIN / "hooks" / "hooks.json").read_text())["hooks"]
+    sent = {kind: [(entry.get("matcher"), "route-event.py" in entry["hooks"][0]["command"]) for entry in listed.get(kind, [])] for kind in ("UserPromptSubmit", "PostToolUse")}
+    wrong += [f"hooks.json sends {sent}"] if sent != {"UserPromptSubmit": [(None, True)], "PostToolUse": [("Agent", True)]} else []
+    sandbox.herdr([replay_probe.agent("t-worker", 1)])
+    return "; ".join(wrong) or None
+
+
 def install(sandbox, work):
     """A SessionStart with no herdr on PATH tells the person to install it; with herdr on PATH it does not. The router runs by this python, since a folder
     dropped from PATH for holding a herdr may hold python3 too."""
@@ -260,7 +310,7 @@ def main(args):
     cases = replay_probe.Cases("hook guards")
     with replay_probe.scratch("hook-guards-") as work:
         sandbox = setup(work)
-        for name, case in (("cd", change_directory), ("github", github), ("quotes", quotes), ("order", order), ("install", install), ("orphan", orphan), ("uv-free", uv_free), ("zsh-loop", zsh_loop)):
+        for name, case in (("cd", change_directory), ("github", github), ("quotes", quotes), ("order", order), ("claims", claims), ("install", install), ("orphan", orphan), ("uv-free", uv_free), ("zsh-loop", zsh_loop)):
             problem = case(sandbox, work)
             cases.step(name, not problem, problem)
     return cases.finish()

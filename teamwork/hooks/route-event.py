@@ -37,6 +37,13 @@ import shell  # noqa: E402
 PLAYBOOKS = ROOT / "skills" / "kick-off" / "references"
 WORKTREES = "/.claude/worktrees/"
 SHAPE = 2  # the pane's row shape; raise it with the pane's SHAPE when a field it reads changes, since a session keeps its pane module until /reload-plugins
+# said as a report arrives, since the same rule kept in memory is not recalled while the reply is written
+CLAIMS = ("Before you pass on what a report, message or document says (a state, version, cause, fix, or where to find or how to do something), open the thing it is about "
+          "(the file, log, commit, device or live system), unless you read it since it last changed. State what you read there plainly, with no caveat. "
+          "Call what you could not open unchecked, in a few words that name whose claim it is.")
+# what a notice passes on: a monitor's event, such as the heartbeat's report line, but for Claude Code's own bracketed status line, such as `[exited with code 0]`,
+# or an agent's result, unless that result only points at its message
+CARRIED = re.compile(r"^<(?:event>(?!\[[^\n]*\]</event>)|result>(?!This agent(?:'s report was delivered| has not reported yet)))", re.M)
 GRACE = 5  # seconds a root folder may be gone, as a scratch folder made again is
 # a command that only names files or text, so the words after it run nothing
 NEVER_RUNS = frozenset("in echo printf grep egrep fgrep rg git cat tee ls head tail wc man which type test tr cut sort uniq jq nl diff less".split())
@@ -189,6 +196,8 @@ def route(kind, event, role, me, listed, rows):
     if kind == "Stop" and role == "worker" and not event.get("stop_hook_active") and not agent.running_work(event.get("transcript_path") or ""):
         goal = [rules.goal_line(task, state) for task, state in rules.goals(*board.goal_read(me)) if state == "open"]
         return goal and {"decision": "block", "reason": "\n".join(["Your goal still waits on you:", *goal, "Take its next step; stop again only while a subagent, a check or your manager has it."])}
+    if kind in ("UserPromptSubmit", "PostToolUse"):
+        return {"hookSpecificOutput": {"hookEventName": kind, "additionalContext": CLAIMS}}
     # it only denies, so every other call keeps the person's prompt and the classifier
     entered = role == "worker" and live_change_directory(rows, event.get("cwd"))
     reason = (f"This cd enters {entered}, which is or may be in the live checkout every session loads, so an edit there lands outside your worktree; nothing in this command ran; "
@@ -199,17 +208,32 @@ def route(kind, event, role, me, listed, rows):
     return reason and {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}}
 
 
+def brings_claim(kind, event):
+    """Whether EVENT brings in a claim to pass on: a prompt, but for a background job's notice that carries none, or a subagent's report as its call's result."""
+    if kind == "PostToolUse":
+        done = event.get("tool_response")
+        return isinstance(done, dict) and done.get("status") == "completed"
+    prompt = (event.get("prompt") or "").lstrip()
+    return kind == "UserPromptSubmit" and (not prompt.startswith("<task-notification>") or bool(CARRIED.search(prompt)))
+
+
 def hook():
-    shell.ceiling = 10  # hooks.json gives this hook 30 s, so a hung call must end well inside it
     event = json.load(sys.stdin)
     kind, tool_input = event.get("hook_event_name"), event.get("tool_input") or {}
+    claim = brings_claim(kind, event)
+    shell.ceiling = 3 if claim else 10  # hooks.json gives this hook 30 s, so a hung call must end well inside it, and sooner where a person waits on their prompt
     rows = commands(tool_input.get("command") or "") if kind == "PreToolUse" else []
     if kind == "SessionStart":  # a host that restores the session resumes it without `--name`
         agent.keep_started(event.get("session_id"), event.get("source"))
     if kind == "SessionStart" and (missing := next(filter(None, map(shell.missing, session.NEEDS)), None)):
         print(json.dumps({"systemMessage": missing}))
-    elif kind in ("SessionStart", "Stop") or writes_github_issue(rows) or live_change_directory(rows, event.get("cwd")):  # other Bash calls pass fast
-        listed, me = session.sessions(event.get("session_id"))
+    elif kind in ("SessionStart", "Stop") or claim or writes_github_issue(rows) or live_change_directory(rows, event.get("cwd")):  # other Bash calls pass fast
+        try:
+            listed, me = session.sessions(event.get("session_id"))
+        except shell.NoAnswer:
+            if claim:  # a missed cue costs less than an error on the prompt
+                return 0
+            raise
         role = model.role_of(me.get("name"))  # first, since a name with no role ends the lookup before `agent.named` walks `ps`
         if role and agent.named(me.get("name"), event.get("transcript_path")) and (out := route(kind, event, role, me, listed, rows)):
             print(json.dumps(out))
