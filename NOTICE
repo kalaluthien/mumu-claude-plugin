@@ -1,7 +1,3 @@
 mumu-claude-plugin
 Copyright 2026 kalaluthien
 Licensed under the Apache License, Version 2.0 (Apache-2.0); see LICENSE.
-
-None of the works below is vendored in this repository: each is downloaded at run time, linked, or adapted, as said.
-
-- mattpocock/skills (https://github.com/mattpocock/skills), MIT: the retrospective lenses in homework/skills/wrap-up/references/retro.md are adapted from it.

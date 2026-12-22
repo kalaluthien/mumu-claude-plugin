@@ -155,4 +155,4 @@ The hook then neither asks nor writes. You can still ask for a retro.
 
 ## License
 
-[Apache-2.0](LICENSE); third-party works are named in [NOTICE](NOTICE). This project is not affiliated with Anthropic.
+[Apache-2.0](LICENSE). This project is not affiliated with Anthropic.
