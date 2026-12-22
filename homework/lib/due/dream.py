@@ -1,34 +1,29 @@
-"""A dream is due once enough memory files changed since the last one and a look for repeats or preferences has aged, once a session."""
-import glob
-import os
+"""A dream is due for a place a session works in once the place outgrew its budget or a week passed since the last ask; one session is asked, for all."""
 import time
 
+import memory
 import memory_home
-import stamp
 
-LIMIT = 8
+WEEK, DAY = 7 * 86400, 86400
 
 
-def changed(since):
-    """How many memory files have a modification time after SINCE, each real file once, since two memory folders may be one folder; an index is left
-    out, since it only lists the others."""
-    files = (path for pool in memory_home.pools() for path in glob.glob(os.path.join(glob.escape(pool), "*.md")))
-    return len({os.path.realpath(path) for path in files if os.path.basename(path) != "MEMORY.md" and os.path.isfile(path) and os.path.getmtime(path) > since})
+def size(folder):
+    """The bytes of a memory folder's files, its index aside."""
+    return sum(path.stat().st_size for path in folder.glob("*.md") if path.name != "MEMORY.md" and path.is_file())
 
 
 def due(stop, kept):
-    since = kept.setdefault("since", time.time())
-    asked = kept.setdefault("asked", [])
-    if not stop.may_ask or stop.session in asked or not memory_home.home() or stamp.running(stop.data):
+    # what all worktrees share; a submodule or a bare repository has no checkout beside it, so its git folder stands for it
+    checkout = memory_home.git(stop.cwd, "rev-parse", "--path-format=absolute", "--git-common-dir").removesuffix("/.git")
+    now, places = time.time(), {checkout: 0, **{str(folder): size(folder) for folder in memory_home.folders(stop.cwd) if folder.is_dir()}}
+    due = []
+    for place, held in places.items():
+        over = held > memory.BUDGET
+        since = now - kept.setdefault(place, 0 if over else now)
+        # a day between asks, so the dream a session is running has time to end
+        if since >= WEEK or over and since >= DAY:
+            due.append(f"{place} holds {held} bytes of {memory.BUDGET}" if over else f"{place} had none for a week")
+    if not due or not stop.may_ask:
         return None
-    files = changed(since)
-    if files < LIMIT or not any(stamp.due(os.path.join(stop.data, folder)) for folder in stamp.HOURS):
-        return None
-    asked.append(stop.session)
-    return f"{files} memory files changed since the last, of {LIMIT}"
-
-
-def ended(kept):
-    """Count the changed files from now on, and let every session be asked for the next dream."""
-    kept.clear()
-    kept["since"] = time.time()
+    kept.update(dict.fromkeys(places, now))  # one dream covers them all
+    return ", ".join(due)

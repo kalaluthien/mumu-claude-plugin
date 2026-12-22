@@ -1,32 +1,16 @@
-"""Read a memory file's frontmatter: its confirmation count, the date it was last confirmed, and the header Claude Code reads; and an index's line per file."""
+"""Read a memory file's frontmatter, the header Claude Code reads, and an index's lines; and say how large a folder of files may grow."""
 import json
 import os
 import re
-from datetime import date
 
-# the indent is kept, so a field nested under `metadata:` is rewritten in place
-FIELD = re.compile(r"^([ \t]*)(confirmed|last-confirmed):[ \t]*(.*)$", re.M)
+BUDGET = 40_000  # bytes of files a folder holds: on 17 replayed days under a tenth of later opens met a sleeping file
+INDEX_LINES = 100  # of files, awake or asleep; half of what Claude Code loads of an index
 
 
 def split(text):
     """(frontmatter, body), frontmatter None when the file has none."""
     found = re.match(r"---\n(.*?\n)?---\n", text, re.S)
     return (found.group(1) or "", text[found.end():]) if found else (None, text)
-
-
-def fields(path, text):
-    """(confirmed, last-confirmed) of a file's text: a missing count, or one below 1, reads 1, a missing date the file's modification date."""
-    front, _ = split(text)
-    values = {name: value for _, name, value in FIELD.findall(front or "")}
-    try:
-        count = max(1, int(values.get("confirmed", "1")))
-    except ValueError:
-        count = 1
-    try:
-        last = date.fromisoformat(values["last-confirmed"].strip())
-    except (KeyError, ValueError):
-        last = date.fromtimestamp(os.path.getmtime(path))
-    return count, last
 
 
 TYPES = ("user", "feedback", "project", "reference")
@@ -60,12 +44,6 @@ def header_problems(path, text):
     return found
 
 
-def counts_outside_metadata(text):
-    """The confirmation fields a file keeps at the top level of its frontmatter, where the one schema puts none."""
-    front, _ = split(text)
-    return [name for indent, name, _ in FIELD.findall(front or "") if not indent]
-
-
 def description(text):
     """A file's `description`, its quotes cut; empty when it has none."""
     front, _ = split(text)
@@ -82,13 +60,19 @@ def description(text):
     return value(raw)
 
 
-# `- [<title>](<file>.md) — <when it applies>`
-INDEX_LINE = re.compile(r"^- \[[^\]]*\]\(([^)]+\.md)\)\s*—\s*(.*)$", re.M)
+def index_line(file):
+    """The pattern of a file's index line, `- [<title>](<file>) — <when it applies>`, for a pattern of its name."""
+    return rf"- \[(?P<title>[^\]]*)\]\((?P<file>{file})\)\s*—\s*(?P<when>.*)$"
+
+
+INDEX_LINE = re.compile("^" + index_line(r"[^)]+\.md"), re.M)
+# `- <title> — <when it applies>; asleep: `<git command> show <commit>:<path>``, whose file only the history holds
+SLEEPING = re.compile(r"^- (?P<title>.+?) — (?P<when>.*); asleep: `(?P<command>git .+)`$")
 
 
 def index_words(text):
     """Each file an index links, with the words its line gives after the dash."""
-    return {name: words.strip() for name, words in INDEX_LINE.findall(text)}
+    return {match["file"]: match["when"].strip() for match in INDEX_LINE.finditer(text)}
 
 
 def same_words(first, second):

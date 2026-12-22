@@ -16,7 +16,7 @@ IDENTITY = {"GIT_AUTHOR_NAME": "homework", "GIT_AUTHOR_EMAIL": "homework@localho
 
 
 class Refused(Exception):
-    """A snapshot or export the history will not make, with the reason."""
+    """A snapshot the history will not make, with the reason."""
 
 
 def environment(extra=None):
@@ -124,25 +124,3 @@ def commit_tree(home, git_dir, message):
                 pack(git_dir)
                 return commit, True
         raise Refused(f"the tip moved {RETRIES} times while the snapshot was made")
-
-
-def export(home, destination):
-    """Write the tip's files to `<destination>/<home>`, the layout the dream's backup has, replacing what was there only once the new copy is whole, and return how many files it wrote."""
-    home = pathlib.Path(home).absolute()
-    git_dir = directory(home)
-    if not (git_dir / "HEAD").exists() or git(git_dir, "rev-parse", "--verify", "-q", REF, check=False).returncode:
-        raise Refused(f"{git_dir} holds no snapshot yet")
-    target = pathlib.Path(destination).absolute() / str(home).lstrip("/")
-    building = target.with_name(f"{target.name}.{os.getpid()}.new")
-    shutil.rmtree(building, ignore_errors=True)
-    building.mkdir(parents=True)
-    try:
-        with tempfile.TemporaryDirectory(prefix="memory-index-") as folder:
-            env = {"GIT_INDEX_FILE": f"{folder}/index"}
-            git(git_dir, "read-tree", REF, env=env)
-            git(git_dir, "--work-tree", str(building), "checkout-index", "-a", "-f", env=env, cwd=building)
-        shutil.rmtree(target, ignore_errors=True)
-        building.rename(target)
-    finally:
-        shutil.rmtree(building, ignore_errors=True)
-    return len(git(git_dir, "ls-tree", "-r", "--name-only", REF).stdout.splitlines())

@@ -7,8 +7,8 @@
 usage: replay-due-sources.py
 
 Cases: retro is due at 25 calls and then after 100 more, a call repeated in a request's record counted once; a stop the hook caused, an SDK session,
-a folder in no repository, a hung `git` and HOMEWORK_WRAP_UP=off ask nothing; a new module in a copy's `lib/due/` is asked with no other edit; an
-`ended` changes only the part of a source that takes it; stops and an `ended` that run at once lose none of each other's changes; and `--help`, a wrong call
+a folder in no repository, a hung `git` and HOMEWORK_WRAP_UP=off ask nothing; a new module in a copy's `lib/due/` is asked with no other edit; stops
+that run at once lose none of each other's changes; and `--help`, a wrong call
 and a missing data folder answer as the usage says."""
 import json
 import os
@@ -79,20 +79,12 @@ def main(args):
         text = said("s3", 1, hook=copy / "hooks/signal-wrap-up.py")
         case("a new source is asked with no other edit, its part kept", "garden due, seen 2." in text, text)
 
-        before = kept()
-        refused = subprocess.run([sys.executable, str(HOOK), "ended", "retro"], capture_output=True, text=True, env=environment)
-        case("a source with no `ended` is told so by name, and every session's count stays", refused.returncode == 0 and "retro takes no `ended`" in refused.stdout
-             and kept() == before and said("s1", 126) == "", refused.stdout + refused.stderr)
-        subprocess.run([sys.executable, str(HOOK), "ended", "dream"], capture_output=True, env=environment)
-        case("an `ended` changes only its own source's part", kept()["retro"] == before["retro"] and kept()["dream"]["since"] > before["dream"]["since"])
-
         runs = [start(f"many-{number}", 25) for number in range(AT_ONCE)]
-        runs.append(subprocess.Popen([sys.executable, str(HOOK), "ended", "dream"], stdout=subprocess.PIPE, text=True, env=environment))
         for run in runs:
             run.stdout.read()
             run.stdout.close()
         codes = [run.wait(timeout=30) for run in runs]
-        case("runs at once lose nothing", not any(codes) and all(f"many-{number}" in kept()["retro"] for number in range(AT_ONCE)) and kept()["dream"]["since"], kept())
+        case("runs at once lose nothing", not any(codes) and all(f"many-{number}" in kept()["retro"] for number in range(AT_ONCE)), kept())
         with open(data / "due.json", encoding="utf-8") as reader:
             before = (data / "due.json").read_text()
             said("later", 25)
@@ -115,9 +107,9 @@ def main(args):
             run = subprocess.run([sys.executable, str(HOOK), *words], capture_output=True, text=True, env={**environment, **extra})
             return run.returncode, "usage: signal-wrap-up.py" in run.stdout, "usage: signal-wrap-up.py" in run.stderr
 
-        case("--help prints the usage", answer("--help") == (0, True, False) and answer("ended", "-h") == (0, True, False))
-        case("a wrong call is refused", all(answer(*words) == (2, False, True) for words in (["--no-such"], ["ended"], ["ended", "nothing"], ["s1"])))
-        case("no data folder is named", answer("ended", "dream", CLAUDE_PLUGIN_DATA="")[0] == 1)
+        case("--help prints the usage", answer("--help") == (0, True, False))
+        case("a wrong call is refused", all(answer(*words) == (2, False, True) for words in (["--no-such"], ["ended", "dream"], ["s1"])))
+        case("no data folder is named", answer(CLAUDE_PLUGIN_DATA="")[0] == 1)
     print("PASS" if all(held) else "FAIL")
     return 0 if all(held) else 1
 

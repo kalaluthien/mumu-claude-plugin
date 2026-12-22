@@ -4,13 +4,11 @@
 # ///
 """Ask for a wrap-up at a stop, naming each source that is due and why.
 
-usage: signal-wrap-up.py                  the Stop hook: its payload on stdin; HOMEWORK_WRAP_UP=off silences it and writes nothing
-       signal-wrap-up.py ended <source>   what a source's own run calls as it ends, to start its count again; it changes nothing for a source that takes none, and says so
+usage: signal-wrap-up.py   the Stop hook: its payload on stdin; HOMEWORK_WRAP_UP=off silences it and writes nothing
 
 A source is a playbook `skills/wrap-up/references/<source>.md` with a module of its name in [lib/due/](../lib/due/), whose `due(stop, kept)`
 gives the reason it is due, or None; adding the two files adds a source, and no line here names one. `kept` is the source's own part of
-`<data>/due.json`, where <data> is HOMEWORK_DATA, else CLAUDE_PLUGIN_DATA. Only a source whose module has `ended(kept)`, which changes that part,
-takes `ended`, since a part may hold every session's count.
+`<data>/due.json`, where <data> is HOMEWORK_DATA, else CLAUDE_PLUGIN_DATA.
 Every stop of a session a person started in a git repository asks each source, even a stop this hook caused, whose `may_ask` is false.
 Runs that change the file wait for each other on `<data>/due.json.lock` and replace it whole.
 """
@@ -34,8 +32,9 @@ GIT_SECONDS = 10
 
 @dataclasses.dataclass
 class Stop:
-    """What a source may read of one stop: `data` is the plugin's data folder."""
+    """What a source may read of one stop: `cwd` is the folder the session works in, `data` the plugin's data folder."""
     session: str
+    cwd: str
     entries: list
     data: str
     may_ask: bool
@@ -88,7 +87,7 @@ def hook(data):
         return 0
     if not in_repository(payload.get("cwd")):
         return 0
-    stop = Stop(payload.get("session_id", ""), entries, data, not payload.get("stop_hook_active"))
+    stop = Stop(payload.get("session_id", ""), payload.get("cwd") or ".", entries, data, not payload.get("stop_hook_active"))
     with state(data) as kept:
         reasons = {source: reason(source, stop, kept) for source in SOURCES}
     due = "; ".join(f"{source} due, {why}" for source, why in reasons.items() if why)
@@ -101,23 +100,14 @@ def main(args):
     if {"-h", "--help"} & set(args):
         print(__doc__)
         return 0
-    if args and (len(args) != 2 or args[0] != "ended" or args[1] not in SOURCES):
+    if args:
         print(__doc__, file=sys.stderr)
         return 2
     data = os.environ.get("HOMEWORK_DATA") or os.environ.get("CLAUDE_PLUGIN_DATA")
     if not data:
         print("signal-wrap-up: neither HOMEWORK_DATA nor CLAUDE_PLUGIN_DATA names the data folder", file=sys.stderr)
         return 1
-    if not args:
-        return hook(data)
-    ended = getattr(importlib.import_module(f"due.{args[1]}"), "ended", None)
-    if not ended:
-        print(f"signal-wrap-up: {args[1]} takes no `ended`, since its count goes on by itself: nothing changed, and nothing is left to run")
-        return 0
-    with state(data) as kept:
-        ended(kept.setdefault(args[1], {}))
-    print(f"{args[1]} ended: its count starts again")
-    return 0
+    return hook(data)
 
 
 if __name__ == "__main__":

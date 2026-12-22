@@ -1,6 +1,6 @@
 ---
 name: wrap-up
-description: Use when a wrap-up signal arrives, to keep a lesson, or when the owner asks what a project's work cost.
+description: Use when a wrap-up signal arrives, to keep a lesson or tidy memory, or when the owner asks what a project's work cost.
 user-invocable: false
 ---
 

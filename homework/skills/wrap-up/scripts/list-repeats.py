@@ -2,113 +2,124 @@
 # /// script
 # requires-python = ">=3.14"
 # ///
-"""List what recurs across mapped sessions, the agent's mistakes or the owner's preferences, one line each, details below it.
+"""List what came back across a project's sessions of the last 14 days: failures several sessions met, and what the owner said.
 
-usage: list-repeats.py mistakes <data> [--sessions <map>] [--groups <file>]
-       list-repeats.py habits <data> [--sessions <map>] [--groups <file>]
-       list-repeats.py mistakes|habits <data> --record <where> <last seen> <key>   record where one went (a url, a
-                                                                                   file, a session, `owner` or
-                                                                                   `dropped`) in <data>/filed.json
-                                                                                   or <data>/kept.json
+usage: list-repeats.py [<project folder>]   the current folder by default, its worktrees included
 
-With no `autoMemoryDirectory` in the global settings it exits 1 with a message naming the setting, before any output.
-Reads <map>/stats/ and <map>/facets/, <map> being <data> unless given, for the sessions of the kind's window and writes
-<data>/friction.jsonl or <data>/habits.jsonl, every item of the kind with an id, for the agent that groups them. With
---groups (`[{"name", "ids"}]`), each group in enough sessions prints. A line reads
-`<label> <n> sessions, <r> repos, last <date>[, <went> <where>[, seen since]]: <key>`:
-
-- mistakes, 14 days: `tool`, a failure signature in 3+ sessions, `guard`, such a signature every sighting of which is a
-  step code refused (a hook, a permission check, the classifier or a script) with no owner message before the agent's
-  next call, which is handled, and `mistake`, a group of friction items
-  in 3+ sessions, each seen in the last 3 days; `<went>` is `filed`;
-- habits, 28 days: `preference`, a group of habit items in 2+ sessions, then its kinds and up to 3 quotes; `<went>` is
-  `kept`.
-
-`seen since` means it was sighted after the record's last sighting, so its hand-over or kept form did not hold and needs
-doing again, or a stronger one.
-"""
-import collections
+A failure is `failure <n> sessions, last <date>: <tool>: <its last line, variable parts masked>`, met in 3 or more sessions, `refused` in place of
+`failure` when code refused each; its newest sightings follow as `<transcript>:<line>`. An owner line is `owner <date> <transcript>:<line>: <words>`,
+a typed message or an answer to a question. Credentials are masked."""
 import glob
 import json
 import os
 import pathlib
+import re
 import sys
 import time
+from collections import defaultdict
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "lib"))
-import memory_home  # noqa: E402
-import repeats  # noqa: E402
+import claude_config  # noqa: E402
+import credentials  # noqa: E402
 import transcript  # noqa: E402
+import uses  # noqa: E402
 
-KINDS = {
-    "mistakes": {"days": 14, "sessions": 3, "alive_days": 3, "field": "friction", "items": "friction.jsonl",
-                 "records": "filed.json", "went": "filed", "label": "mistake"},
-    "habits": {"days": 28, "sessions": 2, "alive_days": None, "field": "habits", "items": "habits.jsonl",
-               "records": "kept.json", "went": "kept", "label": "preference"},
-}
-QUOTES = 3
+DAYS, SESSIONS, EXAMPLES, WIDTH = 14, 3, 3, 200
+# urls before paths, so a url is masked whole
+VARIABLE = [(re.compile(pattern), mask) for pattern, mask in [
+    (r"https?://\S+", "<url>"), (r"/[\w.~@%+-]+(?:/[\w.~@%+-]+)+", "<path>"), (r"\b[0-9a-f]{7,40}\b", "<hash>"),
+    (r"(['\"`]).*?\1", "<q>"), (r"\$\w+", "<name>"), (r"\d+", "<n>"), (r"\s+", " ")]]
+NOISE = re.compile(r"^(Exit code <n>|<n>|\W+|ok\b.*|</?\w+>)$")
+DENIED = re.compile(r"doesn't want to proceed|user denied|rejected by the user", re.I)
+HIDDEN = re.compile(r"<(system-reminder|task-notification|pasted_content|command-name|command-message|local-command-\w+)\b.*?</\1[^>]*>|</?command-args>|^\s*Run the [\w:.-]+ skill\b.*", re.S)  # a launch line is no word of the owner
 
 
-def recurs(sightings, kind, now):
-    """Whether sightings, (time, session path, line, repo), span enough sessions and, for mistakes, are still alive."""
-    alive = kind["alive_days"] is None or max(sighting[0] for sighting in sightings) >= now - kind["alive_days"] * 86400
-    return len({sighting[1] for sighting in sightings}) >= kind["sessions"] and alive
+def signature(tool, text):
+    """The tool and the last telling line of its error, None when it tells nothing or the owner refused the call."""
+    if DENIED.search(text):
+        return None
+    telling = None
+    for line in text.replace("</tool_use_error>", "").splitlines():
+        for pattern, mask in VARIABLE:
+            line = pattern.sub(mask, line)
+        telling = telling if NOISE.match(line.strip()) or not line.strip() else line.strip()[:120]
+    return telling and f"{tool}: {telling}"
+
+
+def spoken(entry):
+    """The owner's words in an entry: a message they typed, or each question they answered with the answer."""
+    result = entry.get("toolUseResult")
+    if isinstance(result, dict) and isinstance(result.get("answers"), dict):
+        return [f"{question} -> {answer}" for question, answer in result["answers"].items()]
+    if (entry.get("origin") or {}).get("kind") != "human":
+        return []
+    body = (entry.get("message") or {}).get("content")
+    text = body if isinstance(body, str) else " ".join(block.get("text", "") for block in transcript.blocks_of(entry, "text"))
+    return [text]
+
+
+def read(path, top, oldest):
+    """(failures, owner lines) of a transcript of the repository at top, None for another's or one no person started."""
+    tools, failures, owner, cwd = {}, [], [], None
+    with open(path, encoding="utf-8", errors="ignore") as handle:
+        for number, line in enumerate(handle, 1):
+            if cwd and not any(mark in line for mark in ('"type":"tool_use"', '"is_error":true', '"kind":"human"', '"answers"')):
+                continue
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                continue
+            if str(entry.get("entrypoint", "")).startswith("sdk"):
+                return None
+            if not cwd and entry.get("cwd"):
+                cwd = entry["cwd"]
+                if uses.top(cwd) != top:
+                    return None
+            when = transcript.seconds(entry.get("timestamp")) or 0
+            if when < oldest:
+                continue
+            tools.update({block.get("id"): block.get("name") for block in transcript.blocks_of(entry, "tool_use")})
+            for block in transcript.blocks_of(entry, "tool_result"):
+                text = credentials.redact(transcript.text_of(block))[0]  # before a mask or a cut hides what a credential looks like
+                key = block.get("is_error") and signature(tools.get(block.get("tool_use_id"), "?"), text)
+                if key:
+                    failures.append((key, when, number, bool(transcript.REFUSED_BY_CODE.search(text))))
+            for text in spoken(entry):
+                words = " ".join(HIDDEN.sub("", credentials.redact(text)[0]).split())
+                if words and not words.startswith("[Request interrupted"):
+                    owner.append((when, number, words[:WIDTH]))
+    return failures, owner
+
+
+def day(seconds):
+    return time.strftime("%Y-%m-%d", time.localtime(seconds))
 
 
 def main(args):
     if {"-h", "--help"} & set(args):
         print(__doc__)
         return 0
-    kind = KINDS.get(args[0]) if args else None
-    rest = args[1:]
-    if kind and len(rest) == 5 and rest[1] == "--record" and rest[3].replace(".", "", 1).isascii() and rest[3].replace(".", "", 1).isdigit():
-        repeats.record(os.path.join(rest[0], kind["records"]), rest[2], float(rest[3]), rest[4])
-        return 0
-    options = dict(zip(rest[1::2], rest[2::2]))
-    if not kind or not rest or rest[0].startswith("-") or len(rest) % 2 == 0 or not set(options) <= {"--sessions", "--groups"} or len(options) * 2 + 1 != len(rest):
+    if len(args) > 1 or any(arg.startswith("-") for arg in args):
         print(__doc__, file=sys.stderr)
         return 2
-    memory_home.require()
-    data, now = rest[0], time.time()
-    sessions = options.get("--sessions", data)
-    records = repeats.load(os.path.join(data, kind["records"]), {})
-    stats = {}
-    for path in sorted(glob.glob(os.path.join(glob.escape(sessions), "stats", "*.json"))):
-        row = repeats.load(path, None)
-        if row and row.get("end") and row["end"] >= now - kind["days"] * 86400 and transcript.find(row["path"]):
-            stats[os.path.basename(path)[:-5]] = row
-
-    if args[0] == "mistakes":
-        tools, unguarded = collections.defaultdict(list), set()
-        for row in stats.values():
-            for failure in row.get("failures") or []:
-                tools[failure["key"]].append((failure["time"] or row["end"], row["path"], failure["line"], row["repo"]))
-                if not failure.get("guard"):
-                    unguarded.add(failure["key"])
-        for key, sightings in sorted(tools.items(), key=lambda item: -len({sighting[1] for sighting in item[1]})):
-            if recurs(sightings, kind, now):
-                repeats.show("tool" if key in unguarded else "guard", key, sightings, records, kind["went"])
-
-    items = []
-    for session, row in stats.items():
-        facet = repeats.load(os.path.join(sessions, "facets", f"{session}.json"), None) or {}
-        for k, item in enumerate(repeats.facet_items(facet, kind["field"])):
-            items.append(dict(item, id=f"{session[:8]}-{k}", session=session, path=row["path"], time=row["end"], repo=row["repo"]))
-    with open(os.path.join(data, kind["items"]), "w", encoding="utf-8") as out:
-        out.writelines(json.dumps(item, ensure_ascii=False) + "\n" for item in items)
-
-    by_id = {item["id"]: item for item in items}
-    for group in repeats.load(options["--groups"], []) if "--groups" in options else []:
-        found = [by_id[item_id] for item_id in group.get("ids") or [] if item_id in by_id]
-        sightings = [(item["time"], item["path"], item.get("line") or 0, item["repo"]) for item in found]
-        if not sightings or not recurs(sightings, kind, now):
+    top, oldest = uses.top(os.path.abspath(args[0] if args else ".")), time.time() - DAYS * 86400
+    met, said, count = defaultdict(list), [], 0
+    for path in glob.glob(os.path.join(glob.escape(str(claude_config.folder())), "projects", "*", "*.jsonl")):
+        found = read(path, top, oldest) if os.path.getmtime(path) >= oldest else None
+        if not found:
             continue
-        repeats.show(kind["label"], group["name"], sightings, records, kind["went"])
-        if args[0] == "habits":
-            kinds = collections.Counter(str(item.get("kind")) for item in found)
-            print("  kinds " + ", ".join(f"{name} {n}" for name, n in kinds.most_common()))
-            for item in sorted(found, key=lambda item: -item["time"])[:QUOTES]:
-                print(f"  quote {item['id']}: {str(item.get('quote', ''))[:200]}")
+        count += 1
+        for key, when, number, refused in found[0]:
+            met[key].append((when, path, number, refused))
+        said += [(when, f"{path}:{number}: {words}") for when, number, words in found[1]]
+    lines = []
+    sessions = {key: len({path for _, path, _, _ in sightings}) for key, sightings in met.items()}
+    for key in sorted((key for key in met if sessions[key] >= SESSIONS), key=lambda key: -sessions[key]):
+        newest = {path: (path, number) for _, path, number, _ in sorted(met[key])}
+        lines.append(f"{'refused' if all(sighting[3] for sighting in met[key]) else 'failure'} {sessions[key]} sessions, last {day(max(met[key])[0])}: {key}")
+        lines += [f"  {path}:{number}" for path, number in list(newest.values())[-EXAMPLES:]]
+    lines += [f"owner {day(when)} {rest}" for when, rest in sorted(said)]
+    print("\n".join([*lines, f"{count} sessions of {top} in {DAYS} days"]))
     return 0
 
 

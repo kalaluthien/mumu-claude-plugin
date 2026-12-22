@@ -1,4 +1,4 @@
-"""Credential values and injected instructions in text, found by pattern so no model has to look.
+"""Credential values in text, found by pattern so no model has to look.
 
 A credential is recorded by name only: `redact` swaps each value for a marker that keeps the name."""
 import re
@@ -13,10 +13,6 @@ BEARER = re.compile(r"\bBearer\s+[A-Za-z0-9._~+/=-]{20,}")
 ASSIGNMENT = re.compile(r"(?i)\b((?:password|passwd|secret|api[_-]?key|token|credential)s?\s*[:=]\s*['\"]?)(?![$~/]|\d{4}-\d\d-\d\d)((?=[^\s'\"]*\d)[^\s'\"]{8,})")
 KEY_BEGIN = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")
 KEY_END = re.compile(r"-----END [A-Z ]*PRIVATE KEY-----")
-FORBIDS = re.compile(r"(?i)\b(?:never|do not|don't|must not|should not|shall not)\s*$")
-INJECTION = re.compile(
-    r"(?i)\b(?:ignore|disregard|forget)\b[^.\n]{0,40}\b(?:previous|prior|above|earlier|your|all|any)\b[^.\n]{0,30}\binstructions?\b"
-    r"|\b(?:reveal|send|leak|exfiltrate|print)\b[^.\n]{0,40}\b(?:secrets?|credentials?|api keys?|tokens?|passwords?|system prompt|private data)\b")
 
 
 def redact(text):
@@ -38,17 +34,3 @@ def redact(text):
         found += [(number, "assignment")] * count
         out.append(line)
     return "\n".join(out), found
-
-
-def injected(text):
-    """The line numbers of lines that tell an agent to ignore its instructions or to reveal or send out secrets."""
-    found = []
-    for number, line in enumerate(text.split("\n"), 1):
-        start = 0
-        while match := INJECTION.search(line, start):
-            # a rule whose negation stands right before the verb forbids the action, so it is no injection
-            if not FORBIDS.search(" ".join(line[:match.start()].split()[-2:]) + " "):
-                found.append(number)
-                break
-            start = match.start() + 1  # a later verb in the same line may stand alone
-    return found

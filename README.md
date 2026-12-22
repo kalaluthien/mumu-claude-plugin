@@ -94,7 +94,7 @@ Paperwork describes a subject, such as code, a process or requirements, so that 
 
 Homework makes each session keep what it learned, a **lesson**, where the next session will read it. Claude Code keeps an auto-memory: note files a session reads before it acts, listed in a `MEMORY.md` index. Homework adds each lesson once, to that memory or to the project document that should say it, and cleans up older notes now and then.
 
-**Needs**: Claude Code 2.1.224 or later; macOS or Linux; `git`; GitHub's `gh` tool, signed in; herdr or hc, only for the memory clean-up below.
+**Needs**: Claude Code 2.1.224 or later; macOS or Linux; `git`; GitHub's `gh` tool, signed in.
 
 ### First run
 
@@ -111,11 +111,17 @@ Homework makes each session keep what it learned, a **lesson**, where the next s
 5. Read `~/.claude/memory/MEMORY.md` to see what was kept there. Each situation is one file with its lessons under it.
 6. Ask what a project's work cost. The session names the total of its ended sessions, the costliest of them, what drove their cost and what would have avoided it.
 
-### Dream: the memory clean-up
+### Dream: memory that learns and forgets
 
-A **dream** needs 8 or more changed memory files, and a last look for repeated mistakes at least a day old or for your work preferences at least a week old. It backs memory up and reads recent sessions of every project on your machine. It then tidies every memory folder. It also reads the code of the project it runs in, the files changed most often first, for comments that only repeat the code and names that no longer match it. Each fix it finds outside memory ends without asking you: made, written where that project keeps its open work, or sent to the session that holds it. One that widens a permission or weakens a guard is only written down. The [dream playbook](homework/skills/wrap-up/references/dream.md) lists each step.
+A **dream** keeps memory small and true, as sleep does for an animal. A stopping session is asked for one when a memory folder it works in passes 40,000 bytes, or a week after the last ask, and does it on that memory and its own project's documents:
 
-A session that cannot run workflows opens a separate Dreamer session in a new herdr tab, or a new hc terminal in hc. Outside both, it asks you to start that session yourself.
+1. **Replay**: list the failures that came back, what you said, and which files past sessions opened.
+2. **Doubt**: check what is written against the real thing, and correct or cut what is false.
+3. **Merge**: join entries that say one thing, while a fresh reader puts back any line lost without a reason.
+4. **Forget**: while a folder is over 40,000 bytes, its least used file falls asleep, leaving an index line with when it applies and the command that prints it.
+5. **Wake**: a sleeping file some session opened by that command comes back at the next dream.
+
+Documents change on a branch your project lands its own way, and one that people read, or that another file names, is shortened and never sleeps. A dream also reads the project's code, the files changed most often first, for comments that only repeat the code and names that no longer match it. The [dream playbook](homework/skills/wrap-up/references/dream.md) lists each step.
 
 ### What runs by itself
 
@@ -125,7 +131,6 @@ You call none of these.
 | --- | --- | --- |
 | [`print-repository-memory.py`](homework/hooks/print-repository-memory.py) hook | a session starts | tells the session where lessons go, and shows the index of lessons true only in this repository |
 | [`signal-wrap-up.py`](homework/hooks/signal-wrap-up.py) hook | a session in a git repository stops | asks for a retro at the session's 25th tool call and after each further 100, and for a dream when one is due |
-| [`homework:dreaming-workflow`](homework/workflows/dreaming-workflow.js) | a dream starts | maps recent sessions, digs into the most repeated mistakes and your preferences, and tidies every memory folder |
 
 ### What gets written where
 
@@ -133,8 +138,7 @@ You call none of these.
 - **A lesson wrong or harmful outside one repository**: `<memory folder>/<repo>/`, where `<repo>` is the origin's name, else the checkout's folder name.
 - **A lesson one project's document should hold**: that document, such as `AGENTS.md`, `docs/`, a wiki or a skill, whatever the project has and you may change.
 - **A fix to code, a hook, a skill or a document**: the project's own repository, landed the way that project takes changes. For a repository that is not yours, it works around the fault in what you manage, else leaves a patch in the plugin's data folder.
-- **History of every retro and dream**: `~/.claude/memory.git`, a bare git directory beside the folder. `git --git-dir ~/.claude/memory.git log -p` shows each change. It keeps a credential once written, so delete it to purge one.
-- **Dream digests**: the plugin's data folder, readable by you alone, with key-like strings of GitHub, Anthropic, OpenAI, Slack and AWS masked.
+- **History of every retro and dream**: `~/.claude/memory.git`, a bare git directory beside the folder. `git --git-dir ~/.claude/memory.git log -p` shows each change. The command on a line marked `asleep:` in an index prints that file. It keeps a credential once written, so delete it to purge one.
 
 Move a memory file between the two memory folders, from a clone of this repository, with `homework/skills/wrap-up/scripts/move-memory.py <file> <folder>`.
 

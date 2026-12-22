@@ -2,14 +2,10 @@
 # /// script
 # requires-python = ">=3.14"
 # ///
-"""Run the real Stop hook over a scratch memory home, and print `ok <case>` or `FAIL <case>` per case, then `PASS` as the last line when all hold,
+"""Run the real Stop hook over scratch memory folders, and print `ok <case>` or `FAIL <case>` per case, then `PASS` as the last line when all hold,
 else `FAIL`.
 
-usage: replay-dream-due.py
-
-A dream is due once 8 memory files changed since the count began: files a command writes count, in the home, a folder under it and a project's own
-memory folder, never a read, an index or a dead link, a folder linked beside itself once. It is asked once a session, never while another dream runs,
-before a look aged, or with no memory home, and its end starts the count, and the asks, again. Standard library only, Python 3.14."""
+usage: replay-dream-due.py"""
 
 import json
 import os
@@ -33,64 +29,77 @@ def main(args):
     with tempfile.TemporaryDirectory() as work:
         root = pathlib.Path(work)
         config, home, repository, data = root / "config", root / "[x]" / "memory", root / "repository", root / "data"
-        own = config / "projects" / "-a" / "memory"
-        for folder in (own, home / "repo", data):
+        for folder in (config, home, data):
             folder.mkdir(parents=True)
         subprocess.run(["git", "init", "-q", str(repository)], check=True)
         (config / "settings.json").write_text(json.dumps({"autoMemoryDirectory": str(home)}))
         (home / "old.md").write_text("a lesson\n")
-        os.utime(home / "old.md", (time.time() - 3600,) * 2)
         environment = {**os.environ, "CLAUDE_CONFIG_DIR": str(config), "CLAUDE_PLUGIN_DATA": str(data)}
         for name in ("HOMEWORK_WRAP_UP", "HOMEWORK_DATA"):
             environment.pop(name, None)
 
-        def stop(session, **extra):
+        def stop(session, active=False, cwd=repository, **extra):
             path = root / f"{session}.jsonl"
             path.write_text(json.dumps({"entrypoint": "cli"}) + "\n")
-            payload = json.dumps({"session_id": session, "transcript_path": str(path), "cwd": str(repository)})
+            payload = json.dumps({"session_id": session, "transcript_path": str(path), "cwd": str(cwd), "stop_hook_active": active})
             return subprocess.run([sys.executable, str(HOOK)], input=payload, capture_output=True, text=True, env={**environment, **extra})
 
-        def case(name, session, wanted, **extra):
+        def case(name, session, *wanted, **extra):
             run = stop(session, **extra)
-            right = f"dream due, {wanted} memory files changed since the last, of 8" in run.stdout if wanted else run.stdout == ""
-            held.append(right and run.returncode == 0)
+            said = json.loads(run.stdout)["reason"] if run.stdout else ""
+            held.append(run.returncode == 0 and all(part in said for part in wanted) and bool(said) == bool(wanted))
             print(f"ok {name}" if held[-1] else f"FAIL {name}: {run.stdout}{run.stderr}")
 
-        case("the-first-stop-starts-the-count", "s0", 0)
-        for number in range(5):
-            (home / f"new-{number}.md").write_text("a lesson\n")
-        for folder in (home, home / "repo"):
-            (folder / "more.md").write_text("a lesson\n")
-        os.utime(home / "old.md", (time.time(), (home / "old.md").stat().st_mtime))  # a read's access time, which a mount may not keep
-        (home / "dangling.md").symlink_to(root / "nowhere")
-        (home / "linked").symlink_to(home / "repo")  # one folder listed twice
-        (home / "MEMORY.md").write_text("# Memory\n")
-        case("seven-writes-are-too-few", "s1", 0)
-        (own / "more.md").write_text("a lesson\n")
-        lock = data / "dream.lock"
-        lock.touch()
-        case("a-running-dream-holds-the-ask", "s1", 0)
-        lock.unlink()
-        for name in ("dejavu", "habit"):
-            (data / name).mkdir()
-            (data / name / "last-map").touch()
-        case("a-fresh-look-holds-the-ask", "s1", 0)
-        old = time.time() - 25 * 3600
-        os.utime(data / "dejavu" / "last-map", (old, old))
-        case("no-home-asks-nothing", "s1", 0, CLAUDE_CONFIG_DIR=str(root))
-        case("eight-writes-are-due", "s1", 8)
-        case("a-session-is-asked-once", "s1", 0)
-        case("another-session-is-asked", "s2", 8)
-        subprocess.run([sys.executable, str(HOOK), "ended", "dream"], check=True, capture_output=True, env=environment)
-        case("a-dream-starts-the-count-again", "s3", 0)
-        for number in range(8):
-            (home / f"new-{number}.md").write_text("a later lesson\n")
-            os.utime(home / f"new-{number}.md", (time.time() + 60,) * 2)  # after the end, however coarse the disk's clock
-        case("a-session-asked-before-is-asked-for-the-next-dream", "s1", 8)
-        fresh = root / "fresh"
-        run = subprocess.run([sys.executable, str(HOOK), "ended", "dream"], capture_output=True, text=True, env={**environment, "CLAUDE_PLUGIN_DATA": str(fresh)})
-        held.append(run.returncode == 0 and "since" in json.loads((fresh / "due.json").read_text())["dream"])
-        print("ok an-end-with-no-count-kept-starts-one" if held[-1] else f"FAIL an-end-with-no-count-kept-starts-one: {run.stderr}")
+        def later(days):
+            """Every ask so far, put days back."""
+            state = json.loads((data / "due.json").read_text())
+            state["dream"] = {place: moment - days * 86400 for place, moment in state["dream"].items()}
+            (data / "due.json").write_text(json.dumps(state))
+
+        full = f"{home} holds 41000 bytes of 40000"
+        case("a-first-stop-within-the-budget-asks-nothing", "s0")
+        later(6)
+        case("six-days-ask-nothing", "s0")
+        later(1)
+        case("a-week-is-due-for-each-place", "s1", "dream due", f"{repository} had none for a week", f"{home} had none for a week")
+        case("the-next-session-is-not-asked-again", "s2")
+        (home / "MEMORY.md").write_text("x" * 41000)
+        later(2)
+        case("an-index-counts-for-nothing", "s3")
+        (home / "more.md").write_text("x" * (41000 - (home / "old.md").stat().st_size))
+        case("a-stop-the-hook-caused-is-not-asked", "s4", active=True)
+        case("a-full-folder-is-due-before-the-week", "s4", full)
+        case("a-running-dream-has-a-day", "s5")
+        later(1)
+        case("a-folder-still-full-is-due-the-next-day", "s6", full)
+        later(1)
+        (home / "repository").mkdir()
+        (home / "repository/own.md").write_text("x" * 42000)
+        case("the-repositorys-own-memory-counts", "s7", full, f"{home}/repository holds 42000 bytes")
+        later(1)
+        case("with-no-home-the-projects-own-folder-counts", "s7", CLAUDE_CONFIG_DIR=str(root))
+        case("the-ask-names-the-full-folder-alone", "s8", full)
+        for path in (home / "more.md", home / "repository/own.md"):
+            path.write_text("short\n")
+        later(7)
+        (home / "repository/own.md").write_text("x" * 42000)
+        state = json.loads((data / "due.json").read_text())
+        state["dream"][str(repository.resolve())] = time.time() - 7 * 86400 + 3600  # its own week ends an hour after the others'
+        (data / "due.json").write_text(json.dumps(state))
+        case("one-ask-covers-every-place", "s9", f"{home} had none for a week", f"{home}/repository holds")
+        state = json.loads((data / "due.json").read_text())
+        state["dream"][str(repository.resolve())] -= 3600
+        (data / "due.json").write_text(json.dumps(state))
+        case("so-one-whose-week-ends-later-asks-no-second-time", "s10")
+        bare, apart = root / "tool.git", root / "apart"
+        git = ["git", "-c", "user.name=x", "-c", "user.email=x@localhost", "-C"]
+        subprocess.run([*git, str(repository), "commit", "-q", "--allow-empty", "-m", "first"], check=True)
+        subprocess.run([*git, str(root), "clone", "-q", "--bare", str(repository), str(bare)], check=True)
+        subprocess.run([*git, str(bare), "remote", "set-url", "origin", "https://example.invalid/me/tool.git"], check=True)
+        subprocess.run([*git, str(bare), "worktree", "add", "-q", str(apart), "-b", "work"], check=True)
+        (home / "tool").mkdir()
+        (home / "tool/own.md").write_text("x" * 42000)
+        case("a-bare-repositorys-worktree-is-due-for-its-own-memory", "s11", f"{home}/tool holds 42000 bytes", cwd=apart)
     print("PASS" if all(held) else "FAIL")
     return 0 if all(held) else 1
 

@@ -11,11 +11,9 @@ usage: list-drift.py <config> [<pool>...]   every memory folder: the auto-memory
 A finding is a `MEMORY.md` link to a missing file, a memory file no index
 links, a file name two pools share, an index past the load limit (only its
 first 200 lines or 25KB load at start), a file whose header lacks a `name` that
-is its file name, a `description` or a `metadata.type`, a `confirmed` or
-`last-confirmed` kept outside `metadata:`, an index line whose words differ
-from its file's `description`, a file missing a
-`When it applies:` or `When it is wrong:` line, or a lesson never found again: `confirmed` 1 and
-`last-confirmed` over STALE_DAYS days old. It ends with the count, so no
+is its file name, a `description` or a `metadata.type`, an index line whose words differ
+from its file's `description`, a file missing a `When it applies:` or
+`When it is wrong:` line, or a line that holds a credential's value. It ends with the count, so no
 output is never mistaken for no drift. With no pool named and no `autoMemoryDirectory` in
 <config>/settings.json it exits 1 with a message naming the setting.
 """
@@ -25,13 +23,12 @@ import pathlib
 import re
 import sys
 from collections import defaultdict
-from datetime import date, timedelta
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "lib"))
+import credentials  # noqa: E402
 import memory  # noqa: E402
 import memory_home  # noqa: E402
 
-STALE_DAYS = 60
 INDEX_LINES, INDEX_BYTES = 200, 25_000
 LINK = re.compile(r"\]\(([^)]+\.md)\)")
 
@@ -41,7 +38,7 @@ def read(path):
         return handle.read()
 
 
-def drift(pools, today):
+def drift(pools):
     found, names = [], defaultdict(list)
     for pool in pools:
         index = os.path.join(pool, "MEMORY.md")
@@ -65,9 +62,6 @@ def drift(pools, today):
             problems = memory.header_problems(path, body)
             if problems:
                 found.append(f"bad header: {path}, {'; '.join(problems)}")
-            outside = memory.counts_outside_metadata(body)
-            if outside:
-                found.append(f"count outside metadata: {path}, move {' and '.join(outside)} under `metadata:`")
             described = memory.description(body)
             if name in words and described and not memory.same_words(words[name], described):
                 found.append(f"index unlike description: {path}, index \"{words[name]}\", "
@@ -75,9 +69,7 @@ def drift(pools, today):
             missing = [phrase for phrase in ("When it applies:", "When it is wrong:") if phrase not in body]
             if missing:
                 found.append(f"missing {' and '.join(missing)} {path}")
-            count, last = memory.fields(path, body)
-            if count <= 1 and today - last > timedelta(days=STALE_DAYS):
-                found.append(f"never found again: {path}, confirmed {count}, last-confirmed {last.isoformat()}")
+            found += [f"credential: {path}:{number}, a {kind}; keep its name alone" for number, kind in credentials.redact(body)[1]]
     found += [f"one name in {len(paths)} pools: {' '.join(paths)}" for paths in names.values() if len(paths) > 1]
     return found
 
@@ -95,7 +87,7 @@ def main(args):
         print(f"could not look: no memory pool at {' '.join(missing) or args[0]}", file=sys.stderr)
         return 1
     try:
-        lines = drift(pools, date.today())
+        lines = drift(pools)
     except OSError as error:
         print(f"could not look: {error.filename}: {error.strerror}", file=sys.stderr)
         return 1

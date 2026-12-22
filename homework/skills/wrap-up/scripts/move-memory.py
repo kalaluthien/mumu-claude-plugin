@@ -7,10 +7,14 @@
 usage: move-memory.py <memory file> <destination folder>
 
 The file's line in its folder's `MEMORY.md` moves to the destination's `MEMORY.md`, which is made when missing; it refuses a
-destination that already holds a file of that name, so no lesson is overwritten."""
+destination that already holds a file of that name, so no lesson is overwritten. Under the auto-memory home it then prints the line that
+keeps the file its uses, for the message of the snapshot that records the move."""
 import pathlib
 import re
 import sys
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "lib"))
+import memory_home  # noqa: E402
 
 INDEX = "MEMORY.md"
 
@@ -52,6 +56,9 @@ def main(args):
         print(f"moved {source} to {target}, with its index line")
     else:
         print(f"moved {source} to {target}; {source_index} had no line for it, so add one to {destination_index}")
+    home = memory_home.home()
+    if home and all(path.resolve().is_relative_to(home.resolve()) for path in (source, target)):
+        print("Merged: " + " -> ".join(str(path.resolve().relative_to(home.resolve())) for path in (source, target)))
     return 0
 
 
