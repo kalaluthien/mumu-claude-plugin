@@ -20,6 +20,8 @@ usage: replay-hook-guards.py
 - claims: a worker and a manager are told to check a claim as a peer's message, a subagent's report or a person's prompt arrives and as a foreground subagent's result comes back,
   and as a notice carries a monitor's event or an agent's result, while any other notice, a monitor's bracketed status line included, a subagent only launched, a result of another shape and a session with no role add nothing;
   a plain Bash call looks no session up, and a `herdr` that hangs ends a prompt's call within seconds with no error and a guarded call later with one
+- settled: a worker that stops on a question is shown the newest five decisions that bind each other task its last words name, by number or url, a Korean particle right after it or not, then those it
+  holds, the named first, leaving out one superseded from another task of the tree and those of a stopped root, and is told to go on by one that covers its step, else to record the question; one that stops on no question, or names a task that does not exist, is shown its goal without an error
 - install: a SessionStart with no `herdr` on PATH gets a `systemMessage` naming where to install it, and none with herdr on PATH"""
 import concurrent.futures
 import json
@@ -38,6 +40,7 @@ import replay_probe  # noqa: E402
 
 PLUGIN = pathlib.Path(__file__).resolve().parents[2]
 ROUTE = PLUGIN / "hooks" / "route-event.py"
+USE_BOARD = PLUGIN / "skills" / "kick-off" / "scripts" / "use-board.py"
 USE_SESSION = PLUGIN / "skills" / "kick-off" / "scripts" / "use-session.py"
 WRITES = ("cat <<EOF | sh\ngh issue create\nEOF", "gh api repos/o/r/sub_issues -f a=b", "gh api repos/o/r/dependencies -f a=b", "bash /dev/stdin <<< 'gh issue create'", "echo hi; eval \"gh\" issue create", "bash -lc 'gh issue create'", "bash --command='gh issue create'", "pwsh -Command \"gh issue create\"", "eval -- gh issue create", "gh --paginate issue create", "gh api --input f.json repos/o/r/issues",
           "gh api -H 'A: b' repos/o/r/issues -f body=x", "gh api repos/o/r/issues -X PATCH", "gh api repos/o/r/issues -XDELETE", "gh api repos/o/r/issues --method PUT", "gh api graphql --raw-field query='mutation{createIssue{id}}'",
@@ -190,6 +193,77 @@ def claims(sandbox, work):
     return "; ".join(wrong) or None
 
 
+def settled(sandbox, work):
+    """What a worker's stop says after each last message, on a board where another task holds the answer."""
+    team = [replay_probe.agent("t-worker", 1), replay_probe.agent("t-manager", 2)]
+    sandbox.herdr(team)
+
+    def use(*argv, pane="w1:p2"):
+        done = sandbox.python(USE_BOARD, *argv, pane=pane)
+        if done.returncode:
+            raise RuntimeError(f"use-board.py {argv}: {done.stderr.strip()}")
+        return done.stdout.strip().splitlines()[-1]
+
+    def stop(said, **more):
+        event = {"hook_event_name": "Stop", "stop_hook_active": False, "transcript_path": "", "cwd": str(work), **({} if said is None else {"last_assistant_message": said}), **more}
+        done = sandbox.run([ROUTE], "w1:p1", input=json.dumps(event), timeout=TIMEOUT)
+        return done.stderr.strip() or (json.loads(done.stdout)["reason"] if done.stdout.strip() else "")
+
+    body = replay_probe.write_text(work, "body.md", "Probe the team.\n")
+    filed = lambda title, *more: use("file", "--title", title, "--body", body, *more).rsplit("/", 1)
+    (_, held), (board, other), (_, quiet) = map(filed, ("Lay out the cards", "Show the overlay", "Say nothing here"))
+    part = filed("Load the overlay library", "--parent", other)[1]
+    use("hold", held, "--holders", "t-worker")
+    old = use("decide", other, "--decision", "Never restart the screen app")
+    use("decide", other, "--decision", "Restart the screen app once")
+    use("decide", part, "--decision", "Load the library by name", "--supersedes", old)
+    for count in range(1, 6):
+        use("decide", held, "--decision", f"Keep card rule {count}")
+    use("decide", quiet, "--decision", "Leave the quiet task alone")
+    use("decide", other, "--decision", "Try the overlay by hand")
+    question = "\n\nMay I restart the screen app now? You unlock it after."
+    asks = f"#{held}: #{other} waits, and #{other} is not mine.{question}"
+    shown = lambda text: [line.split('"')[1] for line in text.splitlines() if line.startswith("- #")]
+    wrong, named = [], stop(asks)
+    # the answer on the task it does not hold is older than its own five, yet comes first, since the question names that task
+    first = ["Try the overlay by hand", "Restart the screen app once", *(f"Keep card rule {count}" for count in range(5, 2, -1))]
+    if shown(named) != first or f'- #{other} t-manager: "Restart the screen app once" ({board}/{other}#comment-' not in named or any(said not in named for said in (
+            "earlier answer covers this very step, go on and say which", "--blocked`, once, and do the work", "a step a rule keeps for the owner still waits")):
+        wrong.append(f"a question naming #{other} got {named!r}")
+    for said in (f"See {board}/{other}#comment-1.{question}", f"See {board.replace('/teamwork/store.git/', '/')}/{other}.{question}",  # the url of an older record too
+                 f"#{other} waits.{question.replace('?', '？')}",
+                 f"#{other}의 다음 단계를 진행해도 될까요?", f"**{board}/{other}**를 진행할까요?", f"({board}/{other}#comment-1)의 답대로 할까요?",
+                 f"과제#{other}: which one?\n\n1. Restart it now\n2. Wait\n\n- or none", f"Of #{other}:\n\n- shall I restart it?",
+                 f"#{other}: which one?\n\n1. `git push`\n2. `git pull`", " ".join(f"#{90000 + count}" for count in range(9)) + f" #{other}?",
+                 " ".join(f"{board}/1#comment-{count}" for count in range(1, 11)) + f" #{other}?", f"Ran a`b.\n\n#{other}: which one?\n\n1. `x`"):
+        if shown(got := stop(said)) != first:
+            wrong.append(f"the last words {said!r} got {got!r}")
+    use("hold", part, "--holders", "t-worker")
+    # a held task the question names comes before a newer one on the task it holds beside it
+    if shown(got := stop(f"May #{part} go on?"))[:2] != ["Load the library by name", "Try the overlay by hand"]:
+        wrong.append(f"a question naming the held #{part} got {got!r}")
+    use("hold", part, "--holders", "")
+    # a part's own decision comes before a newer one on its parent
+    if shown(got := stop(f"#{part}?"))[:3] != ["Load the library by name", "Try the overlay by hand", "Restart the screen app once"]:
+        wrong.append(f"a question naming the part #{part} got {got!r}")
+    if any(text in named for text in ("Never restart", "quiet task")) or f"#{held} is open" not in named:
+        wrong.append(f"a superseded or an unnamed task's decision, or no goal, in {named!r}")
+    if shown(alone := stop("May I go on?")) != [f"Keep card rule {count}" for count in range(5, 0, -1)]:
+        wrong.append(f"a question naming no task got {alone!r}")
+    for said in (f"#{other}: may it restart? I went on.\n\nThe cards are laid out.", f"Fixed #{other}. See https://x.y/z?tab=1", f"Made it `a?b` for #{other}.", "", None):
+        if shown(got := stop(said)) or "stopped on a question" in got or f"#{held} is open" not in got:
+            wrong.append(f"the last words {said!r} got {got!r}")
+    for said in (f"Is #99999 or #{other}1234567 done, or http://x.y/#{other}, or git+file:///x/.git/refs/teamwork-blackboard/{other}?",
+                 " ".join(f"#{90000 + count}" for count in range(10)) + f" #{other}?", f"Is #{quiet} next?"):
+        use("resolve", quiet, "--summary", "Not wanted", "--not-planned") if f"#{quiet}" in said else None
+        if shown(got := stop(said)) != [f"Keep card rule {count}" for count in range(5, 0, -1)]:
+            wrong.append(f"no task here, or a stopped one, in {said!r} got {got!r}")
+    if got := stop(asks, stop_hook_active=True):
+        wrong.append(f"a second stop got {got!r}")
+    sandbox.herdr([replay_probe.agent("t-worker", 1)])
+    return "; ".join(wrong) or None
+
+
 def install(sandbox, work):
     """A SessionStart with no herdr on PATH tells the person to install it; with herdr on PATH it does not. The router runs by this python, since a folder
     dropped from PATH for holding a herdr may hold python3 too."""
@@ -310,7 +384,7 @@ def main(args):
     cases = replay_probe.Cases("hook guards")
     with replay_probe.scratch("hook-guards-") as work:
         sandbox = setup(work)
-        for name, case in (("cd", change_directory), ("github", github), ("quotes", quotes), ("order", order), ("claims", claims), ("install", install), ("orphan", orphan), ("uv-free", uv_free), ("zsh-loop", zsh_loop)):
+        for name, case in (("cd", change_directory), ("github", github), ("quotes", quotes), ("order", order), ("claims", claims), ("settled", settled), ("install", install), ("orphan", orphan), ("uv-free", uv_free), ("zsh-loop", zsh_loop)):
             problem = case(sandbox, work)
             cases.step(name, not problem, problem)
     return cases.finish()

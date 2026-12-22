@@ -285,6 +285,16 @@ def goal_line(task, state):
     return model.line(f"#{task['number']} {GOAL_STATES[state]} ({task['url']}):", title=task["title"])
 
 
+def newest_decisions(groups, limit):
+    """A line for each of the LIMIT newest decisions that bind the tasks of GROUPS, each a {number: its root's tree}: first those on a task of the first group, then of
+    the second, then what binds each group from its parents, since newer decisions elsewhere would crowd the answer out."""
+    bound = [{found["ref"]: found for number, tasks in trees.items() for found in model.binding(number, tasks)} for trees in groups]
+    rank = lambda found: next(at for at, holds in enumerate([*(found["task"] in trees for trees in groups[:2]), *(found["ref"] in refs for refs in bound)]) if holds)
+    live = {ref: found for refs in bound for ref, found in refs.items()}.values()
+    return [f"- #{found['task']} {found['decider'] or 'its holder'}: {model.quote(found['decision'], 300)} ({found['url']})"
+            for found in sorted(live, key=lambda found: (-rank(found), found["created"], found["index"]), reverse=True)[:limit]]
+
+
 def goals(held, open_tasks, blockers):
     return [(task, "asks" if model.status(task).asking else "waits" if waiting(task, open_tasks, blockers) else "open") for task in held]
 

@@ -41,6 +41,12 @@ SHAPE = 2  # the pane's row shape; raise it with the pane's SHAPE when a field i
 CLAIMS = ("Before you pass on what a report, message or document says (a state, version, cause, fix, or where to find or how to do something), open the thing it is about "
           "(the file, log, commit, device or live system), unless you read it since it last changed. State what you read there plainly, with no caveat. "
           "Call what you could not open unchecked, in a few words that name whose claim it is.")
+SHOWN = 5  # decisions shown to a worker that stops on a question, the newest first
+# a task as a reply names it, `#7` or a board's url, ended by its number, since a Korean particle, a mark or a period may follow at once
+NAMED = re.compile(r"git\+file://[!-~]*?/teamwork-blackboard/(?:[\w.%-]+/)*\d+(?:#comment-\d+)?(?!\d)|(?<![\w/&])#\d{1,6}(?!\d)", re.A)
+LOOKED_UP = 10  # names looked up, since each reads its task's whole tree and ten took 5 s of the hook's 30
+LISTED = re.compile(r"\s*(?:[-*|>]|\d+[.)])\s|\s*$")
+QUOTED = re.compile(r"`[^`\n]*`|\b[\w+]{1,20}://[!-~]*[\w/]", re.A)  # where a `?` asks nothing, but for one that ends a url
 # what a notice passes on: a monitor's event, such as the heartbeat's report line, but for Claude Code's own bracketed status line, such as `[exited with code 0]`,
 # or an agent's result, unless that result only points at its message
 CARRIED = re.compile(r"^<(?:event>(?!\[[^\n]*\]</event>)|result>(?!This agent(?:'s report was delivered| has not reported yet)))", re.M)
@@ -179,6 +185,27 @@ def live_change_directory(rows, cwd):
     return None
 
 
+def earlier_decisions(said, held):
+    """When SAID, a worker's last words, ends on a question, the newest decisions on the tasks it names and on those HELD, with what to do about them."""
+    lines = QUOTED.sub("_", said or "").strip().splitlines()
+    # its last line, or the one before the choices it lists
+    if not re.search("[?？]", " ".join([*lines[-1:], *[line for line in lines if not LISTED.match(line)][-1:]])):
+        return []
+    own, others, named_own, rest = {task["number"] for task in held}, {}, {}, {}
+    for ref in [*list(dict.fromkeys(re.sub("#comment.*", "", name) for name in NAMED.findall(said)))[:LOOKED_UP], *map(str, own)]:
+        try:
+            number = board.task_number(ref)
+            tree = model.read_tree(number, board.fresh)
+        except LookupError, ValueError:  # another repository's task, or none
+            continue
+        if number not in named_own:
+            (others if number not in own else rest if ref == str(number) else named_own)[number] = tree
+    found = rules.newest_decisions([others, named_own, rest], SHOWN)
+    return ["You stopped on a question. The newest decisions on the tasks it names and you hold:" if found else "You stopped on a question.", *found,
+            "When one of them, a rule or an earlier answer covers this very step, go on and say which. When none does, record the question by `use-board.py comment <task> --blocked`, "
+            "once, and do the work its answer does not touch. A like answer to another step, or silence, settles nothing, so a step a rule keeps for the owner still waits."]
+
+
 def route(kind, event, role, me, listed, rows):
     if kind == "SessionStart":
         try:
@@ -194,8 +221,10 @@ def route(kind, event, role, me, listed, rows):
         return {"hookSpecificOutput": {"hookEventName": kind, "additionalContext": "\n".join([f"You are {me['name']}, a teamwork {role}: {step}.", *(gaps or [])])}}
     # once, so a real wait still stops; never while background work it waits on still runs
     if kind == "Stop" and role == "worker" and not event.get("stop_hook_active") and not agent.running_work(event.get("transcript_path") or ""):
-        goal = [rules.goal_line(task, state) for task, state in rules.goals(*board.goal_read(me)) if state == "open"]
-        return goal and {"decision": "block", "reason": "\n".join(["Your goal still waits on you:", *goal, "Take its next step; stop again only while a subagent, a check or your manager has it."])}
+        held, open_ones, blockers = board.goal_read(me)
+        goal = [rules.goal_line(task, state) for task, state in rules.goals(held, open_ones, blockers) if state == "open"]
+        return goal and {"decision": "block", "reason": "\n".join(["Your goal still waits on you:", *goal, *earlier_decisions(event.get("last_assistant_message"), held),
+                                                                  "Take its next step; stop again only while a subagent, a check or your manager has it."])}
     if kind in ("UserPromptSubmit", "PostToolUse"):
         return {"hookSpecificOutput": {"hookEventName": kind, "additionalContext": CLAIMS}}
     # it only denies, so every other call keeps the person's prompt and the classifier
