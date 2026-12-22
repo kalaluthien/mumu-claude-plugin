@@ -64,6 +64,10 @@ Intent flows owner → manager → root task → worker → tasks → judged cha
 - **Scope the path**: scope a change with every flow that runs it: callers, the steps before and after, and whoever meets its result.
 - **Do it now**: do a step that is yours this turn once its inputs exist, after [recall.md](recall.md) for new work and [estimation.md](estimation.md) for a time; confirm a heartbeat line by `use-session.py list` or `use-board.py read` before a costly act; when your runtime refuses a step, hand the owner the step, reason and command, never retrying it another way.
 - **Never idle**: while a judge, check or landing runs, start your next task in its own worktree; ask your manager once a block lasts 10 minutes.
+- **Owner away**: from the owner's word that they are away until their next typed message to the manager, go on past a question for them:
+  - a small one no rule reserves for them: `decide` your recommended option as your own, "owner to confirm", with the way back, and land it by its judge;
+  - architecture, user experience or a case not clearly small: `file` a draft, a task holding only this question as a `BLOCKED:` `--asks owner`, and build the recommended option small, in a change citing that task alone, with no paid run past the board's default and nothing built on it; it merges only once the owner's decision answers it, and is abandoned when they pick otherwise;
+  - deletion, an outward-facing step or a wider permission or guard waits. Silence is never a yes, and the owner's own word for one absence wins over this rule.
 - **Land on approval**: an approval holds through a rebase, a merge of the base with no conflict hunk, and fixes of its listed gaps touching only documents, fixtures or a version; only new code needs a new, light round on that diff. A worker merges a change on its own branch, or citing a task it holds, so a handed-over change lands with no new round.
 - **Build on the base**: start each change from the base, never an unlanded branch; what others wait on lands first.
 - **Subagents**: [Who does what](adapters/agent-claude.md#who-does-what) says which work a session does itself and which goes to a subagent.

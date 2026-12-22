@@ -30,6 +30,7 @@ usage: replay-local-landing.py [--case <name>]   (no argument: every one in turn
   approved head, named by a short sha, lands without the fix; a document fix it calls `merge` carries the approval to the tip, a rewritten tip is refused,
   and the rebased tip lands; with its branch deleted, a verdict and a merge exit 1 naming why; a verdict on a merged change exits 1 printing
   nothing; a tip whose hunk is the approved one at other lines is refused
+- draft: an approved change is refused while the second of two tasks its title cites, or the one its body cites, has an open question to the owner, naming it, after a manager's answer too, and lands once the owner's decision answers it, a question to the manager still open
 - pull-request: on a repository landing by GitHub, `verdict --since <sha> --change <n>`, `<n>` a pull request the `gh` stand-in knows, prints `merge` after a document fix
   and `judge again` after a code fix, and `verdict <class> --change <n> --head <sha> --base <sha>` prints its verdict, keeping no record, while a number neither names exits 1"""
 import pathlib
@@ -41,6 +42,7 @@ import replay_probe  # noqa: E402
 
 SCRIPTS = pathlib.Path(__file__).resolve().parents[1] / "scripts"
 LANDING = SCRIPTS / "use-landing.py"
+BOARD = SCRIPTS / "use-board.py"
 
 
 def setup(work, remote=True):
@@ -490,6 +492,32 @@ def case_approved(work):
     return 0
 
 
+def case_draft(work):
+    sandbox = setup(work)
+    named = {"claude": ["--name", "probe-worker"]}
+    body = replay_probe.write_text(sandbox.work, "task.md", replay_probe.BODY)
+    other, task = [script(sandbox, BOARD, "file", "--title", title, "--body", body, check=True, **named).stdout.strip() for title in ("Probe the part", "Probe the draft")]
+    script(sandbox, BOARD, "comment", task, "--blocked", "which order", "--option", "ok: the first", "--option", "no: the second", check=True, **named)
+    asked = script(sandbox, BOARD, "comment", task, "--blocked", "which layout", "--asks", "owner", "--option", "ok: the first", "--option", "no: the second", check=True, **named).stdout.strip()
+    tree = pathlib.Path(script(sandbox, LANDING, "add", "probe-worker", "main", check=True).stdout.strip())
+    commit_in(sandbox, tree, "b.txt", "work\n", "work")
+    script(sandbox, LANDING, "change", "probe-worker", "Probe draft " + " ".join(f"(task {url.rsplit('/', 1)[1]})" for url in (other, task)), replay_probe.write_text(sandbox.work, "body.md", "Probe.\n"), cwd=tree, check=True)
+    judge(sandbox, tree, "1")
+    head, before = rev(sandbox, tree, "HEAD"), bases(sandbox)
+    refused = [merged(sandbox, tree, head)]
+    script(sandbox, BOARD, "decide", task, "--decision", "take the first layout", "--answers", asked, claude=["--name", "probe-manager"])
+    sandbox.put_change(1, {**sandbox.change(1), "title": "Probe draft", "body": f"Task: {task}\n"})  # the other way a change cites its task
+    refused.append(merged(sandbox, tree, head))
+    if any(run.returncode != 1 or asked not in run.stderr for run in refused) or bases(sandbox) != before:
+        return replay_probe.fail(f"merges of a draft with an open question to the owner: {[(run.returncode, run.stderr) for run in refused]}")
+    owner, words = sandbox.decider("owner", "the first one")
+    done = sandbox.python(BOARD, "decide", task, "--decision", "take the first layout", "--answers", asked, *words, **owner)
+    run = merged(sandbox, tree, head)
+    if done.returncode or run.returncode or bases(sandbox) != (run.stdout.strip(),) * 2:
+        return replay_probe.fail(f"the answered draft: {done.stderr}{run.returncode}: {run.stderr}")
+    return 0
+
+
 def case_fix_count(work):
     sandbox = setup(work)
     tree = pathlib.Path(script(sandbox, LANDING, "add", "probe-worker", "main", check=True).stdout.strip())
@@ -573,7 +601,7 @@ def case_release(work):
     return 0
 
 
-CASES = {"release": case_release, "finder": case_finder, "fix-count": case_fix_count, "pushes": case_pushes, "push-refused": case_push_refused, "no-gh": case_no_gh, "no-origin": case_no_origin, "swap-retired": case_swap_retired, "rebased": case_rebased, "merged-base": case_merged_base,
+CASES = {"draft": case_draft, "release": case_release, "finder": case_finder, "fix-count": case_fix_count, "pushes": case_pushes, "push-refused": case_push_refused, "no-gh": case_no_gh, "no-origin": case_no_origin, "swap-retired": case_swap_retired, "rebased": case_rebased, "merged-base": case_merged_base,
          "dirty-base": case_dirty_base, "owned-branches": case_owned_branches,
          "moved-base-breaks": case_moved_base_breaks, "closed": case_closed, "strategy": case_strategy, "approved": case_approved, "pull-request": case_pull_request, "old-record": case_old_record}
 
