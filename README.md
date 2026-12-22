@@ -109,6 +109,7 @@ Homework makes each session keep what it learned, a **lesson**, where the next s
 3. Correct a session and say "keep this as a lesson". It runs a **retro**: it reviews what went wrong, then puts each lesson in the folder, or in the project's own document or code when it holds only there.
 4. Or work as usual. When a session in a git repository stops after enough happened, a hook asks it for a retro with a line that starts `Wrap-up signal:`.
 5. Read `~/.claude/memory/MEMORY.md` to see what was kept there. Each situation is one file with its lessons under it.
+6. Ask what a project's work cost. The session names the total of its ended sessions, the costliest of them, what drove their cost and what would have avoided it.
 
 ### Dream: the memory clean-up
 
@@ -123,7 +124,7 @@ You call none of these.
 | part | when it runs | what it does |
 | --- | --- | --- |
 | [`print-repository-memory.py`](homework/hooks/print-repository-memory.py) hook | a session starts | tells the session where lessons go, and shows the index of lessons true only in this repository |
-| [`signal-wrap-up.py`](homework/hooks/signal-wrap-up.py) hook | a session in a git repository stops | asks for a retro at the session's 25th tool call and after each further 100, for a dream when one is due, and for a cost report when the spend passed its limit |
+| [`signal-wrap-up.py`](homework/hooks/signal-wrap-up.py) hook | a session in a git repository stops | asks for a retro at the session's 25th tool call and after each further 100, and for a dream when one is due |
 | [`homework:dreaming-workflow`](homework/workflows/dreaming-workflow.js) | a dream starts | maps recent sessions, digs into the most repeated mistakes and your preferences, and tidies every memory folder |
 
 ### What gets written where

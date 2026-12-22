@@ -7,14 +7,14 @@
 usage: list-candidates.py [<transcript|session>]   the session in CLAUDE_CODE_SESSION_ID by default
 
 The candidates are the work since the stop that ended the last retro the hook
-asked for: a failed tool result, a step code refused (`guard`: a hook, a
+asked for, one a new turn cut off aside: a failed tool result, a step code refused (`guard`: a hook, a
 permission check, the classifier or a script) with no owner message between it
 and the agent's next call, else a `refusal`, as the owner's own denial is, an AskUserQuestion
 answer other than its recommended option, a step redone (a commit amended,
 reset or reverted, a force push, files restored), each message the owner typed,
 each hook block or added context, collapsed by text with its count, and each
 record the session wrote that opens with a capital keyword and a colon. It
-reads only the transcript; secrets are masked.
+reads only the transcript; common forms of a secret are masked.
 """
 import os
 import pathlib
@@ -38,28 +38,16 @@ RECORD = re.compile(r"\s*([A-Z]{4,}): (\S.*)")
 # the body a command posts: a quoted string after a body, message or comment flag, or a here-document's first line
 POSTED = re.compile(r"(?:--body|--message|--comment|-[bm])[\s=]+(?:\"\s*([A-Z]{4,}): ([^\"\n\\]+)|'\s*([A-Z]{4,}): ([^'\n]+))"
                     r"|<<-?\s*[\"']?\w+[\"']?[^\n]*\n\s*([A-Z]{4,}): ([^\n]+)")
-# no word boundary before a prefix, since a token glued to Hangul has none
-SECRET = re.compile(r"(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}|github_pat_\w{20,}|glpat-[\w-]{20,}|npm_[A-Za-z0-9]{30,}"
-                    r"|sk-[\w-]{20,}|sk_(?:live|test)_\w{16,}|AKIA[0-9A-Z]{16}|AIza[\w-]{35}|xox[abprs]-[\w-]{10,}"
-                    r"|eyJ[\w-]{10,}\.eyJ[\w-]{10,}\.[\w-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)"
-                    r"|(?i:bearer\s+|authorization:\s*\w+\s+)[\w.~+/-]{8,}=*|(?<![\w.-])[\w.-]+:[^/\s@:]+(?=@[\w-])"
-                    r"|(?i:--?[\w-]*(?:password|passwd|secret|api[_-]?key|token)[\w-]*[\s=]+"
-                    r"|[\w-]*(?:password|passwd|secret|api[_-]?key|token)[\w-]*[\"']?\s*[=:]\s*[\"']?)[^\s\"',}]+")
 OWNER_CAP = 20
 HOOK_CAP = 10
 WIDTH = 120
 
 
-def masked(text):
-    return SECRET.sub("<secret>", text)
-
-
-def since_last_ask(entries):
-    """Index after the stop that ended the wrap-up the last ask asked for, a running one aside."""
-    asks = [i for i, e in enumerate(entries) if transcript.asked_at(e, "retro")]
-    for ask in reversed(asks):
-        after = next((i for i in range(ask + 1, len(entries)) if transcript.is_stop(entries[i])), None)
-        if after is not None:
+def since_last_retro(entries):
+    """Index after the stop that ended the last retro the hook asked for; one a new turn cut off, as after a restart, did not end."""
+    for ask in reversed([i for i, e in enumerate(entries) if transcript.asked_at(e, "retro")]):
+        after = next((i for i in range(ask + 1, len(entries)) if transcript.is_stop(entries[i]) or transcript.starts_turn(entries[i])), None)
+        if after is not None and transcript.is_stop(entries[after]):
             return after + 1
     return 0
 
@@ -75,17 +63,16 @@ def overrides(use, result):
         stems = {label for pick in picks for label in (pick, *(pick.replace(mark, "").strip() for mark in RECOMMENDED))}
         answer = str(answers.get(question.get("question"), ""))
         if picks and answer and not stems & ({part.strip() for part in answer.split(",")} | {answer.strip()}):
-            yield f"{masked(question.get('question', ''))[:60]!r} -> {masked(answer)[:60]!r}"
+            yield f"{transcript.masked(question.get('question', ''))[:60]!r} -> {transcript.masked(answer)[:60]!r}"
 
 
 def owner_text(entry):
-    """The text the owner typed in this entry, or None for any other source."""
-    if entry.get("type") != "user" or entry.get("isMeta") or entry.get("isSidechain"):
+    """The text the owner typed in this entry, one sent while the agent worked included, or None for any other source."""
+    if entry.get("isMeta") or entry.get("isSidechain"):
         return None
-    if (entry.get("origin") or {}).get("kind") != "human":
+    origin, text = transcript.message_in(entry)
+    if origin != "human":
         return None
-    body = (entry.get("message") or {}).get("content")
-    text = body if isinstance(body, str) else " ".join(b.get("text", "") for b in transcript.blocks_of(entry, "text"))
     text = PASTED.sub(" ", text)
     return None if not text.strip() or LAUNCH.match(text) else text
 
@@ -111,7 +98,7 @@ def written_texts(use):
 
 def candidates(entries):
     """One line per surprise since the last retro: time, kind, what."""
-    window = entries[since_last_ask(entries):]
+    window = entries[since_last_retro(entries):]
     uses, lines, owner, hooks, records = {}, [], [], Counter(), {}
     # a refusal the owner speaks after, before the agent's next call, may be the owner's objection, so it stays a refusal
     refused = []
@@ -122,20 +109,20 @@ def candidates(entries):
             for k in refused:
                 lines[k] = lines[k].replace(" guard ", " refusal ", 1)
             refused.clear()
-            owner.append(f"{at} owner {masked(' '.join(said.split()))[:WIDTH * 2]!r}")
+            owner.append(f"{at} owner {transcript.masked(' '.join(said.split()))[:WIDTH * 2]!r}")
         heard = hook_text(entry)
         if heard and not heard.lstrip().startswith(transcript.SIGNAL):
-            hooks[masked(" ".join(heard.split()))[:WIDTH]] += 1
+            hooks[transcript.masked(" ".join(heard.split()))[:WIDTH]] += 1
         for use in transcript.blocks_of(entry, "tool_use"):
             uses[use.get("id")] = use
             refused.clear()
             command = str((use.get("input") or {}).get("command", ""))
             if use.get("name") == "Bash" and REDO.search(command):
-                lines.append(f"{at} redo {masked(command)[:WIDTH]!r}")
+                lines.append(f"{at} redo {transcript.masked(command)[:WIDTH]!r}")
             found = [RECORD.match(text) for text in written_texts(use)] + list(POSTED.finditer(command))
             for record in filter(None, found):
                 keyword, body = [part for part in record.groups() if part][:2]
-                records.setdefault(f"{keyword}: {masked(body.strip())[:WIDTH]}", at)
+                records.setdefault(f"{keyword}: {transcript.masked(body.strip())[:WIDTH]}", at)
         for result in transcript.blocks_of(entry, "tool_result"):
             use = uses.get(result.get("tool_use_id")) or {}
             if result.get("is_error"):
@@ -143,7 +130,7 @@ def candidates(entries):
                 kind = "guard" if transcript.REFUSED_BY_CODE.search(text) else "refusal" if REFUSAL.search(text) else "failure"
                 if kind == "guard":
                     refused.append(len(lines))
-                lines.append(f"{at} {kind} {use.get('name', '?')}: {masked(text)[:WIDTH]!r}")
+                lines.append(f"{at} {kind} {use.get('name', '?')}: {transcript.masked(result.get('content') or '')[:WIDTH]!r}")
             elif use.get("name") == "AskUserQuestion":
                 lines += [f"{at} override {what}" for what in overrides(use, entry)]
     lines += owner[-OWNER_CAP:]

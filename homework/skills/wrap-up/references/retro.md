@@ -1,6 +1,6 @@
 # Retro
 
-Use when the signal says `retro due`, the owner asks for a retro, or no other source's condition holds.
+Use when the signal says `retro due`, the owner asks for a retro or what a project's work cost, or no other source's condition holds.
 
 Find what this session learned.
 
@@ -31,3 +31,9 @@ Find what this session learned.
    | kept | all | 3 | 4 | 5 | 6 | 7 | 8 |
 
 Each kept draft is a finding: carry it through the loop of [SKILL.md](../SKILL.md#loop) from **Dig** on.
+
+## When the owner asks what work cost
+
+1. `${CLAUDE_PLUGIN_ROOT}/skills/wrap-up/scripts/map-session.py cost <project folder> [<YYYY-MM-DD>]` prints the total, the costliest sessions and what the total leaves out.
+2. For each of those sessions, `${CLAUDE_PLUGIN_ROOT}/skills/wrap-up/scripts/map-session.py <transcript>` prints its work in stretches, then its subagents, each with its share of the spend; map a costly subagent by its transcript the same way. Find what drove the costly ones, such as a check run again, a failure met again or a long wait, opening a line by `sed -n '<n>p' <transcript> | cut -c1-6000` for its `@<n>`.
+3. Tell the owner the total, what it leaves out, and for each session what drove its cost and what would have avoided it. Each cause a change could remove is a finding too, its mechanism and count its evidence.

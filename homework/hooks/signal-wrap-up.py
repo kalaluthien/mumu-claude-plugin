@@ -34,23 +34,20 @@ GIT_SECONDS = 10
 
 @dataclasses.dataclass
 class Stop:
-    """What a source may read of one stop: `common` is the repository's shared git folder, `data` the plugin's data folder."""
+    """What a source may read of one stop: `data` is the plugin's data folder."""
     session: str
-    path: str
     entries: list
-    common: str
     data: str
     may_ask: bool
 
 
-def common_folder(folder):
-    """The git folder the worktrees of the repository at folder share, None outside one or when git does not answer."""
+def in_repository(folder):
+    """Whether folder is in a git repository, no when git does not answer."""
     try:
-        run = subprocess.run(["git", "-C", folder or ".", "rev-parse", "--path-format=absolute", "--git-common-dir"],
-                             capture_output=True, text=True, timeout=GIT_SECONDS)
+        run = subprocess.run(["git", "-C", folder or ".", "rev-parse", "--git-common-dir"], capture_output=True, timeout=GIT_SECONDS)
     except (OSError, subprocess.TimeoutExpired):
-        return None
-    return os.path.normpath(run.stdout.strip()) if run.returncode == 0 and run.stdout.strip() else None
+        return False
+    return run.returncode == 0
 
 
 @contextlib.contextmanager
@@ -86,14 +83,12 @@ def hook(data):
     if os.environ.get("HOMEWORK_WRAP_UP") == "off":
         return 0
     payload = json.load(sys.stdin)
-    path = payload.get("transcript_path") or ""
-    entries = transcript.entries_of(path)
+    entries = transcript.entries_of(payload.get("transcript_path") or "")
     if entries is None or next((str(entry["entrypoint"]) for entry in entries if "entrypoint" in entry), "").startswith("sdk"):
         return 0
-    common = common_folder(payload.get("cwd"))
-    if not common:
+    if not in_repository(payload.get("cwd")):
         return 0
-    stop = Stop(payload.get("session_id", ""), path, entries, common, data, not payload.get("stop_hook_active"))
+    stop = Stop(payload.get("session_id", ""), entries, data, not payload.get("stop_hook_active"))
     with state(data) as kept:
         reasons = {source: reason(source, stop, kept) for source in SOURCES}
     due = "; ".join(f"{source} due, {why}" for source, why in reasons.items() if why)
