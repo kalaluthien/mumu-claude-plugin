@@ -352,6 +352,38 @@ def draft_close(box):
     return all(passed for passed, _ in checks), "".join(out for passed, out in checks if not passed)
 
 
+def close_unread_board(box):
+    """A close, by the manager or by the worker itself, refuses while the board stops with an error, as after an older session's write a day after the move or with a
+    damaged store, and prints that error; `--force` still closes and keeps the worktree, passed by the manager or by the worker itself, and a close from no repository closes too."""
+    names = ("unread-worker", "outside-worker", "leaving-worker")
+    seats = lambda: box.herdr([agent("probe-manager", 1), *(agent(name, 2 + at, screen=BOX.format(draft="")) for at, name in enumerate(names))])
+    seats()
+    board = [sys.executable, SCRIPTS / "use-board.py"]
+    filed = run(box, [*board, "file", "--title", "Probe a held task", "--body", replay_probe.write_text(box.work, "unread.md", replay_probe.BODY)])
+    task = filed[1].strip().rsplit("/", 1)[-1]
+    set_up = [filed, run(box, [*board, "hold", task, "--holders", names[0]]), run(box, [*board, "comment", task, "--blocked", "which way?"], claude=["--name", names[0]])]
+    close = lambda name, *flags, **options: run(box, [sys.executable, SCRIPTS / "use-session.py", "close", name, *flags], seconds=60, **options)
+    store, tree = pathlib.Path(box.repository) / ".git" / "teamwork" / "store.git", box.worktree(names[0])
+    damaged = []
+    for path, text in ((store / "refs" / "teamwork-blackboard", "garbage\n"), (store / "refs" / "teamwork-blackboard", "1" * 40 + "\n"), (store / "HEAD", "")):
+        whole = path.read_text()
+        path.write_text(text)
+        damaged.append(close(names[0]))
+        path.write_text(whole)
+    error = "an older teamwork wrote"
+    box.git("update-ref", "refs/teamwork-blackboard", "main")  # what an older session writes
+    refused, own = close(names[0]), close(names[0], pane="w1:p2")
+    kept = bool(listed(box, names[0]))
+    forced, outside = close(names[0], "--force"), close(names[1], cwd=box.work)
+    left, end = close(names[2], "--force", pane="w1:p4"), time.monotonic() + 30
+    while listed(box, names[2]) and time.monotonic() < end:  # its close runs on after the call
+        time.sleep(0.2)
+    ok = all(code == 0 for code, _ in set_up) and kept and left[0] == 0 and not listed(box, names[2]) and all(code == 1 and error in out and "nothing closed" in out for code, out in (refused, own)) \
+        and all(code == 1 and "is damaged" in out and "nothing closed" in out for code, out in damaged) and tree.exists() \
+        and forced[0] == 0 and not listed(box, names[0]) and outside[0] == 0 and not listed(box, names[1])
+    return ok, "\n".join(f"{code} {out}" for code, out in (*set_up, *damaged, refused, own, forced, outside, left)) + f"\nkept: {kept}"
+
+
 def heartbeat_start(box):
     """A worker a heartbeat event set working before herdr read it ready, its pane showing no kick-off, is typed its kick-off once and called started; one whose pane already shows it is typed nothing; one read neither ready nor working, or blocked, is
     called not ready; one that stays idle, or shows no status, after its kick-off is reported as typed, one already showing it that never starts as showing it; a working one that refuses it is not called started, and one that
@@ -498,7 +530,7 @@ SCENARIOS = {
     "succession_handoff": succession_handoff,
     "succession_history": succession_history,
     "succession_refused": succession_refused,
-    "kept-draft": kept_draft, "draft-close": draft_close,
+    "kept-draft": kept_draft, "draft-close": draft_close, "close-unread-board": close_unread_board,
     "hinted-rename": hinted_rename,
     "heartbeat-start": heartbeat_start,
     "startup-context": startup_context,

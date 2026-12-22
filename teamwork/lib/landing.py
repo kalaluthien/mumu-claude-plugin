@@ -454,13 +454,14 @@ def earlier_landing(number, entry):
             return lines[0], words[2]
 
 
+def listed():
+    """Each worktree `git worktree list` names, the main checkout first, as {`worktree`: its path, `HEAD`: its commit, `branch`: its ref}, a key only where git prints it."""
+    blocks = git("worktree", "list", "--porcelain", "-z").stdout.split("\0\0")
+    return [{key: value for key, _, value in (line.partition(" ") for line in block.split("\0") if line)} for block in blocks if block]
+
+
 def worktree_of(branch):
-    path = None
-    for line in git("worktree", "list", "--porcelain").stdout.splitlines():
-        if line.startswith("worktree "):
-            path = line[9:]
-        elif line == f"branch refs/heads/{branch}":
-            return path
+    return next((tree["worktree"] for tree in listed() if tree.get("branch") == f"refs/heads/{branch}"), None)
 
 
 def merge(number, sha, writer, held=()):

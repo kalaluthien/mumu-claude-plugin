@@ -21,7 +21,7 @@ kick-off ends `hand-off: <file>`, the file `succession/<p>-next.md` of the repos
 tasks, p's live team and the open questions, then p's transcript and those p succeeded from, newest first, refusing to start with a field it cannot fill; a worker
 starts only on `worker <name> manager <manager> <task url>`, in a worktree directly under `.claude/worktrees`, a manager always at opus, low; `--allow` turns on a tool its role has off, unless a settings deny rule keeps it off. `close` waits while the
 session works, exits it only once its prompt box reads empty, answers the dialogs that raises, closes its tab and, once it is gone, drops its name from each open task's holders, refusing while a task it holds has an open
-question unless `--force`; closing itself it runs
+question or the board cannot be read, unless `--force`; closing itself it runs
 detached, appending to `.git/teamwork/close-session/closed.log`, and `--remove-worktree` then runs `use-landing.py remove <name>`. `answer` picks a choice that
 allows only the one action asked. `tell` types the file into a non-Claude session once it is idle. `pane` asks the Tasks pane to open or come forward.
 `history` prints the owner's typed messages in a hand-off's transcripts, oldest first, only those `--grep` matches (any case), the last `--last` of them, 10 by
@@ -39,6 +39,7 @@ PLUGIN = HERE.parents[2]  # loaded into the new session too
 sys.path.insert(0, str(PLUGIN / "lib"))
 import agent  # noqa: E402
 import board  # noqa: E402
+import landing  # noqa: E402
 import model  # noqa: E402
 import rules  # noqa: E402
 import session  # noqa: E402
@@ -82,8 +83,8 @@ def wait(seconds, done, nudge=lambda: None):
 def is_worktree(folder):
     """Whether FOLDER is the top of a worktree of this repository directly under its worktrees folder."""
     path = pathlib.Path(folder).resolve()
-    if path.parent != shell.worktrees().resolve() or not path.is_dir():
-        return False
+    if path.parent != shell.worktrees().resolve() or not path.is_dir() or path not in [pathlib.Path(tree["worktree"]).resolve() for tree in landing.listed()]:
+        return False  # a copied worktree answers as the one it was copied from
     asked = shell.run(["git", "-C", str(path), "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"], capture_output=True, text=True)
     return [pathlib.Path(line).resolve() for line in asked.stdout.splitlines()] == [path, shell.common_folder().resolve()]
 
@@ -102,7 +103,9 @@ def start(options):
         if (root := shell.main_checkout()) is None:
             return refuse(f"this call stands in no git repository: pass `--repository <checkout>`, so the folder of {name} can be checked.")
         if not is_worktree(options.cwd):  # a worker elsewhere edits the files every session loads, or another worker's
-            return refuse(f"{options.cwd} is no worktree under {shell.worktrees()}: run `use-landing.py --repository {shlex.quote(str(root))} add {name} <base>` "
+            if is_worktree(made := shell.worktrees() / name):
+                return refuse(f"{options.cwd} is not the worktree of {name}: start {name} in {made}.")
+            return refuse(f"{options.cwd} is no worktree under {shell.worktrees()}: run `use-landing.py --repository {shlex.quote(str(root))} add {shlex.quote(name)} <base>` "
                           f"and start {name} in the folder it prints.")
     if options.model in TIERS:  # a tier word reaches claude as a model name, which it refuses
         return refuse(f"--model {options.model}: a tier, not a model; pass {TIERS[options.model]}.")
@@ -222,7 +225,9 @@ def close(options):
     own = session.own_name() == name
     try:
         held = [task for task in board.tasks("open") or [] if rules.holds(task, name)]
-    except LookupError:  # outside a repository there is no board to read
+    except LookupError as e:
+        if root and not options.force:  # an unread board may hold a question the worker waits on
+            sys.exit(f"use-session.py: the board cannot be read, so what {name} holds is unknown: {e}; nothing closed. Mend the board, or pass --force.")
         held = []
     asked = [(task.get("url"), model.first_line(question["ask"])) for task in held for question in model.open_questions(task)]
     if asked and not own and not options.force:
@@ -231,7 +236,7 @@ def close(options):
     if own and not os.environ.get("TEAMWORK_CLOSE_SESSION_DETACHED"):  # detached, so it outlives the Bash call that asked for it
         log = subprocess.DEVNULL
         if root:  # nothing reads the detached run's output, a refusal included, so it goes to a file
-            (folder := store.data_folder("close-session")).mkdir(parents=True, exist_ok=True)
+            (folder := shell.common_folder() / store.NAME / "close-session").mkdir(parents=True, exist_ok=True)  # by its path, since a forced close outlives a store that cannot be read
             log = open(folder / "closed.log", "a")
         subprocess.Popen([sys.executable, __file__, "close", name, "--force", *(["--remove-worktree"] if options.remove_worktree else [])],
                          env={**os.environ, "TEAMWORK_CLOSE_SESSION_DETACHED": "1"}, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)

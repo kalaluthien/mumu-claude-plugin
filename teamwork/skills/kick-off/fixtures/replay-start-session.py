@@ -5,11 +5,13 @@
 """Start sessions against a fake herdr and print `PASS` when a tier word as `--model` of a manager or a successor exits 2 naming its model,
 a worker started on a task url of the board, a root task's included, starts, one started on words, on a url not on the board, such as an issue page, or on one naming no task, exits 2,
 a worker at the checkout's root, a plain folder under its worktrees, another repository there, a worktree nested in one, a folder inside a worktree or outside the repository exits 2 naming `use-landing.py --repository <checkout> add` and calls no herdr,
+a worker at a copied worktree exits 2, one whose worktree exists is sent to that folder with no `add` and one with a plain folder there is not, a name with a space is quoted in the printed command,
 a worker at a link to a worktree starts, and one started from no repository exits 2 asking for `--repository`,
 a manager and a successor are not refused at the root,
 and each started runs with its role's tools off, ReportFindings among them unless `--allow` turns it on, else `FAIL: <what differed>`.
 
 usage: replay-start-session.py"""
+import shutil
 import sys
 import pathlib
 
@@ -73,6 +75,21 @@ def check(box):
         done, words = run(box, "a-worker", f"worker a-worker manager teamwork-manager {board}/12", cwd=cwd)
         if done.returncode != 2 or words or box.herdr_calls() or f"use-landing.py --repository {box.repository.resolve()} add a-worker" not in done.stderr:
             problems.append(f"a worker at {cwd} exited {done.returncode}, said {done.stderr.strip()[:200]!r} and called herdr {box.herdr_calls()}")
+    shutil.copytree(box.worktree(), copied := box.worktree().parent / "copied", ignore=shutil.ignore_patterns("own", "nested", "inside"))
+    done, words = run(box, "a-worker", f"worker a-worker manager teamwork-manager {board}/12", cwd=copied)
+    if done.returncode != 2 or words:
+        problems.append(f"a worker at a copied worktree, which `git worktree list` does not name, exited {done.returncode} and said {done.stderr.strip()[:200]!r}")
+    (left := box.worktree().parent / "left-worker").mkdir()
+    done, words = run(box, "left-worker", f"worker left-worker manager teamwork-manager {board}/12", cwd=box.repository)
+    if done.returncode != 2 or words or " add left-worker " not in done.stderr:
+        problems.append(f"a worker with a plain folder in its worktree's place was sent there: {done.stderr.strip()[:300]!r}")
+    made = box.worktree("made-worker")
+    done, words = run(box, "made-worker", f"worker made-worker manager teamwork-manager {board}/12", cwd=box.repository)
+    if done.returncode != 2 or words or str(made.resolve()) not in done.stderr or " add " in done.stderr:
+        problems.append(f"a worker whose worktree exists, started at the root, was not sent to that worktree: {done.stderr.strip()[:300]!r}")
+    done, words = run(box, "a b-worker", f"worker a-worker manager teamwork-manager {board}/12", cwd=box.repository)
+    if done.returncode != 2 or words or " add 'a b-worker' " not in done.stderr:
+        problems.append(f"a name with a space went unquoted into the printed command: {done.stderr.strip()[:300]!r}")
     (link := box.work / "link").symlink_to(box.worktree())
     done, words = run(box, "a-worker", f"worker a-worker manager teamwork-manager {board}/12", cwd=link)
     if done.returncode:

@@ -131,12 +131,20 @@ class Ref:
         if (found := home()) is None:
             raise LookupError("teamwork keeps its data in a git repository: run this inside a project's checkout")
         self.folder = found / GIT
-        # with no store, as in a repository teamwork never wrote, there is nothing to read
-        tip = self.git("rev-parse", "-q", "--verify", f"{self.name}^{{commit}}", check=False).stdout.decode().strip() if self.folder.is_dir() else ""
+        tip = self.newest() if self.folder.is_dir() else ""  # with no store, as in a repository teamwork never wrote, there is nothing to read
         if tip == self.tip:
             return
         self.tip, self.files, self.memo = tip, contents(self.folder, tip) if tip else {}, {}
         self.loaded()
+
+    def newest(self):
+        """The commit the ref names, "" while nothing wrote it; a LookupError when git cannot read a ref that is there, since a damaged store is no empty one."""
+        for _ in range(3):  # another writer may make the ref between the two reads
+            if tip := self.git("rev-parse", "-q", "--verify", f"{self.name}^{{commit}}", check=False).stdout.decode().strip():
+                return tip
+            if (asked := self.git("show-ref", "--exists", self.name, check=False)).returncode == 2:
+                return ""
+        raise LookupError(f"{self.folder} is damaged, git cannot read {self.name}: {asked.stderr.decode(errors='replace').strip() or 'its commit is missing'}")
 
     def commit(self, staged, message):
         """A commit on the read tip with STAGED over its tree, built in an index of its own, since several writers may build at once."""
