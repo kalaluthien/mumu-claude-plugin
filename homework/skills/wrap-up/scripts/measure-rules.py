@@ -5,8 +5,9 @@
 """Measure each Claude Code rules file and the set every session loads, so a dream keeps rules lean and scoped to the files they govern.
 
 usage: measure-rules.py <config> [<root>...]   reads <config>/rules/ and each <root>/.claude/rules/, every `*.md` below;
-                                               one `rules <file> <n> lines <scoped|always>` line per file, an
-                                               `over <file> ...` line per file past the limit, a count, then an
+                                               one `rules <file> <n> lines <scoped|always>` line per file, a
+                                               `move <file> ...` line per file of <config>/rules/, which stays empty, an
+                                               `over <file> ...` line per project file past the limit, a count, then an
                                                `always-loaded ...` total, with `over budget ...` before it past BUDGET
 
 A file is scoped when its YAML frontmatter, the block between a first line `---` and the next `---`, holds `paths:`;
@@ -78,16 +79,18 @@ def main(args):
             always += len(lines)
             if path.is_relative_to(config / "rules"):
                 user_bytes += loaded_bytes(path)
-        if len(lines) > LIMIT:
+        if path.is_relative_to(config / "rules"):
+            print(f"move {path} to auto-memory in {home}: {config / 'rules'} stays empty")
+        elif len(lines) > LIMIT:
             over += 1
             print(f"over {path} {len(lines)} lines of {LIMIT}: split it into files each scoped by `paths:` to the "
                   "files its parts govern, or trim it")
     print(f"{len(files)} rules files, {over} past {LIMIT} lines, {always} lines loaded at every launch: a rule about "
-          "certain files belongs in a file scoped to them.")
+          "certain files belongs in its project's `.claude/rules/`, scoped to them.")
     user_bytes += loaded_bytes(home / "MEMORY.md", INDEX_LINES, INDEX_BYTES)
     if user_bytes > BUDGET:
         print(f"over budget: every session loads {user_bytes} bytes of {BUDGET}: move a narrow rule or index line "
-              "into a memory file, or scope it by `paths:`")
+              "into a memory file")
     print(f"always-loaded {user_bytes} bytes of a {BUDGET}-byte budget, about {user_bytes * 10 // 33} tokens: "
           f"{config / 'CLAUDE.md'}, its unscoped rules files and the memory home's index")
     return 0
