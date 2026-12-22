@@ -22,6 +22,8 @@ usage: replay-local-landing.py [--case <name>]   (no argument: every one in turn
 - moved-base-breaks: of two changes from one base, one renaming a definition and one adding a caller of the old name in another file, the first merges without
   running the repository's merge check, as its base did not move, and the second, rebased onto the moved base with no text conflict, is refused naming the check's failure and a byte no UTF-8 reads, the check handed the base first, main unchanged here and on `origin` and only the check's last lines named, while a third, onto the moved base, passes the check, slower than a tool call's limit, run on the merged tree and not its own unrebased one, and merges,
   leaving no worktree of the merged tree;
+- version-line: a change that conflicts with the base on a manifest's `version` line alone lands, with the version the release hook sets above the base's and
+  both sides' other edits; one that also conflicts on another line of the manifest or in another file, or in a repository with no release hook, is refused and moves nothing
 - finder: `find` ends a body's task url at `;` or `,`, lists in the changes' order, and outside a repository exits 1 naming that;
 - closed: `find <task>...` lists each open change citing one of the tasks by its title, else its body's first task url, and none by a later mention, nor an abandoned one; an `abandon` with no reason and an unknown verb print the usage, exit 2 and change nothing; another worker's `abandon` of a change, and its own worker's with a blank reason, exit 1 and leave it open, its own worker's closes it unmerged with its reason, trimmed, the branch's tip and the time, and a second close and a merge of it are then refused, the base as it was
 - strategy: in a worktree whose change is an eight-line `tool.py`, an untracked nested repository and a broken link count no lines, so `use-landing.py strategy` prints the code playbook
@@ -36,6 +38,7 @@ usage: replay-local-landing.py [--case <name>]   (no argument: every one in turn
 - pull-request: on a repository landing by GitHub, `verdict --since <sha> --change <n>`, `<n>` a pull request the `gh` stand-in knows, prints `merge` after a document fix
   and `judge again` after a code fix, and `verdict <class> --change <n> --head <sha> --base <sha>` prints its verdict, keeping no record, while a number neither names exits 1"""
 import concurrent.futures
+import json
 import os
 import pathlib
 import re
@@ -682,7 +685,136 @@ def case_hook_timeout(work):
     return replay_probe.fail("; ".join(differed)) if differed else 0
 
 
-CASES = {"draft": case_draft, "release": case_release, "hook-timeout": case_hook_timeout, "finder": case_finder, "fix-count": case_fix_count, "pushes": case_pushes, "push-refused": case_push_refused, "no-gh": case_no_gh, "no-origin": case_no_origin, "swap-retired": case_swap_retired, "rebased": case_rebased, "merged-base": case_merged_base,
+RELEASE = """import json, pathlib, subprocess, sys
+held = {rev: json.loads(subprocess.run(["git", "show", rev + ":part/.claude-plugin/plugin.json"], capture_output=True, text=True).stdout) for rev in sys.argv[1:3]}
+base, merge = (held[rev] for rev in sys.argv[1:3])
+if base["version"] != merge["version"]:
+    sys.exit("the merge does not hold the base's version")
+path = pathlib.Path(sys.argv[3], "part/.claude-plugin/plugin.json")
+path.parent.mkdir(parents=True)
+path.write_text(json.dumps({**merge, "version": "1.0.2"}, indent=2) + "\\n")
+print("part-v1.0.2")
+"""
+
+
+def case_version_line(work):
+    def manifest(version, name="part", license="MIT"):
+        return json.dumps({"name": name, "version": version, "description": "what a part does", "author": {"version": "x"}, "keywords": [], "license": license}, indent=2) + "\n"
+
+    def landed(folder, hook=True, theirs=None, ours=None):
+        """(the merge's run, whether both mains stayed, the repository) of a change setting version 1.1.0 over a base that went on to 1.0.1, with `overlaps` and the heartbeat warning of just what the merge refuses; THEIRS and OURS are further edits."""
+        folder.mkdir()
+        sandbox = setup(folder)
+        (sandbox.repository / "part/.claude-plugin").mkdir(parents=True)
+        (sandbox.repository / ".github").mkdir()
+        if hook:
+            replay_probe.write_text(sandbox.repository, ".github/plan-release.py", RELEASE)
+        commit_in(sandbox, sandbox.repository, "part/.claude-plugin/plugin.json", manifest("1.0.0"), "a plugin")
+        sandbox.git("push", "-q", "origin", "main")
+        tree = pathlib.Path(script(sandbox, LANDING, "add", "probe-worker", "main", check=True).stdout.strip())
+        replay_probe.write_text(tree, "a.txt", "work\n")
+        replay_probe.write_text(tree, "part/work.txt", "work\n")
+        commit_in(sandbox, tree, "part/.claude-plugin/plugin.json", manifest("1.1.0", **(theirs or {})), "work")
+        script(sandbox, LANDING, "change", "probe-worker", "Probe change", replay_probe.write_text(folder, "body.md", "Probe change. Closes #1.\n"), cwd=tree, check=True)
+        head = rev(sandbox, tree, "HEAD")
+        script(sandbox, LANDING, "verdict", "--change", "1", "--head", head, "--base", noted(sandbox, "1"), cwd=tree, check=True)
+        ours = dict(ours or {})
+        if "a" in ours:
+            replay_probe.write_text(sandbox.repository, "a.txt", ours.pop("a"))
+        commit_in(sandbox, sandbox.repository, "part/.claude-plugin/plugin.json", manifest("1.0.1", **{"license": "ISC", **ours}), "the base goes on")
+        sandbox.git("push", "-q", "origin", "main")
+        before = bases(sandbox)
+        told = sandbox.evaluate("import json, landing; print(json.dumps(landing.conflicts(1)))", cwd=tree)  # the heartbeat's `rebase` line
+        warned = "conflicts with it" in script(sandbox, LANDING, "overlaps", cwd=tree, check=True).stdout
+        run = merged(sandbox, tree, head)
+        if not warned == told == (run.returncode != 0):
+            raise RuntimeError(f"{folder.name}: `overlaps` names a conflict with the base: {warned}, the heartbeat: {told}, and the merge exited {run.returncode}: {run.stderr}")
+        return run, bases(sandbox) == before, sandbox.repository
+    run, _, repository = landed(work / "alone")
+    held = json.loads((repository / "part/.claude-plugin/plugin.json").read_text())
+    if run.returncode or (held["version"], held["license"], held["author"]) != ("1.0.2", "ISC", {"version": "x"}) or (repository / "a.txt").read_text() != "work\n":
+        return replay_probe.fail(f"a clash of versions alone exited {run.returncode}: {run.stderr.strip()[-300:]}; main holds {held}")
+    for label, options in {"another line": {"theirs": {"name": "one"}, "ours": {"name": "two"}}, "another file": {"ours": {"a": "base goes on\n"}}, "no hook": {"hook": False}}.items():
+        run, stayed, _ = landed(work / label.replace(" ", "-"), **options)
+        if run.returncode != 1 or "conflicts with main" not in run.stderr or not stayed:
+            return replay_probe.fail(f"a clash with {label} exited {run.returncode}, mains unmoved {stayed}: {run.stderr.strip()[-300:]}")
+    return 0
+
+
+def case_version_trees(work):
+    """What `landing.merged_tree` settles, by one repository per row: the files at the fork, on the base and in the change, and what the merge then holds, None when refused."""
+    part, other, nested = (f"{folder}/.claude-plugin/plugin.json" for folder in ("part", "other", "part/fixtures/p"))
+
+    def held(version, license="MIT", end="\n", **more):
+        return (json.dumps({"name": "part", "version": version, "description": "what a part does", "license": license, **more}, indent=2) + "\n").replace("\n", end)
+    clash = {part: held("1.0.0")}, {part: held("1.0.1")}, {part: held("1.1.0"), "part/a": "work\n"}
+    lines = "".join(f"line {n}\n" for n in range(20))
+    split = {"d/1": lines, "d/2": lines + "2\n"}, {"d/1": None, "d/2": None, "e/1": lines, "f/2": lines + "2\n"}, {"d/new": "new\n"}
+    in_way = {"d/1": lines}, {"d/1": None, "e/1": lines, "e/new": "base\n"}, {"d/new": "new\n"}
+    both = lambda one, two: [{**a, **b} for a, b in zip(one, two)]
+    rows = {
+        "a clash alone": (*clash, {part: held("1.0.1"), "part/a": "work\n"}),
+        "each side edits another line": ({part: held("1.0.0")}, {part: held("1.0.1", "ISC")}, {part: held("1.1.0", keywords=["k"])}, None),
+        "a line far from it": ({part: held("1.0.0", keywords=["k"])}, {part: held("1.0.1")[:-3] + ',\n  "keywords": [\n    "k"\n  ]\n}\n'}, {part: held("1.1.0", keywords=["w"])},
+                               {part: held("1.0.1", keywords=["w"])}),
+        "line ends of a CRLF file": ({part: held("1.0.0", end="\r\n")}, {part: held("1.0.1", end="\r\n")}, {part: held("1.1.0", "ISC", end="\r\n")},
+                                     {part: held("1.0.1", "ISC", end="\r\n")}),
+        "a nested version the change edits": ({part: held("1.0.0", author={"version": "x"})}, {part: held("1.0.1", author={"version": "x"})}, {part: held("1.1.0", author={"version": "y"})},
+                                              {part: held("1.0.1", author={"version": "y"})}),
+        "two plugins": (*both(clash, ({other: held("1.0.0")}, {other: held("1.0.2")}, {other: held("3.0.0"), "other/a": "work\n"})), {part: held("1.0.1"), other: held("1.0.2")}),
+        "a version the base left alone": (*both(clash, ({other: held("1.0.0")}, {}, {other: held("3.0.0")})), {part: held("1.0.1"), other: held("3.0.0")}),
+        "nothing but the version": ({part: held("1.0.0")}, {part: held("1.0.1")}, {part: held("2.0.0"), "a.txt": "work\n"}, None),
+        "a nested manifest": ({nested: held("1.0.0")}, {nested: held("1.0.1")}, {nested: held("1.1.0"), "part/a": "work\n"}, None),
+        "a nested manifest edited elsewhere too": ({nested: held("1.0.0")}, {nested: held("1.0.1")}, {nested: held("1.1.0", "ISC")}, None),
+        "two fork points": (*clash, None),
+        "a clash and a nested one": (*both(clash, ({nested: held("1.0.0")}, {nested: held("1.0.1")}, {nested: held("1.1.0")})), None),
+        "a nested object's version first": ({part: '{"author": {"version": "1"}, "version": "1.0.0"}\n'}, {part: '{"author": {"version": "1"}, "version": "1.0.1"}\n'},
+                                            {part: '{"author": {"version": "1"}, "version": "1.1.0"}\n', "part/a": "work\n"}, None),
+        "a nested version moved to the front": ({part: held("1.0.0", author={"version": "x"})}, {part: held("1.0.1", author={"version": "x"})},
+                                                {part: '{\n  "author": {\n    "version": "x"\n  },\n' + held("1.1.0")[2:], "part/a": "work\n"}, None),
+        "a manifest that is no JSON": ({part: held("1.0.0")}, {part: held("1.0.1")}, {part: held("1.1.0")[:-3], "part/a": "work\n"}, None),
+        "a split folder": (*split, None), "a clash and a split folder": (*both(clash, split), None),
+        "a file in a moved folder's way": (*in_way, None), "a clash and a file in the way": (*both(clash, in_way), None),
+        "a removed plugin": ({part: held("1.0.0")}, {part: held("1.0.1")}, {part: None}, None),
+    }
+
+    def replayed(named):
+        label, (fork, ours, theirs, wanted) = named
+        folder = work / re.sub(r"\W+", "-", label)
+        folder.mkdir()
+        sandbox = setup(folder)
+        repository = sandbox.repository
+
+        def committed(files, message):
+            for name, text in files.items():
+                if text is None:
+                    (repository / name).unlink()
+                else:
+                    (repository / name).parent.mkdir(parents=True, exist_ok=True)
+                    (repository / name).write_bytes(text.encode())
+            sandbox.git("add", "-A")
+            sandbox.git("commit", "-q", "--allow-empty", "-m", message)
+        committed({".github/plan-release.py": RELEASE, **fork}, "fork")
+        sandbox.git("checkout", "-q", "-b", "side")
+        committed(theirs, "work")
+        sandbox.git("checkout", "-q", "main")
+        committed(ours, "the base goes on")
+        if label == "two fork points":  # each side takes in the other's first commit, then moves the version again
+            tips = {branch: sandbox.git("rev-parse", branch).strip() for branch in ("main", "side")}
+            for branch, other, version in (("side", "main", "1.2.0"), ("main", "side", "1.0.2")):
+                sandbox.git("checkout", "-q", branch)
+                sandbox.git("merge", "-q", "-s", "ours", "--no-commit", tips[other])
+                committed({part: held(version)}, "crossed")
+        (repository / "sub").mkdir()
+        tree = sandbox.evaluate("import json, landing; print(json.dumps(landing.merged_tree('main', 'side')))", cwd=repository / "sub")
+        found = tree and {name: subprocess.run(["git", "show", f"{tree}:{name}"], cwd=repository, capture_output=True).stdout.decode() for name in wanted or ()}
+        return [] if found == wanted else [f"{label}: the merge holds {found if wanted else tree}, not {wanted}"]
+    with concurrent.futures.ThreadPoolExecutor(4) as pool:
+        wrong = [line for lines_of in pool.map(replayed, rows.items()) for line in lines_of]
+    return replay_probe.fail("; ".join(wrong)) if wrong else 0
+
+
+CASES = {"version-line": case_version_line, "version-trees": case_version_trees, "draft": case_draft, "release": case_release, "hook-timeout": case_hook_timeout, "finder": case_finder, "fix-count": case_fix_count, "pushes": case_pushes, "push-refused": case_push_refused, "no-gh": case_no_gh, "no-origin": case_no_origin, "swap-retired": case_swap_retired, "rebased": case_rebased, "merged-base": case_merged_base,
          "dirty-base": case_dirty_base, "owned-branches": case_owned_branches,
          "moved-base-breaks": case_moved_base_breaks, "closed": case_closed, "strategy": case_strategy, "approved": case_approved, "pull-request": case_pull_request, "old-record": case_old_record}
 

@@ -29,7 +29,9 @@ QUEUE = "landing-queue"
 MERGE_LINE = "Teamwork-Merge:"  # the last line of a merge's commit, `<change> <head squashed> <sha asked for>` after it
 WORKER_BRANCH = re.compile(r"-worker(-[A-Za-z0-9]+)?$")  # only such a branch is deleted on `origin`; another may be somebody's live branch
 UNJUDGED = ("*.md", "fixtures/*", "*/fixtures/*")  # what a fix of a listed gap may change with no judge reading it
-MANIFEST = "*/.claude-plugin/plugin.json"
+PLUGIN_FILE = ".claude-plugin/plugin.json"
+MANIFEST = f"*/{PLUGIN_FILE}"
+VERSION = re.compile(rb'("version"\s*:\s*")[^"\\]*(")')
 
 
 def git(*argv, cwd=None, stdin=None, errors=None):
@@ -165,7 +167,7 @@ def conflicts(number):
     """Whether the change cannot merge cleanly into its base now; None when its branch or base is gone."""
     entry = record(number)
     head, base = tip(f"refs/heads/{entry['headRefName']}"), tip(f"refs/heads/{entry['base']}")
-    return None if not head or not base else bool(git("merge-tree", "--write-tree", base, head).returncode)  # `--quiet` calls some conflicts clean
+    return None if not head or not base else not merged_tree(base, head)
 
 
 def merged(one, other, root, *options):
@@ -210,7 +212,7 @@ def overlaps(base, named=()):
     start = left_base(base, "HEAD", landed.get(own, ()))
     mine = changed_files(start, "HEAD", root) | {os.path.relpath(os.path.realpath(file), os.path.realpath(root)) for file in named}
     work, clash = merged(base, "HEAD", root)
-    lines = [f"{base}: this branch conflicts with it in {', '.join(sorted(clash))}; rebase onto it"] if clash else []
+    lines = [f"{base}: this branch conflicts with it in {', '.join(sorted(clash))}; rebase onto it"] if clash and not merged_tree(base, tip("HEAD")) else []
     for branch in sorted(set(trees) - {own, base}):
         ref = f"refs/heads/{branch}"
         if not tip(ref) or not (start := left_base(base, ref, landed.get(branch, ()))):
@@ -437,6 +439,56 @@ def clobbered(holder, base, commit):
     return sorted(path for status, path in zip(moved[::2], moved[1::2]) if path in dirty or status == "A" and os.path.lexists(os.path.join(holder, path)))
 
 
+def merged_tree(base, head):
+    """The tree of HEAD merged into BASE, or None when they conflict. Of all conflicts a script settles one alone: a plugin's `version` line both sides moved, by
+    merging again with BASE's version on every side, since the release hook, which BASE must track, sets the next one."""
+    made = merged_trees(base, head)
+    if not made.returncode:
+        return made.stdout.split()[0]
+    left = forks(base, head)
+    if len(left) != 1 or git("cat-file", "-e", f"{base}:{RELEASE_HOOK}").returncode:
+        return None
+    fork, clashing = left[0], {}
+    for folder in git("ls-tree", "-d", "-z", "--name-only", "--full-tree", base, errors="surrogateescape").stdout.rstrip("\0").split("\0"):
+        texts = [shell.run(["git", "show", f"{ref}:{folder}/{PLUGIN_FILE}"], capture_output=True).stdout for ref in (base, fork, head)]  # bytes, to keep each line end
+        versions = [version_in(text) for text in texts]
+        if None not in versions and len(set(versions)) == 3:
+            clashing[folder] = [VERSION.sub(lambda found: found[1] + versions[0] + found[2], text, count=1) for text in texts[1:]]
+    if not clashing:
+        return None
+    sides = [with_files(ref, {f"{folder}/{PLUGIN_FILE}": texts[k] for folder, texts in clashing.items()}) for k, ref in enumerate((fork, head))]
+    made = merged_trees(base, sides[1], f"--merge-base={sides[0]}")
+    tree = made.stdout.split()[0] if not made.returncode else None
+    # a plugin left as BASE has it gets no release, so the version its author set would vanish unsaid
+    return None if tree and any(git("rev-parse", f"{tree}:{folder}").stdout == git("rev-parse", f"{base}:{folder}").stdout for folder in clashing) else tree
+
+
+def merged_trees(base, head, *options):
+    # `--quiet` calls some conflicts clean
+    return git("merge-tree", "--write-tree", *options, base, head, errors="surrogateescape")
+
+
+def version_in(text):
+    """The version the manifest TEXT holds, as bytes; None when it holds none, or when VERSION finds a nested object's first, which an edit would change."""
+    try:
+        held = json.loads(text)
+        return held["version"].encode() if json.loads(VERSION.sub(rb"\1\2", text, count=1)) == {**held, "version": ""} else None
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
+def with_files(ref, files):
+    """The tree of REF with the bytes FILES maps each path to, a path REF holds."""
+    with tempfile.TemporaryDirectory() as scratch:
+        index = {**os.environ, "GIT_INDEX_FILE": str(pathlib.Path(scratch, "index"))}
+        shell.run(["git", "read-tree", ref], env=index, check=True)
+        for path, text in files.items():
+            blob = shell.run(["git", "hash-object", "-w", "--stdin"], input=text, capture_output=True, check=True).stdout.decode().strip()
+            mode = git("ls-tree", "--full-tree", ref, "--", path).stdout.split()[0]
+            shell.run(["git", "update-index", "--cacheinfo", f"{mode},{blob},{path}"], env=index, check=True)
+        return shell.run(["git", "write-tree"], env=index, capture_output=True, text=True, check=True).stdout.strip()
+
+
 def checked(number, base, entry, commit):
     """Runs CHECK_HOOK as `check-merge.py <base sha> <merge sha>` in a scratch worktree of COMMIT when BASE moved since a judge first read ENTRY's change, also
     when the head took the move in, since two changes that each passed can break together; LookupError with its last lines when it fails."""
@@ -547,10 +599,10 @@ def ready(number, sha, writer, holds_now):
         save(number, lambda now: {**now, "state": "CLOSED", "headRefOid": took, "baseOid": tip(f"{commit}^"), "mergeOid": commit, "mergedAt": shell.stamp()})
         raise LookupError(f"change {number}: {entry['base']} already holds it as {commit[:9]}, so nothing was merged; the change is now closed as merged")
     head = landed_head(number, entry, base, named, head)
-    tree = git("merge-tree", "--write-tree", base, head)
-    if tree.returncode:
+    tree = merged_tree(base, head)
+    if not tree:
         raise LookupError(f"change {number} conflicts with {entry['base']}; rebase it")
-    return entry, base, head, named, tree.stdout.split()[0]
+    return entry, base, head, named, tree
 
 
 def merge(number, sha, writer, holds_now):
