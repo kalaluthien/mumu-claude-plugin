@@ -18,6 +18,7 @@ or `fail <case>: <detail>` per case, then `PASS` or `FAIL`, and exit 1 on any fa
 - `locked-git-dir-runs`: a git dir the run cannot write still runs every runner and prints a summary with 0 failures;
 - `failure-runs`: a failing runner runs on every call, and its `fixture` line is printed each time;
 - `only-named-runs`: `--only <runner>...` runs those runners afresh and nothing else, names one that fails, also one that fails only beside a copy of itself and while a script fails to list its steps, keeps no pass and leaves out a runner the root lacks;
+- `left-behind-passes`: a check whose runner leaves a process that still writes in the check's temporary folder ends with its summary and exit 0, and with exit 1 once that runner fails;
 - `case-lines-shown`: the check prints the `fail <case>` line of a runner that failed a case and the error line of one that crashed after a case line.
 
 usage: replay-runner-cache.py"""
@@ -45,6 +46,19 @@ elif sys.argv[1:] in (["one"], ["two"]):
 """)
 # runs the check named by its first argument as the same interpreter would after an upgrade in place
 UPGRADED = "import runpy, sys; sys.version += ' upgraded'; sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name='__main__')"
+# four processes write in the check's temporary folder, named by the first argument, while the check removes it, so one always does, and remove what is left of it
+LEFT_BEHIND = """import itertools, os, pathlib, shutil, sys, time
+folder, end = pathlib.Path(sys.argv[1]), time.monotonic() + 5
+os.fork(), os.fork()
+for n in itertools.count():
+    try:
+        (folder / f'late-{os.getpid()}-{n}').touch()
+    except OSError:
+        break
+    if time.monotonic() > end:
+        break
+shutil.rmtree(folder, ignore_errors=True)
+"""
 results = {}
 
 
@@ -170,6 +184,19 @@ def main(args):
     ran = (shown / "sound.log").read_text().split()
     step("only-named-runs", [one.returncode for one in done] == [1, 0, 0, 1] and [line for line in done[0].stdout.splitlines() if not line.startswith(" ")] == [
         f"fixture {names[0]}: exit 1, two at once", f"fixture {names[2]}: exit 1, ok first", "4 runners, 2 failed"] and f"fixture {steps}: exit 1" in done[3].stdout and len(ran) >= 6 and len(ran) % 3 == 0, ([one.stdout for one in done], ran))
+    left = pathlib.Path(tempfile.mkdtemp(prefix="runner-left-"))
+    (left / "p" / "fixtures").mkdir(parents=True)
+    leaver = left / "p" / "fixtures" / "replay-leaver.py"
+    # the check puts its temporary folder first on PYTHONPATH; the writers get no environment, so none of them is traced into it
+    leaver.write_text(f"import os, pathlib, subprocess, sys, time\nfolder = pathlib.Path(os.environ['PYTHONPATH'].split(os.pathsep)[0])\n"
+                      f"subprocess.Popen([sys.executable, '-c', {LEFT_BEHIND!r}, str(folder)], env={{}}, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)\n"
+                      "while len({path.name.split('-')[1] for path in folder.glob('late-*')}) < 4:\n    time.sleep(0.01)\n")
+    subprocess.run(["git", "init", "-q", "-b", "main"], cwd=left, check=True)
+    subprocess.run(["git", "add", "."], cwd=left, check=True)
+    passed = subprocess.run([sys.executable, str(CHECK), str(left)], capture_output=True, text=True)
+    leaver.write_text(leaver.read_text() + "sys.exit(1)\n")
+    failed = subprocess.run([sys.executable, str(CHECK), str(left)], capture_output=True, text=True)
+    step("left-behind-passes", (passed.returncode, failed.returncode) == (0, 1) and "1 fixture runners passed (0 replayed)" in passed.stdout and ", 0 failures" in passed.stdout and "fixture p/fixtures/replay-leaver.py: exit 1" in failed.stdout, (passed, failed))
     print("PASS" if all(results.values()) else "FAIL")
     return 0 if all(results.values()) else 1
 

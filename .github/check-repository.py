@@ -882,7 +882,8 @@ def run_fixtures(root, files, failures, fresh, only=None, progress=None):
                 calls.append((path, [*INTERPRETERS[os.path.splitext(path)[1]], path, "fixtures"], None))
             if STEPS_CALL.search(source):
                 stepped.append(path)
-    with tempfile.TemporaryDirectory() as stand_ins:
+    # a process a runner left behind may still write its trace here, and what that keeps from being removed is no fault of the files checked
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as stand_ins:
         for name in ("claude", "herdr"):
             with open(os.path.join(stand_ins, name), "w") as handle:
                 handle.write(STAND_IN)
