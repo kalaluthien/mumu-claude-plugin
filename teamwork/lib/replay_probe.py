@@ -399,7 +399,10 @@ def run_every(script, flag, names):
             lambda name: subprocess.run([sys.executable, str(script), flag, name], capture_output=True, text=True), names)):
         if done.returncode:
             failed.append(name)
-            print("\n".join((done.stdout + done.stderr).strip().splitlines()[-20:] + [f"FAIL {name}"]))
+            said = (done.stdout + done.stderr).strip().splitlines()[-20:]
+            if said and not any(line.startswith("fail ") for line in said):
+                said.append(f"fail {name}: {said[-1]}")  # a crash, whose traceback the repository's check drops
+            print("\n".join(said + [f"FAIL {name}"]))
     print("FAIL" if failed else "PASS")
     return 1 if failed else 0
 

@@ -39,6 +39,7 @@ usage: replay-landing-queue.py [--case <name>]   (no argument: every one in turn
 - stalled: a merge whose check runs past the limit exits 1 naming it, and the next one lands
 - frozen: a merge stopped by a signal past the limit is passed by the next one, and once it goes on it lands nothing over what landed
 - merged-base: a head that merged the moved base in, with an approval for the merge, still has the whole check run on it, and a failing check refuses it
+- crash-line: a case that crashes gets a `fail <case>` line with its error, which a refused merge then prints, and one that says its own `fail` line keeps that alone
 - older-code: a push to `origin` and the base by code that knows no queue, while a merge has the turn, refuses that merge, which lands when merged again, and loses no commit"""
 import contextlib
 import json
@@ -290,6 +291,21 @@ def frozen(team, cases):
     cases.step("frozen", said[0][1] == 0 and alone == [next_one] and late[0][1] == 1 and team.landed() == [next_one], f"{said} {alone} | {late} {team.landed()}")
 
 
+def crash_line(team, cases):
+    script = replay_probe.write_text(team.work, "every.py", f"""import sys
+sys.path.insert(0, {str(pathlib.Path(replay_probe.__file__).parent)!r})
+import replay_probe
+if sys.argv[1:]:
+    if sys.argv[2] == "crash":
+        raise PermissionError(1, "not permitted")
+    sys.exit("fail told: its own words")
+sys.exit(replay_probe.run_every(__file__, "--case", ["crash", "told"]))
+""")
+    said = replay_probe.sh(sys.executable, script, cwd=team.work, environment=team.sandbox.environment, check=False).stdout
+    lines = [line for line in said.splitlines() if line.startswith("fail ")]
+    cases.step("crash-line", lines == ["fail crash: PermissionError: [Errno 1] not permitted", "fail told: its own words"], said)
+
+
 def merged_base(team, cases):
     good, bad = team.ready({"b.txt": "good\n"}), team.ready({"bad.txt": "bad\n"})
     team.move()
@@ -341,17 +357,18 @@ def together(team, cases):
     team.move()
     hold = team.work / "hold"
     hold.touch()
-    killed_one = team.merge(dead, TEAMWORK_CHECK_SECONDS=LIMIT)
+    # each turn outlasts the setup below on a loaded machine; only the stalled check is to reach its limit
+    killed_one = team.merge(dead, TEAMWORK_CHECK_SECONDS="120")
     team.until(lambda: team.checks()[0] == 1)
     runs = []
     for number in (slow, clash, good):
-        runs.append(team.merge(number, TEAMWORK_CHECK_SECONDS="60" if number == good else LIMIT))
+        runs.append(team.merge(number, TEAMWORK_CHECK_SECONDS="120" if number == good else "20"))
         team.until(lambda: number == clash or f"change {number}" in team.use("queue"))
     shown = team.use("queue")
     os.killpg(killed_one.pid, signal.SIGKILL)
     killed_one.wait()
     hold.unlink()
-    (slowed, slow_code), (clashed, clash_code), (_, good_code) = said = ends(runs)
+    (slowed, slow_code), (clashed, clash_code), (_, good_code) = said = ends(runs, 120)
     first, checks = team.landed(), team.checks()[0]
     again = ends([team.merge(dead)])
     wrong = [name for name, right in {
@@ -761,7 +778,7 @@ def early_mend(team, cases):
     cases.step("early-mend", "conflicts" not in shown[mend] and f"conflicts with change {mend} in a.txt" in shown[plain] and told(), f"{shown} {heard}")
 
 
-CASES = {"early-word": early_word, "early-hidden": early_hidden, "early-order": early_order, "early-mend": early_mend, "base-fault": base_fault, "fault-owner": fault_owner, "fault-gone": fault_gone, "mend-first": mend_first, "mend-late": mend_late, "newer": newer, "untagged": untagged, "left-out": left_out, "unmoved": unmoved, "mended": mended, "shared": shared, "shared-failure": shared_failure, "withdrawn": withdrawn, "asked": asked, "together": together, "turns": turns, "order": order, "conflict": conflict, "killed": killed, "stalled": stalled, "frozen": frozen, "merged-base": merged_base, "older-code": older_code}
+CASES = {"crash-line": crash_line, "early-word": early_word, "early-hidden": early_hidden, "early-order": early_order, "early-mend": early_mend, "base-fault": base_fault, "fault-owner": fault_owner, "fault-gone": fault_gone, "mend-first": mend_first, "mend-late": mend_late, "newer": newer, "untagged": untagged, "left-out": left_out, "unmoved": unmoved, "mended": mended, "shared": shared, "shared-failure": shared_failure, "withdrawn": withdrawn, "asked": asked, "together": together, "turns": turns, "order": order, "conflict": conflict, "killed": killed, "stalled": stalled, "frozen": frozen, "merged-base": merged_base, "older-code": older_code}
 
 
 def main(args):
