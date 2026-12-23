@@ -66,6 +66,7 @@ SUBSTITUTED = r"(?:\$\((?:[^()]|\([^()]*\))*\)|`(?:\\.|[^`\\])*`)"
 # what the shell reads as one word or as nothing: an escape, a single-quoted string, a double-quoted string with its substitutions, a bare substitution, a comment
 SPANS = re.compile(rf"\\.|'[^']*'|\"(?:\\.|{SUBSTITUTED}|\$(?!\()|[^\"\\$`])*\"|{SUBSTITUTED}|(?<![^\s;&|(])#[^\n]*")
 PUNCTUATION = set(";&|()<>\n")
+RUNS_NEXT = frozenset("if then else elif while until do ! { time noglob nocorrect".split())  # the words after one are a command of this shell
 FOLDER_NAMED = re.compile(r"\$(?:(\w+)|\{(\w+)\})((?:/[\w.@%+,-]+)*/?)", re.A)  # a cd's target that is one variable and at most a plain path after it
 WAIT_LOOP = re.compile(r"\b(?:until|while)\b.*\bsleep\b", re.S)
 # the interpreter uv ran this hook on, outside uv's cache, since a `uv run` beside the loop holds the cache lock
@@ -201,7 +202,9 @@ def live_change_directory(rows, cwd, text):
     root, inside, _ = (cwd or "").partition(WORKTREES)
     here = cwd
     for words in rows if inside else ():
-        while words[:1] in (["builtin"], ["command"]) or words[:1] and re.fullmatch(r"-p+|--", words[0]):
+        plain = True
+        while words and (words[0] in RUNS_NEXT or re.fullmatch(r"builtin|command|-p+|--|\w+=.*", words[0], re.S)):
+            plain = plain and words[0] not in RUNS_NEXT
             words = words[1:]
         target = next((word for word in words[1:] if not word.startswith("-")), None) if words[:1] in (["cd"], ["pushd"]) else None
         if target is None:
@@ -211,8 +214,9 @@ def live_change_directory(rows, cwd, text):
             if not folder or not outside(folder, root):
                 return target
             target = folder
-        here = os.path.normpath(os.path.join(here, os.path.expanduser(target)))
-        for found in (here, os.path.realpath(here)):  # a `..` reads differently before and after a symlink resolves
+        entered = os.path.normpath(os.path.join(here, os.path.expanduser(target)))
+        here = entered if plain else here  # the shell may skip a cd in a branch or a loop
+        for found in (entered, os.path.realpath(entered)):  # a `..` reads differently before and after a symlink resolves
             if (found + "/").startswith(root + "/") and not (found + "/").startswith(root + WORKTREES):
                 return found
     return None

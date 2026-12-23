@@ -15,6 +15,8 @@ usage: replay-hook-guards.py
 - github: each spelling of a `gh` issue write, with `gh` quoted, escaped or by its path, or a bundled `-fbody=x` or `-iXPOST`, is denied; reads, a quoted `gh` that is only an
   argument, an empty word, and a write to a pull request pass, with no error on stderr
 - cd: a worker's `cd` into the live checkout outside its worktrees, by an absolute or relative path, after `&&`, in a subshell or behind a variable, is denied, and one into a worktree, inside quotes, a heredoc or a comment passes
+- cd-keyword: a worker's `cd` into the live checkout after a shell keyword or an assignment is denied, and one into another folder there, or a keyword as an argument, in quotes or in a
+  heredoc, passes; a relative one after a cd in a branch or a loop is read from the folder before it
 - cd-named: a worker's `cd $NAME` passes when one plain `NAME=<absolute path>` statement of its command names a folder elsewhere or a worktree git lists, and is denied when it
   leads into the live checkout, by a link or a `..` too, or into an unlisted folder among the worktrees, or when the variable is unset, relative, set twice or for one command, or set from a variable or a substitution
 - quotes: a call with no command, a null one or a command of 30000 quotes, and a command with an escaped quote inside quotes, or any of fifty generated from quotes, escapes, heredocs and joiners, ends 0 with nothing on stderr, never raises or hangs
@@ -98,6 +100,19 @@ def change_directory(sandbox, work):
     tree.mkdir(parents=True, exist_ok=True)
     cases = [(f"cd {work}", True), ("cd ../../.. && ls", True), (f"(cd {work}/sub && ls)", True), ('cd "$W"', True), ("cd ../t-other", False),
              (f"echo 'cd {work}'", False), (f"cat <<EOF\ncd {work}\nEOF", False), (f"ls # cd {work}", False), ("cd sub", False)]
+    return first(lambda entry: verdict(sandbox, *entry, tree, mention="live checkout" if entry[1] else None), cases)
+
+
+def keyword(sandbox, work):
+    """A worker's cd after a word the shell runs a command behind is judged as a plain one."""
+    tree, elsewhere = work / ".claude" / "worktrees" / "t-worker", work.parent
+    tree.mkdir(parents=True, exist_ok=True)
+    forms = ("for f in a; do cd {}; done", "for f in a\ndo\n  cd {}\ndone", "if true; then cd {}; fi", "if false; then :; else cd {}; fi", "if false; then :; elif cd {}; then :; fi", "if cd {}; then ls; fi",
+             "while cd {}; do break; done", "until cd {}; do :; done", "! cd {}", "{{ cd {}; }}", "time cd {}", "time -p cd {}", "if ! cd {}; then :; fi", "do builtin cd {}", "A=b cd {}", "noglob cd {}", "nocorrect cd {}", "command -- cd {}")
+    quiet = ("echo do cd {}", "echo 'do cd {}'", "git log --grep \"then cd {}\"", "cat <<EOF\ndo cd {}\nEOF", "ls # do cd {}", "grep -e then cd {}")
+    skipped = ("if false; then cd /tmp; fi; cd ../../..", "for d in; do cd a/b/c; done; cd ../../..", "if false; then builtin cd /tmp; fi; cd ../../..", "cd ..; cd ..", "if true; then cd /tmp; fi; cd ..; cd ..")
+    cases = [*((form.format(work), True) for form in forms), *((form.format(elsewhere), False) for form in forms), *((form.format(work), False) for form in quiet), *((command, True) for command in skipped),
+             ("if true; then cd ..; else cd ..; fi", False)]
     return first(lambda entry: verdict(sandbox, *entry, tree, mention="live checkout" if entry[1] else None), cases)
 
 
@@ -409,7 +424,7 @@ def main(args):
     cases = replay_probe.Cases("hook guards")
     with replay_probe.scratch("hook-guards-") as work:
         sandbox = setup(work)
-        for name, case in (("cd", change_directory), ("cd-named", named), ("github", github), ("quotes", quotes), ("order", order), ("claims", claims), ("settled", settled), ("install", install), ("orphan", orphan), ("uv-free", uv_free), ("zsh-loop", zsh_loop)):
+        for name, case in (("cd", change_directory), ("cd-named", named), ("cd-keyword", keyword), ("github", github), ("quotes", quotes), ("order", order), ("claims", claims), ("settled", settled), ("install", install), ("orphan", orphan), ("uv-free", uv_free), ("zsh-loop", zsh_loop)):
             problem = case(sandbox, work)
             cases.step(name, not problem, problem)
     return cases.finish()
