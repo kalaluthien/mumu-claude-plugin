@@ -549,6 +549,11 @@ def quotes(text):
     return [quote for run in re.findall(r"(?:^>.*(?:\n|$))+", prose, re.M) if (quote := flat("\n".join(QUOTE.findall(run))))]
 
 
+def quoted(words):
+    """The `>` lines that quote WORDS, an empty line between two parts kept empty, so `quotes` reads each part as one the owner said by itself."""
+    return "".join((f"> {line}".rstrip() if line.strip() else "") + "\n" for line in words.strip().splitlines())
+
+
 def all_typed(said, typed):
     """Whether each quote of SAID stands in one of the prompts and answers TYPED."""
     return all(any(quote in flat(prompt) for prompt in typed) for quote in said)
@@ -575,7 +580,7 @@ def write_refusals(verb, number, fields, writer):
             found.append(f"{'an acceptance' if what == 'accept' else 'a decision by the owner'} quotes the owner's words as its `>` lines: pass them by `--owner-said <file>`")
         elif not all_typed(said, writer.typed):
             found.append(f"the `>` lines are no words the owner typed or picked in {'the session ' + fields['typed_in'] + ', where only a manager or a worker counts' if 'typed_in' in fields else 'this session'}; quote the owner's prompt as they typed it, "
-                         f"or the answer they picked{'' if 'typed_in' in fields or what == 'accept' else ', and name the session they typed it in by `--typed-in <its name or id>` when that is another'}; "
+                         f"or the answer they picked{'' if 'typed_in' in fields or what == 'accept' else ', and name the session they typed it in by `--typed-in <its name or id>` of `use-board.py decide`, the one call that takes it, when that is another'}; "
                          "a row marked as sent by another session, a subagent, a hook, a notification, a coordinator or a channel never counts, nor does a kick-off prompt")
     return found
 

@@ -224,7 +224,7 @@ def decide(options):
     said = composed("decide", model.ANSWER, options.decision, "--decision", options.text)
     if options.owner_said:  # the owner's words as `>` lines after the keyword line
         head, _, rest = said.partition("\n")
-        said = f"{head}\n\n" + "".join(f"> {line}".rstrip() + "\n" for line in pathlib.Path(options.owner_said).read_text().strip().splitlines()) + (rest if rest.strip() else "")
+        said = f"{head}\n\n" + rules.quoted(pathlib.Path(options.owner_said).read_text()) + (rest if rest.strip() else "")
     typed_in = None
     if options.typed_in:
         called = agent.sessions_called(options.typed_in)

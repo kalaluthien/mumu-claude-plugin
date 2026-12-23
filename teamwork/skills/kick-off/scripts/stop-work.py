@@ -261,7 +261,7 @@ def owner_words(options):
     """(text below the keyword line, fields) of a decision that quotes the owner, or of the manager's own."""
     if not options.owner_said:
         return "", {"by": agent.writer().name}
-    return "\n\n" + "".join(f"> {line}".rstrip() + "\n" for line in pathlib.Path(options.owner_said).read_text().strip().splitlines()), {"by": "owner"}
+    return "\n\n" + rules.quoted(pathlib.Path(options.owner_said).read_text()), {"by": "owner"}
 
 
 def decide(task, sentence, options, **fields):

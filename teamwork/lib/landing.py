@@ -31,9 +31,11 @@ RELEASE_SECONDS = 280
 QUEUE = "landing-queue"
 FAULTS = "landing-faults"  # the runners the queue found failing on the base itself, and the change that mends them
 UNCHECKED = "landing-unchecked"  # by base, the commit a whole check last covered, kept once CHECK_HOOK let a merge land with its check behind it
+MOVES = "landing-moves"  # the line of the merges about to move a base, which none does beside another
+ROUNDS = 2  # checks a merge runs in vain, for what landed meanwhile, before it lets none pass it
 BEHIND = "behind"  # CHECK_HOOK's one answer that lets a merge land first
 FAILED = re.compile(r"fixture (.+?): (?:exit [0-9]+, )?")  # how CHECK_HOOK names a runner that failed, its failed cases there or indented beneath
-CASE = re.compile(r"(?:fail|FAIL|option) ([^\s:][^:]*)")
+CASE = re.compile(r"(?:fail|FAIL) ([^\s:][^:]*)|option (.+?)(?= gave | was refused| read nothing|: takes |$)")  # an option line's case is the whole call, since one script takes many
 MERGE_LINE = "Teamwork-Merge:"  # the last line of a merge's commit, `<change> <head squashed> <sha asked for>` after it
 WORKER_BRANCH = re.compile(r"-worker(-[A-Za-z0-9]+)?$")  # only such a branch is deleted on `origin`; another may be somebody's live branch
 UNJUDGED = ("*.md", "fixtures/*", "*/fixtures/*")  # what a fix of a listed gap may change with no judge reading it
@@ -321,7 +323,7 @@ def accept(number, said, writer):
     entry = record(number)
     if not entry.get("mergedAt") or approved_once(entry):
         raise LookupError(f"change {number} is no merge without an approve verdict, so there is nothing to accept")
-    quoted = "".join(f"> {line}".rstrip() + "\n" for line in said.strip().splitlines())
+    quoted = rules.quoted(said)
     if refusals := rules.write_refusals("accept", number, {**entry, "text": quoted}, writer):
         raise LookupError(f"change {number} stays unaccepted: " + "; ".join(refusals))
     return url(save(number, lambda now: {**now, "accepted": {"said": said.strip(), "by": writer.name, "at": shell.stamp()}}))
@@ -465,12 +467,13 @@ def passed(ticket):
 
 
 @contextlib.contextmanager
-def turn(number, sha, name):
+def turn(number, sha, name, early):
     """Waits until every merge that asked before this one of change NUMBER at SHA by session NAME landed, gave up, died or was passed, and holds the turn inside,
-    as a function that starts its time anew, writes the fields it is given and returns the ticket."""
+    as a function that starts its time anew, writes the fields it is given and returns the ticket, and None; or, with no turn, that function and the commit EARLY landed of its waiting ticket, asked at each change of the queue or the base."""
     folder = store.data_folder(QUEUE)
     with turns.ticket(folder, {"change": number, "sha": sha, "by": name}) as (start, path):
-        shown = looked = clash = None
+        shown = looked = clash = landed = None
+        base = f"refs/heads/{record(number)['base']}"
         while True:
             with store.alone(folder):  # so no two take the turn when a mend is named between their looks
                 kept = faults()
@@ -487,14 +490,62 @@ def turn(number, sha, name):
             if told != shown:
                 print(told, file=sys.stderr, flush=True)
                 shown = told
-            if (seen := (mend, [one["path"] for one in queued])) != looked:
+            if (seen := (mend, held, tip(base), [(one["path"], one.get("checks"), one.get("with"), one.get("holds")) for one in queued])) != looked:
                 looked = seen
+                if not held and (landed := early(next(one for one in queued if one["path"] == path))):
+                    break
                 with contextlib.suppress(Exception):  # a word of advice ends no merge
                     if (lines := clash_lines(number=number)) and lines != clash:
                         print(lines[0], file=sys.stderr, flush=True)
                         clash = lines
             time.sleep(0.5)
-        yield start
+        yield start, landed
+
+
+@contextlib.contextmanager
+def moving(number):
+    """Inside, no other merge moves a base or settles what it lands with, but one that takes the place of a frozen one: git itself then refuses the later move."""
+    with turns.wait(store.data_folder(MOVES), {"change": number, "limit": CHECK_SECONDS}, lambda one: not turns.outlasted(one), lambda _: None, None) as begin:
+        begin()
+        yield
+
+
+def clear(ticket, holds_now, holder=None):
+    """The merge of the waiting TICKET, made on the base as it is, when it may land before those ahead of it while one of them is checked: CHECK_HOOK answers BEHIND for it over what landed since
+    its judge and over each of them. Else None: it waits for its turn, which also says why it is refused. HOLDER, the ticket that has the turn, asks it before its check, whatever it marked by then."""
+    mend = faults()["mend"]  # it lands before the others though it asked later, also once they hold for it no more
+    ahead = [one for one in tickets() if one["path"] != ticket["path"] and not passed(one) and (one["turn"] or ticket["change"] != mend and (one["path"] < ticket["path"] or one["change"] == mend))]
+    if not (holder or any(one.get("checks") for one in ahead)) or any(one.get("holds") or "sha" not in one or one["path"] != (holder or {}).get("path") and ticket["change"] in one.get("with", []) for one in ahead):
+        return None
+    with contextlib.suppress(LookupError, shell.NoAnswer):
+        entry, base, head, *rest = asked(ticket, holds_now)
+        mine = made(ticket, entry, base, head, *rest)
+        if not hook(mine["commit"]) or due(base, entry, mine["commit"]):
+            return None
+        for one in ahead:
+            try:
+                other, _, its_head, *_ = asked(one, holds_now)
+            except LookupError:  # refused at its turn, so nothing of it lands
+                continue
+            if other["base"] == entry["base"] and (over := landed_on(one["change"], base, its_head)) and (not (both := landed_on(ticket["change"], over, head)) or first(base, over, both)):
+                return None
+        return mine
+    return None
+
+
+def pass_by(own, holds_now):
+    """Lands the merge of the waiting ticket OWN once it is `clear`; its commit, else None."""
+    with moving(own["change"]):
+        if not (mine := clear(own, holds_now)):
+            return None
+        keep_checked(mine["entry"]["base"], mine["base"], first=True)
+        try:
+            land([mine])
+        except Unmoved:
+            raise
+        except LookupError:  # tried again at its turn, which says it
+            return None
+        return mine["commit"]
 
 
 def order(found, kept):
@@ -614,19 +665,25 @@ def failures(out):
             loose.append(line)
             continue
         if named := CASE.match(said):
-            cases.add(named[1])
+            cases.add(named[1] or named[2])
     return runners, [line for line in loose if line.strip() and not re.match(r"(?:ok|PASS|FAIL)\b", line)]
 
 
 def mend(number, runners, writer, held):
-    """Names the open change NUMBER the mend of RUNNERS, which a refused merge found failing on the base, when WRITER, who holds the tasks HELD, may merge it: every other merge then holds until it lands,
+    """Names the open change NUMBER the mend of RUNNERS, which a refused merge found failing on the base or, for one that fails only at times, that NUMBER edits, in another change, when WRITER, who holds the tasks HELD, may merge it: every other merge then holds until it lands,
     is abandoned or `hold_over` says why not. Naming it again adds RUNNERS and starts no new time."""
     if refusals := rules.write_refusals("merge", number, {**opened(number), "held": held}, writer):
         raise LookupError(f"change {number} mends nothing: " + "; ".join(refusals))
 
+    base, head = (tip(f"refs/heads/{opened(number)[key]}") for key in ("base", "headRefName"))
+    edited = changed_files(next(iter(forks(base, head)), None), head, None)
+
     def named(kept):
         if unknown := [runner for runner in runners if runner not in kept["runners"]]:
-            raise LookupError(f"no refused merge found {', '.join(unknown)} failing on the base; it found {', '.join(kept['runners']) or 'none'}")
+            raise LookupError(f"no refused merge found {', '.join(unknown)} failing; it found {', '.join(kept['runners']) or 'none'}")
+        # nothing shows that the base has such a fault, so only the change that repairs the runner itself passes the others for it
+        if foreign := [runner for runner in runners if "times" in kept["runners"][runner] and (runner.split(" ")[0] not in edited or set(kept["runners"][runner]["times"]) == {number})]:
+            raise LookupError(f"the base passed {', '.join(foreign)} alone, so its mend is a change that edits it and is not the one it failed in")
         if (other := kept["mend"]) not in (None, number):
             raise LookupError(f"change {other} already mends {', '.join(kept['of'])}, and one mend lands at a time")
         return {**kept, "mend": number, "of": list(dict.fromkeys([*kept["of"], *runners])), "named": kept["named"] if other else time.time(), "session": agent.nearest()[0]}
@@ -664,7 +721,10 @@ def blamed(number, base, refused, machine):
     unsure = [runner for runner in shared if runner not in more and not (here[runner] and there[runner] and refused.runners[runner][1] <= found[runner][1])]
     if own:
         passes(own)
-        said.append(f"The base passes {', '.join(own)}, so this change broke them, unless they fail only at times.")
+        keep_faults(lambda kept: {**kept, "runners": {**kept["runners"], **{runner: {"base": base, "change": number, "at": shell.stamp(), "passed": True, "times": [*seen.get("times", []), number]}
+                                                                            for runner in own if "times" in (seen := kept["runners"].get(runner, {"times": []}))}}})
+        said.append(f"The base passes {', '.join(own)}, so this change broke them, unless they fail only at times: then land the change that mends them before anything is queued again, "
+                    f"named by `use-landing.py mend <change> {shlex.join(own)}`.")
     said += [f"The base passes {runner}'s {', '.join(sorted(cases))}, so this change broke it, unless it fails only at times." for runner, cases in more.items()]
     said += [f"{runner} may fail here in a way of its own: it ends in {', '.join(sorted(refused.runners[runner][1] or here[runner]))}, and on the base in {', '.join(sorted(found[runner][1] or there[runner]))}."
              for runner in unsure]
@@ -745,22 +805,25 @@ def with_files(ref, files):
         return shell.run(["git", "write-tree"], env=index, capture_output=True, text=True, check=True).stdout.strip()
 
 
-def due(base, entry, commit):
-    """Whether CHECK_HOOK runs before COMMIT lands on BASE, which COMMIT's own CHECK_HOOK says when BASE moved since a judge first read ENTRY's change, also when the head took the move in:
-    not when it answers BEHIND to `--when <the base that judge read> <base> <commit>`, and before it for every other answer, as of one that knows no such question."""
-    forks = entry["verdicts"][0].get("forks") or []
-    if forks == [base] or not hook(commit):
-        return False
-    if len(forks) != 1:
-        return True
+def first(fork, base, commit):
+    """Whether COMMIT, known to be right over FORK, is checked before it lands on BASE, which its own CHECK_HOOK says: not when that answers BEHIND to `--when <fork> <base> <commit>`,
+    and for every other answer, as of one that knows no such question."""
     with tempfile.TemporaryDirectory() as scratch:
         script = pathlib.Path(scratch, "check-merge.py")
         script.write_text(git("show", f"{commit}:{CHECK_HOOK}").stdout)
         try:
-            said = shell.run([sys.executable, str(script), "--when", forks[0], base, commit], RELEASE_SECONDS, whole=True, capture_output=True, text=True, errors="replace")
+            said = shell.run([sys.executable, str(script), "--when", fork, base, commit], RELEASE_SECONDS, whole=True, capture_output=True, text=True, errors="replace")
         except shell.NoAnswer:
             return True
-    if said.returncode or said.stdout.strip() != BEHIND:
+    return bool(said.returncode) or said.stdout.strip() != BEHIND
+
+
+def due(base, entry, commit):
+    """Whether CHECK_HOOK runs before COMMIT lands on BASE: as it answers itself when BASE moved since a judge first read ENTRY's change, also when the head took the move in."""
+    forks = entry["verdicts"][0].get("forks") or []
+    if forks == [base] or not hook(commit):
+        return False
+    if len(forks) != 1 or first(forks[0], base, commit):
         return True
     keep_checked(entry["base"], base, first=True)
     return False
@@ -1007,18 +1070,22 @@ def ready(number, sha, writer, holds_now):
 def merge(number, sha, writer, holds_now):
     """Squashes the approved SHA's change onto its base as one commit, released and checked as the repository asks, pushes it and moves the local base, in turn with the other merges,
     when `rules.write_refusals` lets WRITER, who holds the open tasks HOLDS_NOW lists for the record and the writer, asked again at the turn; the new commit. A merge that needs the check
-    takes in those waiting behind it, so one check serves all. A change whose commit the base already holds is recorded as merged, by a LookupError that says so."""
+    takes in those waiting behind it, so one check serves all, and one CHECK_HOOK lets go passes those that are checked. A change whose commit the base already holds is recorded as merged, by a LookupError that says so."""
     if os.environ.get(turns.HELD):  # a merge ahead may wait for the very turn this one would hold while it waits
         raise model.Refused("a merge takes the machine's turn itself, so start it outside `use-landing.py turn`")
     ready(number, sha, writer, holds_now)  # told before the wait, not after it
-    with turn(number, sha, writer.name) as start, contextlib.ExitStack() as holding:
+    with turn(number, sha, writer.name, lambda own: pass_by(own, holds_now)) as (start, landed), contextlib.ExitStack() as holding:
+        if landed:
+            return landed
         if (commit := record(number).get("mergeOid")) and tip(sha) in git("log", "-1", "--format=%B", commit).stdout.split()[-2:]:  # a merge before it took this one in
             return commit
-        own, machine = start(), None
+        own, machine, vain = start(), None, 0
         while True:
-            stack = stacked(own, holds_now, not own.get("alone") and faults()["mend"] != number)
+            with moving(number):  # so one it takes in does not pass it meanwhile
+                stack = stacked(own, holds_now, not own.get("alone") and faults()["mend"] != number)
+                others = [one["change"] for one in stack[1:]]
+                start(**{"with": others})
             base, last = stack[0]["base"], stack[-1]["commit"]
-            others = [one["change"] for one in stack[1:]]
             checks = stack[0]["due"]
             if checks and not machine:
                 start(queued=True, checks=True)  # its wait for the machine is no part of its own time, and a mend named meanwhile still waits for it
@@ -1027,7 +1094,7 @@ def merge(number, sha, writer, holds_now):
                 continue  # others may have asked, or the base moved, meanwhile
             if others:
                 print(f"change {number} shares one check with change {', '.join(map(str, others))}", file=sys.stderr, flush=True)
-            start(**{"with": others})
+            start()
             try:
                 if checks:
                     machine.about = {"changes": [number, *others]}
@@ -1036,22 +1103,32 @@ def merge(number, sha, writer, holds_now):
             except LookupError as e:
                 refused = e
             if not refused:
-                if not unchanged(stack, holds_now):
-                    continue
-                try:
-                    land(stack)
-                    if checks:
-                        keep_checked(stack[0]["entry"]["base"], last)
-                        passes()
-                    return stack[0]["commit"]
-                except Unmoved:
-                    raise
-                except LookupError as e:
-                    refused = e
-            if not others:  # else it may be another's fault, which this one's worker need not hear of
+                with moving(number):
+                    if not (now := as_now(stack, holds_now)):
+                        continue
+                    if moved := now[0]["base"] != base:
+                        if not checks:  # it was let go over another base
+                            continue
+                        if first(base, now[0]["base"], now[-1]["commit"]):
+                            vain += 1
+                            start(holds=vain >= ROUNDS)
+                            continue
+                    try:
+                        land(now)
+                        if checks:
+                            if moved:  # by hand maybe, so nothing noted yet that the base holds more than was checked
+                                keep_checked(now[0]["entry"]["base"], base, first=True)
+                            keep_checked(now[0]["entry"]["base"], base if moved else last)  # the check behind covers what landed beside this one
+                            passes()
+                        return now[0]["commit"]
+                    except Unmoved:
+                        raise
+                    except LookupError as e:
+                        refused = e
+            if not others:  # else it may be another's fault, so each is tried alone first
                 start()  # the base's run has a time of its own
                 raise blamed(number, base, refused, machine) if isinstance(refused, CheckFailed) else refused
-            print(f"change {number}: the changes checked together do not land together, by the fault of any of them, so each is checked alone now: {refused}", file=sys.stderr, flush=True)
+            print(f"change {number}: the changes checked together do not land together, whichever is at fault, so each is checked alone now: {refused}", file=sys.stderr, flush=True)
             for one in stack[1:]:
                 mark_alone(one["path"])
             own["alone"] = True
@@ -1086,8 +1163,8 @@ def stacked(own, holds_now, shared):
         clashing = [ticket["path"] for ticket, clash in forecast() if clash is not None]  # so none passes one before it that this check cannot take
     for ticket in tickets():
         # code from before checks were shared writes no `sha`
-        if ticket["path"] <= own["path"] or ticket["path"] in clashing or "sha" not in ticket or ticket.get("alone") or ticket["change"] in [one["change"] for one in found]:
-            continue
+        if ticket["path"] <= own["path"] or ticket["path"] in clashing or "sha" not in ticket or ticket.get("alone") or ticket["change"] in [one["change"] for one in found] or clear(ticket, holds_now, own):
+            continue  # one that is clear lands by itself, with no wait for this check
         with contextlib.suppress(LookupError, shell.NoAnswer):  # it learns why at its own turn
             entry, base, head, named, _ = asked(ticket, holds_now)
             if entry["base"] == first["entry"]["base"] and base == first["base"] and (tree := merged_tree(found[-1]["commit"], head)):
@@ -1108,21 +1185,24 @@ def made(ticket, entry, base, head, named, tree):
     return {**ticket, "entry": entry, "base": base, "head": head, "named": named, "commit": commit, "tags": tags}
 
 
-def unchanged(stack, holds_now):
-    """Whether each merge of STACK may still land as it was made, since the check takes minutes; a LookupError when the first may not."""
-    first, waiting = stack[0], {ticket["path"] for ticket in tickets()}
+def as_now(stack, holds_now):
+    """STACK, whose check took minutes, when each merge of it may still land as it was made; made anew where the base moved, None when they no longer land together, a LookupError when the first may not land."""
+    first, waiting, now = stack[0], {ticket["path"] for ticket in tickets()}, []
     for one in stack:
         try:
             entry, base, head, named, _ = asked(one, holds_now)
         except LookupError:
             if one is first:
                 raise
-            return False
-        if base != first["base"]:
-            raise LookupError(f"change {first['change']}: {entry['base']} moved while the merge was checked, so nothing was merged; merge it again")
+            return None
         if one["path"] not in waiting or (head, named, entry["title"], entry["body"]) != (one["head"], one["named"], one["entry"]["title"], one["entry"]["body"]):
-            return False
-    return True
+            return None
+        if base != first["base"]:
+            over = now[-1]["commit"] if now else base
+            if not (tree := merged_tree(over, head)):
+                return None
+            now.append(made(one, entry, over, head, named, tree))
+    return now or stack
 
 
 def land(stack):

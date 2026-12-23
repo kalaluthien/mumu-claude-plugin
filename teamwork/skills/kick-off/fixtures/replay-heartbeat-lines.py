@@ -136,11 +136,12 @@ def line_cases(team, cases):
     refused += [accept(shut, said, **owner), sandbox.python(USE_LANDING, "accept", hand, *said, pane="w1:p2", claude=["--name", "probe"]), accept(hand, [], **owner)]
     why = ["no words the owner typed", "nothing to accept", f"may not write an accept on change {hand}", "an acceptance quotes the owner's words",
            "nothing to accept", "(in no team) may not write an accept", "--owner-said"]
-    done = accept(hand, said, **owner)
+    parts = "let that merge stand\n\nlet that merge stand"
+    done = accept(hand, ["--owner-said", replay_probe.write_text(team.work, "parts.txt", parts + "\n")], **owner)
     kept = sandbox.change(hand).get("accepted", {})
     out = team.heartbeat(replay_probe.agent("m-worker", 2, "idle"))
     cases.step("accepted", all(run.returncode in (1, 2) and words in run.stderr for run, words in zip(refused, why, strict=True)) and not done.returncode
-               and kept.get("said") == "let that merge stand" and kept.get("by") == "x-manager" and kept.get("at") and not about(out, f"unapproved #{hand}:")
+               and kept.get("said") == parts and kept.get("by") == "x-manager" and kept.get("at") and not about(out, f"unapproved #{hand}:")
                and len(about(out, f"unapproved #{other}:")) == 1, "\n".join([run.stderr for run in refused] + [done.stdout + done.stderr] + out))
 
     first = team.file("Probe a task others wait on", holder="o-worker")

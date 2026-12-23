@@ -39,11 +39,13 @@ together land one after another, and `queue` prints them in the order they land,
 Whether a merge onto a base that moved needs the repository's check first is the repository's to say: `.github/check-merge.py --when <base the first judge read>
 <base> <merge>` prints `behind` where it may land at once, and any other answer has it checked first. After such a landing `merge` names `check`, for its worker to start in the background: it
 runs one check on the base for all that landed since the last, gives way to a merge that waits for its own, and exits 1 on a fault, which `queue` then shows with the changes it may come from.
+A merge that waits while one ahead is checked lands before it when the file answers `behind` for it over each merge ahead as well. The one checked is then made anew on the
+base: at `behind` for what landed meanwhile it lands on the check it had, else it is checked again, and after two such rounds none passes it.
 A merge that needs the whole check takes in those waiting behind it that merge cleanly. Each lands as a commit of its own, and the one check runs on the last,
 whose tree the base then has: a commit between, with its tag, is not checked by itself, and of two changes to one plugin the earlier version is released and
 replaced in the same push. When that check fails or stalls, or the base refuses
 them, each is checked alone, so a stall costs its time limit twice.
-A refusal names each failed runner and whether the base fails it too, in the cases it names. `queue` shows a fault of the base until a whole check passes without it or its mend lands. `mend` names the open change that mends such runners, also one that passed since: it lands before the merges that wait, which hold until it
+A refusal names each failed runner and whether the base fails it too, in the cases it names. `queue` shows a fault of the base until a whole check passes without it or its mend lands. `mend` names the open change that mends such runners, also one that passed since, or one that failed only in another change, as under load, when it edits that runner itself: it lands before the merges that wait, which hold until it
 lands or is abandoned, at most the `MEND_SECONDS` of `use-session.py policy` and while the session that named it lives.
 `turn` runs COMMAND once every session that asked before for RESOURCE ended its turn, and exits as COMMAND does; run it in the background, whose
 end wakes you. `take-turn <resource> -- <command>` is the same by the name another repository's instructions write, and `take-turn` alone prints the queue;
@@ -212,7 +214,7 @@ def queue(_options):
         if seen.get("passed") and runner not in kept["of"]:
             continue  # it may have been a fault that shows only at times, so a mend can still name it
         found_by = f"the merge of change {seen['change']} found at {seen['at']}" if "change" in seen else f"the check behind change {', '.join(seen['landed'])} found at {seen['at']}, one of which broke it"
-        print(f"the base fails {runner}, as {found_by}: "
+        print(f"the base {'may fail' if 'times' in seen else 'fails'} {runner}, as {found_by}: "
               + (f"change {kept['mend']} mends it and lands before the merges not begun, which " + (f"no longer hold for it: {over}" if over else "hold until it lands or is abandoned") if runner in kept["of"] else "no change is named its mend"))
     if not found:
         print("no merge is under way")

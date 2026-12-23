@@ -176,7 +176,7 @@ def replay(box, work):
         done = use(session, "decide", task, "--decision", "ship it on friday.", "--by", "owner", "--owner-said", said[file])
         stored = last(task) if done.returncode == 0 else {}
         author = box.store("log", "-1", "--format=%an", REF).strip()
-        quoted = "> " + (words.replace(", ", ",\n>\n> ") if session is manager else words)
+        quoted = "> " + (words.replace(", ", ",\n\n> ") if session is manager else words)
         cases.step(case, stored.get("by") == "owner" and f"ship it on friday.\n\n{quoted}\n" in stored.get("line", "") + stored.get("text", "") + "\n" and " \n" not in stored.get("text", "")
                    and author == name,
                    f"exit {done.returncode} {done.stderr}; stored {stored}; author {author}")

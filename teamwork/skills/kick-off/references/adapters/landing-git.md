@@ -14,7 +14,7 @@ A change is a branch filed and merged in local git by [use-landing.py](../../scr
 | `remove` | `use-landing.py remove <name>...` |
 | `restore` | `use-landing.py restore [<held>]` |
 
-- **Queue**: merges land in the order they asked, so start yours once it is approved and what it stands on landed, and message nobody about order. A shared check that fails is run again for each alone, so a refusal is about your own change; its worker merges again one refused, killed or past an hour.
+- **Queue**: merges land in the order they asked, except that one the repository lets land unchecked passes one being checked, so start yours once it is approved and what it stands on landed, and message nobody about order. A shared check that fails is run again for each alone, so a refusal is about your own change; its worker merges again one refused, killed or past an hour.
 - **Early conflict**: a `rebase` line of your heartbeat names a merge ahead that conflicts with your waiting one, and what to do at once; the old place is lost.
 - **Fault of the base**: of the failed runners a refusal names, fix the cases only your change fails, tell your manager of the base's, and merge again once the mend lands. The worker who files the mend names it by `mend` at once, before its judge, so the waiting merges hold for it, one mend at a time.
 - **Local branches**: push no work branch to `origin`, since everything here reads the local one. Where a playbook writes `origin/<base>`, write `<base>`.

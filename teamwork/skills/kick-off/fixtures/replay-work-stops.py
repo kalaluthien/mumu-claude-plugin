@@ -205,7 +205,8 @@ def parts(team):
 def queue(team):
     team.script("use-landing.py", "verdict", "--change", "1", "--head", team.box.git("rev-parse", NAME).strip(), "--base", team.box.git("rev-parse", "main").strip())
     merge = [sys.executable, SCRIPTS / "use-landing.py", "merge", "1", team.box.git("rev-parse", NAME).strip()]
-    ahead = "import landing, time\nwith landing.turn(9, 'x', 'other-worker'): time.sleep(600)"
+    team.box.put_change(9, {**team.box.change(1), "number": 9, "state": "CLOSED"})  # a turn reads the base of its change
+    ahead = "import landing, time\nwith landing.turn(9, 'x', 'other-worker', lambda own: None): time.sleep(600)"
     started = [team.box.start([sys.executable, "-c", ahead], team.box.work / "ahead.log", PYTHONPATH=SKILL.parents[1] / "lib")]
     try:
         waits = lambda who: any(who in line for line in team.script("use-landing.py", "queue").splitlines())
