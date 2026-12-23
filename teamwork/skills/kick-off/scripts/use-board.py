@@ -21,9 +21,9 @@ usage: use-board.py scope [<manager-name>]
 usage: use-board.py estimate <task>... [--restarts <n>] [--wait <name>=<hours>]...
 
 `--repository <folder>` on any verb names the checkout whose board it acts on, a relative file read from it. `<task>` is a number, `#n` or this board's
-url; `<names>` and `<numbers>` split by spaces, `""` for none. The script writes each keyword line, so `--text` holds only what follows it; a bare `--blocked`
-or `--reported` takes its line from the first line of `--text`. A write prints its url; a refused one posts nothing, exits 2 and names the fix, the grammar
-being references/task-grammar.md. `read --since <k>` prints only the records after `comment-<k>`, `<k>` a number or that record's url.
+url; `<names>` and `<numbers>` split by spaces, `""` for none. A write prints its url; a refused one posts nothing, exits 2 and names the fix, the grammar
+being references/task-grammar.md. The script writes each keyword line, so `--text` holds only what follows it; a bare `--blocked`
+or `--reported` takes its line from the first line of `--text`. `read --since <k>` prints only the records after `comment-<k>`, `<k>` a number or that record's url.
 `--tier` records the tier a worker of the task runs at, which `use-session.py start` then uses, with the reason that answers the test of references/policy.md; it goes up one tier at a time.
 `--typed-in` names the session, by its name or id, of the manager or worker where the owner typed or picked the words when that is not this one; its transcript is held to the same test, and the record keeps its id.
 A `comment` or `decide` on several tasks, or on `--every-root`, the open roots of the manager's folder, posts on all or none. The heartbeat of each holder prints the record,
@@ -35,7 +35,7 @@ the last task it waits on; then the live workers.
 the owner's decisions on a task that no body edit folded in yet, and its body sha. `scope` prints the folder a manager's roots are filed in, `--scope`'s
 value, this session's when no name is given. `estimate` prints each task's p10-p90 hours from past tasks of its first label (every past task when fewer
 than 5 share it), then a bootstrap total plus `--restarts` at a restart's median cost and each `--wait`.
-Plain words caps, a write breaking one refused: a `--title` holds at most {TITLE_CHARS} characters; a body's summary line (its first paragraph), a `--decision`
+`file`, `edit`, `title` and `decide` refuse a write that breaks a plain words cap: a `--title` holds at most {TITLE_CHARS} characters; a body's summary line (its first paragraph), a `--decision`
 and a criterion name at most {SENTENCE_WORDS} words and {SENTENCE_BREAKS} `,`, `;` or `:`, a criterion name at least {SENTENCE_MIN_WORDS} words; none names a task by its `#n`."""
 import collections
 import difflib
@@ -72,11 +72,17 @@ def warn(found):
 
 
 def composed(verb, keyword, line, option, path):
-    """`KEYWORD: LINE`, then the text of PATH; a bare LINE is the text's first line, without KEYWORD."""
+    """`KEYWORD: LINE`, then the text of PATH; a bare LINE is the text's first line, without KEYWORD. The line `run-criteria.py run` opens its table with, which carries the keyword, is
+    said once with a LINE that opens the same, the longer one, and stays in the text without its keyword beside any other LINE."""
     rest = pathlib.Path(path).read_text() if path else ""
     if not (line or "").strip() and rest.strip() and model.keyword(rest.lstrip("\n")) in (None, keyword):
         first, _, rest = rest.lstrip("\n").partition("\n")
         line = first.split(":", 1)[1] if model.keyword(first) else first
+    elif rest.lstrip("\n").startswith(f"{keyword}: {model.CRITERIA_REPORT}"):
+        rest = rest.lstrip("\n").removeprefix(f"{keyword}: ")
+        first, _, after = rest.partition("\n")
+        if first.startswith(line.strip()) or line.strip().startswith(first):
+            line, rest = max(line.strip(), first, key=len), after
     found = [] if (line or "").strip() and "\n" not in line.strip() else [f"`{option}` takes one line that is not empty, or bare with its line first in `--text <file>`"]
     if model.keyword(rest):
         found.append(f"{path} opens `{model.keyword(rest)}:`, a keyword line the script writes itself; pass its words as "
@@ -483,6 +489,14 @@ def count(text):
     return int(text)
 
 
+def at_home(args):
+    """ARGS, with the repository named by `--repository` when they `read` a task by its url in another repository; a write there names the flag itself."""
+    if args[:1] != ["read"] or any(word.partition("=")[0] == shell.FLAG for word in args):
+        return args
+    homes = [home for word in args[1:] if f"/{board.REF}/" in word and (home := board.home_of(word))]
+    return [*args, shell.FLAG, homes[0]] if homes else args
+
+
 def link(text):
     board.task_ref(text)  # a link of this board, else ForeignRef names whose
     return text
@@ -512,5 +526,5 @@ VERBS = {"read": (read, TASK + "--as=worker|judge --full --body --since="),
          "estimate": (estimate, "<task>+ --restarts= --wait=*")}
 
 if __name__ == "__main__":
-    shell.command(__doc__, VERBS, types={"task": board.task_number, "parent": board.task_number, "since": cursor, "live_runs": count, "again": link, "supersedes": link,
+    shell.command(__doc__, VERBS, at_home(sys.argv[1:]), types={"task": board.task_number, "parent": board.task_number, "since": cursor, "live_runs": count, "again": link, "supersedes": link,
                                          "answers": link, "restarts": float, "wait": wait, "depends": numbers})

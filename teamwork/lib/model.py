@@ -471,13 +471,15 @@ def read_tree(number, fresh):
 def decision_refusals(number, fields, tasks):
     """Why a decision of FIELDS cannot be posted on NUMBER, given its root's tree TASKS."""
     found, owner = [], decider_role(fields["by"]) == "owner"
+    waiting = "; ".join(f"{question['ask']['url']}: {first_line(question['ask'])!r}" for question in open_questions(tasks[int(number)]))
     asked = {link: question["fields"].get("asks") for question in questions(tasks[int(number)]) for link in question["links"]}
     for answered in fields.get("answers", []):
         if asked.get(stored(answered)) == "owner" and not owner:
             found.append(f"{answered} asks the owner, so only a decision `--by owner`, quoting the owner's words by `--owner-said`, answers it")
         if stored(answered) not in asked:
             place = next((home for home, task in tasks.items() for comment in as_task(task)["comments"] if stored(comment["ref"]) == stored(answered)), None)
-            found.append(f"`--answers` names {answered}, which is no question on #{number}" + (f"; post the decision on #{place}, the question's own task" if place and place != int(number) else ""))
+            found.append(f"`--answers` names {answered}, which is no question on #{number}" + (
+                f"; post the decision on #{place}, the question's own task" if place and place != int(number) else f"; open there: {waiting}" if waiting else "; it has no open question"))
     if target := fields.get("supersedes"):
         root = chain(int(number), tasks)[-1]
         every = {stored(decision["ref"]): decision for task in tree_of(root, tasks) for decision in decisions_of(task, tasks[task])}

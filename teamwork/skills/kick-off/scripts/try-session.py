@@ -12,7 +12,7 @@ usage: try-session.py end <scratch>
 `--plugin`, and prints the folder. HOME, the Claude configuration, plugin data and the git repository `repo` it starts in are all in the folder; its API key is a
 dummy, so menus, hooks and monitors work and no model answers: a test that needs a model's answer has no walled
 way yet, and meanwhile reads the owner's login in place, points its tools and every write at a copy, and saves no default. The wall keeps a test from accidents and is no jail for
-hostile code: a port on this Mac stays in reach, and so does whatever a process outside does when asked. Claude arguments go after `--`, as does a command of `run` that holds options, each passed on as it is, though herdr takes no claude argument that holds a newline or a tab. `run` runs a
+hostile code: a port on this Mac stays in reach, and so does whatever a process outside does when asked. Claude arguments of `open` go after `--`, as does a command of `run` that holds options, each passed on as it is, though herdr takes none that holds a newline or a tab. `run` runs a
 command behind the same wall, such as `run <scratch> -- herdr agent read try --source visible` or `run <scratch> herdr agent send-keys try enter`, from `repo`.
 `end` ends every process behind the wall, a `run` still going and a detached one included, and removes the folder; it exits 1 naming each it could not end.
 Which processes those are the kernel says by `sandbox_check`, a call Apple does not document: `open` tries it first, and starts nothing when a macOS update changed it.

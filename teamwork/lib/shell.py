@@ -24,6 +24,7 @@ WORKTREES = pathlib.PurePath(".claude") / "worktrees"
 STORE = ("teamwork", "store.git")  # lib/store.py keeps every record in `<git common dir>/<first>/<second>`
 INSTALL = {"herdr": "https://herdr.dev"}
 entered = None  # the folder `--repository` moved into, so a missing relative file can say where it was looked for
+asked = None  # the verb of the call, whose lines alone its help and its refusal print
 ceiling = None  # seconds no tool call outlasts, set by a caller whose host kills it sooner than the tool's own limit
 
 
@@ -48,6 +49,10 @@ def parser(doc, **options):
 
 SPEC = re.compile(r"(--[a-z-]+|<[a-z-]+>)(=[^ ]*|\?|\.\.\.|\+)?")
 PLUGIN = pathlib.Path(__file__).resolve().parents[1]
+USAGE = re.compile(r"^(usage: \S+ ([a-z][a-z-]*)\b.*)$", re.M)
+OPTION, PLACE = r"--[a-z][a-z-]*", r"<[a-z][a-z -]*>"
+CODE = re.compile(r"`[^`]+`")
+SENTENCE = re.compile(r"(?<=\.) (?=[A-Z`])")
 
 
 def other_command(verb):
@@ -74,11 +79,16 @@ def command(doc, verbs, args=None, types=None):
     VERBS maps each verb, or None for a command with no verb, to `(function, spec)`; a spec word is `<name>` one word, `<name>?` one or none,
     `<name>...` any, `<name>+` one or more, `--flag` a switch, `--flag=` one value, `--flag=!` one required, `--flag=*` any count, `--flag=a|b` one of these (`--flag=a` the one),
     `--flag=?` a value or none. TYPES maps a name to the parser of its value, whose ValueError or LookupError refuses the call naming the word.
-    `--repository <folder>` is read first as `enter` says, and a call on teamwork's own store is refused before any verb runs. A call it cannot read prints the reason and DOC on stderr, exit 2; a verb another
+    `--repository <folder>` is read first as `enter` says, and a call on teamwork's own store is refused before any verb runs. `--help` prints what DOC says `about` the verb before it. A call it cannot read prints the reason and the same on stderr, exit 2; a verb another
     command offers names that command; a `model.Refused` exits 2 and an OSError or LookupError 1, each in one line."""
     args = sys.argv[1:] if args is None else args
+    global asked
+    place = 0
+    while args[place:] and args[place].partition("=")[0] == FLAG:
+        place += 1 + (args[place] == FLAG)
+    asked = args[place] if args[place:] and args[place] in verbs else None
     if {"-h", "--help"} & set(args[:args.index("--")] if "--" in args else args):
-        print(doc)
+        print(about(doc, asked))
         sys.exit(0)
     prog = pathlib.Path(sys.argv[0]).name
     cut = args.index("--") if "--" in args else len(args)  # what follows is another command's, its `--repository` and `--help` too
@@ -135,10 +145,32 @@ def command(doc, verbs, args=None, types=None):
         sys.exit(f"{prog}: {e}")
 
 
+def about(doc, verb):
+    """What the help DOC says of VERB: its first paragraph, the usage lines of VERB, and each later sentence on it; all of DOC for no VERB or one with no usage line.
+    A sentence is on the verbs whose usage has the option or `<word>` it opens with; else on those it names as code, `` `merge` `` or `` `merge <change>` ``; else on those whose usage
+    has an option it names; any other on those of the sentence before, and on every verb when none came before. So write a line that names its verb, and no text is kept twice."""
+    usage = USAGE.findall(doc)
+    if verb not in {name for _, name in usage}:
+        return doc
+    first, _, rest = doc.partition("\n\n")
+    options = {name: set() for _, name in usage}
+    for line, name in usage:
+        options[name] |= set(re.findall(f"{OPTION}|{PLACE}", line))
+    kept, on = [], set(options)
+    for sentence in SENTENCE.split(" ".join(re.sub(r"^usage: .*$", "", rest, flags=re.M).split())):
+        def having(words):
+            return {name for name in options if options[name] & set(words)}
+        opening = re.findall(rf"^`({OPTION}|{PLACE})", sentence)
+        named = {name for name in options if re.search(rf"`{re.escape(name)}[ `]", sentence)}
+        on = having(opening) or named or having(re.findall(OPTION, " ".join(CODE.findall(sentence)))) or on
+        kept += [sentence] if verb in on else []
+    return "\n".join([first, "", *(line for line, name in usage if name == verb), "", *kept])
+
+
 def refuse(doc, reason=None):
     if reason:  # the docstring alone hides which argument was missing or wrong
         print("".join(letter if letter.isprintable() else repr(letter)[1:-1] for letter in reason), file=sys.stderr)  # an argument holding a newline must not cut the line
-    print(doc, file=sys.stderr)
+    print(about(doc, asked), file=sys.stderr)
     sys.exit(2)
 
 

@@ -29,7 +29,7 @@ edits `skip-worktree` or `assume-unchanged` hides, and commits only a worktree's
 by hand no change records does not count. It leaves in place and names what is not landed, and a worktree plain `git worktree remove` refuses, as one that is unclean, locked or has a submodule, one whose unfinished merge or rebase
 holds a commit no branch has, one on another disk, another worker's, any of a repository whose refs git keeps as `reftable`, or stood in by a live session; with no list from herdr, from inside one, or while its session lives, one that runs though herdr lists it nowhere too, unless Claude Code has kept no record of it yet, it removes nothing, exit 2.
 `change` files a branch, or gives the open change on it a new title and body: its number, earlier text and verdicts stay, no earlier approval
-lands it, and a verdict on it names the text `read` numbers by `--text <k>`. `change` runs, as `merge` does, only from a worker owning the branch or a session in no team, never a
+lands it, and a `verdict` on it names the text `read` numbers by `--text <k>`. `change` runs, as `merge` does, only from a worker owning the branch or a session in no team, never a
 manager, though a worker holding a task the change cites merges it too, as on a handoff. `merge` takes a sha whose newest kept verdict is `approve`,
 and refuses while a task the change cites has an open question to the owner or is paused, with no holder named since; merges started
 together land one after another, and `queue` prints them in the order they land, then each turn at a resource.
@@ -37,7 +37,7 @@ A merge that needs the whole check takes in those waiting behind it that merge c
 whose tree the base then has: a commit between, with its tag, is not checked by itself, and of two changes to one plugin the earlier version is released and
 replaced in the same push. When that check fails or stalls, or the base refuses
 them, each is checked alone, so a stall costs its time limit twice.
-A refusal names each failed runner and whether the base fails it too, in the cases it names. `queue` shows a fault of the base until a whole check passes without it or its mend lands; a mend may be named for one that passed since. `mend` names the open change that mends such runners: it lands before the merges that wait, which hold until it
+A refusal names each failed runner and whether the base fails it too, in the cases it names. `queue` shows a fault of the base until a whole check passes without it or its mend lands. `mend` names the open change that mends such runners, also one that passed since: it lands before the merges that wait, which hold until it
 lands or is abandoned, at most the `MEND_SECONDS` of `use-session.py policy` and while the session that named it lives.
 `turn` runs COMMAND once every session that asked before for RESOURCE ended its turn, and exits as COMMAND does; run it in the background, whose
 end wakes you. `take-turn <resource> -- <command>` is the same by the name another repository's instructions write, and `take-turn` alone prints the queue;

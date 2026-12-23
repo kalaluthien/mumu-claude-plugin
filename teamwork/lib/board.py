@@ -79,6 +79,13 @@ def url(scope, number, comment=None):
     return f"{model.SCHEME}://{urllib.parse.quote(path)}" + (f"#comment-{comment}" if comment is not None else "")
 
 
+def home_of(text):
+    """The checkout whose board or changes, on this machine, the url TEXT names; None for a url of this repository or any other text."""
+    here, found, _ = urllib.parse.unquote(urllib.parse.urlsplit(text).path).partition(f"/{store.CHANGES if f'/{store.CHANGES}/' in text else REF}/") if text.startswith(f"{model.SCHEME}://") and text.isprintable() else ("", "", "")
+    folder = pathlib.Path(here.removesuffix(f"/{store.NAME}/{store.GIT}"))
+    return str(folder.parent) if found and folder.name == ".git" and folder.is_dir() and str(folder) != common() else None
+
+
 def task_ref(text):
     """The `model.TaskRef` a `7`, `#7` or this board's link names; ForeignRef for any other text, naming the board a link belongs to."""
     if found := model.NUMBER.fullmatch(text):
@@ -92,10 +99,12 @@ def task_ref(text):
         raise ForeignRef("names no task; give its number or its url")
     here, found_ref, tail = urllib.parse.unquote(parts.path).partition(f"/{REF}/")
     mine = common()
+    if change := re.fullmatch(rf".*/{store.CHANGES}/(\d+)(?:\.json)?", parts.path):
+        raise ForeignRef(f"is a change, not a task: read it by `use-landing.py read {change[1]}" + (f" {shell.FLAG} {home}`" if (home := home_of(text)) else "`"))
     if parts.scheme != model.SCHEME or not found_ref:
         raise ForeignRef(f"belongs to {parts.netloc or parts.scheme}, not to this board, which is {mine}")
     if here not in (mine, f"{mine}/{store.NAME}/{store.GIT}"):
-        raise ForeignRef(f"belongs to the board of {here}, not to this board, which is {mine}")
+        raise ForeignRef(f"belongs to the board of {here}, not to this board, which is {mine}" + (f"; name it by `{shell.FLAG} {home}`" if (home := home_of(text)) else ""))
     task, comment = model.TASK.fullmatch(tail), re.fullmatch(r"comment-(\d+)", parts.fragment) if parts.fragment else None
     if not task or parts.query or (parts.fragment and not comment):
         raise ForeignRef("is no task link of this board: it ends `<scope>/<n>` or `<scope>/<n>#comment-<k>`")

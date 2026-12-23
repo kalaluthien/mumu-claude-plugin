@@ -82,7 +82,7 @@ MISSING_FILE = re.compile(r"can't open file '(?P<python>[^']+)': \[Errno 2\]|^(?
                           r'|^error: Module not found "(?P<bun>[^"]+)"$')
 HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
 WRONG_BASE_FIX = """
-To fix a `wrong base` row, make the check print `FAIL` on the base: run that line on the base and read what it prints; pin what varies,
+To fix a `wrong base` row, make the check's last line exactly `FAIL` on the base: run that line on the base and read what it prints; pin what varies,
 such as `LC_ALL=C` before a sorted list, and put `2>&1` before a pipe into `grep -c`."""
 
 
@@ -314,7 +314,9 @@ def table_rows(comment):
 
 
 def tables(task):
-    return [table_rows(comment) for comment in task["comments"] if comment["kind"] == "report" and comment["line"].startswith(model.CRITERIA_REPORT)]
+    """The rows of each criteria table reported on TASK, its opening line being the report's own or, beside another line, one of the text."""
+    return [table_rows(comment) for comment in task["comments"] if comment["kind"] == "report"
+            and (comment["line"].startswith(model.CRITERIA_REPORT) or f"\n{model.CRITERIA_REPORT}" in comment["text"] and table_rows(comment))]
 
 
 def run_at_head(options):
