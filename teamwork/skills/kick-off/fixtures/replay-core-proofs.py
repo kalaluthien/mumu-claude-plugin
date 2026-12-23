@@ -10,7 +10,7 @@ usage: replay-core-proofs.py [build] [ledger] [replay]
 - build: `lake build` of core-proofs succeeds, its build kept in core-proofs/.lake, and no `.lean` source holds `sorry` or `axiom`
 - ledger: every row of core-proofs/ledger.md ends with `proved:`, `case:`, `violated:` or `out of scope:`, and each theorem a `proved:` or
   `violated:` names in backticks is a theorem of the sources
-- replay: each trace in core-proofs/traces/, then the board and the change records of the checkout this runs in, read from the two refs of
+- replay: each trace in core-proofs/traces/, past events picked so that each kind and refusal shows as it first did, with cascade.jsonl a past tree cut short, then the board and the change records of the checkout this runs in, read from the two refs of
   its `.git/teamwork/store.git` as model events, replays through the Lean `replay` and through model.py and rules.py; the `final` and `breaks`
   lines and the refusals both compute must agree, and a disagreement prints the trace and both results
 With no case it runs all three. It needs `lake` from elan on PATH, and finds elan's home from that `lake` when HOME is not the owner's.
