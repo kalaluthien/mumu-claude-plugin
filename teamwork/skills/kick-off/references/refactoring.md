@@ -17,7 +17,7 @@ Improve a project's structure when asked to tidy, simplify, cut, merge or rework
 2. **Find the outdated**: compare each claim, option and number with its source (`--help` or a try, code, newest decision), not memory; `git log -S` shows what it was for.
 3. **Find the misplaced**: a thing said or done twice, a vague sentence, a rule its reader does not meet, state outside the one folder whose deletion clears it.
 4. **Choose** per finding: remove, merge, move, make exact, guard, or keep, its reason beside it, as where mending costs more. Fold in your open tasks on the same files.
-5. **Change** a feature with its tests, texts and stored state as one body, every user of the old form by script, again after a rebase; a kept behaviour keeps its case.
+5. **Change** a feature with its tests, texts and stored state as one body, every user of the old form by script, again after a rebase; a kept behaviour keeps its case, so list what each case that goes asserts of code that stays, and move that to another. Taking a rule out for one command, list every other command that reads the same function, and give each a case the rule was for.
 6. **Search again**, since a removal makes orphans; done when the suite passes as before, `git grep` finds no old name and the live copy loads. Report the lines, tests included, before and after.
 
 ## Rules

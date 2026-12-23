@@ -12,6 +12,6 @@ Build and judge a change to a skill, rule or document.
 
 ## Rules
 
-- **Fail first**: replay a failure on the model and at the context length it happened at, the unchanged text first, and write no test until that side fails, since a short clean session behaves better; score what the bare model leaves behind, not a blatant plant it mends unaided.
+- **Fail first**: replay a failure on the model and at the context length it happened at, the unchanged text first, with no higher rule in the prompt that decides the case, and write no test until that side fails, since a short clean session behaves better, and a situation that names the trap gives the answer away: ask for the whole list of steps instead; score what the bare model leaves behind, not a blatant plant it mends unaided.
 - **Measured text**: load it by `--append-system-prompt-file`, and compare first-turn context only between runs with the same number of tools. Routing text is tested in one run: some 30 situations in other words, the names it returns compared by script.
 - **Judge tier**: `mid`, `medium`.

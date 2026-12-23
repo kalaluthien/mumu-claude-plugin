@@ -7,6 +7,7 @@ Write a test so that its pass and its fail mean what they say.
 - **Vary the kind**: fuzz with a fixed seed over kinds of input, not values alone: a moved file, a nested copy, CRLF, a missing key, an edit that leaves nothing else changed. Print how many runs reached the case you fuzz for.
 - **Recorded calls**: a change that answers calls a log holds is run on that log's own lines, whole, since a call you write yourself is the tidy form; the commonest shape, such as a leading `--repository`, is the one left out.
 - **First sight**: a watcher that tells news by what it last saw meets an item that leaves, changes and comes back between two reads, and one that arrives already changed; `SIGSTOP` it to put both writes into one read.
+- **Either order**: for each state the code reads that another program can change, such as who has the turn, what is marked or who moved the base, hold a case for either order.
 - **Every form of a setting**: change it in each form its reader accepts, optional parts left out.
 - **Stop between writes**: a step of several writes is ended before and after each one, then undone and compared, what the probe itself changes left out.
 - **Own subject**: a live scenario makes and removes what it works on; to show that a run needs no shared folder, hide it from that one process, never move it.
@@ -21,9 +22,10 @@ Write a test so that its pass and its fail mean what they say.
 
 ## Mutants
 
-- **Sound start**: run the unchanged copy first, and refuse a mutant that equals the original or whose anchor is not found once.
+- **Sound start**: run the unchanged copy first and stop when it fails, since no later result would prove anything; refuse a mutant that equals the original or whose anchor is not found once.
 - **Bounded**: a mutant of code that ends processes or removes folders reaches only stand-ins; afterwards list the processes it started as well as the folders.
 - **Harmless is a claim**: before you call a survivor harmless, or drop a guard as needless, feed both versions the inputs that make the step differ, such as a tab, a newline, a quote and an empty value, and write down which.
+- **Copies go**: remove a mutant's copy or a trial home once it answered, since each holds the whole tree.
 - **Rewritten case**: rerun every mutant the old case killed, a judge's included.
 - **Which code**: before a probe runs again on your fix, read which copy it loads; how a tool judges a case is said by its own function, never by a probe that writes the rule anew.
 
