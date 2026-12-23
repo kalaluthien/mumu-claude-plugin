@@ -9,6 +9,7 @@ usage: run-criteria.py lint [--title <title>] [--reason <what changed>] [<task |
 usage: run-criteria.py run <task | body-file>
 usage: run-criteria.py base [--ref <base>] <task | body-file>
 usage: run-criteria.py sweep [--ref <base>] [--since <sha>] <task | body-file>
+usage: run-criteria.py progress
 usage: run-criteria.py since <sha> <task | body-file>
 usage: run-criteria.py sample <n>=<sample-file>... <body-file>
 
@@ -35,6 +36,10 @@ every output line says a file the export lacks is missing, `wrong base` otherwis
 revert some check needs, and prints `<file>:<line>: unneeded hunk` for each revert no check fails, exit 1 on any; `--since <sha>` reverts only the hunks
 a line of which changed since that sha. A Markdown hunk is left to the judge. A check saying `paid: <n>` runs at most n times, its head run among them,
 and a live check at most up to the cap; a revert only such a check could judge prints `<file>:<line>: not swept by <n>`.
+A sweep stopped at any moment keeps each pass or fail a check gave, and the same sweep started again, of the same checkout, head, merge base, options, criteria and
+sweep code, takes those and sees the refs the stopped one saw; a check that timed out, was killed, was unclear or starts a session runs again, and so does a finished sweep.
+`progress` is for whoever wonders whether to wait: it prints what each `run`, `base`, `sweep` and whole check of this repository did, runs now and has left, one
+stopped within the last day called partial, and disturbs none.
 `since` prints `<n>: judge again` with the parts that changed since the sha, or `<n>: unchanged since <sha>: keep its verdict`, for each criterion by the
 parts its `covers:` names, a path, a folder or `<path>#<section>`, a section being a Markdown heading's anchor; a criterion naming none is judged again,
 and when every one names some, each changed line none covers prints `<file>:<line>: covered by no criterion`.
@@ -43,6 +48,7 @@ not, `unclear` with no sample, a first stage it cannot split surely, the row nam
 import concurrent.futures
 import contextlib
 import hashlib
+import json
 import os
 import pathlib
 import queue
@@ -54,11 +60,13 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "lib"))
 import board  # noqa: E402
 import model  # noqa: E402
 import policy  # noqa: E402
+import progress  # noqa: E402
 import rules  # noqa: E402
 import shell  # noqa: E402
 import store  # noqa: E402
@@ -132,12 +140,15 @@ def run(command, cwd):
 
 
 running, ending = set(), threading.Event()  # the checks' process groups, which a signal ending the run kills
+kept_run = []  # the progress.Run of this call, which a signal marks as stopped
 STARTED = os.getcwd()  # before `--repository` moves the process
 
 
 def end(number, _frame):
     """Kill each running check, then unwind by SystemExit, so each `with` block removes its temporary folder and the pool starts no queued job."""
     ending.set()
+    if kept_run:
+        kept_run[-1].stop(number)
     for each in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(each, signal.SIG_IGN)  # a second signal would cut the removal short
     for pid in list(running):
@@ -221,6 +232,13 @@ def execute(detail, cwd, live):
     return live.run(*stages, rules.watched(detail), cwd) if stages else run(rules.command_of(detail), cwd)
 
 
+def keep(verb, task, root, again, inputs=None):
+    """The progress.Run of VERB on TASK."""
+    named = f"#{task['number']}" if task.get("number") else f"body file {hashlib.sha256(task['body'].encode()).hexdigest()[:8]}"
+    kept_run.append(progress.Run(f"{verb} of {named}", root, again, inputs))
+    return kept_run[-1]
+
+
 def criteria(task):
     """[(label, kind, name, detail)] of the task's criteria, a `[task]` part never among them."""
     return [(str(n), kind or "", name or detail, detail if name else "") for n, (_, kind, name, detail) in enumerate(model.done_items(task["body"])[0], 1)]
@@ -295,9 +313,13 @@ def tables(task):
 
 def run_at_head(options):
     root, task = root_of(), options.task
-    live = Live(root, task)
-    rows = [(*row(label, kind, name, detail, root, live), hashlib.sha256("\0".join((kind, name, detail)).encode()).hexdigest()[:16])
-            for label, kind, name, detail in criteria(task)]
+    live, rows, kept = Live(root, task), [], keep("run", task, root, "the same command runs every check again")
+    kept.plan(f"{label}. {name}" for label, _, name, _ in criteria(task))
+    for label, kind, name, detail in criteria(task):
+        with kept.item(f"{label}. {name}") as said:
+            cells = row(label, kind, name, detail, root, live)
+            said += cells[2:]
+        rows.append((*cells, hashlib.sha256("\0".join((kind, name, detail)).encode()).hexdigest()[:16]))
     dirty = " with uncommitted changes" if git("status", "--porcelain", cwd=root) else ""
     table(f"{HEADER}{git('rev-parse', 'HEAD', cwd=root)}{dirty}", ("#", "criterion", "result", "output", "sha-256"), rows)
     earlier = {}  # sha-256 -> outputs of its fails in earlier tables, dropped by a later table that passed it
@@ -314,12 +336,14 @@ def run_at_head(options):
         notes += [f"dropped since the first table: {label}" for mark, label in first.items() if mark not in {cells[4] for cells in rows}]
     tail = "".join(f"\n{note}" for note in notes) + live.report()
     print(tail, end="\n" if tail else "")
+    kept.end()
     return 1 if any(cells[2] == "fail" for cells in rows) else 0
 
 
 def run_on_base(options):
     root, task, ref = root_of(), options.task, base_of(options.ref)
-    live, rows = Live(root, task, strict=False), []
+    live, rows, kept = Live(root, task, strict=False), [], keep("base", task, root, "the same command runs every check again")
+    kept.plan(f"{label}. {name}" for label, _, name, _ in criteria(task))
     with tempfile.TemporaryDirectory(prefix=f"run-criteria-base-{os.getpid()}-") as folder:
         own_copies(folder)
         copy = pathlib.Path(folder, "tree")
@@ -331,14 +355,17 @@ def run_on_base(options):
             if kind != "check" or rules.command_of(detail) is None:
                 rows.append((label, name, "unclear", "not run: no `[check]` in the scenario form"))
                 continue
-            status, out = execute(detail, copy, live)
-            missing = [MISSING_FILE.search(line) for line in out.splitlines()]
-            absent = out and all(missing) and not any((copy / next(filter(None, hit.groups()))).exists() for hit in missing)
-            rows.append((label, name, "unclear" if "not a git repository" in out or rules.check_verdict(status, out) == "unclear" else "base ok" if out.splitlines()[-1:] == ["FAIL"] or absent else "wrong base", cell(out)))
+            with kept.item(f"{label}. {name}") as said:
+                status, out = execute(detail, copy, live)
+                missing = [MISSING_FILE.search(line) for line in out.splitlines()]
+                absent = out and all(missing) and not any((copy / next(filter(None, hit.groups()))).exists() for hit in missing)
+                rows.append((label, name, "unclear" if "not a git repository" in out or rules.check_verdict(status, out) == "unclear" else "base ok" if out.splitlines()[-1:] == ["FAIL"] or absent else "wrong base", cell(out)))
+                said += rows[-1][2:]
     table(f"{model.INFORM}: base outputs at {ref} {git('rev-parse', '--short', ref, cwd=root)}", ("#", "criterion", "result", "output on base"), rows)
     wrong = any(cells[2] == "wrong base" for cells in rows)
     tail = (WRONG_BASE_FIX if wrong else "") + live.report()
     print(tail, end="\n" if tail else "")
+    kept.end()
     return 1 if wrong else 0
 
 
@@ -387,55 +414,98 @@ def changed_lines(root, since):
     return found
 
 
+def own_code():
+    """A sha-256 of the code that runs and judges a check, since another version may judge it otherwise."""
+    files = [pathlib.Path(__file__).resolve(), *sorted(pathlib.Path(rules.__file__).resolve().parent.glob("*.py"))]
+    return hashlib.sha256(sys.version.encode() + b"".join(file.read_bytes() for file in files)).hexdigest()
+
+
+def clone(copy, root, head, refs):
+    """Whether COPY is now a clone of the repository at ROOT at the commit HEAD with REFS, lines of `git update-ref --stdin`, which fail once an object is gone."""
+    subprocess.run(["git", "init", "-q", copy], check=True)
+    # the checkout's objects are read in place, so a clone duplicates none
+    objects = pathlib.Path(git("rev-parse", "--path-format=absolute", "--git-common-dir", cwd=root), "objects")
+    (copy / ".git/objects/info/alternates").write_text(f"{objects}\n")
+    return not (subprocess.run(["git", "-C", copy, "update-ref", "--stdin"], input=refs.encode(), capture_output=True).returncode
+                or subprocess.run(["git", "-C", copy, "checkout", "-q", head], capture_output=True).returncode)
+
+
 def sweep(options):
     root, task, ref = root_of(), options.task, base_of(options.ref)
-    base = git("merge-base", ref, "HEAD", cwd=root)
-    diff = subprocess.run(["git", "-c", "core.quotepath=false", "diff", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", "-U0", base, "HEAD"], cwd=root, capture_output=True)
+    # read once, so a commit made meanwhile is no part of what this sweep answers for
+    head = git("rev-parse", "HEAD", cwd=root)
+    base = git("merge-base", ref, head, cwd=root)
+    diff = subprocess.run(["git", "-c", "core.quotepath=false", "diff", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", "-U0", base, head], cwd=root, capture_output=True)
     hunks = [hunk for hunk in split_hunks(diff.stdout.decode("latin-1")) if not hunk[0].endswith(".md")]
     if options.since:
         changed = changed_lines(root, options.since)
         hunks = [hunk for hunk in hunks if hunk[0] in changed and (not changed[hunk[0]] or set(hunk_lines(hunk[2])) & changed[hunk[0]])]
     checks = [(label, detail) for label, kind, _, detail in criteria(task) if kind == "check" and rules.command_of(detail)]
-    live, runs, lock = Live(root, task), {}, threading.Lock()
+    kept = keep("sweep" + (f" since {options.since[:12]}" if options.since else ""), task, root, "the same command goes on from its passes and fails", {"head": head, "base": base, "since": options.since, "checks": checks, "code": own_code()})
+    live, runs, lock = Live(root, task), dict(kept.was.begun), threading.Lock()
     with tempfile.TemporaryDirectory(prefix=f"run-criteria-sweep-{os.getpid()}-") as folder:
         own_copies(folder)
-        clones = queue.Queue()
+        clones, refs = queue.Queue(), kept.was.refs
+        if refs and not clone(pathlib.Path(folder, "tried"), root, head, refs):
+            kept.restart()
+            refs, runs = "", {}
+        if not refs:
+            refs = git("for-each-ref", "--format=create %(refname) %(objectname)", cwd=root) + "\n"
+            kept.note(refs=refs)
         for n in range(max(1, (os.cpu_count() or 2) // 2)):
             copy = pathlib.Path(folder, str(n))
-            objects = pathlib.Path(git("rev-parse", "--path-format=absolute", "--git-common-dir", cwd=root), "objects")
-            subprocess.run(["git", "init", "-q", copy], check=True)
-            # the checkout's objects are read in place, so a clone duplicates none
-            (copy / ".git/objects/info/alternates").write_text(f"{objects}\n")
-            subprocess.run(["git", "-C", copy, "fetch", "-q", "--update-head-ok", root, "+refs/*:refs/*"], check=True, capture_output=True)
-            subprocess.run(["git", "-C", copy, "checkout", "-q", git("rev-parse", "HEAD", cwd=root)], check=True, capture_output=True)
+            if not clone(copy, root, head, refs):
+                sys.exit(f"run-criteria.py: could not clone {root} at {head}")
             clones.put(copy)
 
-        def judged(label, detail, copy):
-            """The check's verdict on COPY, or None when its paid runs or the live cap are spent."""
+        def judged(label, detail, copy, *change):
+            """The check's verdict on COPY, whose CHANGE from the head is a file and what stands in it, or None when its paid runs or the live cap are spent;
+            the one a stopped sweep kept, when there is one."""
+            key = hashlib.sha256(json.dumps([label, *change]).encode()).hexdigest()[:32]
+            if key in kept.was.kept:
+                return kept.was.kept[key]
             with lock:
                 if (most := rules.paid(detail)) is not None and runs.get(label, 0) >= most:
                     return None
                 runs[label] = runs.get(label, 0) + 1
+                kept.note(begun=label)
             status, out = execute(detail, copy, live)
             verdict = rules.check_verdict(status, out)
+            # a status past 127 is a signal's; a session's stage is judged once and replays from its own transcript
+            if verdict in ("pass", "fail") and status is not None and 0 <= status < 128 and not rules.live_stage(detail):
+                kept.note(kept=key, said=verdict)
             return None if status is None and out.startswith("live-run cap") or verdict == "unclear" else verdict
 
         copy = clones.get()
-        passing = []
+        passing, unjudged = [], []
+        files = list(dict.fromkeys(file for file, _, _ in hunks))
+        kept.plan([f"check {label} at the head" for label, _ in checks] + files, more=True)
         for label, detail in checks:
-            if judged(label, detail, copy) == "pass":
+            with kept.item(f"check {label} at the head") as said:
+                verdict = judged(label, detail, copy)
+                said.append(verdict or "unclear")
+            if verdict == "pass":
                 passing.append((label, detail))
             else:
-                print(f"{label}: fails at the head, not swept")
+                print(f"{label}: {'fails' if verdict else 'could not be judged'} at the head, not swept")
+            if verdict is None:  # it may need what the others do not, so that is named not swept and never unneeded
+                unjudged.append(label)
         clones.put(copy)
         if not passing:
             print("no check passes at the head, so nothing was swept")
+            kept.end()
             return 1
 
-        def revert(file, text):
+        def revert(item, file, text):
+            with kept.item(item) as said:
+                result = reverted(file, text)
+                said.append(result if result in ("needed", "unneeded") else f"not swept by {result}")
+            return result
+
+        def reverted(file, text):
             """`needed`, `unneeded` or the label of a check that could not judge it, of writing TEXT, or removing FILE for None, in a clone."""
-            copy = clones.get()
-            path, skipped = copy / file, None
+            copy, change = clones.get(), (file, None if text is None else hashlib.sha256(text).hexdigest())
+            path, skipped = copy / file, next(iter(unjudged), None)
             kept = path.read_bytes() if path.exists() else None
             try:
                 path.unlink(missing_ok=True)
@@ -443,7 +513,7 @@ def sweep(options):
                     path.parent.mkdir(parents=True, exist_ok=True)
                     path.write_bytes(text)
                 for label, detail in passing:
-                    verdict = judged(label, detail, copy)
+                    verdict = judged(label, detail, copy, *change)
                     if verdict == "fail":
                         return "needed"
                     skipped = skipped or (label if verdict is None else None)
@@ -454,16 +524,16 @@ def sweep(options):
                     path.write_bytes(kept)
                 clones.put(copy)
 
-        files = list(dict.fromkeys(file for file, _, _ in hunks))
         found = []
         with concurrent.futures.ThreadPoolExecutor(clones.qsize()) as pool:
             def whole(file):
                 shown = subprocess.run(["git", "show", f"{base}:{file}"], cwd=root, capture_output=True)
-                return revert(file, None if shown.returncode else shown.stdout)
+                return revert(file, file, None if shown.returncode else shown.stdout)
             wholes = dict(zip(files, pool.map(whole, files)))
             each = [hunk for hunk in hunks if wholes[hunk[0]] == "needed" and sum(other[0] == hunk[0] for other in hunks) > 1]
-            heads = {file: subprocess.run(["git", "show", f"HEAD:{file}"], cwd=root, capture_output=True).stdout.decode("latin-1") for file in {hunk[0] for hunk in each}}
-            results = dict(zip(each, pool.map(lambda hunk: revert(hunk[0], take_back(heads[hunk[0]], hunk[2]).encode("latin-1")), each)))
+            kept.plan(f"{file} line {line}" for file, line, _ in each)
+            heads = {file: subprocess.run(["git", "show", f"{head}:{file}"], cwd=root, capture_output=True).stdout.decode("latin-1") for file in {hunk[0] for hunk in each}}
+            results = dict(zip(each, pool.map(lambda hunk: revert(f"{hunk[0]} line {hunk[1]}", hunk[0], take_back(heads[hunk[0]], hunk[2]).encode("latin-1")), each)))
         for hunk in hunks:
             result = results.get(hunk) or wholes[hunk[0]]
             if result not in ("needed", "unneeded"):
@@ -473,7 +543,14 @@ def sweep(options):
     since = f" changed since {options.since[:12]}" if options.since else ""
     print(f"sweep of {len(hunks)} hunks{since} against {ref}: {sum(line.endswith('unneeded hunk') for line in found)} unneeded")
     print("\n".join(found) + live.report())
+    kept.end()
     return 1 if any(line.endswith("unneeded hunk") for line in found) else 0
+
+
+def show_progress(_options):
+    now, found = time.time(), progress.runs()
+    print("\n".join(line for one in found for line in progress.lines(one, now)) or "no run under way, and none stopped within the last day")
+    return 0
 
 
 def section_span(text, section):
@@ -547,5 +624,5 @@ if __name__ == "__main__":
             signal.signal(number, end)
     shell.command(__doc__, {"lint": (lint, "--title= --reason= <task>?"), "run": (run_at_head, "<task>"),
                             "base": (run_on_base, "--ref= <task>"), "sweep": (sweep, "--ref= --since= <task>"),
-                            "since": (since, "<sha> <task>"), "sample": (sample, "<pair>+ <body-file>")},
+                            "progress": (show_progress, ""), "since": (since, "<sha> <task>"), "sample": (sample, "<pair>+ <body-file>")},
                   types={"task": task_of, "body_file": task_of, "pair": sample_of, "sha": commit, "since": commit, "ref": commit})

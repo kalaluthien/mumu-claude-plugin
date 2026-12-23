@@ -31,6 +31,7 @@ This table alone says who does a piece of work, at what tier and effort.
 
 - **One-line reports**: a report, `REPORTED:` or `tell` is one line per task, `<task or tab label>: <state>; <done, with url or sha>; next <step>; waits on <whom>`, absolute paths, changes live or not, then a worker adds one per owner choice.
 - **Do it now**: do a step that is yours this turn once its inputs exist, after [recall.md](recall.md) for new work and [estimation.md](estimation.md) for a time.
+- **Long run**: before you wait for, stop or repeat a sweep or whole check, read how far it is by `run-criteria.py progress`; the same command started again goes on from what a stopped one kept.
 - **Never idle**: while a judge, check or landing runs, start your next task in its own worktree; ask your manager once a block lasts 10 minutes.
 
 ## Manager
