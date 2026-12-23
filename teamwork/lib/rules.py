@@ -3,7 +3,7 @@
 - the heartbeat: `manager_gaps` and `worker_gaps`, each gap a line naming the act that closes it, `goals`, `change_line`, `parent_lines`, `rebalance_lines`, `uneven_line`
 - the write gate `write_refusals`, by the one table `MAY` of which role may write which kind of record
 - the approval carry of a change: `approved`, `sent_back_after`, `cited`
-- the time estimate: `group`, `bounds`, `total_range`, `restart_hours`, `durations`, `backtest`
+- the time estimate: `group`, `bounds`, `total_range`, `restart_hours`, `durations`
 - the worker prompt's steering lines: `steering`, from the table assets/handoff-worker-prompt.md holds
 - the criteria form: `command_of`, `check_verdict`, `slot`, `live_stage`, `lint` and `body_refusals`, which run-criteria.py and every body write read a criterion by"""
 import datetime
@@ -513,7 +513,6 @@ MIN_GROUP = 5  # past tasks sharing a label below which every past task is the s
 DRAWS = 1000
 LEVELS = (0.1, 0.9)
 MIN_COST = 0.05  # hours under which a restart was an immediate handoff, which would make the median 0
-RUN = 5  # the tasks a backtest's total range is checked over
 
 
 def parse_time(text):
@@ -559,17 +558,6 @@ def restart_hours(summaries):
 def restart_summary(project, name, sessions):
     """The hours between each of NAME's sessions in PROJECT, by SESSIONS as (first, last, idle gaps), oldest first."""
     return {"worker": name, "project": project, "restart_hours": [max(0.0, (later[0] - earlier[1]).total_seconds() / 3600) for earlier, later in zip(sessions, sessions[1:])]}
-
-
-def backtest(rows, seed=0):
-    """Each task from the MIN_GROUP-th on estimated from those closed before it: how often its range and each run of RUN tasks' total range held the hours it took; None for too few."""
-    scored = [(row["hours"], *bounds(group(rows[:index], row["labels"])[0])) for index, row in enumerate(rows) if index >= MIN_GROUP]
-    runs = [(sum(row["hours"] for row in rows[index:index + RUN]), total_range([group(rows[:index], row["labels"])[0] for row in rows[index:index + RUN]], seed))
-            for index in range(MIN_GROUP, len(rows) - RUN + 1)]
-    if not runs:
-        return None
-    return {"tasks": len(rows), "scored": len(scored), "covered": sum(low <= hours <= high for hours, low, high in scored) / len(scored),
-            "width": statistics.median(high - low for _, low, high in scored), "total_covered": sum(low <= hours <= high for hours, (low, high) in runs) / len(runs), "runs": len(runs)}
 
 
 # --- the worker prompt's steering lines

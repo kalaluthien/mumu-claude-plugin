@@ -1,12 +1,11 @@
 """The board: the tree of the commit `refs/teamwork-blackboard` names in the store of the current folder's repository, shared by every worktree. A task is a folder
-`<scope>/<n>/` (`<n>/` at the root) holding `task.json`, `body.md` and `comments/<k>.json`, each a `model` record; a task's parts live in its body.
+`<scope>/<n>/` (`<n>/` at the root) holding `task.json`, `body.md` and `comments/<k>.json`, `<k>` in four digits, each a `model` record; a task's parts live in its body.
 Each write is one commit, swapped in only while the ref still names the commit it read, else run again, so concurrent writers never lose a record,
 and every write passes the gate `rules.write_refusals`, signed by the writing session's name. A record read here has `number`, `title`, `body`, `url`,
 `scope`, `labels`, `state`, `parent`, `depends`, `createdAt`, `closedAt` and `comments`, each as `model.Comment.view` gives it."""
 import functools
 import hashlib
 import json
-import os
 import pathlib
 import re
 import urllib.parse
@@ -69,14 +68,9 @@ class ForeignRef(ValueError):
     """Why a text names no task of this board, a clause following the text."""
 
 
-@functools.lru_cache  # by folder, since one process may act on several checkouts
-def common_in(folder):
+def common():
     found = shell.common_folder()
     return str(found) if found else None
-
-
-def common():
-    return common_in(os.getcwd())
 
 
 def url(scope, number, comment=None):

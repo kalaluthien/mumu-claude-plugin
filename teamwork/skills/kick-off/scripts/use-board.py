@@ -19,7 +19,6 @@ usage: use-board.py additions <task>
 usage: use-board.py status
 usage: use-board.py scope [<manager-name>]
 usage: use-board.py estimate <task>... [--restarts <n>] [--wait <name>=<hours>]...
-usage: use-board.py backtest
 
 `--repository <folder>` on any verb names the checkout whose board it acts on, a relative file read from it. `<task>` is a number, `#n` or this board's
 url; `<names>` and `<numbers>` split by spaces, `""` for none. The script writes each keyword line, so `--text` holds only what follows it; a bare `--blocked`
@@ -32,7 +31,7 @@ the last task it waits on; then the live workers.
 `recall` prints the 10 earlier tasks most related to the words and to each path's history, best first, with their first records. `additions` prints
 the owner's decisions on a task that no body edit folded in yet, and its body sha. `scope` prints the folder a manager's roots are filed in, `--scope`'s
 value, this session's when no name is given. `estimate` prints each task's p10-p90 hours from past tasks of its first label (every past task when fewer
-than 5 share it), then a bootstrap total plus `--restarts` at a restart's median cost and each `--wait`; `backtest` how often such ranges held over the closed tasks.
+than 5 share it), then a bootstrap total plus `--restarts` at a restart's median cost and each `--wait`.
 Plain words caps, a write breaking one refused: a `--title` holds at most {TITLE_CHARS} characters; a body's summary line (its first paragraph), a `--decision`
 and a criterion name at most {SENTENCE_WORDS} words and {SENTENCE_BREAKS} `,`, `;` or `:`, a criterion name at least {SENTENCE_MIN_WORDS} words; none names a task by its `#n`."""
 import collections
@@ -460,15 +459,6 @@ def estimate(options):
     return 0
 
 
-def backtest(_options):
-    rows = rules.durations(board.history())
-    found = rules.backtest(rows)
-    print(f"too few closed tasks ({len(rows)}) to score" if found is None else
-          f"{found['scored']} of {found['tasks']} tasks scored: their p10-p90 range held {found['covered']:.0%}, median width {found['width']:.1f}h; "
-          f"the total of {rules.RUN} tasks held {found['total_covered']:.0%} over {found['runs']} runs")
-    return 0
-
-
 def cursor(text):
     found = re.fullmatch(r"(?:.*#comment-)?(\d+)", text.strip())
     if not found:
@@ -508,8 +498,7 @@ VERBS = {"read": (read, TASK + "--as=worker|judge --full --body --since="),
          "additions": (additions, TASK),
          "status": (status, ""),
          "scope": (scope, "<manager-name>?"),
-         "estimate": (estimate, "<task>+ --restarts= --wait=*"),
-         "backtest": (backtest, "")}
+         "estimate": (estimate, "<task>+ --restarts= --wait=*")}
 
 if __name__ == "__main__":
     shell.command(__doc__, VERBS, types={"task": board.task_number, "parent": board.task_number, "since": cursor, "live_runs": count, "again": link, "supersedes": link,
