@@ -11,4 +11,5 @@ Use when the place is prose a project keeps: an instruction file, a guide, a des
 ## Rules
 
 - **Loaded at start**: such a file grows by one line at most, naming the action first; move detail to a document it points to, and cut a line that changed no behaviour.
+- **Condensed or moved**: list each line the new text leaves out, with its reason, for a reader who did not write it.
 - **State, not story**: write what holds now; what happened stays in the commit.

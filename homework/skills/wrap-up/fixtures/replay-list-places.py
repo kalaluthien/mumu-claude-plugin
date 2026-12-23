@@ -82,6 +82,59 @@ def main(args):
         other = project(root, "other", ["AGENTS.md"], "https://github.com/someone/other.git")
         text = listed(environment, other, cwd=plain)
         step("another owner's clone never takes a change", f"place {other}/AGENTS.md: read on demand, 1 files, 3 words; change it never: origin" in text and f"code {other}: change it never" in text, text)
+
+        shop = project(root, "shop", ["garden/skills/dig/SKILL.md", "garden/README.md", "shed/README.md", "a/b/deep/README.md", "a/b/README.md", "above/README.md", "plugins/bed/README.md", "plugins/garden/README.md", "README.md"], "git@github.com:me/shop.git")
+        (shop / ".gitignore").write_text("hidden/\n")
+        (shop / "hidden").mkdir()
+        foreign = project(root, "foreign", ["tool/README.md"], "https://github.com/someone/foreign.git")
+        for top, names in ((shop, ("garden", "shed", "gone", "hidden")), (foreign, ("tool",))):
+            (top / ".claude-plugin").mkdir()
+            (top / ".claude-plugin/marketplace.json").write_text(json.dumps({"metadata": {"pluginRoot": "./plugins"}, "plugins": ["odd", {"name": "bed", "source": "bed"}] + [{"name": name, "source": f"./{name}"} for name in (*names, *["above"] * (top == shop))] + [{"name": "far", "source": {"source": "github"}}, {"name": "deep", "source": "./a/b/deep"}]}))
+        kept = config / "plugins"
+        kept.mkdir()
+        (kept / "known_marketplaces.json").write_text(json.dumps({"shop": {"installLocation": str(shop)}, "foreign": {"installLocation": str(foreign)}}))
+        everywhere, here, elsewhere = {"scope": "user"}, {"scope": "local", "projectPath": str(plain)}, {"scope": "local", "projectPath": str(rich)}
+        installed = {"garden@shop": [elsewhere, here], "shed@shop": [elsewhere], "gone@shop": [everywhere], "hidden@shop": [everywhere], "far@shop": [everywhere], "tool@foreign": [everywhere], "lost@nowhere": [everywhere], "odd@shop": ["odd"], "none@shop": None, "above@shop": [{"scope": "local", "projectPath": str(root)}], "bed@shop": [{"scope": "local", "projectPath": str(root / "tree")}]}
+        (kept / "installed_plugins.json").write_text(json.dumps({"version": 2, "plugins": installed}))
+        text = listed(environment, cwd=plain)
+        line = f"place {shop}/garden: read when its skills run, 2 files, 6 words; change it by its repository, for a lesson on the work its skills do, whatever the project, with nothing private in it\n"
+        step("a plugin installed for this project, from a checkout you may change, is a place", text.count(line) == 1, text)
+        step("no other plugin is: one of another project, another owner's, one with no folder, one its repository ignores", text.count("read when its skills run") == 1, text)
+        subprocess.run(["git", "-C", str(plain), "-c", "user.name=x", "-c", "user.email=x@x", "commit", "-qm", "x"], check=True)
+        subprocess.run(["git", "-C", str(plain), "worktree", "add", "-q", str(root / "tree")], check=True)
+        step("a worktree of the project has its plugins", line in listed(environment, cwd=root / "tree"))
+        (root / "tree/below").mkdir()
+        step("a folder of a worktree has those installed for the worktree, one named bare under the marketplace's root", f"place {shop}/plugins/bed: read when its skills run" in listed(environment, cwd=root / "tree/below"))
+        text = listed(environment, plain, shop, cwd=plain)
+        cues = [row.split(": ")[0] for row in text.splitlines() if row.endswith("with nothing private in it")]
+        step("in a listed project the plugin's own lines carry the cue, each once, and no other line", cues == [f"place {shop}/garden", f"place {shop}/garden/skills"]
+             and text.count(f"place {shop}/garden") == 2 and f"place {shop}/shed: read on demand" in text and f"place {shop}/README.md: read on demand" in text, text)
+        subprocess.run(["git", "-C", str(shop), "-c", "user.name=x", "-c", "user.email=x@x", "commit", "-qm", "x"], check=True)
+        subprocess.run(["git", "-C", str(shop), "worktree", "add", "-q", str(root / "branch")], check=True)
+        text = listed(environment, plain, root / "branch", cwd=plain)
+        step("a worktree of the plugin's repository carries the cue itself, and its main checkout is not said again", f"place {root}/branch/garden: read on demand" in text and f"place {shop}/" not in text
+             and text.count("with nothing private in it") == 2, text)
+        step("another owner's plugin has no cue in its own repository", "with nothing private in it" not in listed(environment, plain, foreign, cwd=plain).split(f"place {foreign}/tool", 1)[1].split("\n")[0])
+        named = project(root, "named", ["garden/README.md"])
+        step("a folder of another project that bears the plugin's name has no cue", f"place {named}/garden: read on demand, 1 files, 3 words; change it by its repository\n" in listed(environment, plain, shop, named, cwd=plain))
+        installed["garden@shop"] = [everywhere]
+        (kept / "installed_plugins.json").write_text(json.dumps({"version": 2, "plugins": installed}))
+        step("a plugin installed for every project is one too", line in listed(environment, rich, cwd=plain))
+        installed["deep@shop"] = [everywhere]
+        (kept / "installed_plugins.json").write_text(json.dumps({"version": 2, "plugins": installed}))
+        step("a plugin folders deep is one, in its own repository too", f"place {shop}/a/b/deep: read when its skills run" in listed(environment, cwd=plain)
+             and [row.endswith("with nothing private in it") for row in listed(environment, plain, shop, cwd=plain).splitlines() if row.startswith(f"place {shop}/a/b: ")] == [True])
+        single = project(root, "single", ["README.md", "skills/sow/SKILL.md", ".claude-plugin/x.md"], "git@github.com:me/single.git")
+        (single / ".claude-plugin/marketplace.json").write_text(json.dumps({"plugins": [{"name": "single", "source": "./"}]}))
+        (kept / "known_marketplaces.json").write_text(json.dumps({"single": {"installLocation": str(single)}}))
+        (kept / "installed_plugins.json").write_text(json.dumps({"version": 2, "plugins": {"single@single": [everywhere]}}))
+        text = listed(environment, plain, single, cwd=plain)
+        step("a repository that is one plugin carries the cue on its skills alone", [row.split(": ")[0] for row in text.splitlines() if row.endswith("with nothing private in it")] == [f"place {single}/skills/sow"], text)
+        (kept / "installed_plugins.json").write_text("{")
+        texts = [listed(environment, cwd=plain)]
+        (kept / "installed_plugins.json").write_text('{"plugins": ["odd"]}')
+        texts.append(listed(environment, cwd=plain))
+        step("a broken or odd list of plugins leaves the other places", all(f"code {plain}: change it by its repository" in text and "read when its skills run" not in text for text in texts), texts)
         (tools / "gh").write_text("#!/bin/sh\nexit 1\n")
         text = listed(environment, rich, cwd=plain)
         local = project(root, "local", ["AGENTS.md"], str(root / "bare"))

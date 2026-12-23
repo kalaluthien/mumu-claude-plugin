@@ -134,7 +134,8 @@ You call none of these.
 
 ### What gets written where
 
-- **A lesson true in every project**: the shared memory folder.
+- **A lesson on the work a plugin's skills do**: that plugin, when you may change the checkout it is installed from, with nothing private in it.
+- **Any other lesson true in every project**: the shared memory folder.
 - **A lesson of one repository you may not change, or this person's alone**: `<memory folder>/<repo>/`, where `<repo>` is the origin's name, else the checkout's folder name.
 - **A lesson one project's document should hold**: that document, such as `AGENTS.md`, `docs/`, a wiki or a skill, whatever the project has and you may change.
 - **A fix to code, a hook, a skill or a document**: the project's own repository, landed the way that project takes changes. For a repository that is not yours, it works around the fault in what you manage, else leaves a patch in the plugin's data folder.

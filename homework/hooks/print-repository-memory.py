@@ -15,7 +15,7 @@ import sys
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "lib"))
 import memory_home  # noqa: E402
 
-SENTENCE = "Memory: a project's lesson goes in the project; one you may not put there, or a private one, in {folder}/ with its own MEMORY.md; any other in {root}/."
+SENTENCE = "Memory: a lesson goes in the project or plugin it is about; a project's private or barred one in {folder}/ with its own MEMORY.md; any other in {root}/."
 
 
 def main(args):

@@ -18,4 +18,4 @@ The terms homework learns with. None but the two defaults below names a kind of 
 ## Rules
 
 - **Three layers**: this file and the `lib/` modules several parts share are the model, `SKILL.md`, its `list-places.py` and the Stop hook the control, and each policy, with the scripts, modules and other hooks only it uses, the policies. A new kind of memory or a new policy changes only policies.
-- **Defaults**: a finding of one project goes in that project, in its `AGENTS.md` when nothing there fits better, and in the auto-memory only when you may not change the project or it is this person's alone; one of no one project goes in the auto-memory.
+- **Defaults**: a finding of one project goes in that project, in its `AGENTS.md` when nothing there fits better, and in the auto-memory only when you may not change the project or it is this person's alone; one of no one project goes in the listed plugin whose skills do that work, with nothing private in it, and in the auto-memory when there is none or it is this person's alone.
