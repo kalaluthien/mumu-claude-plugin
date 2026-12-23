@@ -11,3 +11,5 @@ Each session is a herdr agent in a pane, shown by a tab, a team's tabs sharing o
 | `screen` | `herdr agent read <pane> --source visible` |
 | `answer` | `use-session.py answer <name> <choice number>`, then read its `screen` and clear a digit left in the input by `herdr pane send-keys <pane> BSpace` |
 | `reload` | `herdr agent prompt <name> /reload-plugins` to each session `list` prints, then its `screen`, since a busy session runs it after its turn and a blocked one refuses it |
+
+- **Another workspace**: `herdr pane move <pane> --new-tab --workspace <workspace id> --label <name> --no-focus`, the id from `herdr workspace list`.

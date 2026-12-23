@@ -1,6 +1,6 @@
 # Check
 
-Route each change to the one playbook that says how its worker builds and checks it and how its judge judges it; the worker and the judge each load only that one.
+Route each change to the one playbook that says how its worker builds and checks it and how its judge judges it; the worker and the judge each load only that one, and a part it names once they reach its step.
 
 `use-landing.py strategy` prints the first row that fits, its `Strategy:` line and the judge's tier, in the form its `--help` gives.
 

@@ -29,7 +29,7 @@ This table alone says which session does a piece of work, when a subagent does, 
 
 ## Every role
 
-- **One-line reports**: a report, `REPORTED:` or `tell` is one line per task, `<task or tab label>: <state>; <done, with url or sha>; next <step>; waits on <whom>`, then one line per choice the owner must make.
+- **One-line reports**: a report, `REPORTED:` or `tell` is one line per task, `<task or tab label>: <state>; <done, with url or sha>; next <step>; waits on <whom>`, absolute paths, changes live or not, then one line per choice the owner must make.
 - **Do it now**: do a step that is yours this turn once its inputs exist, after [recall.md](recall.md) for new work and [estimation.md](estimation.md) for a time.
 - **Never idle**: while a judge, check or landing runs, start your next task in its own worktree; ask your manager once a block lasts 10 minutes.
 
@@ -55,4 +55,4 @@ This table alone says which session does a piece of work, when a subagent does, 
 ## Judge
 
 - **No rerun**: run no repository whole check and no fixture runner the worker ran at the head; cite each number the task keeps with its sha, measuring again only one you doubt.
-- **Settle at once**: one round should settle the change: find every gap now, since a gap left for later costs a round.
+- **Settle at once**: find every gap now, since a gap left for later costs a round.
