@@ -29,7 +29,7 @@ import shell  # noqa: E402
 CALL = "CLAUDE_CODE_EXECPATH=x CLAUDE_PID"  # what Claude Code sets for a tool call, before the pid's `=`
 # runs the command after it in a process group of its own, as Claude Code starts each tool call's shell, so a busy process of one keeps no other from stuck
 OWN_GROUP = shlex.join([sys.executable, "-c", "import os, sys; os.setpgid(0, 0); os.execv(sys.argv[1], sys.argv[1:])"])
-POLLS = 600  # far more than the cases take, so the monitor still polls when they end
+POLLS = 2000  # far more than the cases take, so the monitor still polls when they end
 USE_BOARD = ROOT / "skills" / "kick-off" / "scripts" / "use-board.py"
 
 

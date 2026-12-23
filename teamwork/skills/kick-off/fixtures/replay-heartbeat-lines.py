@@ -274,7 +274,7 @@ def feed_cases(team, cases):
     sandbox = team.sandbox
     root = team.file("Probe a root the worker reports on", holder="r-worker")
     sandbox.herdr([manager, replay_probe.agent("r-worker", 9, "working")])
-    with sandbox.monitor("w1:p1", 200, team.work / "feed.log") as live:
+    with sandbox.monitor("w1:p1", 2000, team.work / "feed.log") as live:
         # a first read feeds nothing old, and a manager's poll lists the sessions once, and once more before a line, so a third list opens its second poll at the latest
         live.until(lambda: live.lists() >= 3)
         for line in ("criteria at 0123abc", "task filed", "landed in the probe change"):

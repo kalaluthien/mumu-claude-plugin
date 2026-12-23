@@ -122,15 +122,15 @@ def herdr_receiver(box, status_now, expect_code, expect):
 
 
 def tell_claude(box):
-    """A Claude receiver, idle or working, told by `use-session.py tell` with a text file or with a second argument that is no file: refused within 2 s, naming SendMessage, and never prompted."""
+    """A Claude receiver, idle or working, told by `use-session.py tell` with a text file or with a second argument that is no file: refused naming SendMessage, herdr asked only once for its list, so the refusal waits for no one and types nothing."""
     box.herdr([agent("protocol-split-worker", 1, "working"), agent("idle-worker", 2, "idle"), agent("busy-worker", 3, "working")])
     outs = []
     for name, before in (("idle-worker", "idle"), ("busy-worker", "working")):
         for note in (None, "not a file"):
-            started = time.time()
+            box.calls.unlink(missing_ok=True)
             code, out = tell(box, name, note)
             outs.append(out)
-            if code != 1 or time.time() - started > 2 or "SendMessage" not in out or listed(box, name)["agent_status"] != before:
+            if code != 1 or [call[:2] for call in box.herdr_calls()] != [["agent", "list"]] or "SendMessage" not in out or listed(box, name)["agent_status"] != before:
                 return False, "\n".join(outs)
     return True, "\n".join(outs)
 

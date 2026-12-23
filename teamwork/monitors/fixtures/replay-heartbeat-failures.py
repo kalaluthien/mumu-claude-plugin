@@ -32,7 +32,7 @@ sys.path.insert(0, str(ROOT / "lib"))
 import replay_probe  # noqa: E402
 
 USE_BOARD = ROOT / "skills" / "kick-off" / "scripts" / "use-board.py"
-POLLS = 400  # far more than the cases take, so the monitor still polls when a case ends
+POLLS = 2000  # far more than the cases take, also on a loaded machine where one ran past 400, so the monitor still polls when a case ends
 FAILED_POLLS = 8  # polls the host or git fails for, each of which would print a line a failure wrongly makes
 ONE_OFF_FAILURES = 6  # single failed lists, each landing on whichever list the monitor makes next
 
