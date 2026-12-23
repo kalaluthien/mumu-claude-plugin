@@ -70,6 +70,7 @@ import progress  # noqa: E402
 import rules  # noqa: E402
 import shell  # noqa: E402
 import store  # noqa: E402
+import turns  # noqa: E402
 
 shell.require_values()
 __doc__ = __doc__.format(CHECK_SECONDS=policy.CHECK_SECONDS, LIVE_RUNS=policy.LIVE_RUNS, SAME_FAILS=policy.SAME_FAILS)
@@ -121,8 +122,13 @@ def sample_of(text):
 
 def run(command, cwd):
     """(exit status, or None past policy.CHECK_SECONDS, and stdout and stderr as one text) of COMMAND in bash; its process group is killed when it ends, so a
-    process it left in the group never outlives it."""
-    process = subprocess.Popen(["bash", "-c", command], cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+    process it left in the group never outlives it. It takes a place on the machine first, so its time starts after the wait."""
+    with turns.place("run-criteria.py", ending.is_set) as environment:
+        return run_placed(command, cwd, {**os.environ, **environment})
+
+
+def run_placed(command, cwd, environment):
+    process = subprocess.Popen(["bash", "-c", command], cwd=cwd, env=environment, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                encoding="utf-8", errors="backslashreplace", start_new_session=True)
     running.add(process.pid)
     if ending.is_set():  # a job thread started it as the signal came
@@ -132,7 +138,7 @@ def run(command, cwd):
         status = process.returncode
     except subprocess.TimeoutExpired:
         out, status = f"timed out after {policy.CHECK_SECONDS} s; make the check faster", None
-    with contextlib.suppress(ProcessLookupError):
+    with contextlib.suppress(ProcessLookupError, PermissionError):  # macOS answers a group whose last process just ended with the second
         os.killpg(process.pid, signal.SIGKILL)
     process.wait()  # never the output after a timeout, which a process that left the group may hold open
     running.discard(process.pid)
@@ -146,13 +152,13 @@ STARTED = os.getcwd()  # before `--repository` moves the process
 
 def end(number, _frame):
     """Kill each running check, then unwind by SystemExit, so each `with` block removes its temporary folder and the pool starts no queued job."""
+    for each in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(each, signal.SIG_IGN)  # a second signal would cut the removal short, or wait for ever on the lock of `ending` the first one holds
     ending.set()
     if kept_run:
         kept_run[-1].stop(number)
-    for each in (signal.SIGTERM, signal.SIGHUP):
-        signal.signal(each, signal.SIG_IGN)  # a second signal would cut the removal short
     for pid in list(running):
-        with contextlib.suppress(ProcessLookupError):
+        with contextlib.suppress(ProcessLookupError, PermissionError):
             os.killpg(pid, signal.SIGKILL)
     sys.exit(128 + number)
 

@@ -2,12 +2,14 @@
 `use-landing.py turn` shares out. A ticket is a numbered file under a lock that dies with its process, so a killed one or a restart frees its place.
 A turn's command inherits the lock, so the system frees the place once the last process that holds it ends, however the turn itself ended.
 A plain resource name is the whole machine's, its line kept for the person in `<Claude config>/teamwork/turns/`, one for every repository; `repo:<name>` is
-this repository's, kept beside the merge queue. Every turn also takes a ticket of the machine, which bars nobody but a turn that asked for it alone. LOG keeps what each turn cost."""
+this repository's, kept beside the merge queue. Every turn also takes a ticket of the machine, which bars nobody but a turn that asked for it alone. LOG keeps what each turn cost.
+A run outside a whole check's turn, such as a fixture runner, takes one of a few places over the machine instead and runs behind that check."""
 import contextlib
 import fcntl
 import json
 import os
 import pathlib
+import pwd
 import re
 import resource as usage
 import subprocess
@@ -24,6 +26,8 @@ FOLDER, MACHINE, LOG = "turns", ".machine", ".log.jsonl"  # a resource's name op
 RESOURCE = re.compile(r"(repo:)?([A-Za-z0-9][\w.-]*)")
 HELD = "TEAMWORK_TURN"  # the turn a command runs in, set for it: ALONE or SHARED, a space, and the folder of the line, since two repositories may name a `repo:` resource alike
 ALONE, SHARED = "alone", "shared"
+CHECK_RUNNER = "CHECK_RUNNER"  # set by a repository's whole check for its runners, which hold one of its job slots each
+PLACE = "TEAMWORK_PLACE"  # set for what a run with a place starts, which takes none of its own, or a run could wait for the place it holds; and for all the whole check runs
 CALLER_VENV = "TEAMWORK_CALLER_VENV"  # the VIRTUAL_ENV `take-turn` was called with, which uv replaces with its own
 GRACE = 30  # seconds past the limit in which a turn ends its own command; one that has not is frozen, and the next passes it
 STOPPED = 124  # the exit code of a command stopped at the limit, as `timeout` gives
@@ -132,7 +136,7 @@ class Turn:
 
     def __init__(self, resource, alone, limit, begin):
         self.resource, self.limit, self.begin, self.asked, self.begun = resource, limit, begin, time.time(), None
-        self.environment = {**os.environ, HELD: f"{ALONE if alone else SHARED} {folder_of(resource)}"}
+        self.environment = {**os.environ, HELD: f"{ALONE if alone else SHARED} {folder_of(resource)}"} | ({PLACE: "1", "MACHINE_HELD": "1"} if resource == policy.WHOLE_MACHINE else {})
 
     def lost(self):
         """Whether the next in line passed this turn, as `outlasted` tells it, be it in a command or idle between two."""
@@ -159,6 +163,46 @@ class Turn:
             self.asked = time.time()
             if not self.lost():
                 self.mark()  # so the next does not pass it between two commands
+
+
+def places_folder():
+    """The line of the places, one for the account: a check gives its runners an empty home, and a judge its runs a Claude config of their own, yet all of them share the machine."""
+    # kept TEAMWORK_PLACES as a seam: a replay fills a line of its own
+    return pathlib.Path(os.environ.get("TEAMWORK_PLACES") or pathlib.Path(pwd.getpwuid(os.getuid()).pw_dir, ".claude", "teamwork", "places"))
+
+
+@contextlib.contextmanager
+def place(name, stopped=lambda: False):
+    """One of the `policy.RUNNER_PLACES` places over the machine for the run NAME, held inside, first come first served; yields the environment that spares what it starts a place of its own.
+    It is no full stop while a whole check runs, since checks may follow each other for hours and a judge must end for anything to land; the run gives way by its nice value instead.
+    A run of the whole check in its turn, one a check outside it already bounds, and one of the session that mends a fault of the base, waits for none; a wait ends early, with no place, once STOPPED."""
+    if PLACE in os.environ:
+        yield {PLACE: "1"}
+        return
+    os.setpriority(os.PRIO_PROCESS, 0, max(policy.RUNNER_NICE, os.getpriority(os.PRIO_PROCESS, 0)))
+    folder = places_folder()
+    with contextlib.ExitStack() as holding:
+        try:
+            _, path = holding.enter_context(ticket(folder, {"run": name, "pid": os.getpid()}))
+        except OSError:  # a sandbox that may not write there: its run is worth more than its place
+            path = None
+        looks = 0
+        while path and CHECK_RUNNER not in os.environ and not stopped() and len(ahead := [one for one in tickets(folder) if one["path"] < path]) >= policy.RUNNER_PLACES:
+            if looks % 10 == 0 and mends():  # asked again now and then, since the mend may be named while its runs wait
+                break
+            if not looks:
+                holders = ", ".join(f"{one['run']} (pid {one['pid']})" for one in ahead[:policy.RUNNER_PLACES])
+                print(f"{name} waits for one of the machine's {policy.RUNNER_PLACES} places for runs, held by {holders}; {len(ahead) - policy.RUNNER_PLACES} wait before it", file=sys.stderr, flush=True)
+            looks += 1
+            time.sleep(0.5)
+        yield {PLACE: "1"}
+
+
+def mends():
+    """Whether the session above this process named the open mend of a fault of the base, which every merge waits for."""
+    import landing  # here, since it imports this module
+    kept = landing.faults() if store.data_folder(landing.FAULTS) else {"mend": None}
+    return bool(kept["mend"]) and kept["session"] is not None and kept["session"] == agent.nearest()[0]
 
 
 def cpu_seconds():

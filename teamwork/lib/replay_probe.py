@@ -1,7 +1,7 @@
 """The harness every fixture runner of teamwork stands on: `Cases`, its `ok`/`fail` lines and verdict; `scratch`, a folder that removes itself;
 and `Sandbox`, a scratch git repository with an environment isolated from this machine, the herdr state the runner declares served by
 `fake-herdr/herdr`, stand-ins first on `PATH`, a clock the runner sets, lib code evaluated inside it and the heartbeat monitor run for a number of polls.
-A call the fake herdr refuses fails the verdict, naming the call."""
+A call the fake herdr refuses fails the verdict, naming the call. A runner that imports it waits for its place on the machine first."""
 import atexit
 import concurrent.futures
 import contextlib
@@ -30,11 +30,25 @@ BODY = f"A summary.\n\n## Goal\n\nDo it.\n\nPath: caller: the probe run; meets: 
 GIT_CONFIG = "[user]\n\tname = probe\n\temail = probe@example.com\n[init]\n\tdefaultBranch = main\n[maintenance]\n\tautoDetach = false\n[gc]\n\tautoDetach = false\n"
 # a session's own variables, which would let a script under test reach the live herdr or hc, the session's transcript or another repository
 SESSION_PREFIXES = ("HERDR_", "HC_", "CLAUDE", "TEAMWORK_", "GH_", "GIT_")
-KEPT = ("GIT_ALLOW_PROTOCOL",)  # set by a caller that bars the network
+PLACE = "TEAMWORK_PLACE"  # as `turns` sets it, which a plugin copy with no policy file could not import
+KEPT = ("GIT_ALLOW_PROTOCOL", PLACE)  # set by a caller that bars the network, and by a run that holds a place for all it starts
 DETAIL = 1500  # characters of a fail line's detail, its head and its tail kept
 _refusal_logs, _refused = [], []
 # so a runner a `timeout` ends still ends what it started; set here, since only the main thread may and a runner opens folders in others
 signal.signal(signal.SIGTERM, lambda number, _frame: sys.exit(128 + number))
+
+
+def take_place():
+    """Hold a place for this process until it ends, when it is a runner's own run and not a call that only prints."""
+    program = pathlib.Path(sys.argv[0]).name
+    if program.startswith("replay-") and PLACE not in os.environ and not {"-h", "--help"} & set(sys.argv[1:]):
+        import turns  # here, since a script that is no runner imports this module too
+        held = contextlib.ExitStack()
+        os.environ.update(held.enter_context(turns.place(program)))
+        atexit.register(held.close)
+
+
+take_place()
 
 
 class Cases:

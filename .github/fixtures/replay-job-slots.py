@@ -9,6 +9,7 @@ of job slots of its own, and print `ok <case>` or `FAIL <case>: <detail>` per ca
 - `skipped`: with the slot held, a `--skip-fixtures` check of a root with an option replay ends without running it;
 - `calls`: while another process holds the 1 slot a skill script's `fixtures` call and its step run nothing, and both run once it is killed;
 - `crowded`: with 1 slot, the three runners of one check on an idle machine run one at a time;
+- `busy`: with 2 slots, on a machine whose load is far above its CPU count, the three runners of a check given `MACHINE_HELD` run two at a time, and those of any other check one at a time; each runner sees `CHECK_RUNNER` and no `MACHINE_HELD`;
 - `deep`: with 1 slot, a runner that checks a root whose runner checks a third root sees that check pass;
 - `queued`: while another process holds a ticket in the slot folder's queue older than any a waiting run takes, the check starts no runner though a slot is free, and removes that ticket once its holder is killed;
 - `together`: with 1 slot, the runners of three checks run one at a time;
@@ -32,6 +33,7 @@ import concurrent.futures
 import os
 import pathlib
 import resource
+import shutil
 import signal
 import subprocess
 import sys
@@ -85,6 +87,7 @@ if sys.argv[1:] == ["one"]:
 IDLE = """import os
 os.getloadavg = lambda: (0.0, 0.0, 0.0)
 """
+BUSY = IDLE.replace("0.0", "99.0")
 HOLD = """import fcntl, os, sys, time
 handle = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT, 0o600)
 fcntl.flock(handle, fcntl.LOCK_EX)
@@ -149,6 +152,31 @@ class Slots:
                 except (ProcessLookupError, PermissionError):  # macOS refuses the signal to a group that is ending
                     pass
             process.communicate()
+
+
+def most_at_once(notes):
+    now = most = 0
+    for kind, _ in notes:
+        now += 1 if kind == "s" else -1
+        most = max(most, now)
+    return most
+
+
+def busy(slots):
+    slots.count("2")
+    site = slots.work / "site"
+    site.mkdir()
+    (site / "sitecustomize.py").write_text(BUSY)
+    seen = []
+    names = slots.work / "names"
+    told = f"import os\nopen({str(names)!r}, 'a').write(' '.join(sorted({{'CHECK_RUNNER', 'MACHINE_HELD'}} & set(os.environ))) + '\\n')\n"
+    for name, held in (("landing", {"MACHINE_HELD": "1"}), ("hand", {})):
+        slots.log.unlink(missing_ok=True)
+        root = slots.root(name, [told + RUNNER.replace("0.5", "2") % str(slots.log)] * 3)
+        out = slots.start([sys.executable, str(CHECK), str(root)], env={**{key: value for key, value in os.environ.items() if key != "MACHINE_HELD"}, "CLAUDE_CONFIG_DIR": str(slots.config), "PYTHONPATH": str(site), **held}).communicate(timeout=60)
+        seen.append((most_at_once(slots.notes()), len(slots.notes()), out))
+    said = names.read_text().splitlines()
+    return [one[:2] for one in seen] == [(2, 6), (1, 6)] and said == ["CHECK_RUNNER"] * 6, (seen, said)
 
 
 def blocked_until_freed(slots, name, held):
@@ -381,7 +409,7 @@ def unwritable(slots):
 
 
 CASES_AT_ONCE = 4  # more cases at once on a loaded machine start a check too late for the waits a case times
-CASES = {"whole": whole, "together": together, "fresh": fresh, "small": small, "waiting": waiting, "bytes": bytes_replaced, "options": options, "skipped": skipped, "calls": calls, "crowded": crowded, "deep": deep, "queued": queued, "turn": turn, "ordered": ordered, "siblings": siblings, "stale": stale, "default": default, "nested": nested, "unwritable": unwritable}
+CASES = {"whole": whole, "together": together, "fresh": fresh, "small": small, "waiting": waiting, "bytes": bytes_replaced, "options": options, "skipped": skipped, "calls": calls, "crowded": crowded, "busy": busy, "deep": deep, "queued": queued, "turn": turn, "ordered": ordered, "siblings": siblings, "stale": stale, "default": default, "nested": nested, "unwritable": unwritable}
 
 
 def main(args):

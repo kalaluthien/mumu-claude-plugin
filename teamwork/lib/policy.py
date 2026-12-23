@@ -28,6 +28,8 @@ BATCHED = {"report", "event"}  # record kinds that wait for a batch; every other
 
 WHOLE_MACHINE = "machine"  # the resource whose turn a whole check or a release build of any repository holds
 TURN_NICE = 10  # how far a turn's command gives way to the person's own work
+RUNNER_PLACES = 4  # fixture runners and criterion checks outside a whole check's turn that run at once over the machine
+RUNNER_NICE = 19  # how far they give way, behind TURN_NICE, so they fill what the check leaves idle
 TURN_SECONDS = 7200  # a turn's command running longer is stopped, so the next in line gets the resource
 CHECK_SECONDS = 900  # a check running longer fails
 MEND_SECONDS = 1800  # how long the waiting merges hold for the mend of a base fault
