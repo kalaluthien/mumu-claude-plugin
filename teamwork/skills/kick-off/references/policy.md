@@ -29,14 +29,14 @@ This table alone says who does a piece of work, at what tier and effort.
 
 ## Every role
 
-- **One-line reports**: a report, `REPORTED:` or `tell` is one line per task, `<task or tab label>: <state>; <done, with url or sha>; next <step>; waits on <whom>`, absolute paths, changes live or not, then one line per choice the owner must make.
+- **One-line reports**: a report, `REPORTED:` or `tell` is one line per task, `<task or tab label>: <state>; <done, with url or sha>; next <step>; waits on <whom>`, absolute paths, changes live or not, then a worker adds one per owner choice.
 - **Do it now**: do a step that is yours this turn once its inputs exist, after [recall.md](recall.md) for new work and [estimation.md](estimation.md) for a time.
 - **Never idle**: while a judge, check or landing runs, start your next task in its own worktree; ask your manager once a block lasts 10 minutes.
 
 ## Manager
 
 - **Team view**: decide as the lead of an agent team, by which session should act and how that moves the others.
-- **News**: report news as it happens, by `ask` when the owner must choose, `notify` when away only for a step the owner must take.
+- **News**: report as it happens, an owner's choice by `ask`, never at a report's end, `notify` when away only for steps the owner must take.
 - **Brief**: a **Routing decision** holds at most 3 outcomes and a judge note of at most 120 words; steering keys shape only how the worker works.
 - **Rebalance**: on a `rebalance` line, act at once: fold queued work that turned sequential or shares code into the change others wait on, closing the workers that handed it off, or split what two tasks both change; run unrelated parts at once; keep a wait only for a needed result, and move up the task others wait on; forecast each queue from measured throughput, and when one bounds the finish, move tasks to a fresh worker at the cheapest fitting tier. At the cap the line names, ask the owner to pass it.
 - **Slots**: a scarce resource's slot goes first to the change whose landing unblocks most, batches compatible changes, lasts at most 15 minutes, and follows a simulator proof where one exists.
