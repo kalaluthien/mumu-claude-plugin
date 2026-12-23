@@ -15,7 +15,7 @@ usage: use-landing.py merge <change> <sha>
 usage: use-landing.py check
 usage: use-landing.py queue
 usage: use-landing.py mend <change> <runner>...
-usage: use-landing.py turn <resource> [--alone] -- <command>...
+usage: use-landing.py turn <resource> [--alone | --light] -- <command>...
 usage: use-landing.py abandon <change> <reason>
 usage: use-landing.py accept <change> --owner-said <file>
 usage: use-landing.py find <task>...
@@ -50,10 +50,12 @@ end wakes you. `take-turn <resource> -- <command>` is the same by the name anoth
 a direct call knows its caller's VIRTUAL_ENV only where that leads the PATH. A plain name is a thing of the whole machine, shared by every repository; `repo:<name>` is this repository's.
 `{WHOLE_MACHINE}` is the one that whole checks and release builds of every repository share, and a merge takes it by itself for its check, so start no merge inside a turn.
 With `--alone` it waits for every turn under way on the machine, and none starts beside it. COMMAND runs at nice {TURN_NICE} and is stopped, exit 124, past {TURN_HOURS:g} hours.
+`--light` is for a COMMAND that keeps at most about two cores busy and is no timing; it takes one of the {RUNNER_PLACES} places fixture runners share instead of the turn at `{WHOLE_MACHINE}`: it runs beside
+a whole check at nice {RUNNER_NICE}, waits only for a place or a turn with `--alone`, and shows in no line of the queue; what it starts counts as inside a turn at `{WHOLE_MACHINE}`; while a turn at `{WHOLE_MACHINE}` runs, a session holds one place.
 A stop of `turn` ends COMMAND and all below it, but for a signal the caller ignores, as under `nohup`. However `turn` itself ends, the next in line waits until
 COMMAND has ended too, or its limit is past, with every child that kept the file handles it was given; one that closed them, as those of a Python script are, or that a finished
 COMMAND left behind, holds no turn, so end it yourself. At COMMAND's end a line of `<Claude config>/teamwork/turns/.log.jsonl` keeps the resource, the repository, the command's name alone, the seconds it
-waited, ran and used of the CPU, the machine's load as it began, and whether the limit stopped it.
+waited, ran and used of the CPU, the machine's load as it began, whether the limit stopped it, `light` for one with `--light`, and the `changes` a landing check was for.
 `read` prints a change's record: its branch, base, verdicts and body, then each earlier text. `<change>` is a number or the url `change` printed.
 `accept` keeps the owner's words that a merge with no `approve` verdict stands, so the heartbeat stops naming it; only a manager runs it, with words the owner typed
 or picked in its session.
@@ -89,7 +91,7 @@ import shell  # noqa: E402
 import turns  # noqa: E402
 
 shell.require_values()
-__doc__ = __doc__.format(FIX_VERDICTS=policy.FIX_VERDICTS, HELD_DAYS=policy.HELD_DAYS, WHOLE_MACHINE=policy.WHOLE_MACHINE, TURN_NICE=policy.TURN_NICE, TURN_HOURS=policy.TURN_SECONDS / 3600)
+__doc__ = __doc__.format(FIX_VERDICTS=policy.FIX_VERDICTS, HELD_DAYS=policy.HELD_DAYS, WHOLE_MACHINE=policy.WHOLE_MACHINE, TURN_NICE=policy.TURN_NICE, RUNNER_NICE=policy.RUNNER_NICE, RUNNER_PLACES=policy.RUNNER_PLACES, TURN_HOURS=policy.TURN_SECONDS / 3600)
 BLOCKING = ("code-fault", "failed-scenario", "not-run")
 ENDING = 15  # seconds a closed session's process may outlive its row in herdr
 LISTED = ("fixture-gap", "document", "form", "scope", "release", "other")
@@ -229,7 +231,7 @@ def queue(_options):
 
 
 def turn(options):
-    return turns.run(options.resource, options.command, options.alone)
+    return turns.run(options.resource, options.command, options.alone, options.light)
 
 
 def mend(options):
@@ -309,6 +311,6 @@ def gap(text):
 
 
 shell.command(__doc__, {"add": (add, "<name> <base> <branch>?"), "remove": (remove, "<name>+"), "restore": (restore, "<held>?"), "change": (change, "<branch> <title> <body-file> <base>?"),
-                        "read": (read, "<change>"), "verdict": (verdict, "<class>... --change= --head= --base= --since= --text="), "merge": (merge, "<change> <sha>"), "check": (check, ""), "queue": (queue, ""), "mend": (mend, "<change> <runner>+"), "turn": (turn, "<resource> --alone <command>+"), "abandon": (abandon, "<change> <reason>"), "accept": (accept, "<change> --owner-said=!"), "find": (find, "<task>+"),
+                        "read": (read, "<change>"), "verdict": (verdict, "<class>... --change= --head= --base= --since= --text="), "merge": (merge, "<change> <sha>"), "check": (check, ""), "queue": (queue, ""), "mend": (mend, "<change> <runner>+"), "turn": (turn, "<resource> --alone --light <command>+"), "abandon": (abandon, "<change> <reason>"), "accept": (accept, "<change> --owner-said=!"), "find": (find, "<task>+"),
                         "overlaps": (overlaps, "--ref= <file>..."), "strategy": (strategy, "--ref= --refactor <file>...")},
               types={"change": landing.number_of, "task": number, "text": number, "class": gap})

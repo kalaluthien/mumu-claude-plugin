@@ -45,7 +45,7 @@ usage: replay-landing-queue.py [--case <name>]   (no argument: every one in turn
   knows no such question have it checked, as does a `behind` with a failing exit, and a repository that never answered `behind` is told of no check behind;
   one with no such file lands with none, and one that drops it is told of no check behind either
 - crossed: a change that left its base at two commits is checked even at `behind`, since no one base says what landed since its judge
-- checked-behind: one check on the base covers all that landed with none, a second call ends at once beside it, one inside a turn is refused, and it gives way to a merge that waits for its own check, whose pass covers them, and to another repository's, unless that one is frozen;
+- checked-behind: one check on the base covers all that landed with none, and is logged with them, a second call ends at once beside it, one inside a turn is refused, and it gives way to a merge that waits for its own check, whose pass covers them, and to another repository's, unless that one is frozen;
   a failure that shows again is in `queue` as a fault of the base with the changes it may come from, until a mend lands, also one no runner names, and one that passes when tried again is none
 - older-code: a push to `origin` and the base by code that knows no queue, while a merge has the turn, refuses that merge, which lands when merged again, and loses no commit"""
 import contextlib
@@ -402,6 +402,7 @@ def checked_behind(team, cases):
     hold.unlink()
     passed = ends([first])[0]
     shared = team.checks()
+    logged = json.loads((team.sandbox.config / "teamwork" / "turns" / ".log.jsonl").read_text().splitlines()[-1])["changes"]
     ends([team.merge(three)])
     hold.touch()
     yields = behind()
@@ -449,6 +450,7 @@ def checked_behind(team, cases):
     again, told_loose = team.checks()[0], team.use("queue")
     wrong = [name for name, right in {
         "one check for both": passed[1] == 0 and f"with change {one}, {two}" in passed[0] and shared[::2] == (1, 1),
+        "the log names both": logged == [int(one), int(two)],
         "a second call ends at once": second[1] == 0 and "another call checks" in second[0],
         "it gives way": stopped == 1 and [code for _, code in gave] == [0, 0] and covered[::2] == (3, 2) and "covers all" in gave[1][0],
         "a fault that shows at times is none": retried[1] == 0 and "flaky.py failed once and passed" in retried[0],
@@ -458,7 +460,7 @@ def checked_behind(team, cases):
         "a turn holds none": inside[1] == 2 and "takes the machine's turn itself" in inside[0],
         "it gives way to another repository": other[1] == 0 and (team.work / "other").exists() and again == before + 3,  # the one stopped, the one after it, and its second try of flaky.py
         "a failure no runner names is a fault": unnamed[1] == 1 and "unreached loose.txt" in unnamed[0] and "the base fails .github/check-merge.py, as the check behind" in told_loose}.items() if not right]
-    cases.step("checked-behind", not wrong, f"{wrong}: {passed} {second} {shared} {stopped} {gave} {covered} {retried} {fault} {shown} {mended} {clean} {inside} {other} {before} {again} {unnamed} {told_loose}")
+    cases.step("checked-behind", not wrong, f"{wrong}: {passed} {second} {shared} {logged} {stopped} {gave} {covered} {retried} {fault} {shown} {mended} {clean} {inside} {other} {before} {again} {unnamed} {told_loose}")
 
 
 def older_code(team, cases):

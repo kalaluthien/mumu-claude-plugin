@@ -3,7 +3,7 @@
 A turn's command inherits the lock, so the system frees the place once the last process that holds it ends, however the turn itself ended.
 A plain resource name is the whole machine's, its line kept for the person in `<Claude config>/teamwork/turns/`, one for every repository; `repo:<name>` is
 this repository's, kept beside the merge queue. Every turn also takes a ticket of the machine, which bars nobody but a turn that asked for it alone. LOG keeps what each turn cost.
-A run outside a whole check's turn, such as a fixture runner, takes one of a few places over the machine instead and runs behind that check."""
+A run outside a whole check's turn, such as a fixture runner or a command its caller calls light, takes one of a few places over the machine instead and runs behind that check."""
 import contextlib
 import fcntl
 import json
@@ -139,6 +139,7 @@ class Turn:
 
     def __init__(self, resource, alone, limit, begin):
         self.resource, self.limit, self.begin, self.asked, self.begun, self.cut = resource, limit, begin, time.time(), None, False
+        self.nice, self.about = policy.TURN_NICE, {}  # `about`: what else the log keeps of its commands, such as the changes a check is for
         self.environment = {**os.environ, HELD: f"{ALONE if alone else SHARED} {folder_of(resource)}"} | ({PLACE: "1", "MACHINE_HELD": "1"} if resource == policy.WHOLE_MACHINE else {})
 
     def lost(self):
@@ -157,7 +158,7 @@ class Turn:
         try:
             self.cut = True  # until its command is seen to end
             with shell.stoppable():
-                done = started(["nice", "-n", str(policy.TURN_NICE), *command], self.environment)
+                done = started(["nice", "-n", str(self.nice), *command], self.environment)
             self.cut = False
             return done
         except shell.NoAnswer:
@@ -165,7 +166,7 @@ class Turn:
             raise
         finally:
             log({"at": shell.stamp(), "resource": self.resource, "repository": repository(), "command": name_in(command), "waited": round(began - self.asked, 1),
-                 "ran": round(time.time() - began, 1), "cpu": round(cpu_seconds() - used, 1), "load": round(load, 1), "stopped": stopped})
+                 "ran": round(time.time() - began, 1), "cpu": round(cpu_seconds() - used, 1), "load": round(load, 1), "stopped": stopped, **self.about})
             self.asked = time.time()
             if not self.lost():
                 self.mark()  # so the next does not pass it between two commands
@@ -177,9 +178,37 @@ def places_folder():
     return pathlib.Path(os.environ.get("TEAMWORK_PLACES") or pathlib.Path(pwd.getpwuid(os.getuid()).pw_dir, ".claude", "teamwork", "places"))
 
 
+def one_each():
+    """Whether a turn at the whole machine runs now, beside which a session holds one place: it is read beside the places, since a judge's runs have another Claude config."""
+    return any(one["turn"] and not outlasted(one) for one in tickets(places_folder().parent / FOLDER / policy.WHOLE_MACHINE))
+
+
+def session():
+    """The process id of the session above this process; None outside one, or where the system tells no process, which costs a run no place."""
+    try:
+        return agent.nearest()[0]
+    except (OSError, shell.NoAnswer):
+        return None
+
+
+def admitted(path, line, alone):
+    """Whether the ticket at PATH may run now, by the places' LINE, first come first: each before it that runs or may run takes a place, and with ALONE a session's second waits, keeping nobody behind it."""
+    taken = sum(bool(one["turn"]) for one in line)
+    holders = {one["session"] for one in line if one["turn"] and one.get("session")} if alone else set()
+    for one in line:
+        may = not one["turn"] and one.get("session") not in holders
+        if one["path"] == path:
+            return may and taken < policy.RUNNER_PLACES
+        if may:
+            taken += 1
+            holders |= {one["session"]} if alone and one.get("session") else set()
+    return True  # its file is gone, as with the folder, so nothing is left to wait in
+
+
 @contextlib.contextmanager
-def place(name, stopped=lambda: False):
+def place(name, stopped=lambda: False, cut=None, limit=None):
     """One of the `policy.RUNNER_PLACES` places over the machine for the run NAME, held inside, first come first served; yields the environment that spares what it starts a place of its own.
+    While a turn at the whole machine runs, a session, its judges and other subagents with it, holds one place, so that none fills them all. CUT is as `ticket` takes it, and past LIMIT seconds the place is another's.
     It is no full stop while a whole check runs, since checks may follow each other for hours and a judge must end for anything to land; the run gives way by its nice value instead.
     A run of the whole check in its turn, one a check outside it already bounds, and one of the session that mends a fault of the base, waits for none; a wait ends early, with no place, once STOPPED."""
     if PLACE in os.environ:
@@ -189,18 +218,28 @@ def place(name, stopped=lambda: False):
     folder = places_folder()
     with contextlib.ExitStack() as holding:
         try:
-            _, path = holding.enter_context(ticket(folder, {"run": name, "pid": os.getpid()}))
+            start, path = holding.enter_context(ticket(folder, {"run": name, "pid": os.getpid(), "session": session(), "limit": limit}, cut))
         except OSError:  # a sandbox that may not write there: its run is worth more than its place
-            path = None
+            start = path = None
         looks = 0
-        while path and CHECK_RUNNER not in os.environ and not stopped() and len(ahead := [one for one in tickets(folder) if one["path"] < path]) >= policy.RUNNER_PLACES:
+        while path and CHECK_RUNNER not in os.environ and not stopped():
+            with store.alone(folder):  # so no two take the last place at once
+                if admitted(path, line := [one for one in tickets(folder) if not (one.get("limit") and outlasted(one))], one_each()):
+                    start()
+                    break
             if looks % 10 == 0 and mends():  # asked again now and then, since the mend may be named while its runs wait
+                start()
                 break
             if not looks:
-                holders = ", ".join(f"{one['run']} (pid {one['pid']})" for one in ahead[:policy.RUNNER_PLACES])
-                print(f"{name} waits for one of the machine's {policy.RUNNER_PLACES} places for runs, held by {holders}; {len(ahead) - policy.RUNNER_PLACES} wait before it", file=sys.stderr, flush=True)
+                running = [one for one in line if one["turn"]]
+                holders = ", ".join(f"{one['run']} (pid {one['pid']})" for one in running)
+                print(f"{name} waits for one of the machine's {policy.RUNNER_PLACES} places for runs, one a session while a whole check runs, held by {holders or 'those just started'}; "
+                      f"{sum(one['path'] < path and not one['turn'] for one in line)} wait before it", file=sys.stderr, flush=True)
             looks += 1
             time.sleep(0.5)
+        else:
+            if path and not stopped():
+                start()  # let in without a wait, it still counts for those after it
         yield {PLACE: "1"}
 
 
@@ -258,8 +297,28 @@ def hold(resource, by, command, limit, alone=False):
         yield turn
 
 
-def run(resource, command, alone):
-    """Runs COMMAND once the turn at RESOURCE is this session's, with the machine to itself when ALONE; its exit code."""
+@contextlib.contextmanager
+def beside(resource, by, command, limit):
+    """The `Turn` of a light COMMAND of the session BY, held inside: a place at the whole machine in place of its line, so that a turn there bars it only when that one asked to be alone.
+    It asks for its place once none does, or those that wait would hold the places that a run in the lone turn needs."""
+    fields = {"resource": resource, "by": by, "alone": False, "limit": limit, "command": name_in(command)}
+    asked, turn = time.time(), None
+
+    def cut():
+        return turn is not None and turn.cut
+    with wait(machine_folder() / MACHINE, fields, lambda one: one["alone"] and not outlasted(one),
+              lambda ahead: print(f"a light command waits for {', '.join(map(name_of, ahead))}", file=sys.stderr, flush=True), cut) as begin, \
+         place(name_in(command), cut=cut, limit=limit) as spared:
+        turn = Turn(resource, False, limit, begin)
+        turn.asked, turn.nice, turn.about = asked, 0, {"light": True}  # `place` lowered this process already
+        turn.environment = {**os.environ, **spared, HELD: turn.environment[HELD]}  # so a turn asked for inside cannot wait for this one
+        yield turn
+
+
+def run(resource, command, alone, light=False):
+    """Runs COMMAND once the turn at RESOURCE is this session's, with the machine to itself when ALONE, or in a place beside that turn when LIGHT; its exit code."""
+    if light and (alone or resource != policy.WHOLE_MACHINE):
+        raise model.Refused(f"`--light` is for a command beside the turn at {policy.WHOLE_MACHINE}, so it goes with no other resource and not with `--alone`")
     folder = folder_of(resource)  # a wrong name told first
     kept, _, held = os.environ.get(HELD, "").partition(" ")
     if held:  # a command waiting inside its own turn for another would let two of them wait on each other for ever
@@ -268,7 +327,7 @@ def run(resource, command, alone):
         with shell.stoppable():
             return start(["nice", "-n", "0", *command], callers(os.environ))  # lowered already, and `nice` gives its codes here too
     try:
-        with hold(resource, agent.writer().name, command, most() + GRACE, alone) as turn:
+        with beside(resource, agent.writer().name, command, most() + GRACE) if light else hold(resource, agent.writer().name, command, most() + GRACE, alone) as turn:
             return turn.run(command, lambda argv, environment: start(argv, callers(environment), most()))
     except shell.NoAnswer as e:
         print(e, file=sys.stderr, flush=True)

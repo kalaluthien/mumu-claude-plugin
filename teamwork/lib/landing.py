@@ -891,6 +891,7 @@ def check_behind(writer):
 def checked_behind(name, before, at, changes, machine):
     """The words for a pass of CHECK_HOOK on AT, the tip of the base NAME, over BEFORE, the commit last covered, for the CHANGES since; a failed runner is tried again, alone and under load."""
     whose = f"change {', '.join(changes)}" if changes else "a commit no change landed"
+    machine.about = {"changes": [int(change) for change in changes]}
     done, words = run_hook(None, before, at, machine, started=yielding), ""
     if done.returncode:
         runners, loose = failures(done.stdout)
@@ -1029,6 +1030,7 @@ def merge(number, sha, writer, holds_now):
             start(**{"with": others})
             try:
                 if checks:
+                    machine.about = {"changes": [number, *others]}
                     check(number, base, last, machine)
                 refused = None
             except LookupError as e:

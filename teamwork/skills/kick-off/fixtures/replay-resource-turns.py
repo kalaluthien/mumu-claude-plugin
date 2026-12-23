@@ -24,13 +24,19 @@
 - `merge`: the check of a merge waits for a whole check of another repository, saying whose, `queue` showing it as waiting meanwhile, runs in a turn of its own at nice 10, which outlasts
   the check's own limit, takes in a merge that asked meanwhile, and is logged (`waits`), and no merge behind passes it while it waits (`unpassed`); a merge started
   inside a turn is refused (`inside`); one asked to stop ends its check with it, and the next turn runs (`ended`);
-  one killed by SIGKILL keeps the turn until its check ends (`kept`).
+  one killed by SIGKILL keeps the turn until its check ends (`kept`), and the check's line in the log names every change it was for (`named`);
+- `light-beside`: while a merge's check holds `machine`, a light one of another session starts at once at nice 19 and is logged as light (`beside`), a second of one session waits until its first ended (`one-each`) or
+  that turn did (`turn-ended`), a fifth waits for a place (`fifth`), one whose turn was killed keeps its place until its command ends (`killed`); none starts beside a command with `--alone`, nor that beside a light one (`quiet`), and those that wait for it hold no place that a runner needs (`no-place-idle`);
+  the check's line in the log names its change (`logged`); of many sessions one waits for its own place alone and keeps no other behind it, and no two take the last place as the check ends (`crowd`);
+  a run where the system tells no process takes a place too, and one past its limit goes to the next (`past-limit`);
+  a light command at another resource, or alone, is refused, as is a turn at another resource inside one, while one at the machine runs (`words`); `take-turn --help` says what light means (`help`).
 
 usage: replay-resource-turns.py [--case <name>]"""
 import contextlib
 import json
 import os
 import pathlib
+import shlex
 import signal
 import sys
 import time
@@ -371,7 +377,8 @@ while pathlib.Path({hold!r}).exists():
 """
 
 
-def merge_case(turns, cases):
+def approve(turns, *names):
+    """For each of NAMES a worktree, change and head approved in `here`, whose base moved since, so that a merge runs CHECK, which notes itself and stays while `hold` is there."""
     sandbox = turns.sandbox
 
     def commit(tree, name, text):
@@ -394,11 +401,17 @@ def merge_case(turns, cases):
         change = use("change", f"{name}-worker", "Probe", replay_probe.write_text(turns.work, "body.md", "Probe change. Closes #1.\n"), cwd=tree).rsplit("/", 1)[-1]
         use("verdict", "--change", change, "--head", head, "--base", base, cwd=tree)
         return tree, change, head
+    changes = [approved(name) for name in names]
+    commit(turns.here, "moved.txt", "moved\n")
+    return changes
+
+
+def merge_case(turns, cases):
+    sandbox = turns.sandbox
 
     def merges(change, head):
         return [int(pid) for pid in replay_probe.sh("pgrep", "-f", f"use-landing.py merge {change} {head}", cwd=turns.work, environment=sandbox.environment, check=False).stdout.split()]
-    (tree, change, head), (beside, second, tip), (last, third, end) = approved("part"), approved("beside"), approved("last")
-    commit(turns.here, "moved.txt", "moved\n")  # so the merge runs the check
+    (tree, change, head), (beside, second, tip), (last, third, end) = approve(turns, "part", "beside", "last")
     turns.ask("a-worker", "machine", cwd=turns.there)
     turns.until(lambda: "a-worker start" in turns.notes())
     inside = sandbox.python(USE_LANDING, "turn", "tablet", "--", USE_LANDING, "merge", change, head, cwd=tree)
@@ -428,6 +441,7 @@ def merge_case(turns, cases):
     cost = turns.costs()[-1]
     cases.step("waits", told and waited and code == 0 and turns.notes()[1:] == ["a-worker end", f"check nice {lowered()} in machine of [3630.0]"] and cost["command"] == "check-merge.py" and cost["waited"] >= 1
                and (turns.here / "part.txt").exists() and (turns.here / "beside.txt").exists(), f"{turns.said('merge')}; {turns.notes()}; {cost}")
+    cases.step("named", sorted(cost["changes"]) == sorted([int(change), int(second)]), cost)
     hold = replay_probe.write_text(turns.work, "hold", "")
     stopped = sandbox.start([USE_LANDING, "merge", third, end], turns.work / "last.log", cwd=last)
     turns.started.append(stopped)
@@ -460,6 +474,150 @@ def merge_case(turns, cases):
     cases.step("kept", held and freed, f"{held} {freed}; {turns.notes()}")
 
 
+# many sessions at once in one process, a thread each, on places of their own: how many hold one while the check runs, and as it ends in the moment that the last place is given
+CROWD = """import json, threading, time, agent, turns
+me, inside, seen, check, late = threading.local(), [], [], [True], threading.Event()
+agent.nearest = lambda: (me.name, [])
+turns.one_each = lambda: check[0]
+real = turns.admitted
+def admitted(path, line, alone):
+    may = real(path, line, alone)
+    if may and me.name == 4:
+        check[0] = False
+        time.sleep(1.5)  # three looks of those who wait
+    return may
+turns.admitted = admitted
+def run(name):
+    me.name = name
+    with turns.place(str(name), late.is_set):
+        if not late.is_set():
+            inside.append(name)
+            late.wait()
+def start(*names):
+    for name in names:
+        threading.Thread(target=run, args=(name,)).start()
+        time.sleep(0.3)
+start(1, 1, 1, 1, 1)
+start(2, 3)
+time.sleep(1)
+seen.append(sorted(inside))
+start(4)
+time.sleep(3)
+seen.append(sorted(inside))
+late.set()
+print(json.dumps(seen))"""
+
+
+# where the system tells no process, five runs whose places last a second each hold one all the same, so that the fifth waits, and gets the first one that is past its limit
+PAST = """import threading, time, agent, shell, turns
+def nearest():
+    raise shell.NoAnswer("ps") if threading.current_thread().name == "no-answer" else FileNotFoundError("ps")
+agent.nearest = nearest
+over = threading.Event()
+def hold():
+    with turns.place("long", limit=1):
+        over.wait()
+for name in ("no-answer", "missing", "missing", "missing"):
+    threading.Thread(target=hold, name=name).start()
+while sum(bool(one["turn"]) for one in turns.tickets(turns.places_folder())) < 4:
+    time.sleep(0.01)
+began = time.monotonic()
+with turns.place("fifth"):
+    print("waited" if time.monotonic() - began > 0.4 else "at once")
+over.set()"""
+
+
+def light_case(turns, cases):
+    """Each light command below is one of a session of its own, a stand-in `claude`, on places beside the scratch turns."""
+    places = turns.sandbox.config / "teamwork" / "places"
+    turns.sandbox.environment = {key: value for key, value in turns.sandbox.environment.items() if key not in ("TEAMWORK_PLACE", "CHECK_RUNNER", "MACHINE_HELD")} | {"TEAMWORK_PLACES": str(places)}
+    noted = 'echo "$0 nice $(ps -o nice= -p $$ | tr -d " ")" >> "$1"; ' + COMMAND
+
+    def light(*labels):
+        """One session that starts a light command for each of LABELS at once."""
+        asks = [shlex.join(map(str, [USE_LANDING, "turn", "machine", "--light", "--", "sh", "-c", noted, label, turns.log, turns.work / f"{label}.go", "0"])) + f" 2> {turns.work}/{label}.log &" for label in labels]
+        turns.started.append(run := turns.sandbox.start(replay_probe.as_claude(["/bin/sh", "-c", "\n".join([*asks, "wait"])], ["--name", labels[0]], turns.work / "stand-in"), turns.work / f"{labels[0]}-session.log"))
+        return run
+
+    def begun(*labels):
+        return turns.until(lambda: all(f"{label} start" in turns.notes() for label in labels))
+
+    def waits(label, word):
+        told = turns.until(lambda: word in said(label) or f"{label} start" in turns.notes())
+        time.sleep(1.5)  # three looks of the one waiting
+        return told and f"{label} start" not in turns.notes()
+
+    def said(label):
+        return (turns.work / f"{label}.log").read_text() if (turns.work / f"{label}.log").exists() else ""
+    crowd = turns.sandbox.python("-c", CROWD, PYTHONPATH=ROOT / "lib", TEAMWORK_PLACES=turns.work / "crowd")
+    cases.step("crowd", crowd.stdout == "[[1, 2, 3], [1, 2, 3, 4]]\n", crowd)
+    past = turns.sandbox.start([sys.executable, "-c", PAST], turns.work / "past.log", PYTHONPATH=ROOT / "lib", TEAMWORK_PLACES=turns.work / "past")
+    turns.started.append(past)
+    turns.until(lambda: past.poll() is not None)
+    said_past = (turns.work / "past.log").read_text()
+    cases.step("past-limit", past.poll() == 0 and said_past.endswith("waited\n"), said_past)
+    hold, [(tree, change, head)] = replay_probe.write_text(turns.work, "hold", ""), approve(turns, "part")
+    turns.started.append(check := turns.sandbox.start([USE_LANDING, "merge", change, head], turns.work / "merge.log", cwd=tree))
+    turns.until(lambda: any(note.startswith("check nice") for note in turns.notes()))
+    light("one")
+    beside = begun("one") and check.poll() is None and "one nice 19" in turns.notes() and not said("one")
+    pair = light("two", "twin")
+    turns.until(lambda: {"two start", "twin start"} & set(turns.notes()))
+    first, second = ("two", "twin") if "two start" in turns.notes() else ("twin", "two")
+    held = waits(second, "waits for one of")
+    turns.release(first)
+    cases.step("one-each", held and begun(second), f"{turns.notes()}; {said(second)}")
+    light("three")
+    light("four")
+    filled = begun("three", "four")
+    light("five")
+    cases.step("fifth", filled and waits("five", "waits for one of"), f"{turns.notes()}; {said('five')}")
+    turns.release("one", second)
+    beside = beside and begun("five") and pair.wait(WAIT) == 0
+    turns.until(lambda: len(turns.costs()) >= 3)
+    cost = next(line for line in turns.costs() if line.get("light"))
+    cases.step("beside", beside and cost["resource"] == "machine" and cost["command"] == "sh", f"{turns.notes()}; {said('one')}; {turns.costs()}")
+    light("both", "other")
+    turns.until(lambda: {"both start", "other start"} & set(turns.notes()))
+    late = next(name for name in ("both", "other") if f"{name} start" not in turns.notes())
+    held = waits(late, "waits for one of")
+    turns.release("three")
+    turns.until(lambda: "three end" in turns.notes())
+    held = held and waits(late, "waits for one of")  # a place is free, yet its session has one
+    hold.unlink()
+    held = check.wait(WAIT) == 0 and held
+    cases.step("logged", [line["changes"] for line in turns.costs() if line["command"] == "check-merge.py"] == [[int(change)]], turns.costs())
+    cases.step("turn-ended", held and begun(late), f"{turns.notes()}; {said(late)}")
+    light("last")
+    held = waits("last", "waits for one of")
+    killed = replay_probe.sh("pgrep", "-f", f"use-landing.py turn machine --light -- sh -c .* four {turns.log}", cwd=turns.work, environment=turns.sandbox.environment, check=False).stdout.split()
+    for pid in killed:
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(int(pid), signal.SIGKILL)
+    held = held and killed and waits("last", "waits for one of")
+    turns.release("four")
+    cases.step("killed", held and begun("last"), f"{turns.notes()}; {said('last')}")
+    quiet = turns.ask("b-worker", "machine", "--alone")
+    time.sleep(1.5)
+    held = "b-worker start" not in turns.notes()
+    turns.release("both", "other", "last", "five")
+    held = held and begun("b-worker")
+    more = ["after", "after2", "after3", "after4"]
+    for name in more:
+        light(name)
+    held = held and all(waits(name, "a light command waits for machine by b-worker") for name in more)
+    turns.started.append(runner := turns.sandbox.start([sys.executable, "-c", "import turns\nwith turns.place('a runner'): print('in')"], turns.work / "runner.log", PYTHONPATH=ROOT / "lib"))
+    cases.step("no-place-idle", turns.until(lambda: runner.poll() == 0) and "b-worker end" not in turns.notes(), (turns.work / "runner.log").read_text())
+    turns.release("b-worker", *more)
+    cases.step("quiet", held and quiet.wait(WAIT) == 0 and begun("after"), f"{turns.notes()}; {said('after')}")
+    wrong = [turns.sandbox.run([TAKE_TURN, *words, "--", "echo", "ran"]) for words in (("tablet", "--light"), ("machine", "--light", "--alone"))]
+    inner = turns.sandbox.run([TAKE_TURN, "machine", "--light", "--", TAKE_TURN, "machine", "--", "echo", "ran"])
+    other = turns.sandbox.run([TAKE_TURN, "machine", "--light", "--", TAKE_TURN, "tablet", "--", "echo", "ran"])
+    told = turns.sandbox.run([TAKE_TURN, "--help"]).stdout
+    cases.step("help", "two cores" in told and "waits only for a place" in told, told)
+    cases.step("words", other.returncode == 2 and "ran" not in other.stdout and all(done.returncode == 2 and "--light" in done.stderr and "ran" not in done.stdout for done in wrong) and (inner.returncode, inner.stdout) == (0, "ran\n"), f"{wrong}; {inner}; {other}")
+
+
 def lives(pid):
     try:
         os.kill(pid, 0)
@@ -468,7 +626,7 @@ def lives(pid):
     return True
 
 
-GROUPS = {"line": line_case, "lost": lost_case, "limit": limit_case, "cost": cost_case, "merge": merge_case}
+GROUPS = {"line": line_case, "lost": lost_case, "limit": limit_case, "cost": cost_case, "merge": merge_case, "light-beside": light_case}
 
 
 def main(args):
