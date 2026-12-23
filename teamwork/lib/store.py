@@ -95,12 +95,11 @@ class Ref:
         """Derives what a subclass keeps beside `files`, which just changed."""
 
     def derived(self, key, build):
-        """BUILD's result, kept per KEY until the files change, but built anew inside a change, whose staged files it must see."""
-        if self.pending is not None:
-            return build()
-        if key not in self.memo:
-            self.memo[key] = build()
-        return self.memo[key]
+        """BUILD's result, kept per KEY until the files change or the running change stages one, so it always sees what is staged."""
+        memo = self.staged_memo if self.pending else self.memo
+        if key not in memo:
+            memo[key] = build()
+        return memo[key]
 
     def read(self, path):
         if self.pending is not None and path in self.pending:
@@ -111,6 +110,7 @@ class Ref:
 
     def stage(self, path, text):
         self.pending[path] = text
+        self.staged_memo = {}  # read only once a file is staged
 
     def write(self, change):
         """CHANGE's result, its staged files kept as one commit; a change made inside another joins it."""
