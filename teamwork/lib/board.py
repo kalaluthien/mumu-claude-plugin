@@ -451,22 +451,27 @@ def open_tasks(scope=None):
 
 
 def wait_blockers(numbers, open_ones):
-    """Each of the open tasks NUMBERS and their open parts, mapped to the tasks it depends on that are not closed as completed; None when a read failed."""
-    found = {number: blockers(number) for task in numbers for number in [task, *model.parts(open_ones[task]["body"])] if number in open_ones}
+    """Each of the open tasks NUMBERS and every open part below them, mapped to the tasks it depends on that are not closed as completed; None when a read failed."""
+    left, found = [number for number in numbers if number in open_ones], {}
+    while left:
+        if (number := left.pop()) not in found:
+            found[number] = blockers(number)
+            left += [part for part in model.parts(open_ones[number]["body"]) if part in open_ones]
     return None if None in found.values() else found
 
 
 def feed_read(scope, since):
-    """The reports posted since SINCE on SCOPE's open roots and parents, and on its tasks closed now, the last only, as (task, comment); None when a read failed."""
+    """The reports posted since SINCE on SCOPE's open roots and parents, and on its tasks closed now, the last only, and each change of course midway on any, as (task, comment); None when a read failed."""
     touched, posted = tasks("all", scope, comments=False, since=since), comments_since(since)
     if touched is None or posted is None:
         return None
-    by = {task["number"]: task for task in touched if task["state"] != "open" or task["parent"] is None or model.parts(task["body"])}
+    every = {task["number"]: task for task in touched}
+    by = {number: task for number, task in every.items() if task["state"] != "open" or task["parent"] is None or model.parts(task["body"])}
     # `since` matches an edit too, so an old comment is left out by its creation time; a worker's own step reports are no news
-    found = [(by[number], comment) for number, comment in posted if number in by and comment["created"] >= since and comment["kind"] == "report"
-             and not model.first_line(comment).startswith((model.CRITERIA_REPORT, "task filed"))]
+    found = [(every[number], comment) for number, comment in posted if (number in by or number in every and model.turned(comment["line"])) and comment["created"] >= since
+             and comment["kind"] == "report" and not model.first_line(comment).startswith((model.CRITERIA_REPORT, "task filed", model.MIDWAY + model.GO_ON))]
     last = {task["number"]: comment["url"] for task, comment in found}
-    return [(task, comment) for task, comment in found if task["state"] == "open" or last[task["number"]] == comment["url"]]
+    return [(task, comment) for task, comment in found if task["state"] == "open" or last[task["number"]] == comment["url"] or model.turned(comment["line"])]
 
 
 def scope_of(manager):
@@ -475,7 +480,8 @@ def scope_of(manager):
 
 
 def heartbeat_read(me, manager, since=None):
-    """What a manager's or worker's gaps need from the board, read once and kept until something changed; None when a read failed. SINCE adds a manager's feed."""
+    """What a manager's or worker's gaps need from the board, read once and kept until something changed; None when a read failed. SINCE adds a manager's feed, and to a worker's the comments on
+    every task since then, closed ones too, as `posted`."""
     try:
         scope = scope_of(me) if manager else None
     except LookupError:
@@ -484,6 +490,7 @@ def heartbeat_read(me, manager, since=None):
     everything = open_tasks() if scope else found  # a worker may hold a task outside the project's folder
     pulls = landing.pulls("closed", limit=50) if manager else landing.pulls("open")
     feed = feed_read(scope, since) if manager and since else []
+    posted = comments_since(since) if since and not manager else []
     if found is None or everything is None or pulls is None or feed is None:
         return None
     every = {task["number"]: task for task in [*everything, *found]}
@@ -491,7 +498,7 @@ def heartbeat_read(me, manager, since=None):
     for pull in [] if manager else (pull for pull in pulls if model.owns(me["name"], pull["headRefName"])):
         pull["conflicts"] = landing.conflicts(pull["number"])  # the list read lacks mergeability
     return None if waits is None else {"found": found, "everything": everything, "prs": [pull for pull in pulls if not manager or pull["mergedAt"]],
-                                       "feed": feed, "blockers": waits, "scoped": scope is not None,
+                                       "feed": feed, "posted": [comment for _, comment in posted], "blockers": waits, "scoped": scope is not None,
                                        "changed": {number for entry in landing.records(skip=True) or [] for number in rules.cited(entry)} if manager else set()}
 
 

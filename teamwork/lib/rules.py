@@ -1,6 +1,6 @@
 """The team's pure control, each rule a function of `model` values and of what a caller read, never reading anything itself:
 - the task board: `tree(nodes, live)` the open tasks in reading order, `layout` its rows laid out by display cells, `counts` the lines above them
-- the heartbeat: `manager_gaps` and `worker_gaps`, each gap a line naming the act that closes it, `goals`, `change_line`, `parent_lines`, `rebalance_lines`, `uneven_line`
+- the heartbeat: `manager_gaps` and `worker_gaps`, each gap a line naming the act that closes it, `goals`, `change_line`, `parent_lines`, `midway_line`, `rebalance_lines`, `uneven_line`
 - the write gate `write_refusals`, by the one table `MAY` of which role may write which kind of record
 - the approval carry of a change: `approved`, `sent_back_after`, `cited`
 - the time estimate: `group`, `bounds`, `total_range`, `restart_hours`, `durations`
@@ -425,6 +425,39 @@ def worker_gaps(me, data, clock, epoch, waited, read_of, above, first, limits):
                      "commit your work, post `REPORTED:` with where it stands and what the answer decides, then close yourself as worker.md's Long wait says; "
                      "your manager starts a fresh worker once the owner answers")
     return lines + [f"rebase #{pull['number']}: it conflicts with its base" for pull in data["prs"] if model.owns(name, pull["headRefName"]) and pull.get("conflicts")]
+
+
+def held_since(task, name):
+    """When NAME came to hold TASK, by the first of the latest holders records that all name it."""
+    since = None
+    for _, fields, comment in model.records(task):
+        if "holders" in fields:
+            since = (since or comment["created"]) if name in fields["holders"] else None
+    return since
+
+
+def midway_line(me, data, epoch, told, limits):
+    """The line that asks the worker ME to look at its work midway: `midway` seconds after it took the oldest task it can work on, last recorded a look or was TOLD (an epoch);
+    None before, and while the newest verdict on a change of its own approves, since only the merge is left. A task with no criterion of its own whose open parts all wait or sit with others waits on them."""
+    name, open_tasks = me["name"], {task["number"]: task for task in data["found"]}
+
+    def workable(task):
+        if waiting(task, open_tasks, data["blockers"]) or model.status(task).asking:
+            return False
+        parts = [open_tasks[number] for number in model.parts(task["body"]) if number in open_tasks]
+        return not parts or bool(model.criteria(task["body"])) or any((holds(part, name) or not any(model.holder_values(part)[-1:])) and workable(part) for part in parts)  # a part nobody holds is this worker's to start
+    held = [task for task in data["found"] if holds(task, name) and workable(task)]
+    if not held or any(model.owns(name, pull["headRefName"]) and pull.get("ready") for pull in data["prs"]):
+        return None
+    # read from every task, since a look on a task closed since still counts
+    looks = [comment["created"] for comment in data["posted"] if comment["kind"] == "report" and comment["author"] == name and comment["line"].startswith(model.MIDWAY)]
+    since = max(min(model.seconds(held_since(task, name)) for task in held), told, *map(model.seconds, looks))
+    if epoch - since < limits["midway"]:
+        return None
+    numbers = " ".join(f"#{task['number']}" for task in held)
+    return (f"midway {numbers}: {limits['midway'] / 3600:g} hours without a look at the whole: read each one's Goal and binding decisions again by `use-board.py read`, weigh what you learned and what is left, "
+            f"and record on the task it is about `comment <task> --reported \"{model.MIDWAY}<{model.GO_ON}, pivot, split or stop>; <why, and what comes next>\"`; "
+            "go on, or pivot or split inside the Goal, at once; a stop, or a pivot that changes the Goal or gives up a criterion, asks your manager by `--blocked` first, since the look alone stops nothing")
 
 
 # --- the write gate

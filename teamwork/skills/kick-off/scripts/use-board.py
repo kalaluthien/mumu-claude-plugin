@@ -176,6 +176,9 @@ def comment(options):
         raise model.Refused("give one of `--blocked '<question>'` or `--reported '<line>'`")
     text = composed("comment", *((model.ASK, options.blocked, "--blocked") if asking else (model.INFORM, options.reported, "--reported")), options.text)
     found = [] if asking or not (options.asks or options.option or options.again) else ["`--asks`, `--option` and `--again` go only on a question, `--blocked '<question>'`"]
+    line = text.partition(": ")[2]  # as posted, since `--text` may carry it
+    if not asking and line.startswith(model.MIDWAY.rstrip()) and not model.MIDWAY_LINE.match(line):
+        found.append(f"a look midway opens `{model.MIDWAY}`, one of `{model.GO_ON}`, `pivot`, `split` or `stop`, then `; ` and why, so another session reads what you chose")
     if options.asks and len(options.option) < 2:
         found.append("a question to the owner offers two answers or more, each as `--option '<answer>'`, since the owner answers with a number")
     if options.again is not None:

@@ -11,7 +11,8 @@ a team session signals a change or 15 minutes pass, and polls every TEAMWORK_MON
 A worker whose merge waits behind one it conflicts with gets a `rebase` line at the next poll.
 Limits, each `TEAMWORK_<NAME>_SECONDS`: a team run with no CPU for STUCK ({stuck}) prints `stuck`, a `run-criteria.py` run past SLOW ({slow}) `slow`, a worker's turn at a shared
 resource past TURN ({turn}) `overlong`, a worker
-whose every task waits on the owner for CLOSE_WAIT ({close_wait}) `close`, and a report or event waits up to BATCH ({batch}) so changes inside it share one `changed` line.
+whose every task waits on the owner for CLOSE_WAIT ({close_wait}) `close`, one with no look at its work for MIDWAY ({midway})
+`midway`, though not while its background work runs, and a report or event waits up to BATCH ({batch}) so changes inside it share one `changed` line.
 One `rebalance` line at most names a worker that worked most of its last hours and holds tasks it has not begun, and one with time, both by their transcripts, read every 15 minutes.
 A failed host or board read prints nothing and keeps what was shown; an unexpected error prints one `error heartbeat:` line per message and polling goes on.
 The lines say what each gap is and the act that closes it; confirm a line before a costly act, since a read may lag a write."""
@@ -47,6 +48,7 @@ def main(options):
     polls, limits, errors = options.polls, shell.limits(), set()
     shown, fresh = set(), True  # what the last poll printed, and whether the kept state starts over
     alone, alone_at, alone_signal = None, 0.0, 0  # the tasks a manager with no live worker reads, to tell a finished team from a lost one
+    told = 0.0  # when the last `midway` line went out, so one line asks for one look
     gone = False  # whether the manager-gone line is out, so it prints again only after a manager came back
 
     def report(e):  # a monitor that exits is never started again, so an unforeseen fault is one line and the next poll runs
@@ -92,7 +94,7 @@ def main(options):
                         now, seen = time.time(), shell.signal_stamp()  # taken before the read, so a write during it still differs
                         since = shell.stamp(read_at - SKEW) if read_at else None  # a first read feeds nothing old
                         if data is None or board.changed_since(since) or landing.changed_since(since):
-                            data = board.heartbeat_read(me, manager, since) or data
+                            data = board.heartbeat_read(me, manager, since if manager else shell.stamp(now - limits["midway"])) or data
                             read_at, signal = (now, seen) if data is not None else (read_at, signal)
                     if data is not None and manager:
                         if time.time() - hours_at >= HOURS_REFRESH:
@@ -104,6 +106,10 @@ def main(options):
                         first = False
                         # read at each poll, since a merge that joins the queue changes no record
                         lines += landing.clash_lines(me["name"])
+                        look = rules.midway_line(me, data, time.time(), told, limits)
+                        if look and not agent.background((me.get("agent_session") or {}).get("value")):
+                            told = time.time()
+                            lines.append(look)
                 except Exception as e:
                     report(e)
                 for line in lines or []:  # a failed read (None) keeps what was shown, so the next poll repeats nothing

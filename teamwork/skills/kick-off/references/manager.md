@@ -34,7 +34,7 @@ Tell the owner, in one line of your next reply, each limit that touches what the
 
 ## Rules
 
-- **Owner's words**: record them by `decide --by owner --owner-said <file>`, one sentence and the file holding them as typed; a worker alone edits the Goal and criteria of a task it holds, and you `edit` only a root's summary line and title.
+- **Owner's words**: record them by `decide --by owner --owner-said <file>`, one sentence and the file holding them as typed; before a decision that changes how the team works, run `use-board.py recall` with the rule's own words and read what the owner said there; a worker alone edits the Goal and criteria of a task it holds, and you `edit` only a root's summary line and title.
 - **Task review**: when a worker sends a task's url, review it at once while the worker builds: its Goal reads the root's words ambitiously, neither narrowed nor widened, and keeps each **limit**, each criterion fails at the base, none proves only what another proves, and none passes on work that bends the intent; `decide` each gap; a wider option goes to the owner. Review a worker's follow-up the same way before you route it.
 - **Swap up**: when a worker asks as a criterion failed alike or, no part landing alone, a judge returned `fix`, as often as `use-session.py policy` counts, `branch` `<task>-<model>-worker` from its branch, the one exception to **Build on the base**, `decide` the swap with `--holders` the new name, `start` it one tier up and `close` the old one; past the top, ask the owner.
 - **Order**: when two workers touch the same files and no `rebalance` line folds them, land the one others wait on first and `depend <later> --depends <earlier>`; when two tasks fail one check, `decide` which owns the fix.

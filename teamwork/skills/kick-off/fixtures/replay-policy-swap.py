@@ -33,7 +33,7 @@ VALUES, PROSE, CODE = "lib/policy.py", f"{SKILL}/references/policy.md", f"{SKILL
 MODULES = (VALUES, PROSE, *(f"{SKILL}/{name}" for name in ("references/check.md", "references/check/", "references/recall.md", "references/estimation.md", "references/cleanup.md",
                                                            "assets/handoff-worker-prompt.md")))
 OTHER = {"TITLE_CHARS": 60, "SENTENCE_WORDS": 25, "SENTENCE_MIN_WORDS": 7, "CRITERIA": 2, "STEERING_WORDS": 5, "CHECK_SECONDS": 5, "MEND_SECONDS": 1801, "LIVE_RUNS": 0, "FIX_VERDICTS": 2, "SAME_FAILS": 3, "WHOLE_CHECK": "costly-probe.py", "COMPACT_WINDOW": 123456, "LIVE_WORKERS": 1, "MANAGER": ("model-m", "max"), "TIERS": {"deep": "model-d"},
-         "LIMITS": {"stuck": 901, "slow": 3601, "close_wait": 3602, "batch": 301, "turn": 3603}}
+         "LIMITS": {"stuck": 901, "slow": 3601, "close_wait": 3602, "batch": 301, "turn": 3603, "midway": 10801}}
 MANAGER = replay_probe.agent("x-manager", 1)
 WORKER = {"pane": None, "claude": ["--name", "probe-worker"]}
 CHECK = "1. [check] **The probe prints PASS when it runs**: `{}` prints `PASS`; on base `FAIL`; covers: `probe.py`.\n"

@@ -13,6 +13,9 @@ import policy
 ASK, ANSWER, INFORM = "BLOCKED", "DECIDED", "REPORTED"
 # the line run-criteria.py opens its table with after `REPORTED: `, a step of the worker's own work the owner's lines leave out
 CRITERIA_REPORT = "criteria at "
+# the line a worker's look midway through its work opens with, then what it chose and why; `go on` is a step of its own work too
+MIDWAY, GO_ON = "midway: ", "go on"
+MIDWAY_LINE = re.compile(re.escape(MIDWAY) + rf"(?:{GO_ON}|pivot|split|stop); \S")
 KEYWORDS = (ASK, ANSWER, INFORM)
 KIND_KEYWORDS = {"question": ASK, "report": INFORM, "decision": ANSWER, "event": ANSWER}
 KEYED = re.compile(r"(" + "|".join(KEYWORDS) + r"):( ?)([^\n]*)")
@@ -281,6 +284,11 @@ def shown(comment):
 def keyword(text):
     found = EXACT_KEYWORD.match(text or "")
     return found and found.group(1)
+
+
+def turned(line):
+    """Whether a report's LINE records a look that chose to leave the way the work was on."""
+    return line.startswith(MIDWAY) and not line.startswith(MIDWAY + GO_ON)
 
 
 def first_line(comment):

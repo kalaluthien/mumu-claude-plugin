@@ -1016,12 +1016,13 @@ def approved_once(entry):
 
 
 def pulls(state="open", limit=None, branch=None):
-    """Changes as `number`, `headRefName`, `headRefOid`, `mergedAt` and, for a record, `approved`, true too once the owner accepted it, newest first, with merged pull requests whose branch this repository still holds at
+    """Changes as `number`, `headRefName`, `headRefOid`, `mergedAt` and, for a record, `approved`, true too once the owner accepted it, and `ready`, whether its newest verdict approves, newest first, with merged pull requests whose branch this repository still holds at
     that head unless STATE is open; None outside a repository."""
     found = records(skip=True)
     if found is None:
         return None
     local = [{"number": entry["number"], "headRefName": entry["headRefName"], "mergedAt": entry.get("mergedAt"), "approved": approved_once(entry) or "accepted" in entry,
+              "ready": [kept["verdict"] for kept in entry["verdicts"]][-1:] == [model.Verdict.APPROVE],
               "headRefOid": entry.get("headRefOid") or tip(f"refs/heads/{entry['headRefName']}")}
              for entry in sorted(found, key=lambda entry: (entry["updatedAt"], entry["number"]), reverse=True)
              if state in ("all", entry["state"].lower()) and branch in (None, entry["headRefName"])]
