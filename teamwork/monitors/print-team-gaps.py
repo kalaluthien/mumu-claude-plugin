@@ -6,7 +6,7 @@
 
 usage: print-team-gaps.py [--polls <n>]
 
-It takes the session's role from herdr and watches while a worker lives for a manager, always for a worker, never for another session; it reads the board when
+It takes the session's role from herdr and watches while a worker lives, or one that held a task is gone, for a manager, always for a worker, never for another session; it reads the board when
 a team session signals a change or 15 minutes pass, and polls every TEAMWORK_MONITOR_POLL seconds. A manager at the repository root gets every folder's lines.
 Limits, each `TEAMWORK_<NAME>_SECONDS`: a team run with no CPU for STUCK ({stuck}) prints `stuck`, a `run-criteria.py` run past SLOW ({slow}) `slow`, a worker
 whose every task waits on the owner for CLOSE_WAIT ({close_wait}) `close`, and a report or event waits up to BATCH ({batch}) so changes inside it share one `changed` line.
@@ -24,6 +24,7 @@ import landing  # noqa: E402
 import model  # noqa: E402
 import policy  # noqa: E402
 import rules  # noqa: E402
+import seats  # noqa: E402
 import session  # noqa: E402
 import shell  # noqa: E402
 
@@ -34,12 +35,13 @@ REFRESH = 900  # a change made outside the team sends no signal
 SKEW = 5  # seconds the board's clock may differ from ours
 
 MANAGER_GONE = ("manager gone: no manager lives in your workspace, so no one reads your reports or answers your asks; finish the step at hand, "
-                "then tell the owner in your tab and wait for the next manager")
+                "then tell the owner in your tab, whom `use-session.py restore <manager>` tells how to bring it back, and wait for the next manager")
 
 
 def main(options):
     polls, limits, errors = options.polls, shell.limits(), set()
     shown, fresh = set(), True  # what the last poll printed, and whether the kept state starts over
+    alone, alone_at, alone_signal = None, 0.0, 0  # the tasks a manager with no live worker reads, to tell a finished team from a lost one
     gone = False  # whether the manager-gone line is out, so it prints again only after a manager came back
 
     def report(e):  # a monitor that exits is never started again, so an unforeseen fault is one line and the next poll runs
@@ -67,6 +69,14 @@ def main(options):
                 print(MANAGER_GONE, flush=True)
             manager = model.role_of(me.get("name")) == model.Role.MANAGER
             watching = rules.watching(me, listed)
+            if manager and not watching:
+                try:
+                    if alone is None or shell.signal_stamp() != alone_signal or time.time() - alone_at >= REFRESH:
+                        alone_signal, alone_at = shell.signal_stamp(), time.time()
+                        alone = board.open_tasks(board.scope_of(me)) or []
+                    watching = bool(seats.lost(alone, listed, shell.main_checkout()))
+                except Exception as e:
+                    report(e)
             if not watching and not (awake and manager):  # the poll the team empties in still reads once, for a report posted just before
                 shown, fresh = set(), True
             else:
@@ -80,7 +90,7 @@ def main(options):
                             data = board.heartbeat_read(me, manager, since) or data
                             read_at, signal = (now, seen) if data is not None else (read_at, signal)
                     if data is not None and manager:
-                        live = session.team_live(me, listed, data["scoped"], data["feed"])
+                        live = {**session.team_live(me, listed, data["scoped"], data["feed"]), "lost": seats.lost(data["everything"], listed, shell.main_checkout())}
                         lines = rules.manager_gaps(me, listed, data, live, time.monotonic(), limits, readings, fed)
                     elif data is not None:
                         lines = rules.worker_gaps(me, data, time.monotonic(), time.time(), waited, read_of, above, first, limits)

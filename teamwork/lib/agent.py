@@ -2,6 +2,8 @@
 transcripts say: the session running this process, its `writer()` that every board write and change abandon is gated by, its background work, Remote
 Control, the restarts of named sessions and the worker prompt's steering lines."""
 import collections
+import dataclasses
+import functools
 import json
 import os
 import pathlib
@@ -42,6 +44,11 @@ def command(name, plugin_folder, model, effort, off):
 
 def kickoff(args):
     return f"Run the teamwork:kick-off skill with these arguments: {args}"  # model-only: a typed /teamwork:kick-off is refused
+
+
+def bare(words):
+    """Whether the command WORDS resumed a session without the options `command` gives its role, as herdr does after a restart; one a person started never had them."""
+    return "--resume" in words and "--disallowedTools" not in words
 
 
 def own_id():
@@ -296,6 +303,99 @@ def restart_summaries(root, names=None):
     return [rules.restart_summary(project, name, sorted(sessions)) for (project, name), sessions in sorted(found.items()) if names is None or name in names]
 
 
+@dataclasses.dataclass(frozen=True)
+class Session:
+    """A session by its `id`, `transcript` and when it last `wrote`, in seconds, and the one that wrote before it under its name; what only a transcript tells is read when asked."""
+    id: str
+    transcript: pathlib.Path
+    wrote: float
+    earlier: Session = None
+
+    @functools.cached_property
+    def folder(self):
+        """The folder it started in, None when its transcript names none."""
+        with open(self.transcript, errors="replace") as lines:
+            return next((folder for line in lines if (folder := kept_line(line).get("cwd"))), None)
+
+    @functools.cached_property
+    def told(self):
+        """(model, effort, the manager a worker's kick-off names), each None when its transcript and the ones before it, as before a `/clear`, do not say it."""
+        named = effort = manager = None
+        with open(self.transcript, errors="replace") as lines:
+            for line in lines:
+                if '"effort"' in line:
+                    record = kept_line(line)
+                    if record.get("effort") and (record.get("message") or {}).get("model", "").startswith("claude-"):  # an error's reply names no model
+                        named, effort = record["message"]["model"], record["effort"]
+                if manager is None and KICKED_OFF.search(line):  # a file it read may quote another's kick-off, so only a message that opens with one counts
+                    record = kept_line(line)  # one typed while a turn ran is kept as a queued command
+                    found = KICKED_OFF.match(str((record.get("message") or {}).get("content") or (record.get("attachment") or {}).get("prompt")))
+                    manager = found and found[1].removesuffix("-next")
+        own = named, effort, manager
+        return tuple(mine or before for mine, before in zip(own, self.earlier.told)) if self.earlier and None in own else own
+
+    model = property(lambda self: self.told[0])
+    effort = property(lambda self: self.told[1])
+    manager = property(lambda self: self.told[2])
+
+
+KICKED_OFF = re.compile(re.escape(kickoff("worker ")) + r"\S+ manager ([\w-]+)")
+
+
+def kept_line(line):
+    try:
+        record = json.loads(line)
+    except ValueError:
+        return {}
+    return record if isinstance(record, dict) else {}
+
+
+def inside(folder, root):
+    """Whether FOLDER, a session's, is of the checkout ROOT's repository, a worktree of it anywhere included and another one nested in it not; a folder that is gone goes by its
+    path; each is for a ROOT of None, a call outside a repository."""
+    if root is None or not folder:
+        return root is None
+    folder, root = pathlib.Path(folder), pathlib.Path(root)
+    nearest = next((each for each in (folder, *folder.parents) if (each / ".git").exists()), None)
+    if nearest is None or nearest == root:
+        return root in (folder, *folder.parents)
+    return shell.asked_common_folder(nearest) == shell.asked_common_folder(root)
+
+
+def last_sessions(root):
+    """{name: the `Session` that wrote last under it} of the checkout ROOT, since each repository may have a worker of one name, by the names `keep_started` and `record_name` kept."""
+    filed = {path.stem: path for path in (shell.config_folder() / "projects").glob("*/*.jsonl")}
+    named = [(kept(path).get("name"), filed.get(path.stem)) for path in names_folder().glob("*.json")]
+    found = {}
+    for wrote, name, transcript in sorted((transcript.stat().st_mtime, name, transcript) for name, transcript in named if name and transcript):
+        each = Session(transcript.stem, transcript, wrote, found.get(name))
+        if inside(each.folder, root):
+            found[name] = each
+    return found
+
+
+def session(session_id):
+    """The `Session` SESSION_ID, None when no transcript tells it."""
+    transcript = transcript_of(session_id)
+    return Session(session_id, transcript, transcript.stat().st_mtime) if transcript else None
+
+
+Process = collections.namedtuple("Process", "pid words session folder")  # a `claude` alive now: `session` and `folder` as Claude Code's own record of it names them, None before it wrote one
+
+
+def processes():
+    listed = shell.run(["ps", "-ww", "-A", "-o", "pid=,command="], capture_output=True).stdout.decode(errors="replace").split("\n")
+    words = {int(pid): command.split() for pid, _, command in (line.strip().partition(" ") for line in listed) if pid.isdigit()}
+    records = {record.get("pid"): record for record in (kept(path) for path in (shell.config_folder() / "sessions").glob("*.json"))}  # a record outlives a killed process
+    return [Process(pid, called, records.get(pid, {}).get("sessionId"), records.get(pid, {}).get("cwd")) for pid, called in words.items()
+            if called and os.path.basename(called[0]) == KIND]
+
+
+def kept_name(session_id):
+    """The name kept for the session SESSION_ID, None when none is."""
+    return kept(names_folder() / f"{session_id}.json").get("name")
+
+
 def names_folder():
     return shell.config_folder() / "teamwork" / "session-names"
 
@@ -328,15 +428,15 @@ def record_name(name):
 
 def keep_started(session_id, source):
     """Keeps the name this session was started with as SESSION_ID's at SOURCE, its SessionStart's, for a resume without `--name`: a compaction leaves a
-    name kept already, and a `clear`, which gives a new id, takes its process's last."""
+    name kept already, and a `clear`, which gives a new id, takes its process's last, which a `rename` may have changed since the start."""
     if not session_id:
         return
     path, process = names_folder() / f"{session_id}.json", nearest()[0]
-    name = started_name() if source != "compact" or not path.exists() else None
-    if not name and source == "clear":
+    name = kept(path).get("name") if source == "compact" else None
+    if source == "clear":
         earlier = (kept(other) for other in sorted(names_folder().glob("*.json"), key=lambda other: other.stat().st_mtime, reverse=True))
         name = next((record.get("name") for record in earlier if process and record.get("process") == process), None)
-    if name := name or kept(path).get("name"):  # written again at each start, so a later `clear` finds it by the process
+    if name := name or started_name() or kept(path).get("name"):  # written again at each start, so a later `clear` finds it by the process
         names_folder().mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps({"name": name, "process": process}))
 

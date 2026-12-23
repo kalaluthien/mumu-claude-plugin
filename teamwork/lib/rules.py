@@ -289,12 +289,15 @@ def manager_gaps(me, listed, data, live, clock, limits, readings=None, fed=None)
     near = set(team) | set(live["labels"].get(me.get("workspace_id", ""), ()))
     # a sub-folder's task a root manager reads is held in that folder's manager's workspace, and a started worker names its tab before its agent is live
     far = near | {agent.get("name") for agent in listed} | {label for labels in live["labels"].values() for label in labels}
+    lost = live.get("lost", {})  # `seats.lost`: a holder that is not live, which its leftover tab's label must not hide
+    near, far = near - lost.keys(), far - lost.keys()
     lines = [f"shared workspace: {', '.join(crowd)} manage another project in your workspace; move to a workspace of your own: "
              f"`start` `{me['name']}-next` with `succeed {me['name']}`, as Succession says, which opens one"] if (crowd := crowding(me, listed)) else []
+    lines += [lost[name] for name in sorted(lost) if lost[name] and any(holds(task, name) for task in found)]
     for task in found:
         status = model.status(task)
         if not waiting(task, open_tasks, blockers) and not status.parked and status.owner_since is None \
-                and not any(holds(task, name) for name in (far if task["scope"] and not data["scoped"] else near) if name):
+                and not any(holds(task, name) for name in (far if task["scope"] and not data["scoped"] else near) | {name for name, line in lost.items() if line} if name):
             lines.append(model.line(f"route #{task['number']} is held by no live worker: route it, or name by `depend` the open task it waits for, or close it as not planned;", title=task["title"]))
         if status.asking:
             ask = model.open_questions(task)[-1]["ask"]

@@ -40,6 +40,7 @@ import agent  # noqa: E402
 import board  # noqa: E402
 import model  # noqa: E402
 import rules  # noqa: E402
+import seats  # noqa: E402
 import session  # noqa: E402
 import shell  # noqa: E402
 
@@ -248,7 +249,8 @@ def route(kind, event, role, me, listed, rows):
         try:
             if role == "manager":
                 data = board.heartbeat_read(me, True)
-                gaps = data and rules.manager_gaps(me, listed, data, session.team_live(me, listed, data["scoped"], data["feed"]), time.monotonic(), shell.limits())
+                live = data and {**session.team_live(me, listed, data["scoped"], data["feed"]), "lost": seats.lost(data["everything"], listed, shell.main_checkout())}
+                gaps = data and rules.manager_gaps(me, listed, data, live, time.monotonic(), shell.limits())
             else:
                 gaps = [rules.goal_line(*held) for held in rules.goals(*board.goal_read(me))]
         except Exception as e:  # the role line comes whatever the gap read does

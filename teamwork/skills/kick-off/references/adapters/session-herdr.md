@@ -6,6 +6,7 @@ Each session is a herdr agent in a pane, shown by a tab, a team's tabs sharing o
 | --- | --- |
 | `start` | `use-session.py start <name> <cwd> "<kick-off arguments>" --model <m> --effort <e> [--allow <tool>] [--steer <key>]`, the model by tier; a start it cannot finish names the read that shows it (`herdr pane read <pane>`), so start no second one while it is live |
 | `close` | `use-session.py close <name>` |
+| `restore` | `use-session.py restore` names each session the team should have; `restore <name>` prints the calls that bring one back, for you to run; one it names `bare` runs without its role's limits |
 | `rename` | `use-session.py rename <name>`; a manager also `herdr workspace rename <workspace> <project>` |
 | `list` | `use-session.py list` |
 | `screen` | `herdr agent read <pane> --source visible` |

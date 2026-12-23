@@ -1,0 +1,173 @@
+"""The team's seats: each session the board and the kept session names expect, and whether it lives, worked out afresh on each call from the board's holders, the
+names Claude Code sessions kept, their transcripts and processes, since herdr forgets a name, or all of them, over a restart. It keeps no record of its own."""
+import dataclasses
+import pathlib
+import time
+
+import agent
+import model
+import rules
+
+
+
+@dataclasses.dataclass(frozen=True)
+class Seat:
+    """`state` is `back`; `unnamed`, live where herdr lists its session with no name; `missing`, ended and resumable; `ended`, with no way to resume it; `awaited`, holding work given to
+    a session yet to start; or `unsure`, when the signs of it disagree, which `signs` tells, since a guess has named the wrong session. `bare` says a live one was resumed without the
+    options of its role; `row` is herdr's, `last` the session to resume, `lives` whether any sign shows a session of it alive, `starting` a `claude` of its name with nothing said yet, `wanted` whether a task or a live session expects it."""
+    name: str
+    state: str
+    tasks: tuple = ()
+    row: dict = None
+    last: agent.Session = None
+    bare: bool = False
+    lives: bool = False
+    starting: bool = False
+    wanted: bool = True
+    signs: tuple = ()
+
+
+def held_since(task, name):
+    """When the hold of TASK that names NAME today began, in seconds; None when NAME does not hold it."""
+    since = None
+    for _, fields, comment in model.records(task):
+        if "holders" in fields:
+            since = (since or comment["created"]) if name in fields["holders"] else None
+    return since and model.seconds(since)
+
+
+def role(name):
+    return model.role_of((name or "").removesuffix("-next"))
+
+
+def holders(tasks):
+    """The sessions' names that hold one of TASKS."""
+    return {name for task in tasks for name in (model.holder_values(task) or [()])[-1] if role(name)}
+
+
+def unresumable(name, last):
+    """Why the session LAST of NAME cannot be resumed with the options of its role, else None."""
+    if not last.folder or not pathlib.Path(last.folder).is_dir():
+        return f"its folder {last.folder} is gone"
+    if role(name) == model.Role.WORKER:
+        if None in (last.model, last.effort):
+            return "its transcript names no model and effort"
+        if last.manager is None:
+            return "its transcript names no manager, so its workspace is unknown"
+
+
+class Team:
+    """The sessions of the checkout ROOT beside those herdr LISTED: the one place that says who a name's session is, whether it still runs and whose repository it is of."""
+
+    def __init__(self, root, listed):
+        self.root, self.listed = root, listed
+        self.kept, self.processes = agent.last_sessions(root), agent.processes()
+        self.unkept = [each for each in self.processes if agent.transcript_of(each.session) is None or agent.kept_name(each.session) is None]  # only its words tell whose it is
+
+    def sessions(self, name):
+        """{id: the session} of each kept under NAME, one after a `/clear` with those before it, which tell what it was started with."""
+        found, each = {}, self.kept.get(name)
+        while each:
+            found[each.id], each = each, each.earlier
+        return found
+
+    def runs(self, name):
+        """Each process that shows a sign of being NAME's: its session is kept under it, or no kept name or transcript tells whose it is and it was started by that name or to resume such a session."""
+        ids, after = self.sessions(name), lambda process, option: next((value for word, value in zip(process.words, process.words[1:]) if word == option), None)
+        return [each for each in self.processes if each.session in ids] + [each for each in self.unkept if each.session not in ids and (
+            after(each, "--resume") in ids or after(each, "--name") == name and each.folder and agent.inside(each.folder, self.root))]
+
+    def stranger(self, row, name):
+        """Whose session herdr's ROW shows when it is not NAME's, in words, else None; one no transcript or kept name tells is taken for NAME's."""
+        own, called = agent.session(shown(row)), agent.kept_name(shown(row))
+        if own and own.folder and not agent.inside(own.folder, self.root):
+            return f"a session of another repository, in {own.folder}"
+        return f"a session kept as {called}" if called not in (None, name) else None
+
+    def seat(self, name, tasks=(), wanted=True):
+        """NAME's seat, with those of the open TASKS it holds; a project has one manager, so of one and its successor a gone one is `unsure` while the other lives or ended later."""
+        own = self.alone(name, tasks, wanted)
+        if role(name) != model.Role.MANAGER or own.state not in ("missing", "ended", "awaited") or own.state == "awaited" and own.tasks:
+            return own
+        other = self.alone(pair(name))
+        if other.lives or other.last and not unresumable(other.name, other.last) and other.last.wrote > (own.last.wrote if own.last else 0):
+            return dataclasses.replace(own, state="unsure", signs=(f"{past(own)}, and {other.name} {'lives' if other.lives else 'ended later'}, while a project has one manager",))
+        return own
+
+    def alone(self, name, tasks=(), wanted=True):
+        """NAME's seat by its own signs, whatever its predecessor or successor does: every sign is gathered first, and only one row, with at most the one process it shows, or no sign
+        at all, decides."""
+        held, last, ids, runs = [task for task in tasks if rules.holds(task, name)], self.kept.get(name), self.sessions(name), self.runs(name)
+        rows = [(row, self.stranger(row, name)) for row in self.listed if row.get("name") == name or shown(row) in ids  # or a session cleared just now, with a name but no transcript
+                or agent.kept_name(shown(row)) == name and not agent.transcript_of(shown(row)) and agent.inside(row.get("cwd"), self.root)]
+        ours = [row for row, stranger in rows if not stranger]
+        seat = Seat(name, "unsure", tuple(task["number"] for task in held), last=last, wanted=wanted, lives=bool(ours or runs), starting=bool(runs) and not rows and not any(agent.transcript_of(each.session) for each in runs))
+        if len(rows) == len(ours) == 1 and len(runs) < 2 and all(shown(ours[0]) in (None, each.session) for each in runs):
+            row = ours[0]
+            process = next((each for each in self.processes if shown(row) and each.session == shown(row)), next(iter(runs), None))
+            runs_now = shown(row) or process and process.session
+            if row.get("name") == name or not row.get("name") and process:
+                return dataclasses.replace(seat, state="back" if row.get("name") else "unnamed", row=row, last=ids.get(runs_now) or agent.session(runs_now) or last, bare=bool(process and agent.bare(process.words)))
+        if not rows and not runs:
+            if last is None or held and all(held_since(task, name) > last.wrote for task in held):  # the hold is for a session yet to start, not the one that ended before it
+                return dataclasses.replace(seat, state="awaited")
+            return dataclasses.replace(seat, state="ended" if unresumable(name, last) else "missing")
+        signs = [f"herdr lists {stranger or 'it'} in pane {row.get('pane_id')} {'as ' + row['name'] if row.get('name') else 'with no name'}" for row, stranger in rows]
+        signs += [f"a `claude` of it runs as pid {each.pid}" + (" without its role's limits" if agent.bare(each.words) else "")
+                  + ("" if any(shown(row) == each.session for row, _ in rows) else ", in no pane herdr lists") for each in runs]
+        return dataclasses.replace(seat, signs=(*signs, *([past(seat)] if last and not seat.lives else [])))
+
+    def look(self, tasks, names=()):
+        """The seats of the team, managers first, and those of NAMES: each holder of TASKS, each live session, their managers, and, not `wanted`, every other manager that was kept,
+        however long ago it ended, since nothing on disk tells one that was closed from one that went down with herdr."""
+        live = {name for name in self.kept if self.runs(name)} | {row.get("name") for row in self.listed if (own := agent.session(shown(row))) and agent.inside(own.folder, self.root)}
+        found = {name: self.seat(name, tasks) for name in {*holders(tasks), *names, *live} if role(name)}
+        for name in {each.last.manager for name, each in found.items() if role(name) == model.Role.WORKER and each.last and each.last.manager} - found.keys():
+            found[name] = self.seat(name, tasks)
+        expected = set(found)
+        for name in {name for name in self.kept if role(name) == model.Role.MANAGER} - expected:
+            found[name] = self.seat(name, tasks, pair(name) in expected)
+        return sorted(found.values(), key=lambda each: (role(each.name) != model.Role.MANAGER, each.name))
+
+
+def pair(name):
+    """The successor of the manager NAME, or the manager it succeeds."""
+    return name.removesuffix("-next") if name.endswith("-next") else f"{name}-next"
+
+
+def past(seat):
+    return f"its session ended {time.strftime('%Y-%m-%d %H:%M', time.localtime(seat.last.wrote))}" if seat.last else "no session of this name was kept"
+
+
+def shown(row):
+    """The id of the session herdr's ROW shows, None when it gives none."""
+    return (row.get("agent_session") or {}).get("value")
+
+
+def lost(tasks, listed, root):
+    """{name: its line of `described`} of each holder of the open TASKS that is not live under its name in the checkout ROOT; the line is None for one whose session never had
+    the work, so that its task is routed though a tab's label names it, and one that starts now is left out."""
+    if not (held := holders(tasks)):
+        return {}
+    team = Team(root, listed)
+    found = [team.seat(name, tasks) for name in held]
+    return {each.name: None if each.state == "awaited" else described(each) for each in found if each.state != "back" and not each.starting}
+
+
+def limits(name):
+    return f"its role's limits (`--disallowedTools {agent.TOOLS_OFF[role(name)]}`)"
+
+
+def described(seat):
+    """One line on SEAT: its state, lost limits first, then what to do about it."""
+    name, holds = seat.name, f" and holds {' '.join(f'#{number}' for number in seat.tasks)}" if seat.tasks else ""
+    act, anew = f"`use-session.py restore {name}` prints how", "route its work anew" if role(name) == model.Role.WORKER else "start it anew by `use-session.py start`"
+    bare = f"it runs without {limits(name)}, its model and its settings, so it can do more than its role allows; " if seat.bare else ""
+    ended = past(seat)
+    return f"{'bare' if seat.bare else seat.state} {name}: {bare}" + {
+        "back": f"it is live{holds}" + (f"; to restart it with them once it is idle, {act}" if seat.bare else ""),
+        "unnamed": f"it runs{holds}, but herdr lost its name; {act}",
+        "unsure": f"{'; '.join(seat.signs)}{holds}; find out which sign is right before you start, close or message one of this name",
+        "missing": f"{ended}{holds}{'' if seat.wanted else ', and no task or live session expects it'}; {act}",
+        "ended": f"{ended}{holds}, and cannot be resumed, since {seat.last and unresumable(name, seat.last)}; {anew}",
+        "awaited": f"{ended}{', before it was given this work' if seat.last else ''}{holds}; {anew}"}[seat.state]

@@ -97,7 +97,7 @@ head = argv[:2]
 if head == ["agent", "list"]:
     for agent in state["agents"]:
         agent["hidden"] = max(agent.get("hidden", 0) - 1, 0)
-    ok({"agents": [{k: value for k, value in agent.items() if k not in ("ticks", "screen", "move", "move_after", "lists", "hidden", "exit_state", "leave_after")} for agent in state["agents"] if not agent["hidden"]]})
+    ok({"agents": [{k: value for k, value in agent.items() if k not in ("ticks", "screen", "move", "move_after", "lists", "hidden", "exit_state", "leave_after") and (k, value) != ("name", None)} for agent in state["agents"] if not agent["hidden"]]})
     for agent in state["agents"]:  # a pane herdr moved, as from w9:p1 to w4:pF
         agent["lists"] = agent.get("lists", 0) + 1
         if agent.get("move") and agent["lists"] >= agent.get("move_after", 1):

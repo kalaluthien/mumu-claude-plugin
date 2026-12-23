@@ -2,10 +2,11 @@
 # /// script
 # requires-python = ">=3.14"
 # ///
-"""Do one session operation in herdr: start, close, list, answer, rename or tell a session, and print the steering lines, the pane call, Remote Control or a hand-off's history.
+"""Do one session operation in herdr: start, close, restore, list, answer, rename or tell a session, and print the steering lines, the pane call, Remote Control or a hand-off's history.
 
 usage: use-session.py start <name> <cwd> <kick-off arguments> --model <model> --effort <effort> [--allow <tool>]... [--steer <key>]...
 usage: use-session.py close <name> [--force] [--remove-worktree]
+usage: use-session.py restore [<name>]
 usage: use-session.py list
 usage: use-session.py answer <name> <choice>
 usage: use-session.py rename <name>
@@ -23,7 +24,9 @@ tasks, p's live team and the open questions, then p's transcript and those p suc
 starts only on `worker <name> manager <manager> <task url>`, in its own worktree `.claude/worktrees/<name>`, a manager always at {MANAGER}; `--allow` turns on a tool its role has off, unless a settings deny rule keeps it off. `close` waits while the
 session works, exits it only once its prompt box reads empty, answers the dialogs that raises, closes its tab and, once it is gone, drops its name from each open task's holders, refusing while a task it holds has an open
 question or the board cannot be read, unless `--force`; closing itself it runs
-detached, appending to `.git/teamwork/close-session/closed.log`, and `--remove-worktree` then runs `use-landing.py remove <name>`. `answer` picks a choice that
+detached, appending to `.git/teamwork/close-session/closed.log`, and `--remove-worktree` then runs `use-landing.py remove <name>`. `restore` works out who the team is
+from the board's holders, the names sessions kept, their transcripts and their processes, and prints one line per session, whether it is back or missing; with
+a name it adds the calls that bring that one back with its role's options, for you to run, and starts and ends nothing itself. `answer` picks a choice that
 allows only the one action asked. `tell` types the file into a non-Claude session once it is idle. `policy` prints each value of the work policy, one the owner
 set with the task that keeps their word. `pane` asks the Tasks pane to open or come forward.
 `history` prints the owner's typed messages in a hand-off's transcripts, oldest first, only those `--grep` matches (any case), the last `--last` of them, 10 by
@@ -45,6 +48,7 @@ import landing  # noqa: E402
 import model  # noqa: E402
 import policy  # noqa: E402
 import rules  # noqa: E402
+import seats  # noqa: E402
 import session  # noqa: E402
 import shell  # noqa: E402
 import store  # noqa: E402
@@ -184,6 +188,40 @@ def start(options):
         sys.exit(f"use-session.py: {e}. {state}; start no second one.")
     print(f"{name} started in {f'a new tab of workspace {workspace}' if workspace else 'a new workspace of its own'} (pane {pane}) and took its kick-off"
           + (f", {args.rsplit(' — ', 1)[1]}." if " — hand-off: " in args else "."))
+
+
+def restore(options):
+    if options.name and not seats.role(options.name):
+        return refuse(f"{options.name} ends in no role suffix: name it {FORMS}.")
+    if (root := shell.main_checkout()) is None:
+        return refuse("this call stands in no git repository: pass `--repository <checkout>`, whose team is meant.")
+    listed = session.sessions()[0]
+    if session.live_names() is None:
+        sys.exit("use-session.py: herdr gives no list, so who lives is unknown; start herdr, then run this again.")
+    found = seats.Team(root, listed).look(board.tasks("open") or [], [options.name] if options.name else [])
+    for seat in found:
+        if options.name in (None, seat.name):
+            print(seats.described(seat))
+    if options.name and (steps := by_hand(next(seat for seat in found if seat.name == options.name))):
+        print("\n".join(steps))
+    if not found:
+        print("use-session.py: no open task has a holder and no session of this repository is live or a manager's, so no session is expected.")
+
+
+def by_hand(seat):
+    """The calls that bring SEAT back under its name with the options of its role, [] when it needs none or none can."""
+    if seat.state == "unnamed":
+        return [f"Name it again: herdr agent rename {seat.row['pane_id']} {seat.name}"]
+    if not (seat.state == "missing" or seat.state == "back" and seat.bare):
+        return []
+    if why := seats.unresumable(seat.name, seat.last):
+        return [f"It cannot be resumed, since {why}: leave it running, or end it and route its work anew."]
+    role = seats.role(seat.name)
+    model_effort = policy.MANAGER if role == model.Role.MANAGER else (seat.last.model, seat.last.effort)
+    words = shlex.join([agent.KIND, *agent.command(seat.name, str(PLUGIN), *model_effort, agent.TOOLS_OFF[role].split(",")), "--resume", seat.last.id])
+    beside = "a tab of its own" if role == model.Role.MANAGER else f"a tab beside {seat.last.manager}"
+    return [("Exit it by `/exit` once it is idle, then in its pane run: " if seat.bare else f"In {beside}, unless herdr is still resuming its sessions, run: ") + f"cd {shlex.quote(seat.last.folder)} && {words}",
+            f"Then run `use-session.py restore {seat.name}` again: herdr lists it with no name at first."]
 
 
 def transcripts(handoff):
@@ -433,6 +471,6 @@ def remote(_options):
 
 
 shell.command(__doc__, {"start": (start, "<name> <cwd> <kick-off-arguments> --model=! --effort=! --allow=* --steer=*"),
-                        "close": (close, "<name> --force --remove-worktree"), "list": (list_sessions, ""), "answer": (answer, "<name> <choice>"),
+                        "close": (close, "<name> --force --remove-worktree"), "restore": (restore, "<name>?"), "list": (list_sessions, ""), "answer": (answer, "<name> <choice>"),
                         "rename": (rename, "<name>"), "tell": (tell, "<name> <text-file>"), "steer": (steer, "<key>..."), "policy": (show_policy, ""), "pane": (pane, ""), "remote": (remote, ""),
                         "history": (history, "<hand-off> --grep= --last=")}, types={"last": positive})

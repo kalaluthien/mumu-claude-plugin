@@ -322,6 +322,24 @@ class Sandbox:
         return Group(self.command(argv, pane, claude), cwd=cwd or self.repository, env=environment, stdout=open(log, "w"), stderr=subprocess.STDOUT)
 
 
+class ClaudeProcess:
+    """A process in SANDBOX that reads as `claude` with WORDS, which Claude Code's own record names as the session SESSION_ID; ended on exit."""
+
+    def __init__(self, sandbox, session_id, *words):
+        self.process = subprocess.Popen(["bash", "-c", 'exec -a claude /bin/sh -c "sleep 60; :" sh "$@"', "bash", *words], start_new_session=True)
+        (records := sandbox.config / "sessions").mkdir(parents=True, exist_ok=True)
+        write_text(records, f"{self.process.pid}.json", json.dumps({"pid": self.process.pid, "cwd": str(sandbox.repository), **({"sessionId": session_id} if session_id else {})}))
+
+    def __enter__(self):
+        time.sleep(0.3)  # the shell's exec
+        return self
+
+    def __exit__(self, *_):
+        if self.process.poll() is None:
+            os.killpg(self.process.pid, 15)
+            self.process.wait()
+
+
 class Monitor:
     """A print-team-gaps.py run, counted by the `herdr agent list` calls of its own log, `calls`, since each poll opens with one."""
 

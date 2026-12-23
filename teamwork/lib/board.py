@@ -475,10 +475,15 @@ def feed_read(scope, since):
     return [(task, comment) for task, comment in found if task["state"] == "open" or last[task["number"]] == comment["url"]]
 
 
+def scope_of(manager):
+    """The project whose folder's tasks MANAGER reads; None for one at the repository root, which reads every folder's."""
+    return project if scoped(project := model.project(manager["name"])) else None
+
+
 def heartbeat_read(me, manager, since=None):
     """What a manager's or worker's gaps need from the board, read once and kept until something changed; None when a read failed. SINCE adds a manager's feed."""
-    try:  # a manager at the repository root reads every folder's tasks
-        scope = model.project(me["name"]) if manager and scoped(model.project(me["name"])) else None
+    try:
+        scope = scope_of(me) if manager else None
     except LookupError:
         return None
     found = open_tasks(scope)

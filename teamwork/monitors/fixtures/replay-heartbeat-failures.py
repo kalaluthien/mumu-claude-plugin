@@ -254,7 +254,8 @@ def sub_folder(cases):
         state = sandbox.herdr_state()
         state["tabs"].append({"tab_id": "w4:t13", "workspace_id": "w4", "label": "u-worker"})  # a started worker's tab, before its agent is live
         sandbox.state.write_text(json.dumps(state))
-        above, below = heard("w3:p8", "root.log"), heard("w4:p10", "folder.log")
+        with replay_probe.ClaudeProcess(sandbox, "starting", "--name", "u-worker"):
+            above, below = heard("w3:p8", "root.log"), heard("w4:p10", "folder.log")
         cases.step("sub-folder question", above[:-3] == [1, 1, 1, 1, 0, 1, 0, 0, 0, 1, 0, 0] and below[:-3] == [1, 1, 1, 1, 0, 0, 0, 0, 1, 0, 0, 1] and twice[0] and not twice[1],
                    {"twice": twice, "keys": keys, "root": above, "the folder's manager": below})
         cases.step("folder rebalance", above[-3:] == [1, 1, 0] and below[-3:] == [0, 1, 1], {"keys": keys[-3:], "root": above[-3:], "the folder's manager": below[-3:]})

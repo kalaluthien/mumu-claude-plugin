@@ -32,6 +32,7 @@ Intent flows owner → manager → root task → worker → tasks → judged cha
 | message | `watch` | waits until a session is idle |
 | session | `start` | opens a session `<name>` at a folder with its kick-off arguments, tier and effort |
 | session | `close` | ends a session, yours included |
+| session | `restore` | names the team's sessions that are back or missing after the host or the machine restarted, and how to bring one back |
 | session | `rename` | renames your session's shown label, and a manager's workspace; a session started with a name still writes, holds and branches by it, one started without takes this name |
 | session | `list` | the live sessions and their status |
 | session | `screen` | the text a session shows |
