@@ -192,6 +192,13 @@ def team_live(me, listed, scoped, feed):
             "push": bool(feed) and coding_agent.remote_control((me.get("agent_session") or {}).get("value"))}
 
 
+def hours_spent(listed, names, hours):
+    """{name: its seconds by state, as `agent.spent` gives them, over the last HOURS} for each of NAMES whose transcript of its running session is found."""
+    sessions, now = {each.get("name"): (each.get("agent_session") or {}).get("value") for each in listed}, time.time()
+    found = {name: coding_agent.transcript_of(sessions.get(name)) for name in names}
+    return {name: coding_agent.spent(coding_agent.activity(transcript), now - hours * 3600, now) for name, transcript in found.items() if transcript}
+
+
 def tell_refusal(name, live):
     """Why NAME, whose herdr row is LIVE, cannot be told through herdr: it is not live, or its kind has its own message adapter; else None."""
     if not live:

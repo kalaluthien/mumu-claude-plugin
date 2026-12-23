@@ -11,6 +11,7 @@ a team session signals a change or 15 minutes pass, and polls every TEAMWORK_MON
 Limits, each `TEAMWORK_<NAME>_SECONDS`: a team run with no CPU for STUCK ({stuck}) prints `stuck`, a `run-criteria.py` run past SLOW ({slow}) `slow`, a worker's turn at a shared
 resource past TURN ({turn}) `overlong`, a worker
 whose every task waits on the owner for CLOSE_WAIT ({close_wait}) `close`, and a report or event waits up to BATCH ({batch}) so changes inside it share one `changed` line.
+One `rebalance` line at most names a worker that worked most of its last hours and holds tasks it has not begun, and one with time, both by their transcripts, read every 15 minutes.
 A failed host or board read prints nothing and keeps what was shown; an unexpected error prints one `error heartbeat:` line per message and polling goes on.
 The lines say what each gap is and the act that closes it; confirm a line before a costly act, since a read may lag a write."""
 import os
@@ -33,6 +34,8 @@ shell.require_values()
 __doc__ = __doc__.format(**policy.LIMITS)
 POLL = float(os.environ.get("TEAMWORK_MONITOR_POLL", 60))  # the sessions are read each poll, which costs no board read
 REFRESH = 900  # a change made outside the team sends no signal
+# kept TEAMWORK_MONITOR_HOURS as a seam: a replay reads the shares at every poll
+HOURS_REFRESH = float(os.environ.get("TEAMWORK_MONITOR_HOURS", 900))  # a read of every worker's transcript takes seconds
 SKEW = 5  # seconds the board's clock may differ from ours
 
 MANAGER_GONE = ("manager gone: no manager lives in your workspace, so no one reads your reports or answers your asks; finish the step at hand, "
@@ -58,7 +61,7 @@ def main(options):
     while (polls is None or polls > 0) and (claude is None or shell.alive(claude)):
         polls = polls and polls - 1
         if fresh:  # a team with no worker is waited out here; the next worker's first read shows every open gap
-            waited, read_of, above, fed, readings, data, read_at, signal, awake, fresh, first = set(), {}, {}, set(), {}, None, 0.0, 0, False, False, True
+            waited, read_of, above, fed, readings, named, hours, hours_at, data, read_at, signal, awake, fresh, first = set(), {}, {}, set(), {}, {}, {}, 0.0, None, 0.0, 0, False, False, True
         try:
             listed, me = session.own()
             hosted = session.live_names() is not None  # herdr gave no list: a team that looks empty may not be
@@ -91,8 +94,10 @@ def main(options):
                             data = board.heartbeat_read(me, manager, since) or data
                             read_at, signal = (now, seen) if data is not None else (read_at, signal)
                     if data is not None and manager:
-                        live = {**session.team_live(me, listed, data["scoped"], data["feed"]), "lost": seats.lost(data["everything"], listed, shell.main_checkout())}
-                        lines = rules.manager_gaps(me, listed, data, live, time.monotonic(), time.time(), limits, readings, fed)
+                        if time.time() - hours_at >= HOURS_REFRESH:
+                            hours, hours_at = session.hours_spent(listed, rules.members(me, listed), policy.UNEVEN["hours"]), time.time()
+                        live = {**session.team_live(me, listed, data["scoped"], data["feed"]), "hours": hours, "lost": seats.lost(data["everything"], listed, shell.main_checkout())}
+                        lines = rules.manager_gaps(me, listed, data, live, time.monotonic(), time.time(), limits, readings, fed, named)
                     elif data is not None:
                         lines = rules.worker_gaps(me, data, time.monotonic(), time.time(), waited, read_of, above, first, limits)
                         first = False

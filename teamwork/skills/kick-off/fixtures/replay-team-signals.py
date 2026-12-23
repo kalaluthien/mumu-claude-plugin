@@ -14,10 +14,21 @@ as each worker, and print `ok <case>` or `fail <case>: <what it saw>` per case, 
   open part under the manager's folder, a parked root's too, and writes on no root of another folder (`every-root`); neither names anyone to message while each heartbeat runs (`heard`);
 - `unheard`: with no heartbeat running, a write names each live holder it concerns, for a decision those below and the one it takes the task from, never the writer, though
   another process of that session runs; a call with a missing task among several, one holder or one superseded record for several, `--every-root` by a worker, or no task posts
-  nothing (`refused`); a task named twice gets one record (`twice`), and a closed one names nobody (`closed`). `above` runs both `parent` and `again`, `several` both `heard` and `unheard`.
+  nothing (`refused`); a task named twice gets one record (`twice`), and a closed one names nobody (`closed`). `above` runs both `parent` and `again`, `several` both `heard` and `unheard`;
+- `uneven`: with the shares measured on 2026-12-23 a manager's heartbeat prints one `rebalance` line, naming the worker that mostly worked, its tasks with no start and the freest worker;
+  a task begun by its holder's report or question or by a change, one sharing a file with a begun one, a waiting one, one its manager asks about and one with an open part are not
+  named (`uneven-tasks`), one on which another worker reported is,
+  nor a worker with a task of its own to begin or live for minutes; other shares, and another worker freer than the last, print nothing more, and a task begun
+  prints it again without that one (`uneven-again`); an even team, a team with no task to move and one whose every free worker has a task to begin get no line (`uneven-none`);
+- `hours`: `use-session.py hours <n>` prints each live worker's shares: a turn, one ended by an interrupt or by its Stop hooks, background work that ran after it until its notice, a pause, and a worker with no
+  transcript; a `/compact`, a `!` command, a notice no reply answers, a subagent's record, a usage-limit error with no turn's end and a heartbeat the Monitor
+  tool runs leave a pause a pause, a first reply that takes minutes counts from its message, a record stamped before the last counts
+  nothing twice, and a last line cut inside a character is passed over; without <n> it takes 4 hours, and 0 is refused.
 
 usage: replay-team-signals.py [--case <name>]"""
 import contextlib
+import datetime
+import json
 import os
 import pathlib
 import signal
@@ -29,6 +40,7 @@ sys.path.insert(0, str(ROOT / "lib"))
 import replay_probe  # noqa: E402
 
 USE_BOARD = ROOT / "skills" / "kick-off" / "scripts" / "use-board.py"
+USE_LANDING, USE_SESSION = USE_BOARD.with_name("use-landing.py"), USE_BOARD.with_name("use-session.py")
 POLLS = 2000  # far more than the cases take, so each monitor still polls when a case ends
 WAIT = 30  # seconds a line may take on a loaded machine, so a signal that never comes fails its case
 WORKERS = ("a-worker", "b-worker", "deep-worker", "far-worker")
@@ -210,18 +222,158 @@ def again_case(team, cases):
     cases.step("given", len(both) == 2 and "it now names you" in both[0] and "keep this part small" in both[1], both)
 
 
+MEASURED = {"flow-worker": 74, "restart-worker": 67, "signal-worker": 39, "test-worker": 29, "cleanup-worker": 19}  # percent worked in the four hours to 12:46 on 2026-12-23
+
+
+def stamp(minutes):
+    """The time MINUTES ago as a transcript writes it."""
+    return (datetime.datetime.now(datetime.UTC) - datetime.timedelta(minutes=minutes)).isoformat().replace("+00:00", "Z")
+
+
+def turn(start, end, last=None):
+    """The records of a turn from START to END, minutes ago, LAST in place of the notice Claude Code writes as one ends."""
+    return [{"type": "user", "timestamp": stamp(start), "message": {"content": "go on"}},
+            {"type": "assistant", "timestamp": stamp(start), "message": {"content": [{"type": "text", "text": "done"}]}},
+            {"timestamp": stamp(end), **(last or {"type": "system", "subtype": "turn_duration"})}]
+
+
+def started(at, task, tool="Bash", key="backgroundTaskId", command="sleep 9"):
+    """The records of a call of TOOL that starts TASK, which runs COMMAND, in the background."""
+    return [{"type": "assistant", "timestamp": stamp(at), "message": {"content": [{"type": "tool_use", "id": f"call-{task}", "name": tool, "input": {"command": command}}]}},
+            {"type": "user", "timestamp": stamp(at), "toolUseResult": {key: task}, "message": {"content": [{"type": "tool_result", "tool_use_id": f"call-{task}", "content": "started"}]}}]
+
+
+class Uneven:
+    """A manager and workers, each with a transcript that a share of the last hours worked fills."""
+
+    def __init__(self, work, names):
+        self.panes = {name: f"w1:p{at}" for at, name in enumerate(("w-manager", *names), 1)}
+        self.sandbox = replay_probe.Sandbox(work, [replay_probe.agent(name, at, "working", agent_session={"value": f"{work.name}-{name}"}) for at, name in enumerate(self.panes, 1)])
+        self.work = work
+        (self.sandbox.repository / "w").mkdir()
+
+    run, use = Team.run, Team.use
+
+    def write(self, name, records):
+        folder = self.sandbox.config / "projects" / "sandbox"
+        folder.mkdir(parents=True, exist_ok=True)
+        (made := folder / "new").write_text("".join(json.dumps(record) + "\n" for record in records))
+        made.replace(folder / f"{self.work.name}-{name}.jsonl")  # at once, since a heartbeat may read it now
+
+    def worked(self, shares, since=240):
+        for name, percent in shares.items():
+            # in rounds of 20 minutes, so any span of hours holds the same share
+            self.write(name, [record for start in range(since, 0, -20) for record in turn(start, start - 20 * percent / 100)])
+
+    def file(self, title, holder=None, body="Do it.\n", parent=None):
+        path = replay_probe.write_text(self.work, "body.md", body)
+        number = self.use("w-manager", "file", "--title", title, "--body", path, *(("--parent", parent) if parent else ("--scope", "w"))).rsplit("/", 1)[-1].removesuffix(".json")
+        if holder:
+            self.use("w-manager", "hold", number, "--holders", holder)
+        return number
+
+    @contextlib.contextmanager
+    def heartbeat(self, label):
+        with self.sandbox.monitor(self.panes["w-manager"], POLLS, self.work / f"{label}.log", CLAUDE_CODE_SESSION_ID=f"{self.work.name}-w-manager", TEAMWORK_MONITOR_HOURS=0) as live:
+            yield live
+
+
+def uneven_lines(live, count=0):
+    """The lines about uneven work once COUNT of them are there or WAIT seconds passed, and three polls more."""
+    found = lambda: [line for line in live.text().splitlines() if " hours and shows no start on " in line]
+    end = time.monotonic() + WAIT
+    live.until(lambda: live.lists() >= 4 and (len(found()) >= count or time.monotonic() > end))
+    live.polls(3)
+    return found()
+
+
+def uneven_case(work, cases):
+    names = [*MEASURED, "own-worker", "new-worker"]
+    team = Uneven(work, names)
+    shared = "Do it.\n\n1. [check] **It prints**: `echo PASS` prints `PASS`; on base `FAIL`; covers: `lib/shared.py`\n"
+    begun, first, second = team.file("Build the begun one", "flow-worker", shared), team.file("Build the first", "flow-worker"), team.file("Build the second", "flow-worker")
+    sharing, asked = team.file("Build on the begun one", "flow-worker", shared), team.file("Build one its worker asks about", "flow-worker")
+    changed, waits, asks, whole = (team.file(f"Build one {word}", "flow-worker") for word in ("in a change", "that waits", "that asks", "in parts"))
+    part = team.file("Build a part", "restart-worker", parent=whole)
+    team.use("restart-worker", "comment", part, "--reported", "half is built")
+    own = team.file("Build what waits for its worker", "own-worker")
+    team.use("flow-worker", "comment", begun, "--reported", "its judge starts now")
+    team.use("flow-worker", "comment", first, "--reported", "task filed")
+    team.use("test-worker", "comment", second, "--reported", "a finding for whoever builds it")
+    team.use("w-manager", "decide", asked, "--decision", "the first way", "--answers", team.use("flow-worker", "comment", asked, "--blocked", "which way?"))
+    team.use("w-manager", "comment", asks, "--blocked", "which way?")
+    team.use("w-manager", "depend", waits, "--depends", begun)
+    tree = work / "tree"
+    team.sandbox.git("worktree", "add", "-q", "-b", "flow-worker", str(tree))
+    team.sandbox.git("commit", "-q", "--allow-empty", "-m", "work", cwd=tree)
+    filed = team.sandbox.python(USE_LANDING, "change", "flow-worker", f"Build it (task {changed})", replay_probe.write_text(work, "change.md", "It.\n"), "main", pane=team.panes["flow-worker"], cwd=tree)
+    team.worked({**MEASURED, "own-worker": 5})
+    team.worked({"new-worker": 0}, since=40)
+    with team.heartbeat("uneven") as live:
+        shown = uneven_lines(live, 1)
+        team.worked({"flow-worker": 80, "restart-worker": 90, "test-worker": 5, "cleanup-worker": 25})
+        same = uneven_lines(live)
+        team.use("flow-worker", "comment", first, "--reported", "half is built")
+        again = uneven_lines(live, 2)
+    line = shown[0] if shown else ""
+    cases.step("uneven", len(shown) == 1 and line.startswith("rebalance flow-worker worked 74% of the last 2 hours") and "while cleanup-worker worked 19%" in line
+               and f"no start on #{first}, #{second}, while" in line and "nothing it could begin now" in line, shown or live.text())
+    cases.step("uneven-tasks", filed.returncode == 0 and line and not any(f"no start on #{number}" in line or f", #{number}" in line for number in (begun, sharing, asked, changed, waits, asks, whole, own)), f"{filed}; {line}")
+    cases.step("uneven-again", same == shown and len(again) == 2 and f"no start on #{second}, while cleanup-worker worked 25%" in again[1], again)
+    even = {}
+    team.worked({name: 45 for name in names})
+    with team.heartbeat("even") as live:
+        uneven_lines(live)
+        for label, shares in (("even", {name: 45 for name in names}), ("all-busy", {name: 80 for name in names}), ("all-free", {name: 10 for name in names}), ("own-tasks", {**{name: 45 for name in names}, "flow-worker": 80, "own-worker": 5})):
+            team.worked(shares)
+            even[label] = uneven_lines(live)
+        team.worked({name: 45 for name in names})
+        uneven_lines(live)
+        team.use("flow-worker", "comment", second, "--reported", "half is built")
+        uneven_lines(live)
+        team.worked(MEASURED)
+        even["nothing-left"] = uneven_lines(live)
+    cases.step("uneven-none", not any(even.values()), even)
+
+
+def hours_case(work, cases):
+    team = Uneven(work, ("turn-worker", "judge-worker", "stop-worker", "none-worker", "pause-worker", "hook-worker", "beat-worker", "limit-worker", "slow-worker"))
+    team.write("turn-worker", [*turn(240, 210), *turn(120, 90), {"type": "user", "timestamp": stamp(60), "message": {"content": "<command-name>/model</command-name>"}}])
+    team.write("judge-worker", [*started(120, "judge"), *turn(120, 60), {"type": "queue-operation", "operation": "enqueue", "timestamp": stamp(30),
+                                "content": "<task-notification>\n<task-id>judge</task-id>\n<status>completed</status>\n<summary>done</summary>\n</task-notification>"}])
+    team.write("stop-worker", turn(120, 90, {"type": "user", "message": {"content": [{"type": "text", "text": "[Request interrupted by user]"}]}}))
+    side = {"type": "assistant", "isSidechain": True, "timestamp": stamp(50), "message": {"content": []}}
+    user = lambda at, text, **more: {"type": "user", "timestamp": stamp(at), "message": {"content": text}, **more}
+    team.write("pause-worker", [*turn(120, 90), user(80, "<bash-input>ls</bash-input>"), user(80, "<bash-stdout>a</bash-stdout>"), user(70, "This session is being continued", isCompactSummary=True), side,
+                                user(40, "<task-notification>\n<task-id>a</task-id>\n<status>completed</status>\n</task-notification>")])
+    team.write("hook-worker", turn(120, 90, {"type": "system", "subtype": "stop_hook_summary"}))
+    team.write("beat-worker", [*started(120, "beat", "Monitor", "taskId", "/plugins/teamwork/monitors/print-team-gaps.py"), *turn(120, 90)])
+    error = {"type": "assistant", "isApiErrorMessage": True, "message": {"content": [{"type": "text", "text": "You've hit your limit"}]}}
+    team.write("limit-worker", turn(120, 90, error))
+    team.write("slow-worker", [user(120, "go on"), *turn(100, 90)[1:], user(100, "<command-name>/cost</command-name>")])
+    with open(team.sandbox.config / "projects" / "sandbox" / f"{work.name}-slow-worker.jsonl", "ab") as transcript:
+        transcript.write('{"type": "user", "message": {"content": "가'.encode()[:-1])
+    asked = {words: team.sandbox.python(USE_SESSION, "hours", *words, pane="w1:p1") for words in ((), ("2",), ("0",))}
+    rows = {words: done.stdout.splitlines() for words, done in asked.items()}
+    cases.step("hours", rows[("2",)][:9] == ["turn-worker: worked 25%, waited 0%, idle 75% of 2.0 hours", "judge-worker: worked 50%, waited 25%, idle 25% of 2.0 hours",
+                                             "stop-worker: worked 25%, waited 0%, idle 75% of 2.0 hours", "none-worker: no transcript of these hours",
+                                             *(f"{name}-worker: worked 25%, waited 0%, idle 75% of 2.0 hours" for name in ("pause", "hook", "beat", "limit", "slow"))]
+               and rows[("2",)][9].startswith("approximate, ") and rows[()][0] == "turn-worker: worked 25%, waited 0%, idle 75% of 4.0 hours" and asked[("0",)].returncode == 2, asked)
+
+
 GROUPS = {"parent": parent_case, "again": again_case, "heard": heard_case, "unheard": unheard_case}
+ALONE = {"uneven": uneven_case, "hours": hours_case}  # each on a team of its own
 JOINED = {"above": ["parent", "again"], "several": ["heard", "unheard"]}  # a criterion runs both, side by side
 
 
 def main(args):
-    if args and (args[0] != "--case" or len(args) != 2 or args[1] not in {**GROUPS, **JOINED}):
+    if args and (args[0] != "--case" or len(args) != 2 or args[1] not in {**GROUPS, **ALONE, **JOINED}):
         replay_probe.refuse_call(__doc__, f"no case {args[1]}" if args[:1] == ["--case"] and len(args) == 2 else replay_probe.misfit(args))
     if not args or args[1] in JOINED:
-        return replay_probe.run_every(__file__, "--case", JOINED[args[1]] if args else GROUPS)
+        return replay_probe.run_every(__file__, "--case", JOINED[args[1]] if args else {**GROUPS, **ALONE})
     cases = replay_probe.Cases("team signals")
     with replay_probe.scratch("team-signals-") as work:
-        GROUPS[args[1]](Team(work), cases)
+        ALONE[args[1]](work, cases) if args[1] in ALONE else GROUPS[args[1]](Team(work), cases)
     return cases.finish()
 
 

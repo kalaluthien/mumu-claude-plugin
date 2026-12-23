@@ -497,7 +497,8 @@ def heartbeat_read(me, manager, since=None):
     for pull in [] if manager else (pull for pull in pulls if model.owns(me["name"], pull["headRefName"])):
         pull["conflicts"] = landing.conflicts(pull["number"])  # the list read lacks mergeability
     return None if waits is None else {"found": found, "everything": everything, "prs": [pull for pull in pulls if not manager or pull["mergedAt"]],
-                                       "feed": feed, "blockers": waits, "scoped": scope is not None}
+                                       "feed": feed, "blockers": waits, "scoped": scope is not None,
+                                       "changed": {number for entry in landing.records(skip=True) or [] for number in rules.cited(entry)} if manager else set()}
 
 
 def goal_read(me):

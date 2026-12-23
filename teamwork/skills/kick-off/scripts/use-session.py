@@ -2,12 +2,13 @@
 # /// script
 # requires-python = ">=3.14"
 # ///
-"""Do one session operation in herdr: start, close, restore, list, answer, rename or tell a session, and print the steering lines, the pane call, Remote Control or a hand-off's history.
+"""Do one session operation in herdr: start, close, restore, list, answer, rename or tell a session, and print how busy each worker is, the steering lines, the pane call, Remote Control or a hand-off's history.
 
 usage: use-session.py start <name> <cwd> <kick-off arguments> --model <model> --effort <effort> [--allow <tool>]... [--steer <key>]... [--fresh]
 usage: use-session.py close <name> [--force] [--remove-worktree]
 usage: use-session.py restore [<name> | --all]
 usage: use-session.py list
+usage: use-session.py hours [<n>]
 usage: use-session.py answer <name> <choice>
 usage: use-session.py rename <name>
 usage: use-session.py tell <name> <text-file>
@@ -27,7 +28,8 @@ question or the board cannot be read, unless `--force`; closing itself it runs
 detached, appending to `.git/teamwork/close-session/closed.log`, and `--remove-worktree` then runs `use-landing.py remove <name>`. `restore` works out
 who the team is from the board's holders, the names sessions kept, their transcripts and their processes, and prints one line per session, whether it is back or missing, with the act that brings
 it back; `restore --all` does those acts, managers first, and `restore <name>` one, also restarting an idle session herdr resumed without its role's options, so a second call changes
-nothing; `start` refuses a manager, or a worker holding a task, it can bring back unless `--fresh`. `answer` picks a choice that
+nothing; `start` refuses a manager, or a worker holding a task, it can bring back unless `--fresh`. `hours` prints what share of the last <n> hours, 4 by default, each live worker worked itself,
+waited while its judge, check or merge ran, and did neither. `answer` picks a choice that
 allows only the one action asked. `tell` types the file into a non-Claude session once it is idle. `policy` prints each value of the work policy, one the owner
 set with the task that keeps their word. `pane` asks the Tasks pane to open or come forward.
 A `close` of a worker that held no open task runs that `use-landing.py remove <name>` with no flag.
@@ -464,6 +466,19 @@ def list_sessions(_options):
         print(f"use-session.py: {session.EMPTY}")
 
 
+def hours(options):
+    span = options.n or 4
+    listed, _ = session.own()
+    workers = [each["name"] for each in listed if model.role_of(each.get("name")) == model.Role.WORKER]
+    found = session.hours_spent(listed, workers, span)
+    for name in workers:
+        if sum((spent := found.get(name, {})).values()):
+            print(f"{name}: " + ", ".join(f"{state} {percent}%" for state, percent in rules.share(spent).items()) + f" of {sum(spent.values()) / 3600:.1f} hours")
+        else:
+            print(f"{name}: no transcript of these hours")
+    print("approximate, from each running session's transcript: a turn that waits on its own command counts as worked" if workers else "use-session.py: no worker is live.")
+
+
 def answer(options):
     name, choice = options.name, options.choice.strip()
     live = session.agent(name)
@@ -584,6 +599,6 @@ def remote(_options):
 
 
 shell.command(__doc__, {"start": (start, "<name> <cwd> <kick-off-arguments> --model=! --effort=! --allow=* --steer=* --fresh"),
-                        "close": (close, "<name> --force --remove-worktree"), "restore": (restore, "<name>? --all"), "list": (list_sessions, ""), "answer": (answer, "<name> <choice>"),
+                        "close": (close, "<name> --force --remove-worktree"), "restore": (restore, "<name>? --all"), "list": (list_sessions, ""), "hours": (hours, "<n>?"), "answer": (answer, "<name> <choice>"),
                         "rename": (rename, "<name>"), "tell": (tell, "<name> <text-file>"), "steer": (steer, "<key>..."), "policy": (show_policy, ""), "pane": (pane, ""), "remote": (remote, ""),
-                        "history": (history, "<hand-off> --grep= --last=")}, types={"last": positive})
+                        "history": (history, "<hand-off> --grep= --last=")}, types={"last": positive, "n": positive})

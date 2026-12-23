@@ -1,6 +1,6 @@
 """The team's pure control, each rule a function of `model` values and of what a caller read, never reading anything itself:
 - the task board: `tree(nodes, live)` the open tasks in reading order, `layout` its rows laid out by display cells, `counts` the lines above them
-- the heartbeat: `manager_gaps` and `worker_gaps`, each gap a line naming the act that closes it, `goals`, `change_line`, `parent_lines`, `rebalance_lines`
+- the heartbeat: `manager_gaps` and `worker_gaps`, each gap a line naming the act that closes it, `goals`, `change_line`, `parent_lines`, `rebalance_lines`, `uneven_line`
 - the write gate `write_refusals`, by the one table `MAY` of which role may write which kind of record
 - the approval carry of a change: `approved`, `sent_back_after`, `cited`
 - the time estimate: `group`, `bounds`, `total_range`, `restart_hours`, `durations`, `backtest`
@@ -282,8 +282,48 @@ def rebalance_lines(team, found, open_tasks, blockers):
     return lines
 
 
-def manager_gaps(me, listed, data, live, clock, epoch, limits, readings=None, fed=None):
-    """A manager's gaps between DATA and its team LISTED and LIVE; READINGS keeps each run's CPU reading (none: no run is stuck), FED the report urls fed."""
+def share(spent):
+    """What percent of the seconds SPENT, `{state: seconds}`, each state took."""
+    return {state: round(100 * part / (sum(spent.values()) or 1)) for state, part in spent.items()}
+
+
+def begun(task, changed):
+    """Whether TASK shows a start: a change in CHANGED cites it, or a holder posted a report or question on it, but for the report that it was filed."""
+    return task["number"] in changed or any(holds(task, record["author"]) and record["kind"] in ("report", "question")
+                                            and not model.first_line(record).startswith("task filed") for record in task["comments"])
+
+
+def uneven_line(team, found, open_tasks, blockers, changed, hours, named):
+    """At most one `rebalance` line: a worker of TEAM that by HOURS, {name: its seconds by state}, mostly worked and holds tasks of FOUND it has not begun, and one that worked
+    little and holds none; a task that changes a file of one the first has begun is left out, since it would wait on that. NAMED keeps the last pair and tasks, so the line comes again only with other names, and the last pair stays while it fits."""
+    waiting_for = {}
+    for task in sorted(found, key=lambda task: task["number"]):
+        status = model.status(task)
+        if not (status.asking or begun(task, changed) or waiting(task, open_tasks, blockers) or any(part in open_tasks for part in model.parts(task["body"]))):
+            for name in set(status.holders or ()) & set(team):
+                waiting_for.setdefault(name, []).append(task["number"])
+    under_way = [task for task in open_tasks.values() if begun(task, changed)]
+    movable = {name: free for name, numbers in waiting_for.items() if (free := [number for number in numbers if not any(
+        holds(task, name) and covered_files(open_tasks[number]) & covered_files(task) for task in under_way)])}
+    # a session younger than half the span tells little
+    worked = {name: share(spent)["worked"] for name, spent in hours.items() if name in team and sum(spent.values()) >= policy.UNEVEN["hours"] * 1800}
+    busy = [name for name in movable if worked.get(name, 0) >= policy.UNEVEN["busy"]]
+    spare = [name for name, percent in worked.items() if name not in waiting_for and percent <= policy.UNEVEN["spare"]]
+    if not (busy and spare):
+        return []
+    last = named.get("last", (None, None))
+    full = last[0] if last[0] in busy else max(busy, key=lambda name: (len(movable[name]), worked[name]))
+    free = last[1] if last[1] in spare else min(spare, key=worked.get)
+    if (names := (full, free, *movable[full])) == last:
+        return []
+    named["last"] = names
+    return [f"rebalance {full} worked {worked[full]}% of the last {policy.UNEVEN['hours']} hours and shows no start on {', '.join(f'#{number}' for number in movable[full])}, while {free} worked {worked[free]}% and holds nothing "
+            f"it could begin now; ask {full} which it has not begun, and decide what moves to {free}, as policy.md's Rebalance says"]
+
+
+def manager_gaps(me, listed, data, live, clock, epoch, limits, readings=None, fed=None, named=None):
+    """A manager's gaps between DATA and its team LISTED and LIVE; READINGS keeps each run's CPU reading (none: no run is stuck), FED the report urls fed,
+    NAMED what `uneven_line` last named."""
     team, found, blockers = members(me, listed), data["found"], data["blockers"]
     open_tasks = {task["number"]: task for task in [*data["everything"], *found]}
     near = set(team) | set(live["labels"].get(me.get("workspace_id", ""), ()))
@@ -319,6 +359,7 @@ def manager_gaps(me, listed, data, live, clock, epoch, limits, readings=None, fe
                 and (not held or any(not waiting(task, open_tasks, blockers) and not model.status(task).asking for task in held)):
             lines.append(f"idle {name}: holds {' '.join(f'#{task['number']}' for task in held) or 'nothing open'}; give it its next step, answer what it waits on, or close it when it holds nothing open")
     lines += rebalance_lines(team, found, open_tasks, blockers)
+    lines += uneven_line(team, found, open_tasks, blockers, data["changed"], live.get("hours", {}), {} if named is None else named)
     session_of = {agent.get("name"): (agent.get("agent_session") or {}).get("value") for agent in listed}
     readings = {} if readings is None else readings
     for name in team:

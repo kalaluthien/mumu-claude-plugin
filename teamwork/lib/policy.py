@@ -16,6 +16,9 @@ COMPACT_WINDOW = 250000  # tokens at which a worker compacts where the owner cho
 
 LIVE_WORKERS = 6
 QUEUE = 3  # tasks one worker holds that each wait on a task, from which its queue is worth rebalancing
+# percent of its last `hours` a worker worked itself: from `busy` its tasks not begun may move, to `spare` it has time for one; of 107 such shares measured
+# on 22-23 December 2026 one in ten was 49 or more, and half were 27 or less
+UNEVEN = {"hours": 2, "busy": 50, "spare": 30}
 LIMITS = {"stuck": 900, "slow": 3600, "close_wait": 3600, "batch": 300, "turn": 3600}  # seconds, each a default the heartbeat's environment may override
 HELD_DAYS = 7  # days a closed worker's landed work stays held, to be brought back, before a later close deletes it
 BATCHED = {"report", "event"}  # record kinds that wait for a batch; every other kind wakes the worker at once

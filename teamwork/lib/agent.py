@@ -170,6 +170,8 @@ CLOSED = r"<task-id>(\w+)</task-id>\s*<summary>(?:(?!</summary>).)*</summary>\s*
 WAITING = "is waiting on its own background work</summary>"
 MESSAGE = r'^<agent-message from="(\w+)">'
 WAIT_SECONDS = 3600
+TURN_ENDS = ("stop_hook_summary", "turn_duration")
+INTERRUPTED = "[Request interrupted by user"
 LIMIT_SECONDS = 12 * 3600  # a process older than this is a daemon a command left behind, no work
 SYSTEM_SHELL = re.compile(r"/(?:usr/)?bin/(?:zsh|bash|sh)\b")
 # a `run-criteria.py` run, never a shell whose command line only names it
@@ -179,16 +181,20 @@ HEARTBEAT = "/monitors/print-team-gaps.py"
 HEARTBEAT_RUN = re.compile(r"(?:\S*/)?(?:uv run|[Pp]ython[\d.]*)(?: -\S+)* \S*" + re.escape(HEARTBEAT) + " ")
 
 
-def running_work(transcript):
-    """Ids of the background agents, commands, monitors and workflows a transcript started that no task notification has ended yet."""
-    running, waiting, tools = set(), {}, {}
+def running_work(transcript, before=lambda record, running: None):
+    """Ids of the background agents, commands, monitors and workflows a transcript started that no task notification has ended yet; BEFORE sees each record, then None,
+    with the ids running until it, a heartbeat's left out, since it runs as long as its session."""
+    running, waiting, tools, beating, heartbeats = set(), {}, {}, set(), set()
     try:
-        records = [json.loads(line) for line in open(transcript) if line.strip()]
-    except (OSError, ValueError):
+        records = [record for line in open(transcript, errors="replace") if (record := kept_line(line))]  # its last line may be half written
+    except OSError:
         return running
     # an `api-request-blob` replays old results, and a queue's `remove` an old notice, maybe of an agent resumed since; a message read mid-turn shows only there
     replayed = lambda record: record.get("operation") == "remove" and str(record.get("content")).startswith("<task-notification>")
-    for record in (record for record in records if record.get("type") in ("user", "assistant", "queue-operation") and not replayed(record)):
+    for record in records:
+        before(record, running - heartbeats)
+        if record.get("type") not in ("user", "assistant", "queue-operation") or replayed(record):
+            continue
         content = record.get("content") if record.get("type") == "queue-operation" else (record.get("message") or {}).get("content")
         if isinstance(content, str):  # a notification arrives as plain text, never inside a tool result
             ended = set(re.findall(CLOSED, content, re.S)) | (set(re.findall(MESSAGE, content, re.M)) & waiting.keys())
@@ -208,20 +214,60 @@ def running_work(transcript):
             said = said if isinstance(said := block.get("content"), str) else " ".join(item.get("text", "") for item in said or [] if isinstance(item, dict))
             if block.get("type") == "tool_use":
                 tools[block.get("id")] = block.get("name")
+                if HEARTBEAT in str((block.get("input") or {}).get("command")):
+                    beating.add(block.get("id"))
                 running.discard((block.get("input") or {}).get("task_id") if block.get("name") == "TaskStop" else None)
             elif name in RECORDED and isinstance(result := record.get("toolUseResult"), dict) and result.get(RECORDED[name]):
                 running.add(result[RECORDED[name]])
+                if block["tool_use_id"] in beating:
+                    heartbeats.add(result[RECORDED[name]])
             # a foreground agent's result names its id too, but it has ended and no notification follows
             elif name in STARTED and not (isinstance(result := record.get("toolUseResult"), dict) and result.get("status") == "completed") \
                     and (found := re.search(STARTED[name], said, re.M)):
                 running.add(found.group(1))
                 waiting.pop(found.group(1), None)
-    return running - {task for task, since in waiting.items() if since and time.time() - rules.parse_time(since).timestamp() > WAIT_SECONDS}
+    left = running - {task for task, since in waiting.items() if since and time.time() - rules.parse_time(since).timestamp() > WAIT_SECONDS}
+    before(None, left - heartbeats)
+    return left
 
 
 def background(session_id):
     """Whether a session waits on background work its transcript shows running, while its status reads idle."""
     return bool((transcript := transcript_of(session_id)) and running_work(transcript))
+
+
+def activity(transcript):
+    """[(since, state)] of a session, oldest first, SINCE in seconds since the epoch: `worked` in a turn, `waited` out of one while its background work ran, `idle` when neither.
+    A turn runs from the message a reply answers, since a command, a compaction or a doubled notice gets none, to its end or an error, after which, as at a usage limit, no end may follow.
+    A turn that waits on a command of its own counts as worked, so what these sum to is approximate."""
+    found, turn, last, asked = [], False, None, 0
+
+    def before(record, running):
+        nonlocal turn, last, asked
+        if record and (not record.get("timestamp") or record.get("isSidechain")):
+            return
+        if last is not None:
+            found.append((last, "worked" if turn else "waited" if running else "idle"))
+        if not record:
+            return
+        last = max(last or 0, rules.parse_time(record["timestamp"]).timestamp())
+        content = str((record.get("message") or {}).get("content"))
+        if record.get("subtype") in TURN_ENDS or record.get("isApiErrorMessage") or INTERRUPTED in content[:80]:
+            turn = False
+        elif record.get("type") == "user":
+            asked = len(found)
+        elif record.get("type") == "assistant" and not turn:
+            found[asked:], turn = [(since, "worked") for since, _ in found[asked:]], True
+    running_work(transcript, before)
+    return found
+
+
+def spent(steps, start, end):
+    """{state: its seconds between START and END} of the `activity` STEPS, the last of which goes on to END."""
+    found = dict.fromkeys(("worked", "waited", "idle"), 0.0)
+    for (since, state), (until, _) in zip(steps, [*steps[1:], (end, None)]):
+        found[state] += max(0.0, min(until, end) - max(since, start))
+    return found
 
 
 def seconds(elapsed):

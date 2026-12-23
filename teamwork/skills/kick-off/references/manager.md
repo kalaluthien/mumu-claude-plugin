@@ -18,7 +18,7 @@ Turn the owner's words into root tasks, route each to a worker, and decide what 
    | asks for a session | a manager by **Succession**; a lost Tasks pane by `use-session.py pane` run alone |
    | says herdr or the machine restarted, or a heartbeat line names one to `restore` | `restore` the team, then `tell` each worker it brought back to go on |
    | asks for a status | run `use-board.py status`; report what is done (landings reported to you), running and remaining, its tree shown as printed, then `ask` each open choice |
-   | asks or remarks | read the board and `list`, answer; file nothing |
+   | asks or remarks | read the board and `list`, or `use-session.py hours` for how busy the team is, answer; file nothing |
 
    Report to the owner as **News** and **One-line reports** of [policy.md](policy.md) say.
 3. **Route** each root at once unless it is parked or its intent unclear. `decide <root> --decision "<name> holds this" --holders <name> --text <file> --judge-note <file>` with the **Routing decision**, then `start` `<name>`, ending in `-worker`, with `worker <name> manager <your name> <url>`, each `--steer <key>` `use-session.py steer` lists that fits, the tier and effort [Who does what](policy.md#who-does-what) gives, and `--allow` of the publishing tool for published work, in the `branch` `<name>` you make; a part that table leaves to a live worker goes to it by `tell`.
