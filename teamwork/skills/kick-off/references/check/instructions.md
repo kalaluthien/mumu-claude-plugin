@@ -8,7 +8,7 @@ Build and judge a change to a skill, rule or document.
 2. Build, a rule reversed, narrowed or dropped: find its first commit by `git log -S'<phrase>' -- <folder>` and read the owner's words on the task it cites, since only they undo their order; then run a prompt that tempts the failure the rule prevents, with and without it. Score a rule reworded to mend a miss in a sample against the old words on tasks not used to write it, the bar set first. Name each line that goes, with its reason.
 3. Build, a list of recorded findings: check each against today's files before you act on it.
 4. Build: read [code-sessions.md](code-sessions.md) before a run of `claude -p`; run each criterion over the rule lines, never the diff, a banned word bounded by `\b`; finish every `decide` and criteria edit before `judge`.
-5. Judge: try each outcome as the role that reads the lines would, delegating none; diff a reworded rule clause by clause against the text it replaced, and `git grep` each clause a pointer replaced in the file it names. A document hunk needs no sweep or mutant.
+5. Judge: try each outcome as the role that reads the lines would, delegating none but the fresh readers a rubric needs; diff a reworded rule clause by clause against the text it replaced, and `git grep` each clause a pointer replaced in the file it names. A document hunk needs no sweep or mutant.
 
 ## Rules
 

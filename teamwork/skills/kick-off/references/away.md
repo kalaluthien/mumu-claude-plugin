@@ -1,11 +1,11 @@
 # Away
 
-Go on past a question for the owner, from their word that they are away until their next typed message to the manager. The owner's own word for one absence wins over this file.
+Go on past a question for the owner in the time **Owner away** of [protocol.md](protocol.md) names. The owner's own word for one absence wins over this file.
 
 ## Cases
 
-- **Small**, and no rule reserves it for them: `decide` your recommended option as your own, "owner to confirm", with the way back, and land it by its judge.
-- **Architecture, user experience or not clearly small**: `file` a draft, a task holding only this question as a `BLOCKED:` `--asks owner`, and build the recommended option small, in a change citing that task alone, with no paid run past the board's default and nothing built on it; it merges only on the owner's decision, and is abandoned when they pick otherwise.
+- **Small**, and no rule reserves it for them: `decide` your recommended option as your own, "owner to confirm", with the way back, and its worker lands it by its judge.
+- **Architecture, user experience or not clearly small**: `file` a draft, a task holding only this question as a `BLOCKED:` `--asks owner`, and its worker builds the recommended option small, in a change citing that task alone, with no paid run past the board's default and nothing built on it; it merges only on the owner's decision, and is abandoned when they pick otherwise.
 - **Deletion, an outward-facing step or a wider permission or guard** waits.
 
 `notify` them only of a step they must take.

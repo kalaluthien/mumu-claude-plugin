@@ -5,10 +5,10 @@ A change is a branch filed and merged in local git by [use-landing.py](../../scr
 | operation | how |
 | --- | --- |
 | `branch` | `use-landing.py add <name> <base> [<branch>]` |
-| `change` | `use-landing.py change <branch> <title> <body-file> [<base>]`, the body citing its task; run again to correct the text, which then needs a light round |
+| `change` | `use-landing.py change <branch> <title> <body-file> [<base>]`, the body citing its task; run again to correct the text |
 | `judge` | the judge reads the record by `use-landing.py read <change>` and notes `git rev-parse <base>` first, then reads the change by `git diff <that sha>...<sha>` and `git show <sha>:<path>`, with no fetch |
 | `merge` | `use-landing.py merge <change> <sha>` in the background, `<sha>` a head whose newest verdict is `approve`; `use-landing.py queue` prints the merges under way, `use-landing.py mend <change> <runner>...` names one that mends the base; when a merge ends by naming `use-landing.py check`, start that in the background, tell your manager of a fault it ends with, and mend one of yours |
-| `turn` | `take-turn <resource> [--alone \| --light] -- <command>...` in the background, the same as `use-landing.py turn`, `--light` for a command that is light as `take-turn --help` says; start no merge inside one |
+| `turn` | `take-turn <resource> [--alone \| --light] -- <command>...`, the same as `use-landing.py turn`, by **Take turns** of [worker.md](../worker.md) |
 | `abandon` | `use-landing.py abandon <change> <reason>`, by its own worker or a manager; `use-landing.py find <task>...` prints each open change of the tasks |
 | `accept` | `use-landing.py accept <change> --owner-said <file>`, by a manager |
 | `remove` | `use-landing.py remove <name>...` |

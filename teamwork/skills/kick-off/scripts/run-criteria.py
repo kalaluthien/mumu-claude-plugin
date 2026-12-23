@@ -3,7 +3,7 @@
 # requires-python = ">=3.14"
 # ///
 """Lint a task's criteria, or run its `[check]`s at the head, on the base, against each hunk of the change or on a sample, and print the table the worker
-comments on the task and the judge reads instead of running each check again.
+comments on the task.
 
 usage: run-criteria.py lint [--title <title>] [--reason <what changed>] [<task | body-file>]
 usage: run-criteria.py run <task | body-file>

@@ -20,7 +20,7 @@ Brief a subagent or a peer, and take back what it reports, so that neither side 
 ## Take back
 
 - **Written files**: open each file a report says it wrote, since a sandbox may discard a write that seemed to succeed.
-- **Cause**: check a cause handed to you against the reporter's own transcript or output before you design its fix.
+- **Cause**: check a cause handed to you before you design its fix: a peer's against its transcript, a subagent's against the files and output its report cites.
 
 ## To a peer
 
@@ -28,4 +28,4 @@ Brief a subagent or a peer, and take back what it reports, so that neither side 
 - **A fault in another project**: comment it on the open task there it belongs to and tell that task's worker and its project's manager, filing none of your own and asking nobody first.
 - **Over for both**: tell another project's manager in one line when what it asked of you is done, or what it made room for has ended, also where a queue frees it by itself, since your records never reach its heartbeat.
 - **The owner's words from a peer**: record as the decision only what they say, by `--typed-in <the session they typed them in>`, and which thing they mean, when you worked that out, as your own guess in the text.
-- **Interrupting a peer**: before you point an idle worker at a task, read what the owner last typed there and ask them first, since they may have waived it, unless you answer its own question.
+- **Interrupting a peer**: before you point an idle worker at a task, read what the owner last typed there, and ask the owner first, since they may have waived it, unless you answer the worker's own question or the task is one the owner just asked you for.

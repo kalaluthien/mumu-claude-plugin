@@ -21,7 +21,7 @@ A root's body opens with one plain sentence, then the owner's words verbatim and
 
 - **criterion**: `1. [check] **<name>**: <details>`, a scenario command that runs the real system and prints `PASS`, on base `FAIL`, never only a text scan, nor piping a run into `grep -q`; or `[score]`, a yes-or-no rubric over a named sample scored at base and head, its pass mark set after measuring the base. A document task's check is a `claude -p` run or a `[score]`.
 - **covers**: each criterion names the parts it checks as backticked paths, folders or `<path>#<section>`, a Markdown heading's anchor, so `run-criteria.py since <sha>` re-judges only what a fix touched.
-- **frozen**: after the first judge, only a manager's `DECIDED:` changes or removes a criterion; its worker may add one, or a `covers:` path, telling its judge.
+- **frozen**: after the first judge, only a `DECIDED:` of the manager or owner changes or removes a criterion; its worker may add one, or a `covers:` path, telling its judge.
 - **costly**: a `[check]` that spends money says `paid: <n>`, unquoted, the most runs a sweep gives it; one needing a scarce resource says ``slot: `<command>` ``, the project's test that the caller holds its slot, and runs only then; one that starts a session runs `claude -p` as its first pipe stage and says `watches: <path>...`. A check printing a line that opens `UNCLEAR:` reads `unclear`.
 - **Plain words**: a title, decision, summary line or criterion name is read at once by someone who knows no history: one idea, everyday words, no task number, within the caps `use-board.py --help` prints.
 

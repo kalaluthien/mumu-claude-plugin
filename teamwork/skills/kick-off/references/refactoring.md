@@ -26,5 +26,5 @@ Improve a project's structure when asked to tidy, simplify, cut, merge or rework
 - **At the source**: where nobody asked for a check, case or rule, mend also what made it arise.
 - **Rare is not unused**: no use so far clears a convenience, once a copy without it gives the same output over saved real inputs, under a time limit; for a branch that refuses, hides or keeps something, run its harmful case with and without it.
 - **Guards stay apart**: join two parts that each refuse or hide something only for a gain worth a proof over every input.
-- **The owner's rules**: before you drop a written rule, read the task of its first commit (`git log -S'<its name>'`); one the owner asked for goes only by their word, however hard to test.
+- **The owner's rules**: drop a written rule only by step 2 of [instructions.md](check/instructions.md), however hard to test.
 - **Shared install last**: remove what lies outside the repository only once the change that stops loading it landed and sessions reloaded.
