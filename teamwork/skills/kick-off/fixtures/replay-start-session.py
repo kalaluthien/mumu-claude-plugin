@@ -6,7 +6,7 @@
 a worker started on a task url of the board, a root task's included, starts, one started on words, on a url not on the board, such as an issue page, or on one naming no task, exits 2,
 a worker at the checkout's root, a plain folder under its worktrees, another repository there, a worktree nested in one, a folder inside a worktree or outside the repository exits 2 naming `use-landing.py --repository <checkout> add` and calls no herdr,
 a worker at a copied worktree exits 2, one whose worktree exists is sent to that folder with no `add` and one with a plain folder there is not, a name with a space is quoted in the printed command,
-a worker at a link to a worktree starts, and one started from no repository exits 2 asking for `--repository`,
+a worker in the worktree of another worker exits 2 naming that worker and the folder to use, one at a link to its own worktree starts, and one started from no repository exits 2 asking for `--repository`,
 a manager and a successor are not refused at the root,
 and each started runs with its role's tools off, ReportFindings among them unless `--allow` turns it on, else `FAIL: <what differed>`.
 
@@ -25,7 +25,7 @@ def run(box, name, kickoff, *options, cwd=None):
     """The finished start of NAME at CWD, a worktree by default, beside a live manager, and each word of the `agent start` calls it sent."""
     box.herdr([replay_probe.agent("teamwork-manager", 2)])
     box.calls.unlink(missing_ok=True)
-    done = box.run([ROOT / "skills/kick-off/scripts/use-session.py", "start", name, cwd or box.worktree(), kickoff, "--model", "haiku", "--effort", "medium", *options], TEAMWORK_START_SESSION_TIMEOUT="3")
+    done = box.run([ROOT / "skills/kick-off/scripts/use-session.py", "start", name, cwd or box.worktree(name), kickoff, "--model", "haiku", "--effort", "medium", *options], TEAMWORK_START_SESSION_TIMEOUT="3")
     return done, [word for call in box.herdr_calls() if call[:2] == ["agent", "start"] for word in call]
 
 
@@ -67,23 +67,24 @@ def check(box):
         done, words = run(box, name, kickoff, *options)
         if done.returncode or not settings_ok(words) or "--disallowedTools" not in words or words[words.index("--disallowedTools") + 1:][:1] != [off]:
             problems.append(f"{name} {' '.join(options)} exited {done.returncode} and ran {words}")
-    leftover = box.worktree().parent / "leftover"
+    leftover = box.worktree("a-worker").parent / "leftover"
     leftover.mkdir()
-    (inside := box.worktree() / "inside").mkdir()
-    box.init(own := box.worktree().parent / "own")
-    box.git("worktree", "add", "-q", "--detach", str(nested := box.worktree() / "nested"))
+    (inside := box.worktree("a-worker") / "inside").mkdir()
+    box.init(own := box.worktree("a-worker").parent / "own")
+    box.git("worktree", "add", "-q", "--detach", str(nested := box.worktree("a-worker") / "nested"))
     for cwd in (box.repository, leftover, inside, box.work, own, nested):
-        done, words = run(box, "a-worker", f"worker a-worker manager teamwork-manager {board}/12", cwd=cwd)
-        if done.returncode != 2 or words or box.herdr_calls() or f"use-landing.py --repository {box.repository.resolve()} add a-worker" not in done.stderr:
+        done, words = run(box, "c-worker", f"worker c-worker manager teamwork-manager {board}/12", cwd=cwd)
+        if done.returncode != 2 or words or box.herdr_calls() or f"use-landing.py --repository {box.repository.resolve()} add c-worker" not in done.stderr:
             problems.append(f"a worker at {cwd} exited {done.returncode}, said {done.stderr.strip()[:200]!r} and called herdr {box.herdr_calls()}")
-    shutil.copytree(box.worktree(), copied := box.worktree().parent / "copied", ignore=shutil.ignore_patterns("own", "nested", "inside"))
-    done, words = run(box, "a-worker", f"worker a-worker manager teamwork-manager {board}/12", cwd=copied)
-    if done.returncode != 2 or words:
+    shutil.copytree(box.worktree("a-worker"), copied := box.worktree("a-worker").parent / "copied-worker", ignore=shutil.ignore_patterns("own", "nested", "inside"))
+    done, words = run(box, copied.name, f"worker {copied.name} manager teamwork-manager {board}/12", cwd=copied)  # named like the folder, so its name alone refuses nothing
+    if done.returncode != 2 or words or "is no worktree under" not in done.stderr:
         problems.append(f"a worker at a copied worktree, which `git worktree list` does not name, exited {done.returncode} and said {done.stderr.strip()[:200]!r}")
-    (left := box.worktree().parent / "left-worker").mkdir()
-    done, words = run(box, "left-worker", f"worker left-worker manager teamwork-manager {board}/12", cwd=box.repository)
-    if done.returncode != 2 or words or " add left-worker " not in done.stderr:
-        problems.append(f"a worker with a plain folder in its worktree's place was sent there: {done.stderr.strip()[:300]!r}")
+    (left := box.worktree("a-worker").parent / "left-worker").mkdir()
+    for cwd in (box.repository, left):
+        done, words = run(box, "left-worker", f"worker left-worker manager teamwork-manager {board}/12", cwd=cwd)
+        if done.returncode != 2 or words or " add left-worker " not in done.stderr:
+            problems.append(f"a worker with a plain folder in its worktree's place, started at {cwd}, was sent or let there: {done.stderr.strip()[:300]!r}")
     made = box.worktree("made-worker")
     done, words = run(box, "made-worker", f"worker made-worker manager teamwork-manager {board}/12", cwd=box.repository)
     if done.returncode != 2 or words or str(made.resolve()) not in done.stderr or " add " in done.stderr:
@@ -91,13 +92,21 @@ def check(box):
     done, words = run(box, "a b-worker", f"worker a-worker manager teamwork-manager {board}/12", cwd=box.repository)
     if done.returncode != 2 or words or " add 'a b-worker' " not in done.stderr:
         problems.append(f"a name with a space went unquoted into the printed command: {done.stderr.strip()[:300]!r}")
-    (link := box.work / "link").symlink_to(box.worktree())
+    for name, own in (("made-worker", True), ("new-worker", False), ("extra-a-worker", False)):
+        done, words = run(box, name, f"worker {name} manager teamwork-manager {board}/12", cwd=box.worktree("a-worker"))
+        where = f"start {name} in {made.resolve()}" if own else f" add {name} "
+        if done.returncode != 2 or box.herdr_calls() or "is the worktree of another worker, a-worker" not in done.stderr or where not in done.stderr:
+            problems.append(f"{name}, started in the worktree of another worker, exited {done.returncode} and said {done.stderr.strip()[:300]!r}")
+    done, words = run(box, "a-worker", f"worker a-worker manager teamwork-manager {board}/12", cwd=box.worktree("extra-a-worker"))
+    if done.returncode != 2 or box.herdr_calls() or "is the worktree of another worker, extra-a-worker" not in done.stderr:
+        problems.append(f"a-worker, started in the worktree of extra-a-worker, exited {done.returncode} and said {done.stderr.strip()[:300]!r}")
+    (link := box.work / "link").symlink_to(box.worktree("a-worker"))
     done, words = run(box, "a-worker", f"worker a-worker manager teamwork-manager {board}/12", cwd=link)
     if done.returncode:
         problems.append(f"a worker at a link to a worktree exited {done.returncode} and said {done.stderr.strip()[:200]!r}")
     box.herdr([replay_probe.agent("teamwork-manager", 2)])
     box.calls.unlink(missing_ok=True)
-    done = box.run([ROOT / "skills/kick-off/scripts/use-session.py", "start", "a-worker", box.worktree(), f"worker a-worker manager teamwork-manager {board}/12", "--model", "haiku", "--effort", "low"], cwd=box.work)
+    done = box.run([ROOT / "skills/kick-off/scripts/use-session.py", "start", "a-worker", box.worktree("a-worker"), f"worker a-worker manager teamwork-manager {board}/12", "--model", "haiku", "--effort", "low"], cwd=box.work)
     if done.returncode != 2 or box.herdr_calls() or "pass `--repository <checkout>`" not in done.stderr:
         problems.append(f"a worker started from no repository exited {done.returncode} and said {done.stderr.strip()[:200]!r}")
     for name, kickoff in (("new-manager", "new"), ("b-manager-next", "succeed b-manager")):

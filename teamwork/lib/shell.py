@@ -136,7 +136,7 @@ def refuse(doc, reason=None):
 def enter(args, doc):
     """ARGS without `--repository <folder>` or `--repository=<folder>`, the process moved into that folder, so every git call below it acts on that checkout, main or worktree, and
     a relative path among the other arguments (`--body`, `--text`, a body file) is read from that folder; ARGS as they were with no flag. A call with the flag twice or with no folder is refused as a call DOC cannot read, a
-    folder in no git repository with one line, each on stderr with exit 2."""
+    folder in no git repository, or in one git cannot read, with one line, each on stderr with exit 2."""
     at = [index for index, word in enumerate(args) if word == FLAG or word.startswith(FLAG + "=")]
     if not at:
         return args
@@ -154,7 +154,7 @@ def enter(args, doc):
     global entered
     entered = os.getcwd()
     if common_folder() is None:
-        print(f"{FLAG}: {folder} is in no git repository.", file=sys.stderr)
+        print(f"{FLAG}: {folder} is in " + (f"a repository git cannot read: {why}" if (why := broken_repository()) else "no git repository."), file=sys.stderr)
         sys.exit(2)
     return args[:at[0]] + args[at[0] + 1 + (not joined):]
 
@@ -286,6 +286,21 @@ def asked_common_folder(here):
     except OSError:
         return None
     return pathlib.Path(done.stdout.strip()) if done.returncode == 0 and done.stdout.strip() else None
+
+
+def broken_repository():
+    """Why git cannot read the repository the current folder lies in, as with a broken `config`, which `common_folder` answers like none; else None, also in a folder
+    that was removed or below an empty `.git`. It raises nothing, since its callers are saying what failed already."""
+    try:
+        here = pathlib.Path.cwd()
+    except OSError:
+        return None
+    try:
+        if common_folder() or not any(place.is_symlink() or place.is_file() or place.is_dir() and any(place.iterdir()) for place in (folder / ".git" for folder in (here, *here.parents))):
+            return None
+        return " ".join(run(["git", "rev-parse", "--git-common-dir"], capture_output=True, text=True).stderr.split()) or "git cannot read the repository here"
+    except (OSError, NoAnswer) as e:  # no permission to look, or no git to ask
+        return str(e)
 
 
 def main_checkout():

@@ -174,7 +174,7 @@ def replay_named(root):
         read = [(path, words, word, sandbox.python(root / PLUGIN / path, *words, timeout=30)) for path, words, word in READ]
         for name, args, model, effort, *launched in STARTS:
             before = len(sandbox.herdr_calls())
-            started = sandbox.python(root / PLUGIN / "skills/kick-off/scripts/use-session.py", "start", name, sandbox.worktree() if args.startswith("worker ") else ".", args, "--model", model, "--effort", effort, timeout=30)
+            started = sandbox.python(root / PLUGIN / "skills/kick-off/scripts/use-session.py", "start", name, sandbox.worktree(name) if args.startswith("worker ") else ".", args, "--model", model, "--effort", effort, timeout=30)
             calls = " ".join(str(call) for call in sandbox.herdr_calls()[before:])
             told = f"a manager runs at {', '.join(policy.MANAGER)}" in started.stderr
             if started.returncode or told != ([model, effort] != launched) or not all(re.search(rf"--{flag}\W+{value}\b", calls) for flag, value in zip(("model", "effort"), launched)):

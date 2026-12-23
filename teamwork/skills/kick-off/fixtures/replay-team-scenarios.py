@@ -61,7 +61,7 @@ def tell(box, name, note=None):
 
 
 def start(box, pane, name, args, *flags):
-    return run(box, [SCRIPTS / "use-session.py", "start", name, box.worktree() if name.endswith("-worker") else box.repository, args, "--model", "haiku", "--effort", "low", *flags], pane, seconds=30)
+    return run(box, [SCRIPTS / "use-session.py", "start", name, box.worktree(name) if name.endswith("-worker") else box.repository, args, "--model", "haiku", "--effort", "low", *flags], pane, seconds=30)
 
 
 def listed(box, name):
@@ -384,33 +384,79 @@ def close_unread_board(box):
     return ok, "\n".join(f"{code} {out}" for code, out in (*set_up, *damaged, refused, own, forced, outside, left)) + f"\nkept: {kept}"
 
 
+def close_broken_repository(box):
+    """A close, by the manager or by the worker itself, refuses while git cannot read the repository, printing git's own error, as does a start or
+    a call with `--repository`; from a folder in no repository, one that was removed or one with an empty `.git`, and by `--force`, it
+    still closes. So it goes where `.git` is a link to nothing or nobody may read it, and asking for the cause with no git on PATH raises nothing."""
+    names = ("asking-worker", "outside-worker", "gone-worker", "lost-worker", "barred-worker")
+    box.herdr([agent("probe-manager", 1, **recorded(box, "probe-manager", "route the work")), *(agent(name, 2 + at, screen=BOX.format(draft="")) for at, name in enumerate(names))])
+    board = [sys.executable, SCRIPTS / "use-board.py"]
+    filed = run(box, [*board, "file", "--title", "Probe a held task", "--body", replay_probe.write_text(box.work, "broken.md", replay_probe.BODY)])
+    task, tree = filed[1].strip().rsplit("/", 1)[-1], box.worktree(names[0])
+    set_up = [filed, run(box, [*board, "hold", task, "--holders", names[0]]), run(box, [*board, "comment", task, "--blocked", "which way?"], claude=["--name", names[0]])]
+    close = lambda name, *flags, **options: run(box, [sys.executable, SCRIPTS / "use-session.py", "close", name, *flags], seconds=60, **options)
+    (below := tree / "below").mkdir()
+    box.git("worktree", "add", "-q", "--detach", far := box.work / "far")  # outside the repository's folder, so only its `.git` file names it
+    config = pathlib.Path(box.repository) / ".git" / "config"
+    whole = config.read_text()
+    config.write_text("[core\n")
+    refused = [close(names[0]), close(names[0], cwd=tree), close(names[0], cwd=below), close(names[0], cwd=far), close(names[0], pane="w1:p2", cwd=tree)]
+    use = [sys.executable, SCRIPTS / "use-session.py", "--repository", box.repository]
+    named = [run(box, [*use, "close", names[0]], seconds=60),
+             run(box, [*use[:2], "start", "new-worker", tree, "worker new-worker manager probe-manager git+file:///r/.git/refs/teamwork-blackboard/teamwork/1", "--model", "haiku", "--effort", "low"]),
+             run(box, [*use[:2], "start", "probe-manager-next", box.repository, "succeed probe-manager", "--model", "opus", "--effort", "low"])]
+    plain = run(box, [*use[:3], box.work, "close", names[0]])
+    kept = bool(listed(box, names[0]))
+    (empty := box.work / "empty" / ".git").mkdir(parents=True)
+    outside = [close(names[1], cwd=empty.parent)]
+    for at, flags in enumerate(((), ("--force",)), 2):  # from a folder removed under the call
+        gone = box.work / f"gone{at}"
+        gone.mkdir()
+        call = shlex.join(map(str, [sys.executable, SCRIPTS / "use-session.py", "close", names[at], *flags]))
+        outside.append(run(box, ["sh", "-c", f"cd {shlex.quote(str(gone))} && rmdir {shlex.quote(str(gone))} && {call}"], seconds=60))
+    forced = close(names[0], "--force")
+    config.write_text(whole)
+    (dangling := box.work / "dangling").mkdir()
+    (dangling / ".git").symlink_to(box.work / "nowhere")
+    refused_there = close(names[0], cwd=dangling)
+    config.parent.chmod(0)
+    barred = [close(names[4]), close(names[4], "--force")]
+    config.parent.chmod(0o755)
+    no_git = run(box, [sys.executable, "-c", f"import sys; sys.path.insert(0, {str(ROOT / 'lib')!r}); import shell; print('said', shell.broken_repository())"], PATH="")
+    ok = all(code == 0 for code, _ in set_up) and kept and all(code == 1 and "bad config" in out and "nothing closed" in out for code, out in refused) \
+        and all(code != 0 and "bad config" in out for code, out in named) and plain[0] == 2 and "is in no git repository" in plain[1] \
+        and barred[0][0] == 1 and "nothing closed" in barred[0][1] and barred[1][0] == 0 and refused_there[0] == 1 and "nothing closed" in refused_there[1] and no_git[0] == 0 and "'git'" in no_git[1] and all(code == 0 for code, _ in outside) and not any(listed(box, name) for name in names[1:]) \
+        and forced[0] == 0 and not listed(box, names[0]) and tree.exists()
+    return ok, "\n".join(f"{code} {out}" for code, out in (*set_up, *refused, *named, plain, *outside, forced, refused_there, *barred, no_git)) + f"\nkept: {kept}"
+
+
 def heartbeat_start(box):
     """A worker a heartbeat event set working before herdr read it ready, its pane showing no kick-off, is typed its kick-off once and called started; one whose pane already shows it is typed nothing; one read neither ready nor working, or blocked, is
     called not ready; one that stays idle, or shows no status, after its kick-off is reported as typed, one already showing it that never starts as showing it; a working one that refuses it is not called started, and one that
     leaves it in its box is sent Enter."""
     box.herdr(TEAM)
-    code, out = run(box, [SCRIPTS / "use-session.py", "start", "heartbeat-worker", box.worktree(), "worker heartbeat-worker manager teamwork-manager git+file:///tmp/board/.git/refs/teamwork-blackboard/teamwork/1",
+    code, out = run(box, [SCRIPTS / "use-session.py", "start", "heartbeat-worker", box.worktree("heartbeat-worker"), "worker heartbeat-worker manager teamwork-manager git+file:///tmp/board/.git/refs/teamwork-blackboard/teamwork/1",
                           "--model", "haiku", "--effort", "low"], "w1:p1", seconds=60, TEAMWORK_START_SESSION_TIMEOUT="10")
     typed = [prompt.endswith("worker heartbeat-worker manager teamwork-manager git+file:///tmp/board/.git/refs/teamwork-blackboard/teamwork/1") for prompt in listed(box, "heartbeat-worker").get("prompts", [])]
     box.herdr(TEAM)
-    shown_code, shown = run(box, [SCRIPTS / "use-session.py", "start", "busy-heartbeat-worker", box.worktree(), "worker busy-heartbeat-worker manager teamwork-manager git+file:///tmp/board/.git/refs/teamwork-blackboard/teamwork/1",
+    shown_code, shown = run(box, [SCRIPTS / "use-session.py", "start", "busy-heartbeat-worker", box.worktree("busy-heartbeat-worker"), "worker busy-heartbeat-worker manager teamwork-manager git+file:///tmp/board/.git/refs/teamwork-blackboard/teamwork/1",
                                   "--model", "haiku", "--effort", "low"], "w1:p1", seconds=60, TEAMWORK_START_SESSION_TIMEOUT="10")
     again = listed(box, "busy-heartbeat-worker").get("prompts", [])
     said = {}
     for name, words in (("asleep-worker", "not ready"), ("dialog-worker", "not ready"), ("unseen-worker", "its kick-off was typed"), ("refuse-heartbeat-worker", "herdr refused the kick-off"),
                         ("stale-worker", "its pane shows its kick-off")):
         box.herdr(TEAM)
-        refused, said[name] = run(box, [SCRIPTS / "use-session.py", "start", name, box.worktree(), f"worker {name} manager teamwork-manager git+file:///tmp/board/.git/refs/teamwork-blackboard/teamwork/1",
+        refused, said[name] = run(box, [SCRIPTS / "use-session.py", "start", name, box.worktree(name), f"worker {name} manager teamwork-manager git+file:///tmp/board/.git/refs/teamwork-blackboard/teamwork/1",
                                         "--model", "haiku", "--effort", "low"], "w1:p1", seconds=60, TEAMWORK_START_SESSION_TIMEOUT="3")
         if refused != 1 or words not in said[name] or "Traceback" in said[name]:
             return False, f"{name} exited {refused}: {said[name]}"
     box.herdr(TEAM)
-    muted, silent = run(box, [SCRIPTS / "use-session.py", "start", "mute-worker", box.worktree(), "worker mute-worker manager teamwork-manager git+file:///tmp/board/.git/refs/teamwork-blackboard/teamwork/1",
+    muted, silent = run(box, [SCRIPTS / "use-session.py", "start", "mute-worker", box.worktree("mute-worker"), "worker mute-worker manager teamwork-manager git+file:///tmp/board/.git/refs/teamwork-blackboard/teamwork/1",
                               "--model", "haiku", "--effort", "low"], "w1:p1", seconds=60, TEAMWORK_START_SESSION_TIMEOUT="3")
     if muted != 1 or "its kick-off was typed" not in silent:
         return False, f"mute-worker exited {muted} with no status after its kick-off: {silent}"
     box.herdr(TEAM)
-    boxed, held = run(box, [SCRIPTS / "use-session.py", "start", "slow-heartbeat-worker", box.worktree(), "worker slow-heartbeat-worker manager teamwork-manager git+file:///tmp/board/.git/refs/teamwork-blackboard/teamwork/1",
+    boxed, held = run(box, [SCRIPTS / "use-session.py", "start", "slow-heartbeat-worker", box.worktree("slow-heartbeat-worker"), "worker slow-heartbeat-worker manager teamwork-manager git+file:///tmp/board/.git/refs/teamwork-blackboard/teamwork/1",
                             "--model", "haiku", "--effort", "low"], "w1:p1", seconds=60, TEAMWORK_START_SESSION_TIMEOUT="10")
     if boxed or listed(box, "slow-heartbeat-worker").get("screen"):
         return False, f"slow-heartbeat-worker exited {boxed} with its kick-off in its box: {held}"
@@ -530,7 +576,7 @@ SCENARIOS = {
     "succession_handoff": succession_handoff,
     "succession_history": succession_history,
     "succession_refused": succession_refused,
-    "kept-draft": kept_draft, "draft-close": draft_close, "close-unread-board": close_unread_board,
+    "kept-draft": kept_draft, "draft-close": draft_close, "close-unread-board": close_unread_board, "close-broken-repository": close_broken_repository,
     "hinted-rename": hinted_rename,
     "heartbeat-start": heartbeat_start,
     "startup-context": startup_context,

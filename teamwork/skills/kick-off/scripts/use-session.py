@@ -20,7 +20,7 @@ usage: use-session.py history <hand-off> [--grep <regex>] [--last <n>]
 `<p>-next` (`succeed <p>`) in p's unless another project's manager shares it, any other manager in a workspace of its own, and sends its kick-off; a successor's
 kick-off ends `hand-off: <file>`, the file `succession/<p>-next.md` of the repository's `.git/teamwork/` it writes first from herdr's session id of p and the board: a summary of the open
 tasks, p's live team and the open questions, then p's transcript and those p succeeded from, newest first, refusing to start with a field it cannot fill; a worker
-starts only on `worker <name> manager <manager> <task url>`, in a worktree directly under `.claude/worktrees`, a manager always at {MANAGER}; `--allow` turns on a tool its role has off, unless a settings deny rule keeps it off. `close` waits while the
+starts only on `worker <name> manager <manager> <task url>`, in its own worktree `.claude/worktrees/<name>`, a manager always at {MANAGER}; `--allow` turns on a tool its role has off, unless a settings deny rule keeps it off. `close` waits while the
 session works, exits it only once its prompt box reads empty, answers the dialogs that raises, closes its tab and, once it is gone, drops its name from each open task's holders, refusing while a task it holds has an open
 question or the board cannot be read, unless `--force`; closing itself it runs
 detached, appending to `.git/teamwork/close-session/closed.log`, and `--remove-worktree` then runs `use-landing.py remove <name>`. `answer` picks a choice that
@@ -104,11 +104,15 @@ def start(options):
         return refuse("a worker starts on its task: its kick-off arguments are exactly `worker <name> manager <manager> <task url>`, the url copied from the board.")
     if role == "worker":
         if (root := shell.main_checkout()) is None:
+            if why := shell.broken_repository():
+                return refuse(f"git cannot read the repository this call stands in: {why}; {name} not started.")
             return refuse(f"this call stands in no git repository: pass `--repository <checkout>`, so the folder of {name} can be checked.")
-        if not is_worktree(options.cwd):  # a worker elsewhere edits the files every session loads, or another worker's
+        seat = pathlib.Path(options.cwd).resolve()
+        if not (real := is_worktree(seat)) or seat.name != name:  # a worker elsewhere edits the files every session loads, or another worker's
+            what = f"is the worktree of another worker, {seat.name}" if real else f"is no worktree under {shell.worktrees()}"
             if is_worktree(made := shell.worktrees() / name):
-                return refuse(f"{options.cwd} is not the worktree of {name}: start {name} in {made}.")
-            return refuse(f"{options.cwd} is no worktree under {shell.worktrees()}: run `use-landing.py --repository {shlex.quote(str(root))} add {shlex.quote(name)} <base>` "
+                return refuse(f"{options.cwd} {what}, not the one of {name}: start {name} in {made}.")
+            return refuse(f"{options.cwd} {what}: run `use-landing.py --repository {shlex.quote(str(root))} add {shlex.quote(name)} <base>` "
                           f"and start {name} in the folder it prints.")
     if options.model in policy.TIERS:  # a tier word reaches claude as a model name, which it refuses
         return refuse(f"--model {options.model}: a tier, not a model; pass {policy.TIERS[options.model]}.")
@@ -196,7 +200,7 @@ def write_handoff(name, peer, listed):
     if transcript is None:
         raise ValueError(f"{peer}'s session {session_id} has no transcript under {shell.config_folder() / 'projects'}")
     if (folder := store.data_folder("succession")) is None:
-        raise ValueError("this folder is in no repository, so it has no board to summarise")
+        raise ValueError(shell.broken_repository() or "this folder is in no repository, so it has no board to summarise")
     try:
         tasks = board.tasks("open") or []
     except LookupError as e:
@@ -229,8 +233,9 @@ def close(options):
     try:
         held = [task for task in board.tasks("open") or [] if rules.holds(task, name)]
     except LookupError as e:
-        if root and not options.force:  # an unread board may hold a question the worker waits on
-            sys.exit(f"use-session.py: the board cannot be read, so what {name} holds is unknown: {e}; nothing closed. Mend the board, or pass --force.")
+        # an unread board may hold a question the worker waits on; outside a repository there is none to read
+        if not options.force and (why := shell.broken_repository() or (e if root else None)):
+            sys.exit(f"use-session.py: the board cannot be read, so what {name} holds is unknown: {why}; nothing closed. Mend the board, or pass --force.")
         held = []
     asked = [(task.get("url"), model.first_line(question["ask"])) for task in held for question in model.open_questions(task)]
     if asked and not own and not options.force:
