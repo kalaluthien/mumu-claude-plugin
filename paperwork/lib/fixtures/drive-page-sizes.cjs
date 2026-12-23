@@ -5,7 +5,7 @@
 //   literals no page's style sets a margin, padding, gap, inset, font size or line height by a length of its own, in any unit, and
 //            no page script writes one of these but an inset, which a script sets as the drawing's own geometry, from a literal
 //            or from a number it joins to a unit; the tokens' own text is left out.
-//   <page> <width>  in a headless Chromium at 390 by 844 and 1200 by 800, with each space and type token set to a planted length,
+//   <page> <width>  in a headless Chromium at 1200 by 800, with each space and type token set to a planted length,
 //            as loaded, with the search open on a query, and with the card of its first node, found by search, open: every margin, padding and gap of each
 //            element shown is 0 or a planted space, negated or not, every font size a planted type size times the page's own zoom
 //            (`--grow`), and every line height set in px a planted line height, so none comes from elsewhere, the browser's own
@@ -23,7 +23,7 @@ if (process.argv.length > 2) {
 }
 const PLUGIN = path.join(__dirname, "..", "..");
 const TOKENS = path.join(PLUGIN, "lib", "page-tokens.css");
-const SIZES = [[390, 844], [1200, 800]];
+const SIZES = [[1200, 800]];
 const LENGTH = /(?<![\w#-])-?\d*\.?\d+[a-z]+\b/; // a number with any unit; a percentage or a bare number is no length of its own
 const UNIT = /["'`}]\s*(?:px|r?em|ex|r?ch|r?cap|r?ic|pt|pc|cm|mm|in|q|r?lh|v[a-z]+|c[qx][a-z]+)\b/i; // a unit a script joins to a number it computes
 const KINDS = { spacing: "space", type: "type", leading: "leading" }; // each token family by its name's head

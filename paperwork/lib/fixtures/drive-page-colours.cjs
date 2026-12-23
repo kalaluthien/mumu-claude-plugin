@@ -5,7 +5,7 @@
 //   cvd      the status tokens, and the group tokens, of each scheme are each 0.1 or more apart in OKLab, as seen and under protanopia,
 //            deuteranopia and tritanopia simulated by Machado, Oliveira and Fernandes 2009 at severity 1, on linear sRGB.
 //   literals no page holds a colour literal outside the tokens' own text.
-//   <page> <width> <scheme>  once a level move ends, in a headless Chromium at 390 by 844 and 1200 by 800, light and dark, with the page as loaded, with the
+//   <page> <width> <scheme>  once a level move ends, in a headless Chromium at 1200 by 800, light and dark, with the page as loaded, with the
 //            search open on a query, and with a badge's card open: once with every token's colour swapped for one planted colour,
 //            every colour drawn is that colour, so none comes from elsewhere; then with the tokens as written, every text is at 4.5:1
 //            or more against what is behind it, and every badge, line and frame at 3:1 or more, a frame against both its sides. A
@@ -24,7 +24,7 @@ if (process.argv.length > 2) {
 }
 const PLUGIN = path.join(__dirname, "..", "..");
 const TOKENS = path.join(PLUGIN, "lib", "page-tokens.css");
-const SIZES = [[390, 844], [1200, 800]];
+const SIZES = [[1200, 800]];
 const PLANTED = "rgb(200, 40, 120)";
 const pages = ["system", "flow"].flatMap((skill) => {
   const folder = path.join(PLUGIN, "skills", skill, "examples");

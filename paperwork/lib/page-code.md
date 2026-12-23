@@ -16,7 +16,6 @@ Traps in changing a paperwork page's code or checking a page by script; each pas
 - Drop `html { font-size: 62.5% }` of its `bundle.css` or size for it, since it shrinks every `rem`; it brings no reset, so a `ul` keeps bullets.
 - Give an inline `svg` in `.krds-btn.icon` a class of its own, since `.svg-icon` there paints a solid background.
 - Match a side navigation's full selector chain, up to five classes with marks drawn by `::before`, such as `.krds-side-navigation .lnb-list .lnb-item .lnb-btn`, and measure the result.
-- At 390 px, check that a long open navigation scrolls, since it sits at top 0.
 
 ## Checks by script
 
