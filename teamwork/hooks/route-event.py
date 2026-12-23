@@ -69,6 +69,12 @@ SPANS = re.compile(rf"\\.|'[^']*'|\"(?:\\.|{SUBSTITUTED}|\$(?!\()|[^\"\\$`])*\"|
 PUNCTUATION = set(";&|()<>\n")
 RUNS_NEXT = frozenset("if then else elif while until do ! { time noglob nocorrect".split())  # the words after one are a command of this shell
 FOLDER_NAMED = re.compile(r"\$(?:(\w+)|\{(\w+)\})((?:/[\w.@%+,-]+)*/?)", re.A)  # a cd's target that is one variable and at most a plain path after it
+# the commands a subagent may run after a cd into the live checkout, each only reading whatever its words, but for those `only_reads` bars
+READS = frozenset("cd pwd uptime echo cat head tail grep egrep fgrep rg ls wc cut nl jq sed git".split())
+GIT_READS = frozenset("log show diff status blame grep ls-files ls-tree rev-parse rev-list cat-file merge-base".split())
+PRINTED = re.compile(r"(?:(?:\d+|\$|/[^/]*/)(?:,(?:\d+|\$|/[^/]*/))?p[; ]*)+")  # a `sed -n` script that only prints lines
+PATH_NAMED = re.compile(r"[A-Z]{1,2}=/[\w./@%+,-]*", re.A)  # a short name no program reads from its environment
+UNHEARD = re.compile(r"(?:[12&]?>>?\s*/dev/null|2>&1)(?=[\s;&|)]|$)")
 WAIT_LOOP = re.compile(r"\b(?:until|while)\b.*\bsleep\b", re.S)
 # the interpreter uv ran this hook on, outside uv's cache, since a `uv run` beside the loop holds the cache lock
 BARE_PYTHON = getattr(sys, "_base_executable", None) or sys.executable
@@ -223,6 +229,27 @@ def live_change_directory(rows, cwd, text):
     return None
 
 
+def only_reads(rows, text):
+    """Whether each command of ROWS, the simple commands of TEXT, is one of READS with no option that writes a file or runs a program. What it cannot tell, such as a redirect, a
+    substitution or a loop, counts as a write."""
+    if re.search(r"[<>`]|\$\(", UNHEARD.sub("", text)):
+        return False
+    for name, *args in rows:
+        if PATH_NAMED.fullmatch(name) and not args:
+            continue
+        if name == "git":
+            args = args[2:] if args[:1] == ["-C"] else args
+            if not args or args[0] not in GIT_READS or any(re.match(r"--(?:ou|op|ext)|-\w*O", word, re.A) for word in args):
+                return False
+        elif name == "sed":
+            options, rest = [word for word in args if word.startswith("-")], [word for word in args if not word.startswith("-")]
+            if options not in (["-n"], ["-n", "-E"], ["-nE"]) or not rest or not PRINTED.fullmatch(rest[0]):
+                return False
+        elif name not in READS or name == "rg" and any(word.startswith(("--pre", "--hostname-bin")) for word in args):
+            return False
+    return bool(rows)
+
+
 def earlier_decisions(said, held):
     """When SAID, a worker's last words, ends on a question, the newest decisions on the tasks it names and on those HELD, with what to do about them."""
     lines = QUOTED.sub("_", said or "").strip().splitlines()
@@ -267,9 +294,14 @@ def route(kind, event, role, me, listed, rows):
     if kind in ("UserPromptSubmit", "PostToolUse"):
         return {"hookSpecificOutput": {"hookEventName": kind, "additionalContext": policy.CLAIMS}}
     # it only denies, so every other call keeps the person's prompt and the classifier
-    entered = role == "worker" and live_change_directory(rows, event.get("cwd"), (event.get("tool_input") or {}).get("command") or "")
+    text = (event.get("tool_input") or {}).get("command") or ""
+    entered = role == "worker" and live_change_directory(rows, event.get("cwd"), text)
+    if entered and event.get("agent_id") and only_reads(rows, text):  # a subagent's cd ends with its call, where the worker's own stays for the next one
+        entered = None
     reason = (f"This cd enters {entered}, which is or may be in the live checkout every session loads, so an edit there lands outside your worktree; nothing in this command ran; "
-              "run it again without that cd: a plugin script takes `--repository <folder>` to act on another checkout, git takes `git -C <folder>`, and a file is read by its path." if entered else
+              "run it again without that cd: a plugin script takes `--repository <folder>` to act on another checkout, git takes `git -C <folder>`, and a file is read by its path."
+              + (" For a folder elsewhere, set the variable to the whole path, or write the path itself." if "$" in entered else "")
+              + (" A subagent's call passes when each of its other commands is a plain read, such as `cat`, `sed -n 1,9p`, `grep`, `ls` or `git log`, with no redirect, substitution or loop." if event.get("agent_id") else "") if entered else
               f"Team work (a task, finding, hand-over, question or answer) lives on the git-refs board, never in a GitHub issue; nothing in this command ran. Write it with "
               f"`{PLAYBOOKS.parent / 'scripts' / 'use-board.py'}`, as {PLAYBOOKS / 'adapters' / 'board-git.md'} says. When the owner asked for a GitHub issue, "
               "ask them to run the command themselves by typing `! <command>`." if kind == "PreToolUse" and writes_github_issue(rows) else None)

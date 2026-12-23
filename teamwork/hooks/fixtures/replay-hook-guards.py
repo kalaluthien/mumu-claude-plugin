@@ -18,7 +18,9 @@ usage: replay-hook-guards.py
 - cd-keyword: a worker's `cd` into the live checkout after a shell keyword or an assignment is denied, and one into another folder there, or a keyword as an argument, in quotes or in a
   heredoc, passes; a relative one after a cd in a branch or a loop is read from the folder before it
 - cd-named: a worker's `cd $NAME` passes when one plain `NAME=<absolute path>` statement of its command names a folder elsewhere or a worktree git lists, and is denied when it
-  leads into the live checkout, by a link or a `..` too, or into an unlisted folder among the worktrees, or when the variable is unset, relative, set twice or for one command, or set from a variable or a substitution
+  leads into the live checkout, by a link or a `..` too, or into an unlisted folder among the worktrees, or when the variable is unset, relative, set twice or for one command, or set from a variable or a substitution, the refusal saying to set the whole path
+- cd-read: a subagent's `cd` into the live checkout passes when every other command of the call is a plain read, and is denied beside one that writes, runs a program or may do so, by an option,
+  a redirect, a substitution, a variable or a loop too; the same reads after a `cd` of the worker itself are denied
 - quotes: a call with no command, a null one or a command of 30000 quotes, and a command with an escaped quote inside quotes, or any of fifty generated from quotes, escapes, heredocs and joiners, ends 0 with nothing on stderr, never raises or hangs
 - order: a session whose name ends in no role gets no answer and no `ps` run, by the hook or by its `name` verb, while the worker's own run does call `ps`
 - claims: a worker and a manager are told to check a claim as a peer's message, a subagent's report or a person's prompt arrives and as a foreground subagent's result comes back,
@@ -73,9 +75,9 @@ def ask(sandbox, command, cwd, event=None, **variables):
     return (json.loads(done.stdout) if done.stdout.strip() else {}).get("hookSpecificOutput", {}), done.returncode, done.stderr
 
 
-def verdict(sandbox, command, denied, cwd, mention=None):
-    """What differs from the expected answer to COMMAND: it is denied, and names MENTION in its reason, or it passes; None when nothing."""
-    hook, status, error = ask(sandbox, command, cwd)
+def verdict(sandbox, command, denied, cwd, mention=None, **caller):
+    """What differs from the expected answer to COMMAND, of the subagent CALLER names or the worker itself: it is denied, and names MENTION in its reason, or it passes; None when nothing."""
+    hook, status, error = ask(sandbox, command, cwd, {"hook_event_name": "PreToolUse", "cwd": str(cwd), "tool_input": {"command": command}, **caller})
     if status or error:
         return f"{command!r} ended {status}: {error.strip()[-200:]}"
     got = hook.get("permissionDecision") == "deny"
@@ -137,8 +139,20 @@ def named(sandbox, work):
     denied = [f"M={work / 'named-unlisted'}; {go}", f"{to}; M+=/../named-live; {go}", f"{to}; for M in {live}; do :; {go}; done", f"{to}; unset M; {go}", f"M={live}; {go}", f"M={live}/sub; {go}", f"M={work / 'named-link'}; {go}", f"M={trees / 'unlisted'}; {go}", f"M={trees}; {go}", f"M={trees / 't-worker-two'}; cd $M/../../..", f"{to}; cd $M/../named-live",
               f"M={live / 'out'}; cd $M/..", f"M={trees / 't-worker-two'}; {go}; cd ../../..", f"{to}; {go}; cd {live}", f"{to}; {go}; cd $X", "M=../../..; cd $M", go, f"{to}; M={live}; {go}", f"for M in {elsewhere} {live}; do :; {go}; done", f"{to}; read -r M; {go}",
               f"if ls; then {to}; else M={live}; fi; {go}", f"{to} ls; {go}", f"A={live}; M=$A; {go}", f"M=$(pwd); {go}", f"{to}; cd $M$X", f"{to}; cd ${{M%/*}}"]
-    cases = [*((command, False) for command in passes), *((command, True) for command in denied)]
-    return first(lambda entry: verdict(sandbox, *entry, trees / "t-worker", mention="live checkout" if entry[1] else None), cases)
+    cases = [*((command, False, None) for command in passes), *((command, True, "live checkout") for command in denied), (f"A={elsewhere}; M=$A; {go}", True, "set the variable to the whole path")]
+    return first(lambda entry: verdict(sandbox, *entry[:2], trees / "t-worker", mention=entry[2]), cases)
+
+
+def reading(sandbox, work):
+    """A subagent's cd into the live checkout passes beside plain reads alone; its worker's own never."""
+    tree = work / ".claude" / "worktrees" / "t-worker"
+    tree.mkdir(parents=True, exist_ok=True)
+    reads = ["ls", "cat a b | head -3", "sed -n 1,9p a", "sed -n '/x/,/y/p' a", "sed -nE '3p; 5,$p' a", "grep -rn 'x' . 2>/dev/null | wc -l", "git log --oneline -3 && git status -s", "git -C sub show HEAD:a", "git diff main 2>&1 | tail -4",
+             f"J={work}/j; cat $J/a", "rg -n x; pwd", "jq . a", "cd sub && ls"]
+    writes = ["touch a", "echo x > a", "cat a >> b", "sed -i '' s/a/b/ c", "sed -n 'w b' a", "sed -n -i 1p a", "sed 1d a", "git commit -m x", "git diff --output=a", "git diff --outpu=a", "git grep -Ovi x", "git grep -nOvi x", "git log --ext-diff", "git -c alias.log='!touch a' log", "git",
+              "git branch x", "rg --pre ./run x", "python3 a.py", "./cat a", "ls $(touch a)", "ls `touch a`", "cat <(touch a)", "for f in a; do cat $f; done", "PATH=/tmp; ls", "J=/tmp/x ls", "GIT_DIR=/tmp git log", "ls | xargs rm", "ls & rm a", "ls\nrm a", "tee a"]
+    cases = [(f"cd {work} && {command}", denied, caller) for caller, few in (({"agent_id": "a1"}, reads), ({}, [])) for denied, commands in ((False, few), (True, writes if caller else reads)) for command in commands]
+    return first(lambda entry: verdict(sandbox, *entry[:2], tree, mention="live checkout" if entry[1] else None, **entry[2]), cases)
 
 
 def github(sandbox, work):
@@ -433,7 +447,7 @@ def main(args):
     cases = replay_probe.Cases("hook guards")
     with replay_probe.scratch("hook-guards-") as work:
         sandbox = setup(work)
-        for name, case in (("cd", change_directory), ("cd-named", named), ("cd-keyword", keyword), ("github", github), ("quotes", quotes), ("order", order), ("claims", claims), ("settled", settled), ("install", install), ("orphan", orphan), ("uv-free", uv_free), ("zsh-loop", zsh_loop)):
+        for name, case in (("cd", change_directory), ("cd-named", named), ("cd-read", reading), ("cd-keyword", keyword), ("github", github), ("quotes", quotes), ("order", order), ("claims", claims), ("settled", settled), ("install", install), ("orphan", orphan), ("uv-free", uv_free), ("zsh-loop", zsh_loop)):
             problem = case(sandbox, work)
             cases.step(name, not problem, problem)
     return cases.finish()
