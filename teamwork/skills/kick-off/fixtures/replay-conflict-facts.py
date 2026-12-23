@@ -172,19 +172,5 @@ def before_work(team, cases):
 CASES = {"signal": signal, "overlaps": overlaps, "base": base, "before-work": before_work}
 
 
-def main(args):
-    if not args:
-        return replay_probe.run_every(__file__, "--case", CASES)
-    if len(args) != 2 or args[0] != "--case" or args[1] not in CASES:
-        replay_probe.refuse_call(__doc__, replay_probe.misfit(args) if args[0] != "--case" else "--case: wants a name of " + ", ".join(CASES) if len(args) <= 2 else replay_probe.misfit(args[2:]))
-    cases = replay_probe.Cases()
-    with replay_probe.scratch("conflict-facts-") as work:
-        try:
-            CASES[args[1]](Team(work), cases)
-        except RuntimeError as e:
-            cases.step(args[1], False, str(e)[-400:])
-    return cases.finish()
-
-
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(replay_probe.run_case(__doc__, CASES, "conflict-facts-", Team))

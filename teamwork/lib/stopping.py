@@ -34,16 +34,15 @@ class Place:
     head: str
     dirty: bool = False
     unfinished: typing.Optional[str] = None
-    apart: typing.Optional[str] = None  # why a stop leaves it alone, in words
-    snapshot: bool = False  # a branch a stop kept of a worktree
+    apart: typing.Optional[str] = None  # why a stop leaves it alone
+    snapshot: typing.Optional[str] = None  # the title of a branch a stop kept of a worktree, which says of which
     before: typing.Optional[str] = None  # on a snapshot of an unfinished merge or rebase, the commit the work before it ends at
-    stale: bool = False  # a branch an earlier stop kept of a worktree that a later one kept anew
-    kept: typing.Optional[str] = None  # the branch holding all that stands there, once `keep` or an earlier stop made it
+    kept: typing.Optional[str] = None  # the branch holding all that stands there
     commit: typing.Optional[str] = None
     lone: tuple = ()  # branches for commits only the unfinished merge or rebase names
 
     def start(self):
-        """What a successor starts from: all of it, or below an unfinished merge or rebase the committed work, since what stands there has conflicts or lacks commits."""
+        """What a successor starts from; below an unfinished merge or rebase the committed work, since what stands there has conflicts or lacks commits."""
         return self.before or (None if self.unfinished else self.kept) or self.branch or self.head
 
 
@@ -56,7 +55,7 @@ def rebase_of(entry):
     folder = next((entry / part for part in ("rebase-merge", "rebase-apply") if (entry / part / "head-name").is_file()), None)
     if not folder:
         return None
-    named = (folder / "head-name").read_text().strip()  # the branch still stands where the rebase began
+    named = (folder / "head-name").read_text().strip()
     return named.removeprefix("refs/heads/") if named.startswith("refs/heads/") else None, (folder / "orig-head").read_text().strip()
 
 
@@ -90,8 +89,8 @@ def snapshot_title(tree):
 
 
 def places(name, number):
-    """Each `Place` of the worker NAME, but the branches kept for another task than NUMBER. The newest branch a stop kept of a worktree says what it last left there: it is that
-    worktree's `kept` while the same still stands, and one of its own, `apart`, once the worktree went on."""
+    """Each `Place` of the worker NAME, but the branches kept for another task than NUMBER. The newest branch a stop kept of a worktree is
+    that worktree's `kept` while the same still stands, and any other a `Place` of its own, `apart` while the worktree is there."""
     found, stands, unfinished_there = [], {}, set()
     for tree, branch in trees_of(name):
         entry, head = entry_of(tree), ask(tree, "rev-parse", "--verify", "HEAD^{commit}")
@@ -102,7 +101,7 @@ def places(name, number):
         if began := rebase_of(entry):
             unfinished, (branch, head) = "rebase", began
         found.append(Place(name, tree, branch, head, dirty, unfinished))
-    trees, own, newest, kept = list(found), {place.branch for place in found}, {}, []
+    trees, own, kept = list(found), {place.branch for place in found}, []
     for line in git("for-each-ref", "--sort=version:refname", "--sort=creatordate", "--format=%(refname:lstrip=2)%09%(objectname) %(tree) %(parent)%09%(contents:subject)%09%(trailers:key=Before,valueonly,separator=)", "refs/heads", cwd=shell.main_checkout()).stdout.splitlines():
         branch, commits, rest = line.split("\t", 2)
         title, before = rest.rsplit("\t", 1)
@@ -114,17 +113,15 @@ def places(name, number):
         if not task:
             found.append(place)
         elif title.startswith(TITLE):
-            newest[title] = branch
-            place.snapshot, place.before = True, before or None
+            place.snapshot, place.before = title, before or None
             kept.append((title, (held, parents[0]), place))
         elif head not in unfinished_there:
             place.apart = "it is a commit only an earlier unfinished merge or rebase named"
             found.append(place)
+    newest = {title: place for title, _, place in kept}
     for title, state, place in kept:
         tree = next((one for one in trees if snapshot_title(one.tree) == title), None)
-        if (last := newest[title]) != place.branch:
-            place.stale, place.apart = True, f"a later stop kept `{last}` of the same worktree"
-        elif tree and stands[title] == state:
+        if tree and stands[title] == state and newest[title] is place:  # else a step back makes a branch anew, so that the newest one always says what was left last
             tree.kept = place.branch
             continue
         elif tree:
@@ -159,7 +156,7 @@ def new_branch(root, name, commit):
 
 def keep(place, name):
     """Sets on PLACE the branch and commit that hold what stands in its worktree but for ignored files: a new branch NAME with one commit on top, of no edit where all is committed,
-    so that each stop leaves its own mark and nothing is told from how branches look; or the one an earlier call or stop made, while the same still stands."""
+    so each stop leaves its own mark; or the one an earlier call or stop made, while the same still stands."""
     if not place.tree:
         place.kept, place.commit = place.branch, place.head
         return

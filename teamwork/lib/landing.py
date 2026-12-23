@@ -133,7 +133,7 @@ def number_of(text):
     """The change number TEXT names, given alone or by this repository's url of it, an older teamwork's included; ValueError for any other text."""
     common = shell.common_folder()
     for place, ending in ((f"{model.SCHEME}://{urllib.parse.quote(str(common / store.NAME / store.GIT))}/{store.CHANGES}/", ""),
-                          (f"file://{store.old_folder(common, 'changes')}/", ".json")) if common else ():
+                          (f"file://{common.parent / '.teamwork' if common.name == '.git' else common / store.NAME}/changes/", ".json")) if common else ():
         if text.startswith(place) and text.endswith(ending):
             text = text.removeprefix(place).removesuffix(ending)
     if not re.fullmatch(r"[0-9]{1,18}", text):
@@ -177,22 +177,15 @@ def conflicts(number):
     """Whether the change cannot merge cleanly into its base now; None when its branch or base is gone."""
     entry = record(number)
     head, base = tip(f"refs/heads/{entry['headRefName']}"), tip(f"refs/heads/{entry['base']}")
-    return None if not head or not base else not merged_tree(base, head)
+    return None if not head or not base else not merged_tree(base, head)[0]
 
 
-def merged(one, other, root, *options):
-    """(the tree of OTHER merged into ONE, the files that conflict, a renamed one by its new name), run in ROOT, since git names files from the folder it
-    runs in; no tree when git cannot merge them."""
-    made = git("merge-tree", "--write-tree", "--no-messages", "--name-only", "-z", *options, one, other, cwd=root, errors="surrogateescape")
+def merged(one, other, *options):
+    """(git's tree of OTHER merged into ONE, None when it cannot merge them; the files that conflict, a renamed one by its new name; whether nothing conflicts, which files alone do not say)."""
+    # from the root, since git names files from the folder it runs in; `--quiet` calls some conflicts clean
+    made = git("merge-tree", "--write-tree", "--no-messages", "--name-only", "-z", *options, one, other, cwd=shell.main_checkout(), errors="surrogateescape")
     tree, *files = made.stdout.split("\0")
-    return (tree, set(files) - {""}) if made.returncode in (0, 1) else (None, set())
-
-
-def unsettled(base, head, root):
-    """The files, named from ROOT, that keep HEAD out of BASE, without a manifest whose version line alone conflicts, which `merged_tree` settles."""
-    sides, _ = one_version(base, head)
-    left = merged(base, sides[1], root, f"--merge-base={sides[0]}")[1] if sides else set()
-    return left or merged(base, head, root)[1]
+    return tree if made.returncode in (0, 1) else None, set(files) - {""}, not made.returncode
 
 
 def left_base(base, ref, landings):
@@ -217,20 +210,15 @@ def unfiled_conflicts(owned):
     for branch in sorted(branch for branch in worktree_branches() if base and branch != base and branch not in filed and owned(branch)):
         into, ref = f"refs/heads/{base}", f"refs/heads/{branch}"
         # a squash leaves the commits it landed in conflict with the base; asked last, since it may read GitHub
-        if merged_tree(into, ref) is None and not any(holds(ref, head) for head in merged_heads([branch])):
-            found.append((branch, base, sorted(unsettled(into, ref, main))))
+        tree, files = merged_tree(into, ref)
+        if not tree and not any(holds(ref, head) for head in merged_heads([branch])):
+            found.append((branch, base, files))
     return found
 
 
 def worktree_branches():
     """{branch: its worktree's folder} for each worktree whose folder is there."""
-    found, path = {}, None
-    for line in git("worktree", "list", "--porcelain").stdout.splitlines():
-        if line.startswith("worktree "):
-            path = line[9:]
-        elif line.startswith("branch refs/heads/") and os.path.isdir(path):
-            found[line.removeprefix("branch refs/heads/")] = path
-    return found
+    return {tree["branch"].removeprefix("refs/heads/"): tree["worktree"] for tree in listed() if "branch" in tree and os.path.isdir(tree["worktree"])}
 
 
 def overlaps(base, named=()):
@@ -248,15 +236,16 @@ def overlaps(base, named=()):
     own = git("symbolic-ref", "--quiet", "--short", "HEAD").stdout.strip()
     start = left_base(base, "HEAD", landed.get(own, ()))
     mine = changed_files(start, "HEAD", root) | {os.path.relpath(os.path.realpath(file), os.path.realpath(root)) for file in named}
-    work, clash = merged(base, "HEAD", root)
-    lines = [f"{base}: this branch conflicts with it in {', '.join(sorted(unsettled(base, 'HEAD', root)))}; rebase onto it"] if clash and not merged_tree(base, tip("HEAD")) else []
+    head = tip("HEAD")
+    work, (lands, clash) = merged(base, head)[0], merged_tree(base, head)
+    lines = [] if lands or not clash else [f"{base}: this branch conflicts with it in {', '.join(clash)}; rebase onto it"]
     for branch in sorted(set(trees) - {own, base}):
         ref = f"refs/heads/{branch}"
         if not tip(ref) or not (start := left_base(base, ref, landed.get(branch, ()))):
             continue
-        shared, theirs = mine & changed_files(start, ref, trees[branch]), merged(base, ref, root)[0]
+        shared, theirs = mine & changed_files(start, ref, trees[branch]), merged(base, ref)[0]
         # both on the base first, since commits a merge squashed would conflict with the other branch though they landed
-        clash = merged(work, theirs, root, f"--merge-base={base}")[1] if work and theirs else set()
+        clash = merged(work, theirs, f"--merge-base={base}")[1] if work and theirs else set()
         said = [f"also changes {', '.join(sorted(shared))}"] * bool(shared) + [f"conflicts with this branch in {', '.join(sorted(clash))}"] * bool(clash)
         lines += [f"{branch}: {'; '.join(said)}"] if said else []
     return lines
@@ -506,7 +495,7 @@ def tickets():
 def passed(ticket):
     """Whether TICKET's turn outlasted CHECK_SECONDS, as a frozen merge's does. The next one landing beside it is safe: neither the push nor the base's
     move takes a commit whose parent is no longer the base."""
-    return bool(ticket["turn"]) and not ticket.get("queued") and time.time() - ticket["turn"] > CHECK_SECONDS
+    return not ticket.get("queued") and turns.outlasted({**ticket, "limit": CHECK_SECONDS})
 
 
 @contextlib.contextmanager
@@ -615,21 +604,18 @@ def forecast():
                 continue
             # each ahead alone on the base, since the names of a conflict need not be those of the files the one ahead touched
             alone = [(one, landed_on(one, base, other)) for one, other, _ in before[1:]]
-            if merged_tree(base, head):
-                clash = [(one, commit) for one, commit in alone if commit and not merged_tree(commit, head)]
-                # else only several together conflict with it: all up to the first that no longer lets it land
-                clash = clash or [(one, before[last][-1]) for last in [next(k for k, (*_, commit) in enumerate(before) if not merged_tree(commit, head))] for one, *_ in before[1:last + 1]]
-            else:
-                clash = []
+            clash = [(one, commit) for one, commit in alone if commit and not merged_tree(commit, head)[0]] if merged_tree(base, head)[0] else None
+            if clash == []:  # only several together conflict with it, and any may be one of them
+                clash = [(one, before[-1][-1]) for one, *_ in before[1:]]
             # git names a file that meets a folder `<file>~<commit>`
-            said.append((ticket, [(one, sorted({name.removesuffix(f"~{commit}").removesuffix(f"~{head}") for name in merged(commit, head, shell.main_checkout())[1]})) for one, commit in clash]))
+            said.append((ticket, [(one, sorted({name.removesuffix(f"~{commit}").removesuffix(f"~{head}") for name in merged(commit, head)[1]})) for one, commit in clash or ()]))
     return said
 
 
 @functools.lru_cache(512)  # a waiting merge asks again at each change of the queue
 def landed_on(number, base, head):
     """The released commit of HEAD, of change NUMBER, merged into the commit BASE; None when they conflict."""
-    tree = merged_tree(base, head)
+    tree = merged_tree(base, head)[0]
     return tree and release(number, base, git("commit-tree", tree, "-p", base, stdin="forecast\n").stdout.strip())[0]
 
 
@@ -654,10 +640,7 @@ def told_clash(clash):
 def faults():
     """What the queue knows of the base's faults: `runners`, each {`base`, `change`, `at`} of the refused merge that found it, `mend`, the open change named their mend, `of`, the runners it mends, `named`, when, and `session`, the process of the session that named it;
     a mend that landed takes its runners with it, and an abandoned one leaves them."""
-    try:
-        kept = json.loads((store.data_folder(FAULTS) / "faults.json").read_text())
-    except FileNotFoundError:
-        return {"runners": {}, "mend": None, "of": []}
+    kept = store.load(FAULTS, "faults.json", {"runners": {}, "mend": None, "of": []})
     if not kept["mend"] or (entry := record(kept["mend"]))["state"] == "OPEN":
         return kept
     return {"runners": {runner: found for runner, found in kept["runners"].items() if not entry.get("mergeOid") or runner not in kept["of"]}, "mend": None, "of": []}
@@ -665,11 +648,7 @@ def faults():
 
 def keep_faults(update):
     """Writes `faults` as UPDATE makes it of the newest."""
-    folder = store.data_folder(FAULTS)
-    with store.alone(folder):
-        draft = folder / "faults.new"
-        draft.write_text(json.dumps(update(faults())))
-        draft.rename(folder / "faults.json")
+    store.keep(FAULTS, "faults.json", lambda: update(faults()))
 
 
 def mend_seconds():
@@ -794,18 +773,15 @@ def clobbered(holder, base, commit):
 
 
 def merged_tree(base, head):
-    """The tree of HEAD merged into BASE, or None when they conflict. Of all conflicts a script settles one alone: a plugin's `version` line both sides moved, by
-    merging again with BASE's version on every side, since the release hook, which BASE must track, sets the next one."""
-    made = merged_trees(base, head)
-    if not made.returncode:
-        return made.stdout.split()[0]
-    sides, clashing = one_version(base, head)
-    if not sides:
-        return None
-    made = merged_trees(base, sides[1], f"--merge-base={sides[0]}")
-    tree = made.stdout.split()[0] if not made.returncode else None
-    # a plugin left as BASE has it gets no release, so the version its author set would vanish unsaid
-    return None if tree and any(git("rev-parse", f"{tree}:{folder}").stdout == git("rev-parse", f"{base}:{folder}").stdout for folder in clashing) else tree
+    """(the tree of HEAD merged into BASE, None when they conflict; the files that conflict). Of all conflicts a script settles one alone: a plugin's `version` line both sides moved,
+    by merging again with BASE's version on every side, since the release hook, which BASE must track, sets the next one."""
+    tree, files, clean = merged(base, head)
+    sides, clashing = ([], ()) if clean else one_version(base, head)
+    if sides:
+        tree, left, clean = merged(base, sides[1], f"--merge-base={sides[0]}")
+        # a plugin left as BASE has it gets no release, so the version its author set would vanish unsaid
+        clean, files = clean and not any(git("rev-parse", f"{tree}:{folder}").stdout == git("rev-parse", f"{base}:{folder}").stdout for folder in clashing), left or files
+    return (tree, []) if clean else (None, sorted(files))
 
 
 def one_version(base, head):
@@ -820,11 +796,6 @@ def one_version(base, head):
         if None not in versions and len(set(versions)) == 3:
             clashing[folder] = [VERSION.sub(lambda found: found[1] + versions[0] + found[2], text, count=1) for text in texts[1:]]
     return [with_files(ref, {f"{folder}/{PLUGIN_FILE}": texts[k] for folder, texts in clashing.items()}) for k, ref in enumerate((fork, head)) if clashing], clashing
-
-
-def merged_trees(base, head, *options):
-    # `--quiet` calls some conflicts clean
-    return git("merge-tree", "--write-tree", *options, base, head, errors="surrogateescape")
 
 
 def version_in(text):
@@ -920,22 +891,15 @@ class GaveWay(shell.NoAnswer):
 
 def checked():
     """{base name: the commit a whole check last covered}, a base only once CHECK_HOOK answered BEHIND for a merge onto it."""
-    try:
-        return json.loads((store.data_folder(UNCHECKED) / "checked.json").read_text())
-    except FileNotFoundError:
-        return {}
+    return store.load(UNCHECKED, "checked.json", {})
 
 
 def keep_checked(name, commit, first=False):
     """Notes COMMIT as covered where `checked` knows the base NAME, and, with FIRST, only where it does not."""
-    folder = store.data_folder(UNCHECKED)
-    with store.alone(folder):
+    def moved():
         kept = checked()
-        if (name in kept) == first or kept.get(name) and holds(commit, kept[name]):
-            return
-        draft = folder / "checked.new"
-        draft.write_text(json.dumps({**kept, name: commit}))
-        draft.rename(folder / "checked.json")
+        return None if (name in kept) == first or kept.get(name) and holds(commit, kept[name]) else {**kept, name: commit}
+    store.keep(UNCHECKED, "checked.json", moved)
 
 
 def unchecked():
@@ -1106,7 +1070,7 @@ def ready(number, sha, writer, holds_now):
     head = landed_head(number, entry, base, named, head)
     if why := held_back(entry, base, head):
         raise LookupError(f"change {number}: {why}")
-    tree = merged_tree(base, head)
+    tree = merged_tree(base, head)[0]
     if not tree:
         raise LookupError(f"change {number} conflicts with {entry['base']}; rebase it")
     return entry, base, head, named, tree
@@ -1212,7 +1176,7 @@ def stacked(own, holds_now, shared):
             continue  # one that is clear lands by itself, with no wait for this check
         with contextlib.suppress(LookupError, shell.NoAnswer):  # it learns why at its own turn
             entry, base, head, named, _ = asked(ticket, holds_now)
-            if entry["base"] == first["entry"]["base"] and base == first["base"] and (tree := merged_tree(found[-1]["commit"], head)):
+            if entry["base"] == first["entry"]["base"] and base == first["base"] and (tree := merged_tree(found[-1]["commit"], head)[0]):
                 one = made(ticket, entry, found[-1]["commit"], head, named, tree)
                 # one that changes the hook would have those before it checked by another hook or by none
                 if hook(one["commit"]) == hook(first["commit"]) and not (holder and clobbered(holder, one["base"], one["commit"])):
@@ -1244,7 +1208,7 @@ def as_now(stack, holds_now):
             return None
         if base != first["base"]:
             over = now[-1]["commit"] if now else base
-            if not (tree := merged_tree(over, head)):
+            if not (tree := merged_tree(over, head)[0]):
                 return None
             now.append(made(one, entry, over, head, named, tree))
     return now or stack

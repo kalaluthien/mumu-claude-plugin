@@ -1,35 +1,22 @@
 """The one folder teamwork keeps a repository's data in, `<git common dir>/teamwork/`, so deleting it removes all of it: the bare repository `store.git`, whose
-refs hold the board and the change records, a commit per write, beside the plain files a part writes under `data_folder`. The first write makes it.
-A repository an older teamwork wrote, with its board in the repository's own refs and the rest in `<main checkout>/.teamwork`, moves over whole on first use
-(`settle`). Its old places then stay readable but refuse a write for GRACE seconds, so a session still running the older code fails by name and never starts
-a second board; the first use after that removes them."""
+refs hold the board and the change records, a commit per write, beside the plain files a part writes under `data_folder`. The first write makes it."""
 import contextlib
 import fcntl
 import functools
-import hashlib
 import json
 import os
 import random
 import shutil
 import threading
-import time
 
 import model
 import shell
 
 NAME, GIT = shell.STORE
 BOARD, CHANGES = model.REF, "refs/teamwork-changes"
+MOVES = "0.45.275"  # a version that still moves the records of one before 0.45.208
 TRIES = 100  # 40 writers racing gc on one task needed at most 34 in the probes
 WRITER = {"GIT_AUTHOR_EMAIL": "teamwork@localhost", "GIT_COMMITTER_NAME": "teamwork", "GIT_COMMITTER_EMAIL": "teamwork@localhost"}
-BACKUPS = BOARD + "-backup"  # copies of the board an older teamwork left beside it
-GRACE = 86400  # seconds; an older command waits an hour at most, but a worker's worktree may hold the older code for a day
-NOTE = "moved.json"  # what a move copied, there until the old places are gone; its time is when the day began
-MOVED = "teamwork moved this board to "  # opens the lock file that is this module's, never git's own
-STRAY = ("an older teamwork wrote {} after this repository's records moved to {}: end the session that runs the older code, write each record found only "
-         "there again by this one, then remove what it wrote")
-PLAIN = ("succession", "close-session")  # the older data folders of plain files
-CACHES = ("board-projection", "heartbeat", "criteria-progress", "own-reports")  # what still older versions rebuilt at will, read by nothing now
-LOOSE = ("teamwork-tasks-changed", "teamwork-live", "teamwork-live-runs", "teamwork-clone-sweeps", "teamwork-passes", "teamwork-sweeps")
 
 
 class GitFailed(Exception):
@@ -47,12 +34,23 @@ def git(folder, *args, data=None, env=None, check=True):
 
 
 def home():
-    """`<git common dir>/teamwork` of the current folder's repository, an older layout moved into it first; None outside a repository, or with no git."""
+    """`<git common dir>/teamwork` of the current folder's repository; None outside a repository, or with no git."""
     common = shell.common_folder()
     if common is None:
         return None
-    settle(common)
+    shell.refuse_store(common)
+    if not (common / NAME / GIT).is_dir():
+        refuse_older(common)
     return common / NAME
+
+
+@functools.cache
+def refuse_older(common):
+    """A LookupError where the repository at COMMON still holds what an older teamwork wrote, since an empty board beside it would look like lost work."""
+    changes = (common.parent / ".teamwork" if common.name == ".git" else common / NAME) / "changes"
+    if changes.is_dir() or git(common, "for-each-ref", "--count=1", BOARD).stdout:
+        raise LookupError(f"an older teamwork keeps this repository's records in {BOARD} and {changes}; run `use-board.py status` once with teamwork {MOVES}, "
+                          f"tag teamwork-v{MOVES}, which moves them into {common / NAME}, then this again; nothing changed")
 
 
 def data_folder(name):
@@ -60,23 +58,44 @@ def data_folder(name):
     return (folder := home()) and folder / name
 
 
+def locked(handle):
+    """Whether another process holds the lock of the file HANDLE."""
+    try:
+        fcntl.flock(handle, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return True
+    return False
+
+
+def load(name, file, default):
+    """The JSON in FILE of the data folder NAME; DEFAULT where nothing was kept."""
+    try:
+        return json.loads((data_folder(name) / file).read_text())
+    except FileNotFoundError:
+        return default
+
+
+def keep(name, file, update):
+    """Writes FILE of the data folder NAME whole as the JSON UPDATE gives, asked alone; None writes nothing."""
+    with alone(folder := data_folder(name)):
+        if (kept := update()) is not None:
+            draft = folder / f"{file}.new"
+            draft.write_text(json.dumps(kept))
+            draft.rename(folder / file)
+
+
 def create(folder):
     """Makes the store in FOLDER unless another process does first; aside and renamed, so no one meets half a store."""
-    draft = begin(folder)
+    draft = folder / f"{GIT}.{os.getpid()}"
+    shutil.rmtree(draft, ignore_errors=True)  # a killed process of the same id left it
+    draft.mkdir(parents=True)
+    git(draft, "init", "--quiet", "--bare", "--template=")
     try:
         os.rename(draft, folder / GIT)
     except OSError:
         shutil.rmtree(draft)
         if not (folder / GIT).is_dir():
             raise
-
-
-def begin(folder):
-    draft = folder / f"{GIT}.{os.getpid()}"
-    shutil.rmtree(draft, ignore_errors=True)  # a killed process of the same id left it
-    draft.mkdir(parents=True)
-    git(draft, "init", "--quiet", "--bare", "--template=")
-    return draft
 
 
 # --- one ref of the store
@@ -197,39 +216,6 @@ def contents(folder, commit):
     return files
 
 
-# --- the move from the older layout
-
-
-@functools.cache  # once per process and repository, before it takes any lock of its own
-def settle(common):
-    """Moves an older layout of the repository at COMMON into its folder, or, GRACE after a move, removes the old places; LookupError when an older teamwork
-    wrote one again after that, or when COMMON is itself a store, whose live board a move would lock and copy into itself."""
-    shell.refuse_store(common)
-    folder = common / NAME
-    if not (folder / GIT).is_dir():
-        if old_folder(common, "changes").is_dir() or old_refs(common):
-            move(common, folder)
-    elif (folder / NOTE).exists():  # until the last old place is gone, so a clearing under way or broken off is never taken for an older session's write
-        with contextlib.suppress(FileNotFoundError):  # another process ended the clearing just now
-            began, changes = (folder / NOTE).stat().st_mtime, old_folder(common, "changes")
-            if changes.parent == folder and not changes.is_file():
-                shut_again(common, folder, changes)
-            if time.time() - began > GRACE:
-                clear(common, folder)
-    elif stray := [name for name, found in ((f"{BOARD} of {common}", old_refs(common)), (str(old_folder(common, "changes")), old_folder(common, "changes").exists())) if found]:
-        raise LookupError(STRAY.format(" and ".join(stray), folder))
-
-
-def old_refs(common, form="%(objectname) %(refname)"):
-    """A line per ref an older teamwork keeps in the repository's own git, asked of git, since a packed ref has no file."""
-    return git(common, "for-each-ref", f"--format={form}", BOARD, BACKUPS).stdout
-
-
-def old_folder(common, name):
-    """Where an older teamwork kept the data NAME: a common folder that is no `.git`, as a bare repository's, held it inside itself."""
-    return (common.parent / ".teamwork" if common.name == ".git" else common / NAME) / name
-
-
 @contextlib.contextmanager
 def alone(folder):
     """Held by one process at a time; released as the folder closes, also by a killed process."""
@@ -240,172 +226,3 @@ def alone(folder):
         yield
     finally:
         os.close(handle)
-
-
-def freeze(common, folder):
-    """Takes git's own lock file of the old board's ref and leaves it, so git refuses every later write to that ref and still reads it."""
-    lock, end = common / f"{BOARD}.lock", time.monotonic() + 10
-    lock.parent.mkdir(parents=True, exist_ok=True)
-    while True:
-        try:
-            with open(lock, "x") as made:  # as git takes it, so a write in flight ends first
-                made.write(f"{MOVED}{folder}; do not remove this file\n")
-            return
-        except FileExistsError:
-            with contextlib.suppress(OSError):
-                if lock.read_text().startswith(MOVED):  # a move broken off left it
-                    return
-            if time.monotonic() > end:
-                raise LookupError(f"{lock} stays taken: when no git command is running there, remove it and run this again") from None
-            time.sleep(0.05)
-
-
-@contextlib.contextmanager
-def shut(changes, inside):
-    """Held while the records of the old folder CHANGES are copied, one an older save has in flight ended first; from then on every older save fails at its file,
-    also where no change was filed yet. A read-only folder would keep the one folder from being deleted, so INSIDE that a file takes its place at the end."""
-    changes.parent.mkdir(exist_ok=True)
-    with contextlib.suppress(FileExistsError):
-        changes.mkdir(0o755 if inside else 0o555)
-    if not os.access(changes, os.W_OK):  # made just now, or closed by a move broken off
-        yield
-        return
-    with open(changes / ".lock", "a") as saving:
-        fcntl.flock(saving, fcntl.LOCK_EX)
-        if not inside:
-            changes.chmod(0o555)
-        yield
-        if inside:
-            shutil.rmtree(changes)
-            block(changes)
-
-
-def block(changes):
-    changes.write_text(f"{MOVED}{changes.parent / GIT}\n")  # fails where an older save just made the folder again, which the next call names
-
-
-def shut_again(common, folder, changes):
-    """Ends what a move killed after it named the store left of `shut`; LookupError when an older session saved a record there meanwhile."""
-    with alone(folder), open(changes / ".lock", "a") if changes.is_dir() else contextlib.nullcontext() as saving:
-        if saving:
-            fcntl.flock(saving, fcntl.LOCK_EX)
-        if changes.is_file() or not (folder / NOTE).exists():  # another process did it while this one waited
-            return
-        if records := late_records(common, changes, json.loads((folder / NOTE).read_text())):
-            raise LookupError(STRAY.format(" and ".join(records), folder))
-        if saving:
-            shutil.rmtree(changes)
-        block(changes)
-
-
-def late_records(common, changes, marks):
-    """The path of each record in the old folder CHANGES that is not as the move, whose MARKS these are, copied it."""
-    return [str(path) for path in changes.glob("[0-9]*.json") if marks.get(os.path.relpath(path, common)) != mark(path.read_bytes())]
-
-
-def mark(data):
-    """What tells the bytes DATA of an old file from any other: their length and hash."""
-    return [len(data), hashlib.sha256(data).hexdigest()]
-
-
-def note_down(folder, marks):
-    """Keeps in FOLDER the MARKS of what was copied, by each old file's path from the git folder; the day starts again."""
-    draft = folder / f"{NOTE}.draft"
-    draft.write_text(json.dumps(marks))
-    os.replace(draft, folder / NOTE)
-
-
-def move(common, folder):
-    """Copies the older layout into the folder and names the store last, so a killed move starts over; the old places stay, refusing writes."""
-    changes = old_folder(common, "changes")
-    with alone(folder):
-        if (folder / GIT).is_dir():  # another process moved it while this one waited
-            return
-        freeze(common, folder)
-        with shut(changes, changes.parent == folder):
-            copy(common, folder, changes)
-
-
-def copy(common, folder, changes):
-    """The copying of `move`, up to the store's name."""
-    draft, refs, kept, marks = begin(folder), old_refs(common), {}, {}
-    if refs:
-        git(draft, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", str(common), f"+{BOARD}*:{BOARD}*")
-    for path in changes.glob("[0-9]*.json"):
-        data = path.read_bytes()
-        kept[path.name], marks[os.path.relpath(path, common)] = data.decode(), mark(data)
-    if kept:
-        ledger = Ref(CHANGES)
-        ledger.folder = draft
-        git(draft, "update-ref", CHANGES, ledger.commit(kept, f"move {len(kept)} change records from {changes}"), "")
-    # a commit's id covers all it holds, so equal ids with every object present read back equal
-    if old_refs(draft) != refs or kept and contents(draft, CHANGES) != kept:
-        raise LookupError(f"the copy of the board in {draft} differs from {common}; nothing moved")
-    git(draft, "fsck", "--connectivity-only", "--no-dangling")
-    for source, target in plain_files(common):
-        data = source.read_bytes()
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(data)
-        marks[os.path.relpath(source, common)] = mark(data)
-    note_down(folder, marks)
-    os.rename(draft, folder / GIT)
-
-
-def plain_files(common):
-    """(old path, new path) of each plain file an older teamwork kept: hand-offs, the close log and the live runs' transcripts and counts."""
-    folders = [(old_folder(common, name), common / NAME / name) for name in PLAIN] + [(common / "teamwork-live", common / NAME / "live")]
-    pairs = [(path, to / path.relative_to(old)) for old, to in folders if old != to for path in old.rglob("*") if path.is_file()]
-    counts = [common / "teamwork-live-runs", *common.glob("worktrees/*/teamwork-live-runs")]
-    return pairs + [(path, common / NAME / "live-runs" / path.parent.name) for path in counts if path.is_file()]
-
-
-def clear(common, folder):
-    """Removes the old places, or nothing when an older session wrote there since the move: a plain file's late text is appended to its copy and the day
-    starts again; a late record is named by a LookupError, since only a person can say how two boards join. A killed clearing goes on at the next call."""
-    with alone(folder):
-        if not (folder / NOTE).exists():  # another process cleared them while this one waited
-            return
-        marks, late = json.loads((folder / NOTE).read_text()), False
-        records = late_records(common, old_folder(common, "changes"), marks)
-        for line in old_refs(common).decode().splitlines():
-            sha, name = line.split(" ", 1)
-            if git(folder / GIT, "cat-file", "-e", sha, check=False).returncode:  # a commit the move did not copy
-                records.append(f"{name} of {common}")
-        if records:
-            raise LookupError(STRAY.format(" and ".join(records), folder))
-        pairs = plain_files(common)
-        for source, target in pairs:
-            data, name = source.read_bytes(), os.path.relpath(source, common)
-            copied = marks.get(name, mark(b""))
-            if text := data[copied[0]:] if mark(data[:copied[0]]) == copied else data:  # a file written anew comes whole
-                late = True
-                target.parent.mkdir(parents=True, exist_ok=True)
-                with open(target, "ab") as kept:
-                    kept.write(text)
-                note_down(folder, marks := {**marks, name: mark(data)})
-        if late:
-            return
-        for source, _ in pairs:
-            source.unlink()
-        folders = [old for name in ("changes", *PLAIN, *CACHES) if (old := old_folder(common, name)) != folder / name or name == "changes"]
-        for path in [*folders, *(common / name for name in LOOSE), *common.glob("teamwork-board-index-*")]:
-            if path.is_dir():
-                path.chmod(0o755)
-                shutil.rmtree(path)
-            else:
-                path.unlink(missing_ok=True)
-        exclude = (common / "info" / "exclude").resolve()
-        if exclude.is_file():
-            names = {f"/.teamwork/{name}/".encode() for name in ("board", "changes", *PLAIN, *CACHES)}
-            kept = b"".join(line for line in exclude.read_bytes().splitlines(keepends=True) if line.strip() not in names)
-            draft = exclude.with_name("exclude.teamwork")
-            draft.write_bytes(kept)
-            shutil.copymode(exclude, draft)
-            os.replace(draft, exclude)  # whole or not at all, since the person's lines are in it
-        refs = old_refs(common, "delete %(refname) %(objectname)")
-        (common / f"{BOARD}.lock").unlink(missing_ok=True)  # git takes it to delete the ref, only while the ref still names what moved
-        git(common, "update-ref", "--stdin", data=refs)
-        for path in (old_folder(common, "board"), old_folder(common, "board").parent, common / BACKUPS, common / "logs" / BACKUPS):
-            with contextlib.suppress(OSError):  # gone already, or kept for a file that is not teamwork's
-                path.rmdir()
-        (folder / NOTE).unlink()

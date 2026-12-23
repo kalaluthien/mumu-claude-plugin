@@ -22,7 +22,6 @@ SKILL = pathlib.Path(__file__).resolve().parents[1]
 LIB = SKILL.parents[1] / "lib"
 sys.path.insert(0, str(LIB))
 import policy  # noqa: E402
-import shell  # noqa: E402
 import replay_probe  # noqa: E402
 
 USE = SKILL / "scripts" / "use-board.py"
@@ -36,9 +35,8 @@ BAD = (("criteria", GOOD + "".join(f"{n}. [check] **The probe prints PASS {n}**:
        ("goal", PATHLESS, "no path in the Goal"))
 
 
-def main(args):
-    if args:
-        shell.refuse(__doc__, f"replay-body-gate.py: unexpected argument {args[0]}")
+def main():
+    replay_probe.no_words(__doc__)
     with replay_probe.scratch("body-gate-") as work:
         return replay(replay_probe.Sandbox(work, [replay_probe.agent("probe-worker", 1)]))
 
@@ -152,4 +150,4 @@ def replay(box):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(main())

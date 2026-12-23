@@ -43,7 +43,6 @@ def role(name):
 
 
 def holders(tasks):
-    """The sessions' names that hold one of TASKS."""
     return {name for task in tasks for name in (model.holder_values(task) or [()])[-1] if role(name)}
 
 
@@ -59,12 +58,12 @@ def unresumable(name, last):
 
 
 class Team:
-    """The sessions of the checkout ROOT beside those herdr LISTED: the one place that says who a name's session is, whether it still runs and whose repository it is of."""
+    """The sessions of the checkout ROOT beside those herdr LISTED: who a name's session is, whether it still runs and whose repository it is of."""
 
     def __init__(self, root, listed):
         self.root, self.listed = root, listed
         self.kept, self.processes = agent.last_sessions(root), agent.processes()
-        self.unkept = [each for each in self.processes if agent.transcript_of(each.session) is None or agent.kept_name(each.session) is None]  # only its words tell whose it is
+        self.unkept = [each for each in self.processes if agent.transcript_of(each.session) is None or agent.kept_name(each.session) is None]
 
     def sessions(self, name):
         """{id: the session} of each kept under NAME, one after a `/clear` with those before it, which tell what it was started with."""
@@ -97,8 +96,7 @@ class Team:
         return own
 
     def alone(self, name, tasks=(), wanted=True):
-        """NAME's seat by its own signs, whatever its predecessor or successor does: every sign is gathered first, and only one row, with at most the one process it shows, or no sign
-        at all, decides."""
+        """NAME's seat by its own signs, whatever its predecessor or successor does; only one row, with at most the one process it shows, or no sign at all, decides."""
         held, last, ids, runs = [task for task in tasks if rules.holds(task, name)], self.kept.get(name), self.sessions(name), self.runs(name)
         rows = [(row, self.stranger(row, name)) for row in self.listed if row.get("name") == name or shown(row) in ids  # or a session cleared just now, with a name but no transcript
                 or agent.kept_name(shown(row)) == name and not agent.transcript_of(shown(row)) and agent.inside(row.get("cwd"), self.root)]
@@ -138,7 +136,7 @@ class Team:
 
 
 def pair(name):
-    """The successor of the manager NAME, or the manager it succeeds."""
+    """The successor of the manager NAME, or the one it succeeds."""
     return name.removesuffix("-next") if name.endswith("-next") else f"{name}-next"
 
 
@@ -166,7 +164,7 @@ def limits(name):
 
 
 def described(seat):
-    """One line on SEAT: its state, lost limits first, then what to do about it."""
+    """One line on SEAT: its state, lost limits first, then what to do."""
     name, holds = seat.name, f" and holds {' '.join(f'#{number}' for number in seat.tasks)}" if seat.tasks else ""
     act, anew = f"run `use-session.py restore {name}`", "route its work anew" if role(name) == model.Role.WORKER else "start it anew by `use-session.py start`"
     bare = f"it runs without {limits(name)}, its model and its settings, so it can do more than its role allows; " if seat.bare else ""

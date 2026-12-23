@@ -1308,21 +1308,5 @@ def early_mend(team, cases):
 CASES = {"apart": apart, "apart-free": apart_free, "apart-heads": apart_heads, "apart-unlogged": apart_unlogged, "crash-line": crash_line, "early-word": early_word, "early-hidden": early_hidden, "early-order": early_order, "early-mend": early_mend, "base-fault": base_fault, "fault-owner": fault_owner, "fault-gone": fault_gone, "mend-first": mend_first, "mend-at-times": mend_at_times, "mend-late": mend_late, "newer": newer, "untagged": untagged, "left-out": left_out, "unmoved": unmoved, "mended": mended, "shared": shared, "shared-failure": shared_failure, "shared-push": shared_push, "withdrawn": withdrawn, "asked": asked, "together": together, "turns": turns, "order": order, "conflict": conflict, "killed": killed, "stalled": stalled, "frozen": frozen, "merged-base": merged_base, "older-code": older_code, "repository-decides": repository_decides, "checked-behind": checked_behind, "crossed": crossed, "passes-by": passes_by, "passes-at-turn": passes_at_turn}
 
 
-def main(args):
-    if not args:
-        return replay_probe.run_every(__file__, "--case", CASES)
-    if len(args) > 2 and set(args[::2]) == {"--case"} and set(args[1::2]) <= set(CASES) and not len(args) % 2:
-        return replay_probe.run_every(__file__, "--case", list(dict.fromkeys(args[1::2])))
-    if len(args) != 2 or args[0] != "--case" or args[1] not in CASES:
-        replay_probe.refuse_call(__doc__, replay_probe.misfit(args) if args[0] != "--case" else "--case: wants a name of " + ", ".join(CASES) if len(args) <= 2 else replay_probe.misfit(args[2:]))
-    cases = replay_probe.Cases()
-    with replay_probe.scratch("landing-queue-") as work:
-        try:
-            CASES[args[1]](Team(work), cases)
-        except (RuntimeError, subprocess.TimeoutExpired) as e:
-            cases.step(args[1], False, str(e)[-400:])
-    return cases.finish()
-
-
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(replay_probe.run_case(__doc__, CASES, "landing-queue-", Team))

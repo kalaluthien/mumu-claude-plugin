@@ -48,7 +48,6 @@ def main(options):
     polls, limits, errors = options.polls, shell.limits(), set()
     shown, fresh = set(), True  # what the last poll printed, and whether the kept state starts over
     alone, alone_at, alone_signal = None, 0.0, 0  # the tasks a manager with no live worker reads, to tell a finished team from a lost one
-    told = 0.0  # when the last `midway` line went out, so one line asks for one look
     gone = False  # whether the manager-gone line is out, so it prints again only after a manager came back
 
     def report(e):  # a monitor that exits is never started again, so an unforeseen fault is one line and the next poll runs
@@ -64,7 +63,7 @@ def main(options):
     while (polls is None or polls > 0) and (claude is None or shell.alive(claude)):
         polls = polls and polls - 1
         if fresh:  # a team with no worker is waited out here; the next worker's first read shows every open gap
-            waited, read_of, above, fed, readings, named, ordered, hours, hours_at, data, read_at, signal, awake, fresh, first = set(), {}, {}, set(), {}, {}, {}, {}, 0.0, None, 0.0, 0, False, False, True
+            memory, hours, hours_at, data, read_at, signal, awake, fresh = rules.Memory(), {}, 0.0, None, 0.0, 0, False, False
         try:
             listed, me = session.own()
             hosted = session.live_names() is not None  # herdr gave no list: a team that looks empty may not be
@@ -100,15 +99,14 @@ def main(options):
                         if time.time() - hours_at >= HOURS_REFRESH:
                             hours, hours_at = session.hours_spent(listed, rules.members(me, listed), policy.UNEVEN["hours"]), time.time()
                         live = {**session.team_live(me, listed, data["scoped"], data["feed"]), "hours": hours, "lost": seats.lost(data["everything"], listed, shell.main_checkout())}
-                        lines = rules.manager_gaps(me, listed, data, live, time.monotonic(), time.time(), limits, readings, fed, named, ordered)
+                        lines = rules.manager_gaps(me, listed, data, live, time.monotonic(), time.time(), limits, memory)
                     elif data is not None:
-                        lines = rules.worker_gaps(me, data, time.monotonic(), time.time(), waited, read_of, above, first, limits)
-                        first = False
+                        lines = rules.worker_gaps(me, data, time.monotonic(), time.time(), limits, memory)
                         # read at each poll, since a merge that joins the queue changes no record
                         lines += landing.clash_lines(me["name"])
-                        look = rules.midway_line(me, data, time.time(), told, limits)
+                        look = rules.midway_line(me, data, time.time(), memory.told, limits)
                         if look and not agent.background((me.get("agent_session") or {}).get("value")):
-                            told = time.time()
+                            memory.told = time.time()
                             lines.append(look)
                 except Exception as e:
                     report(e)

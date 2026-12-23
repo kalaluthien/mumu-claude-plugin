@@ -57,13 +57,13 @@ def reason_to_stay(tree, name, used, is_landed):
         return f"it is the worktree of {path.name}"
     if any(path.resolve() in (folder, *folder.parents) for folder in used):
         return "a live session stands in it"
-    if "locked" in tree:  # by hand, or as of a drive not plugged in
+    if "locked" in tree:
         return "it is locked" + (f", {tree['locked']}" if tree["locked"] else "") + ("" if path.is_dir() else ", and its folder is missing")
     if inner := [other["worktree"] for other in landing.listed() if path.resolve() in pathlib.Path(other["worktree"]).resolve().parents]:
         return f"it holds the worktree {inner[0]}"
     if not is_landed(tree["HEAD"]):
         return f"unmerged commits at {tree['HEAD'][:9]}"
-    if (form := git("rev-parse", "--show-ref-format", cwd=shell.main_checkout()).stdout.strip()) not in ("files", "--show-ref-format"):  # `unfinished_alone` reads files, where any other form keeps no name of a commit; a git that knows files alone echoes the flag
+    if (form := git("rev-parse", "--show-ref-format", cwd=shell.main_checkout()).stdout.strip()) not in ("files", "--show-ref-format"):  # `unfinished_alone` reads files; a git that knows files alone echoes the flag
         return f"git keeps this repository's refs as {form or 'no form it names'}, where a commit only an unfinished merge or rebase holds goes unseen"
     if lone := unfinished_alone(entry_of(path), is_landed):
         return f"its unfinished merge or rebase holds {lone[:9]}, which nothing landed and no branch has"
@@ -101,7 +101,6 @@ def unfinished_alone(entry, is_landed):
 
 
 def unfinished_commits(entry):
-    """Each commit that an unfinished merge, pick or rebase in git's ENTRY of a worktree names."""
     files = [one for one in entry.rglob("*") if one.is_file() and UNFINISHED.fullmatch(str(one.relative_to(entry)))]
     words = sorted({word for one in files for word in SHORT.findall(one.read_text(errors="replace"))})
     asked = git("cat-file", "--batch-check", stdin="".join(f"{word}\n" for word in words)).stdout.split("\n")
@@ -212,8 +211,7 @@ def newest(folders):
 
 
 class Held:
-    """What one close of NAME put away, or with HELD what an earlier one did: its folder, and in it the record that says where each part belongs
-    and each branch."""
+    """What one close of NAME put away, or with HELD what an earlier one did: a folder with the record of where each part belongs and of each branch."""
 
     def __init__(self, name=None, held=None):
         self.root, self.stopped = shell.main_checkout(), False
@@ -273,7 +271,7 @@ class Held:
         return f"{self.folder} holds nothing a close put away, and stays, since somebody put {', '.join(self.added())} there"
 
     def parts(self):
-        """Each folder held: (where it is, where it belongs)."""
+        """[(where it is, where it belongs)] of each folder held."""
         return [(self.folder / f"{kind}-{number}", pathlib.Path(tree[kind])) for number, tree in enumerate(self.record["trees"]) for kind in ("tree", "entry")]
 
     def take_tree(self, path):
@@ -298,7 +296,6 @@ class Held:
         return entry.name
 
     def take_branch(self, branch, commit):
-        """Notes BRANCH at COMMIT, before anything deletes it."""
         self.keep([commit])
         settings = git("config", "--local", "-z", "--get-regexp", rf"^branch\.{re.escape(branch)}\.", cwd=self.root).stdout.split("\0")
         self.record["branches"][branch] = {"tip": commit, "settings": [line.split("\n", 1) for line in settings if "\n" in line], "origin": False}
@@ -346,7 +343,6 @@ class Held:
 
 
 def held_now():
-    """What is held, in words, with the room it takes."""
     shelf = store.data_folder("closed")
     if not (there := sorted(one.name for one in shelf.iterdir()) if shelf.is_dir() else []):
         return "held now: nothing"
@@ -471,8 +467,7 @@ def put_branch(held, branch, is_landed, root):
 
 
 def remove(names, used=()):
-    """Puts away each worktree of NAMES and every landed branch it owns, here and on `origin`, leaving in place and naming what is not landed, unclean, locked, another
-    worker's, or stood in by a live session, by the folders USED; a line per name with the command that brings it back, then what outlived its days and the
+    """Puts away each worktree of NAMES and every landed branch it owns, here and on `origin`, leaving in place and naming what `reason_to_stay` keeps, by the folders USED; a line per name with the command that brings it back, then what outlived its days and the
     checkout's fast-forward."""
     root = shell.main_checkout()
     git("fetch", "origin", cwd=root)

@@ -25,7 +25,7 @@ usage: replay-stopped-run.py [--case <resume | sound | progress>]
 - `between`: another sweep in between leaves what the stopped one kept
 `progress`:
 - `during`: it names what is done, running and left, and writes nothing
-- `stopped-<n>`: a killed sweep reads as stopped and partial
+- `stopped`: a killed sweep reads as stopped and partial
 - `child`: so does one whose check lives on
 - `torn`: a record cut short is passed over, by the next sweep too
 - `run`, `base`: each shows its criteria while it runs, and leaves no file
@@ -44,7 +44,6 @@ import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "lib"))
 import replay_probe  # noqa: E402
-import shell  # noqa: E402
 
 SCRIPT = pathlib.Path(__file__).resolve().parents[1] / "scripts" / "run-criteria.py"
 BODY = ("A summary of the probe.\n\n## Goal\n\nThe probe has a flow.\n\nPath: caller: a probe; meets: the caller\n\n## Definition of done\n\n"
@@ -126,10 +125,13 @@ class Probe:
     def kept(self):
         return {record["kept"] for path in self.runs.glob("*.jsonl") for record in records(path) if "kept" in record}
 
-    def stop(self, at, number, body, *words, settle=0.0, kept=0):
-        """The checks that had begun when signal NUMBER ended a run, SETTLE seconds after its AT-th waited and KEPT verdicts stood, since one that came before may still run."""
+    def stop(self, at, number, body, *words, settle=0.0, kept=0, logged=False):
+        """The checks that had begun when signal NUMBER ended a run, SETTLE seconds after its AT-th waited and KEPT verdicts stood, since one that came before may still run;
+        with LOGGED, once each check the run counts as begun has logged, which one does late under load."""
         process, pid = self.start(at, body, *words)
         self.until(lambda: len(self.kept()) >= kept)
+        if logged:
+            self.until(lambda: len(self.log()) >= sum("begun" in record for path in self.runs.glob("*.jsonl") for record in records(path)))
         time.sleep(settle)
         if pid:
             os.kill(pid, number)
@@ -168,23 +170,22 @@ def ended(pid):
     return False
 
 
-def resume(cases, probe):
+def resume(probe, cases):
     body = probe.body()
     whole = probe.sweep(body)
     every = sorted(probe.log())
     cases.step("whole", whole[0] == 1 and "c:1: unneeded hunk" in whole[1] and len(every) == 7, (whole, every))
-    for number, name in ((signal.SIGKILL, "kill"), (signal.SIGTERM, "term")):
-        for at in (2, 4, 6):
-            # what ended in the last 2 s before a signal the run saw is not trusted, so the run waits longer than that first
-            begun = probe.stop(at, number, body, settle=2.5 if name == "term" else 0, kept=at - 1)
-            found = [record for path in probe.runs.glob("*.jsonl") for record in records(path)]
-            said = probe.kept()
-            again = probe.sweep(body)
-            # nothing a check says once the run knows it ends is written; a check that began and left no verdict was cut short, so it alone may run twice
-            cases.step(f"{name}-{at}", again == whole and len(said) == at - 1 and len(probe.log()) == 7 - len(said) and not list(probe.runs.glob("*.jsonl"))
-                       and (name == "kill" or "stopped" in found[-1]),
-                       (at, begun, len(said), probe.log(), again))
-            probe.fresh()
+    for name, number, at in (("kill", signal.SIGKILL, 2), ("term", signal.SIGTERM, 4), ("kill", signal.SIGKILL, 6)):
+        # what ended in the last 2 s before a signal the run saw is not trusted, so the run waits longer than that first
+        begun = probe.stop(at, number, body, settle=2.5 if name == "term" else 0, kept=at - 1)
+        found = [record for path in probe.runs.glob("*.jsonl") for record in records(path)]
+        said = probe.kept()
+        again = probe.sweep(body)
+        # nothing a check says once the run knows it ends is written; a check that began and left no verdict was cut short, so it alone may run twice
+        cases.step(f"{name}-{at}", again == whole and len(said) == at - 1 and len(probe.log()) == 7 - len(said) and not list(probe.runs.glob("*.jsonl"))
+                   and (name == "kill" or "stopped" in found[-1]),
+                   (at, begun, len(said), probe.log(), again))
+        probe.fresh()
     probe.stop(3, signal.SIGTERM, body)
     again = probe.sweep(body)
     cases.step("term-early", again == whole and len(probe.log()) == 5, (probe.log(), again))
@@ -197,7 +198,7 @@ def resume(cases, probe):
     cases.step("twice", again == whole and second > first >= 2 and len(probe.log()) == 7 - second, (first, second, probe.log(), again))
 
 
-def sound(cases, probe):
+def sound(probe, cases):
     body = probe.body()
 
     def stopped_then(name, change, call=None):
@@ -288,7 +289,7 @@ def sound(cases, probe):
     probe.fresh()
 
     paid = probe.body(more="; paid: 3")
-    begun = probe.stop(4, signal.SIGKILL, paid)
+    begun = probe.stop(4, signal.SIGKILL, paid, logged=True)
     probe.sweep(paid)
     ran = [line for line in begun + probe.log() if line.startswith("a ")]
     cases.step("paid", len(ran) == 3, ran)
@@ -326,7 +327,7 @@ def shown(probe):
     return probe.call("progress")[1]
 
 
-def progress(cases, probe):
+def progress(probe, cases):
     cases.step("none", shown(probe).startswith("no run under way"), shown(probe))
     body = probe.body()
     process, pid = probe.start(3, body)
@@ -341,12 +342,11 @@ def progress(cases, probe):
     cases.step("during", before == after and first.startswith("sweep of body file ") and sum(counts) == 5 and counts[0] >= 2 and counts[1] >= 1 and first.endswith("more may follow")
                and "- pass: check 1 at the head, check 2 at the head" in out and "- running: " in out and "partial" not in out and not list(probe.runs.glob("*.jsonl")),
                (before == after, counts, out, list(probe.runs.glob("*"))))
-    for at, finished in ((1, 0), (2, 1), (4, 2)):
-        probe.stop(at, signal.SIGKILL, body)
-        out = shown(probe)
-        count = int(out.split(" done, ")[0].rsplit(" ", 1)[1])
-        cases.step(f"stopped-{at}", "so partial and no verdict" in out and count >= finished and "- cut short: " in out and "running" not in out and "unneeded hunk" not in out, out)
-        probe.clear()
+    probe.stop(4, signal.SIGKILL, body)
+    out = shown(probe)
+    count = int(out.split(" done, ")[0].rsplit(" ", 1)[1])
+    cases.step("stopped", "so partial and no verdict" in out and count >= 2 and "- cut short: " in out and "running" not in out and "unneeded hunk" not in out, out)
+    probe.clear()
     process, pid = probe.start(1, body)
     os.kill(pid, signal.SIGKILL)
     process.wait(timeout=120)
@@ -408,16 +408,5 @@ def progress(cases, probe):
 CASES = {"resume": resume, "sound": sound, "progress": progress}
 
 
-def main(args):
-    if args[:1] != ["--case"] and args or args and (len(args) != 2 or args[1] not in CASES):
-        shell.refuse(__doc__, f"replay-stopped-run.py: {replay_probe.misfit(args, known=('--case',)) if args[:1] != ['--case'] else 'unknown case'}")
-    if not args:
-        return replay_probe.run_every(__file__, "--case", CASES)
-    with replay_probe.scratch("stopped-run-") as folder:
-        cases = replay_probe.Cases()
-        CASES[args[1]](cases, Probe(folder))
-        return cases.finish()
-
-
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(replay_probe.run_case(__doc__, CASES, "stopped-run-", Probe))

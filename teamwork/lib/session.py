@@ -6,7 +6,7 @@ import os
 import pathlib
 import time
 
-import agent as coding_agent  # not `agent`, which `agent(name)` answers
+import agent as coding_agent
 import model
 import rules
 import shell
@@ -15,9 +15,9 @@ import turns
 LOOK = "herdr pane read {}"
 EMPTY = "herdr lists no agent; run it inside herdr."
 NEEDS = ("herdr",)
-POLL, SEEN = 1.0, 10.0  # SEEN: how long a taken prompt may take to show
+POLL, SEEN = 1.0, 10.0  # how long a taken prompt may take to show
 START_WAIT = (3.001, 300)  # the shortest and the longest wait `herdr agent start --timeout` takes
-LIVE_SECONDS = 2.0  # how long `live_names` reuses a list, since a reader composes every task of a board in one pass
+LIVE_SECONDS = 2.0  # how long `live_names` reuses a list
 _latest = {"at": None, "statuses": None}
 
 
@@ -25,7 +25,7 @@ def sessions(session_id=None):
     """(every live agent, this session's own): the one herdr lists with its session id, since herdr may move a pane; else its pane's, unless that pane runs
     another session, as a worker's child does."""
     listed = remember(shell.run_json("herdr", "agent", "list"))
-    session_id = session_id or os.environ.get("CLAUDE_CODE_SESSION_ID")
+    session_id = session_id or coding_agent.own_id()
     by_id = next((live for live in listed if session_id and (live.get("agent_session") or {}).get("value") == session_id), None)
     if by_id:
         return listed, by_id
@@ -44,7 +44,7 @@ def live_names():
     if _latest["at"] is None or time.monotonic() - _latest["at"] > LIVE_SECONDS:
         try:
             remember(shell.run_json("herdr", "agent", "list"))
-        except RuntimeError:  # a herdr that never answers gave no list either
+        except RuntimeError:
             remember(None)
     return _latest["statuses"]
 
@@ -116,7 +116,7 @@ def start(name, pane, kind, argv, timeout):
 
 
 def prompt(pane, text):
-    """None once herdr took the text, else its error code, such as `agent_blocked` for a session at a tool prompt."""
+    """None once herdr took the text, else its error code, such as `agent_blocked`."""
     process = shell.run(["herdr", "agent", "prompt", pane, text], capture_output=True, text=True)
     if not process.returncode:
         return None
@@ -179,8 +179,7 @@ def labels(me, listed, scoped):
 
 
 def team_live(me, listed, scoped, feed):
-    """What the manager ME's heartbeat reads of its team now, as `rules.manager_gaps` takes it: tab labels, the screen of each blocked member, whether each
-    idle member waits on background work, each member's process trees, the turns at shared resources, and, when FEED holds reports, whether Remote Control is on."""
+    """What the manager ME's heartbeat reads of its team now, as `rules.manager_gaps` takes it."""
     team = rules.members(me, listed)
     by_name = {session.get("name"): session for session in listed}
     session_of = {name: (by_name[name].get("agent_session") or {}).get("value") for name in team}
@@ -208,7 +207,7 @@ def tell_refusal(name, live):
 
 def tell(name, text, timeout):
     """(delivered, how): the text typed once the session is idle or done, since herdr queues nothing; `after its turn`, `after <n> retries`, or why not."""
-    if not text.strip():  # an empty text shows on every screen, so the confirm would pass with nothing sent
+    if not text.strip():  # it shows on every screen, so the confirm would pass
         return False, "the text is empty"
     deadline, retries, waited = time.time() + timeout, 0, False
     while True:

@@ -295,14 +295,24 @@ class Sandbox:
     def python(self, script, *argv, **options):
         return self.run([sys.executable, script, *argv], **options)
 
+    def board(self, *argv, **options):
+        """What use-board.py ARGV printed; a RuntimeError when it refused."""
+        done = self.python(PLUGIN / "skills" / "kick-off" / "scripts" / "use-board.py", *argv, **options)
+        if done.returncode:
+            raise RuntimeError(f"use-board.py {argv[0]}: {done.stdout}{done.stderr}")
+        return done.stdout.strip()
+
+    def task(self, title, *options, holders=None, body=BODY, **who):
+        """The number of a new task with `file`'s OPTIONS, which HOLDERS hold, written by the session WHO names as `run` takes it."""
+        number = self.board("file", "--title", title, "--body", write_text(self.work, "task.md", body), *options, **who).splitlines()[0].rsplit("/", 1)[-1]
+        if holders:
+            self.board("hold", number, "--holders", holders, **who)
+        return number
+
     def route_task(self, tier, title="Probe a routed task"):
         """The number of a new task whose record gives TIER, so a worker may start on it."""
-        use, claude = PLUGIN / "skills" / "kick-off" / "scripts" / "use-board.py", ["--name", "probe-manager"]
-        filed = self.python(use, "file", "--title", title, "--body", write_text(self.work, "routed.md", BODY), claude=claude)
-        number = filed.stdout.strip().rsplit("/", 1)[-1].removesuffix(".json")
-        decided = self.python(use, "decide", number, "--decision", "a worker takes this", "--tier", f"{tier}: probe.py and its check are named here", claude=claude)
-        if decided.returncode:
-            raise RuntimeError(f"no routed task: {filed.stderr}{decided.stderr}")
+        manager = {"claude": ["--name", "probe-manager"]}
+        self.board("decide", number := self.task(title, **manager), "--decision", "a worker takes this", "--tier", f"{tier}: probe.py and its check are named here", **manager)
         return number
 
     def evaluate(self, code, *argv, cwd=None):
@@ -329,11 +339,17 @@ class Sandbox:
         return Group(self.command(argv, pane, claude), cwd=cwd or self.repository, env=environment, stdout=open(log, "w"), stderr=subprocess.STDOUT)
 
 
-def keep_session(sandbox, name, session_id, folder):
-    """The session SESSION_ID of FOLDER as Claude Code and teamwork leave it on disk under NAME."""
-    for place, file, record in (("projects/probe", f"{session_id}.jsonl", {"type": "user", "cwd": str(folder), "message": {"role": "user", "content": "go on"}}), ("teamwork/session-names", f"{session_id}.json", {"name": name})):
+def keep_session(sandbox, name, session_id, folder, said="go on", *replies):
+    """The session SESSION_ID of FOLDER as Claude Code and teamwork leave it on disk under NAME: told SAID, then answering at each (model, effort) of REPLIES; its transcript."""
+    rows = [{"type": "user", "cwd": str(folder), "message": {"role": "user", "content": said}}, *({"type": "assistant", "effort": effort, "message": {"model": model, "content": []}} for model, effort in replies)]
+    for place, file, records in (("teamwork/session-names", f"{session_id}.json", [{"name": name}]), (f"projects/{name}", f"{session_id}.jsonl", rows)):
         (sandbox.config / place).mkdir(parents=True, exist_ok=True)
-        write_text(sandbox.config / place, file, json.dumps(record) + "\n")
+        path = write_text(sandbox.config / place, file, "".join(json.dumps(record) + "\n" for record in records))
+    return path
+
+
+def kick_off(name, manager, task):
+    return f"Run the teamwork:kick-off skill with these arguments: worker {name} manager {manager} git+file:///x/{task}"
 
 
 class ClaudeProcess:
@@ -409,6 +425,60 @@ def run_every(script, flag, names):
             print("\n".join(said + [f"FAIL {name}"]))
     print("FAIL" if failed else "PASS")
     return 1 if failed else 0
+
+
+def no_words(doc):
+    """Ends a runner called with any word, since it takes none."""
+    if {"-h", "--help"} & set(sys.argv[1:]):
+        sys.exit(print(doc))
+    if sys.argv[1:]:
+        refuse_call(doc, misfit(sys.argv[1:]))
+
+
+def one_case(doc, names):
+    """The name after `--case`; with no word every one of NAMES, and with several `--case <name>` each of those, runs by `run_every`, whose verdict ends this process."""
+    args = sys.argv[1:]
+    if not args:
+        sys.exit(run_every(sys.argv[0], "--case", names))
+    if args[2:] and not len(args) % 2 and set(args[::2]) == {"--case"} and set(args[1::2]) <= set(names):
+        sys.exit(run_every(sys.argv[0], "--case", dict.fromkeys(args[1::2])))
+    if args[0] != "--case":
+        no_words(doc)
+    if len(args) < 2 or args[1] not in names:
+        refuse_call(doc, "--case: wants a name of " + ", ".join(names))
+    if args[2:]:
+        refuse_call(doc, misfit(args[2:]))
+    return args[1]
+
+
+def run_case(doc, table, prefix, build, words=""):
+    """The exit code of the case of TABLE this call names, given what BUILD makes of a scratch folder and the `Cases`; what BUILD made is ended by its `end`, if it has one."""
+    name, cases = one_case(doc, table), Cases(words)
+    with scratch(prefix) as work:
+        try:
+            made = build(work)
+            try:
+                table[name](made, cases)
+            finally:
+                getattr(made, "end", lambda: None)()
+        except (RuntimeError, subprocess.TimeoutExpired) as e:
+            cases.step(name, False, str(e)[-400:])
+    return cases.finish()
+
+
+def run_together(doc, table, prefix, build, words):
+    """`run_case` for cases that share this process, a few at once: each takes what BUILD makes of a folder named after it, and returns (passed, what it saw)."""
+    chosen, cases = [one_case(doc, table)] if sys.argv[1:] else list(table), Cases(words)
+    with scratch(prefix) as work:
+        def run(name):
+            try:
+                return table[name](build(work / name))
+            except Exception as e:  # one case that cannot be set up leaves the others to run
+                return False, repr(e)
+        with concurrent.futures.ThreadPoolExecutor(4) as pool:
+            for name, (passed, saw) in zip(chosen, pool.map(run, chosen)):
+                cases.step(name, passed, saw)
+    return cases.finish()
 
 
 def refuse_call(doc, reason):

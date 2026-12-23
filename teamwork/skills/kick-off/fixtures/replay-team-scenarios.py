@@ -17,15 +17,13 @@ import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "lib"))
 import replay_probe  # noqa: E402
-import agent  # noqa: E402
 import policy  # noqa: E402
 import shell  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 SCRIPTS = ROOT / "skills" / "kick-off" / "scripts"
 ADAPTERS = ROOT / "skills" / "kick-off" / "references" / "adapters"
-TELL = SCRIPTS / "use-session.py"
-RENAME = SCRIPTS / "use-session.py"
+SESSION = SCRIPTS / "use-session.py"
 agent = replay_probe.agent
 VERBOSE = False
 
@@ -53,11 +51,17 @@ def heartbeat(box, pane):
 
 
 def tell(box, name, note=None):
-    return run(box, [TELL, "tell", name, note or replay_probe.write_text(box.work, "note.md", "hi")], TEAMWORK_TELL_SESSION_TIMEOUT="5")
+    return run(box, [SESSION, "tell", name, note or replay_probe.write_text(box.work, "note.md", "hi")], TEAMWORK_TELL_SESSION_TIMEOUT="5")
 
 
-def start(box, pane, name, args, *flags):
-    return run(box, [SCRIPTS / "use-session.py", "start", name, box.worktree(name) if name.endswith("-worker") else box.repository, args, "--model", "haiku", "--effort", "low", *flags], pane, seconds=30)
+def kickoff(name, manager="teamwork-manager"):
+    return f"worker {name} manager {manager} git+file:///tmp/board/.git/refs/teamwork-blackboard/teamwork/1"
+
+
+def start(box, pane, name, args=None, *flags, wait=None):
+    """A start of NAME from PANE, with a worker's kick-off when ARGS is None; WAIT is the seconds it may take to be ready."""
+    return run(box, [SESSION, "start", name, box.worktree(name) if name.endswith("-worker") else box.repository, args or kickoff(name), "--model", "haiku", "--effort", "low", *flags], pane,
+               seconds=60 if wait else 30, **({"TEAMWORK_START_SESSION_TIMEOUT": wait} if wait else {}))
 
 
 def listed(box, name):
@@ -160,10 +164,10 @@ def worker_placement(box):
     box.route_task("light")
     box.herdr([*TEAM, agent("other-task-worker", 1, "idle", "w2")])
     before = workspaces(box)
-    outs = [start(box, "w2:p1", "place-task-worker", "worker place-task-worker manager teamwork-manager git+file:///tmp/board/.git/refs/teamwork-blackboard/teamwork/1")]
+    outs = [start(box, "w2:p1", "place-task-worker")]
     tabs_before = tabs(box)
-    refused = [start(box, "w1:p1", "lost-task-worker", "worker lost-task-worker manager gone-manager git+file:///tmp/board/.git/refs/teamwork-blackboard/teamwork/1"),
-               *(start(box, "w1:p1", "flag-task-worker", "worker flag-task-worker manager teamwork-manager git+file:///tmp/board/.git/refs/teamwork-blackboard/teamwork/1", *flags)
+    refused = [start(box, "w1:p1", "lost-task-worker", kickoff("lost-task-worker", "gone-manager")),
+               *(start(box, "w1:p1", "flag-task-worker", None, *flags)
                  for flags in (["--team"], ["--beside", "teamwork-manager"]))]
     ok = all(code == 0 for code, _ in outs) and listed(box, "place-task-worker").get("workspace_id") == "w1" \
         and workspaces(box) == before and tabs(box) == tabs_before \
@@ -176,7 +180,7 @@ def worker_workspace(box):
     box.herdr(TEAM)
     before, tabs_before = workspaces(box), tabs(box)
     refused = [start(box, "w1:p1", "stray-task-worker", "manager stray-task-worker"),
-               start(box, "w1:p1", "stray-other-manager", "worker stray-other-manager manager teamwork-manager git+file:///tmp/board/.git/refs/teamwork-blackboard/teamwork/1")]
+               start(box, "w1:p1", "stray-other-manager", kickoff("stray-other-manager"))]
     ok = all(code == 2 and "kick-off arguments start a" in out for code, out in refused) and workspaces(box) == before and tabs(box) == tabs_before
     return ok, "\n".join(out for _, out in refused)
 
@@ -186,11 +190,11 @@ def role_names(box):
     box.route_task("light")
     box.herdr([agent("teamwork-manager", 1, "idle", **recorded(box, "teamwork-manager")), *TEAM[1:]])
     long_stem = "x" * 40
-    allowed = [start(box, "w1:p1", f"{long_stem}-worker", f"worker {long_stem}-worker manager teamwork-manager git+file:///tmp/board/.git/refs/teamwork-blackboard/teamwork/1"),
+    allowed = [start(box, "w1:p1", f"{long_stem}-worker"),
                start(box, "w1:p1", "odd-manager", "odd"),
                start(box, "w1:p1", "teamwork-manager-next", "succeed teamwork-manager")]
     tabs_before = tabs(box)
-    refused = [start(box, "w1:p1", "bare-task", "worker bare-task manager teamwork-manager git+file:///tmp/board/.git/refs/teamwork-blackboard/teamwork/1"),
+    refused = [start(box, "w1:p1", "bare-task"),
                start(box, "w1:p1", "bare-lead", "bare")]
     ok = all(code == 0 for code, _ in allowed) and all(code == 2 and "<task>-worker" in out and "<manager>-next" in out for code, out in refused) \
         and tabs(box) == tabs_before
@@ -243,7 +247,7 @@ def succession_history(box):
     handoff = re.search(r"hand-off: (\S+\.md)", outs[1][1])
     if not handoff:
         return False, "\n".join(out for _, out in outs)
-    history = lambda *argv: run(box, [SCRIPTS / "use-session.py", "history", handoff[1], *argv])
+    history = lambda *argv: run(box, [SESSION, "history", handoff[1], *argv])
     older, newer, last = history("--grep", "CSV ONLY"), history("--grep", "pane narrow"), history("--last", "1")
     ok = "csv only" not in texts[1] and "narrow" not in texts[1] and all(code == 0 for code, _ in (older, newer, last)) \
         and "Keep the export in csv only, said once." in older[1] and "narrow" not in older[1] and "Ship the pane narrow." in newer[1] \
@@ -280,7 +284,7 @@ BOX = "─" * 20 + " teamwork-manager ─\n❯ {draft}\n" + "─" * 40 + "\n  --
 def rename(box, session_id, seconds=60, variables=(), **more):
     """`use-session.py rename` run by the manager in w9:p1, whose /rename the fake herdr records in the sandbox's transcript, as Claude Code does."""
     box.herdr([agent("teamwork-manager", 1, "idle", "w9", agent_session={"value": session_id}, **more)])
-    return run(box, [RENAME, "rename", "renamed-manager"], "w9:p1", seconds=seconds, CLAUDE_CODE_SESSION_ID=session_id, **dict(variables))
+    return run(box, [SESSION, "rename", "renamed-manager"], "w9:p1", seconds=seconds, CLAUDE_CODE_SESSION_ID=session_id, **dict(variables))
 
 
 def hinted_rename(box):
@@ -298,7 +302,7 @@ def kept_draft(box):
 
 def draft_close(box):
     """A session is typed `/exit`, --force or not, only once its prompt box reads empty, and the dialog that raises is answered; a draft, a dialog, a menu or a prompt gets no key and is named."""
-    argv = [sys.executable, SCRIPTS / "use-session.py", "close", "draft-manager"]
+    argv = [sys.executable, SESSION, "close", "draft-manager"]
 
     def screen(shown, status="idle", **fields):
         box.herdr([agent("draft-manager", 1, status, "w9", screen=shown, **fields)])
@@ -350,7 +354,7 @@ def close_unread_board(box):
     filed = run(box, [*board, "file", "--title", "Probe a held task", "--body", replay_probe.write_text(box.work, "unread.md", replay_probe.BODY)])
     task = filed[1].strip().rsplit("/", 1)[-1]
     set_up = [filed, run(box, [*board, "hold", task, "--holders", names[0]]), run(box, [*board, "comment", task, "--blocked", "which way?"], claude=["--name", names[0]])]
-    close = lambda name, *flags, **options: run(box, [sys.executable, SCRIPTS / "use-session.py", "close", name, *flags], seconds=60, **options)
+    close = lambda name, *flags, **options: run(box, [sys.executable, SESSION, "close", name, *flags], seconds=60, **options)
     store, tree = pathlib.Path(box.repository) / ".git" / "teamwork" / "store.git", box.worktree(names[0])
     damaged = []
     for path, text in ((store / "refs" / "teamwork-blackboard", "garbage\n"), (store / "refs" / "teamwork-blackboard", "1" * 40 + "\n"), (store / "HEAD", "")):
@@ -358,16 +362,14 @@ def close_unread_board(box):
         path.write_text(text)
         damaged.append(close(names[0]))
         path.write_text(whole)
-    error = "an older teamwork wrote"
-    box.git("update-ref", "refs/teamwork-blackboard", "main")  # what an older session writes
+    (store / "HEAD").write_text("")
     refused, own = close(names[0]), close(names[0], pane="w1:p2")
     kept = bool(listed(box, names[0]))
     forced, outside = close(names[0], "--force"), close(names[1], cwd=box.work)
     left, end = close(names[2], "--force", pane="w1:p4"), time.monotonic() + 120
     while listed(box, names[2]) and time.monotonic() < end:  # its close runs on after the call
         time.sleep(0.2)
-    ok = all(code == 0 for code, _ in set_up) and kept and left[0] == 0 and not listed(box, names[2]) and all(code == 1 and error in out and "nothing closed" in out for code, out in (refused, own)) \
-        and all(code == 1 and "is damaged" in out and "nothing closed" in out for code, out in damaged) and tree.exists() \
+    ok = all(code == 0 for code, _ in set_up) and kept and left[0] == 0 and not listed(box, names[2]) and all(code == 1 and "is damaged" in out and "nothing closed" in out for code, out in (*damaged, refused, own)) and tree.exists() \
         and forced[0] == 0 and not listed(box, names[0]) and outside[0] == 0 and not listed(box, names[1])
     return ok, "\n".join(f"{code} {out}" for code, out in (*set_up, *damaged, refused, own, forced, outside, left)) + f"\nkept: {kept}"
 
@@ -380,14 +382,14 @@ def close_broken_repository(box):
     filed = run(box, [*board, "file", "--title", "Probe a held task", "--body", replay_probe.write_text(box.work, "broken.md", replay_probe.BODY)])
     task, tree = filed[1].strip().rsplit("/", 1)[-1], box.worktree(names[0])
     set_up = [filed, run(box, [*board, "hold", task, "--holders", names[0]]), run(box, [*board, "comment", task, "--blocked", "which way?"], claude=["--name", names[0]])]
-    close = lambda name, *flags, **options: run(box, [sys.executable, SCRIPTS / "use-session.py", "close", name, *flags], seconds=60, **options)
+    close = lambda name, *flags, **options: run(box, [sys.executable, SESSION, "close", name, *flags], seconds=60, **options)
     (below := tree / "below").mkdir()
     box.git("worktree", "add", "-q", "--detach", far := box.work / "far")  # outside the repository's folder, so only its `.git` file names it
     config = pathlib.Path(box.repository) / ".git" / "config"
     whole = config.read_text()
     config.write_text("[core\n")
     refused = [close(names[0]), close(names[0], cwd=tree), close(names[0], cwd=below), close(names[0], cwd=far), close(names[0], pane="w1:p2", cwd=tree)]
-    use = [sys.executable, SCRIPTS / "use-session.py", "--repository", box.repository]
+    use = [sys.executable, SESSION, "--repository", box.repository]
     named = [run(box, [*use, "close", names[0]], seconds=60),
              run(box, [*use[:2], "start", "new-worker", tree, "worker new-worker manager probe-manager git+file:///r/.git/refs/teamwork-blackboard/teamwork/1", "--model", "haiku", "--effort", "low"]),
              run(box, [*use[:2], "start", "probe-manager-next", box.repository, "succeed probe-manager", "--model", "opus", "--effort", "low"])]
@@ -398,7 +400,7 @@ def close_broken_repository(box):
     for at, flags in enumerate(((), ("--force",)), 2):  # from a folder removed under the call
         gone = box.work / f"gone{at}"
         gone.mkdir()
-        call = shlex.join(map(str, [sys.executable, SCRIPTS / "use-session.py", "close", names[at], *flags]))
+        call = shlex.join(map(str, [sys.executable, SESSION, "close", names[at], *flags]))
         outside.append(run(box, ["sh", "-c", f"cd {shlex.quote(str(gone))} && rmdir {shlex.quote(str(gone))} && {call}"], seconds=60))
     forced = close(names[0], "--force")
     config.write_text(whole)
@@ -419,30 +421,20 @@ def close_broken_repository(box):
 def heartbeat_start(box):
     """A worker a heartbeat event set working before herdr read it ready is called started and typed its kick-off once, or not at all when its pane shows it already; any other state is reported as it is, and a kick-off left in the box is sent Enter."""
     box.route_task("light")
-    box.herdr(TEAM)
-    code, out = run(box, [SCRIPTS / "use-session.py", "start", "heartbeat-worker", box.worktree("heartbeat-worker"), "worker heartbeat-worker manager teamwork-manager git+file:///tmp/board/.git/refs/teamwork-blackboard/teamwork/1",
-                          "--model", "haiku", "--effort", "low"], "w1:p1", seconds=60, TEAMWORK_START_SESSION_TIMEOUT="10")
-    typed = [prompt.endswith("worker heartbeat-worker manager teamwork-manager git+file:///tmp/board/.git/refs/teamwork-blackboard/teamwork/1") for prompt in listed(box, "heartbeat-worker").get("prompts", [])]
-    box.herdr(TEAM)
-    shown_code, shown = run(box, [SCRIPTS / "use-session.py", "start", "busy-heartbeat-worker", box.worktree("busy-heartbeat-worker"), "worker busy-heartbeat-worker manager teamwork-manager git+file:///tmp/board/.git/refs/teamwork-blackboard/teamwork/1",
-                                  "--model", "haiku", "--effort", "low"], "w1:p1", seconds=60, TEAMWORK_START_SESSION_TIMEOUT="10")
-    again = listed(box, "busy-heartbeat-worker").get("prompts", [])
-    said = {}
-    for name, words in (("asleep-worker", "not ready"), ("dialog-worker", "not ready"), ("unseen-worker", "its kick-off was typed"), ("refuse-heartbeat-worker", "herdr refused the kick-off"),
-                        ("stale-worker", "its pane shows its kick-off")):
+
+    def begin(name, wait):
         box.herdr(TEAM)
-        refused, said[name] = run(box, [SCRIPTS / "use-session.py", "start", name, box.worktree(name), f"worker {name} manager teamwork-manager git+file:///tmp/board/.git/refs/teamwork-blackboard/teamwork/1",
-                                        "--model", "haiku", "--effort", "low"], "w1:p1", seconds=60, TEAMWORK_START_SESSION_TIMEOUT="3")
-        if refused != 1 or words not in said[name] or "Traceback" in said[name]:
-            return False, f"{name} exited {refused}: {said[name]}"
-    box.herdr(TEAM)
-    muted, silent = run(box, [SCRIPTS / "use-session.py", "start", "mute-worker", box.worktree("mute-worker"), "worker mute-worker manager teamwork-manager git+file:///tmp/board/.git/refs/teamwork-blackboard/teamwork/1",
-                              "--model", "haiku", "--effort", "low"], "w1:p1", seconds=60, TEAMWORK_START_SESSION_TIMEOUT="3")
-    if muted != 1 or "its kick-off was typed" not in silent:
-        return False, f"mute-worker exited {muted} with no status after its kick-off: {silent}"
-    box.herdr(TEAM)
-    boxed, held = run(box, [SCRIPTS / "use-session.py", "start", "slow-heartbeat-worker", box.worktree("slow-heartbeat-worker"), "worker slow-heartbeat-worker manager teamwork-manager git+file:///tmp/board/.git/refs/teamwork-blackboard/teamwork/1",
-                            "--model", "haiku", "--effort", "low"], "w1:p1", seconds=60, TEAMWORK_START_SESSION_TIMEOUT="10")
+        return start(box, "w1:p1", name, wait=wait)
+    code, out = begin("heartbeat-worker", "10")
+    typed = [prompt.endswith(kickoff("heartbeat-worker")) for prompt in listed(box, "heartbeat-worker").get("prompts", [])]
+    shown_code, shown = begin("busy-heartbeat-worker", "10")
+    again = listed(box, "busy-heartbeat-worker").get("prompts", [])
+    for name, words in (("asleep-worker", "not ready"), ("dialog-worker", "not ready"), ("unseen-worker", "its kick-off was typed"), ("refuse-heartbeat-worker", "herdr refused the kick-off"),
+                        ("stale-worker", "its pane shows its kick-off"), ("mute-worker", "its kick-off was typed")):
+        refused, said = begin(name, "3")
+        if refused != 1 or words not in said or "Traceback" in said:
+            return False, f"{name} exited {refused}: {said}"
+    boxed, held = begin("slow-heartbeat-worker", "10")
     if boxed or listed(box, "slow-heartbeat-worker").get("screen"):
         return False, f"slow-heartbeat-worker exited {boxed} with its kick-off in its box: {held}"
     return code == 0 and "took its kick-off" in out and typed == [True] and shown_code == 0 and again == [], f"{out}\n{shown} typed {again}"

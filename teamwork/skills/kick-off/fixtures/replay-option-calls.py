@@ -139,11 +139,9 @@ NAMED = ((LANDING, [], "required: verb"),
          ("monitors/print-team-gaps.py", ["--polls", "0"], "--polls: '0': wants a number of 1 or more"),
          ("monitors/print-team-gaps.py", ["--polls", "1", "y"], "unrecognized arguments: y"),
          ("skills/kick-off/fixtures/replay-body-gate.py", ["x", "y", "z"], "unexpected argument"),
-         ("skills/kick-off/fixtures/replay-branch-owner.py", ["x", "y", "z"], "unexpected argument"),
          ("skills/kick-off/fixtures/replay-heartbeat-lines.py", ["x", "y", "z"], "unexpected argument"),
          ("skills/kick-off/fixtures/replay-hunk-revert.py", ["x", "y", "z"], "unexpected argument"),
          ("skills/kick-off/fixtures/replay-protocol-rows.py", ["x", "y", "z"], "unexpected argument"),
-         ("skills/kick-off/fixtures/replay-remove-from-inside.py", ["x", "y", "z"], "unexpected argument"),
          ("skills/kick-off/fixtures/replay-start-session.py", ["x", "y", "z"], "unexpected argument"),
          ("skills/kick-off/fixtures/replay-write-gate.py", ["x", "y", "z"], "unexpected argument"),
          ("hooks/fixtures/replay-hook-guards.py", ["x", "y", "z"], "unexpected argument"),
@@ -151,8 +149,7 @@ NAMED = ((LANDING, [], "required: verb"),
          ("monitors/fixtures/replay-heartbeat-failures.py", ["x"], "unexpected argument x"),
          ("skills/kick-off/fixtures/replay-local-task.py", ["--case"], "--case: wants a name"),
          ("skills/kick-off/fixtures/replay-local-task.py", ["--case", "whole", "y"], "unexpected argument y"),
-         ("skills/kick-off/fixtures/replay-local-landing.py", ["x"], "unexpected argument x"),
-         ("skills/kick-off/fixtures/replay-landing-scenario.py", ["--verbose", "y"], "unexpected argument y"))
+         ("skills/kick-off/fixtures/replay-local-landing.py", ["x"], "unexpected argument x"))
 # a call whose input cannot be used ends in one line naming it, exit 1
 ENDED = ((K + "use-board.py", ["file", "--title", "x", "--body", "nosuch.md", "--scope", "", "--repository", "."], "resolves from --repository"),)
 # a call that is read and what it prints

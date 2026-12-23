@@ -12,7 +12,6 @@ usage: replay-worker-tier.py
 - `reason`: `decide` refuses an unknown tier, a reason missing, too short or naming no file for a clear tier, and several tasks at once
 - `one-up`: a harder tier is taken one step at a time, an easier one at once
 - `others`: a manager starts with no model named, and a worker that ended comes back on the model it ran at"""
-import json
 import pathlib
 import sys
 
@@ -35,8 +34,7 @@ class Board:
         return self.box.python(SCRIPTS / "use-board.py", *argv, claude=["--name", "x-manager"])
 
     def file(self, title):
-        body = replay_probe.write_text(self.box.work, "body.md", replay_probe.BODY)
-        return self.use("file", "--title", title, "--body", body).stdout.strip().rsplit("/", 1)[-1].removesuffix(".json")
+        return self.box.task(title, claude=["--name", "x-manager"])
 
     def tier(self, number, said, *more):
         return self.use("decide", number, *more, "--decision", "a worker takes this", "--tier", said)
@@ -87,12 +85,7 @@ def check(board, cases):
     done, launched = board.start("new-manager", None)
     held = board.file("Probe a restored worker")
     board.use("hold", held, "--holders", "gone-worker")
-    rows = [{"type": "user", "cwd": str(board.box.worktree("gone-worker")), "message": {"role": "user", "content": "Run the teamwork:kick-off skill with these arguments: worker gone-worker manager x-manager git+file:///x/1"}},
-            {"type": "assistant", "effort": "medium", "message": {"model": "claude-it-ran-at", "content": []}}]
-    (folder := board.box.config / "projects" / "gone").mkdir(parents=True)
-    replay_probe.write_text(folder, "gone-id.jsonl", "".join(json.dumps(row) + "\n" for row in rows))
-    (names := board.box.config / "teamwork" / "session-names").mkdir(parents=True, exist_ok=True)
-    replay_probe.write_text(names, "gone-id.json", json.dumps({"name": "gone-worker"}))
+    replay_probe.keep_session(board.box, "gone-worker", "gone-id", board.box.worktree("gone-worker"), replay_probe.kick_off("gone-worker", "x-manager", 1), ("claude-it-ran-at", "medium"))
     board.box.herdr([replay_probe.agent("x-manager", 2, cwd=str(board.box.repository))])
     board.box.calls.unlink(missing_ok=True)
     back = board.box.run([SCRIPTS / "use-session.py", "restore", "gone-worker"], TEAMWORK_START_SESSION_TIMEOUT="3")
@@ -100,9 +93,8 @@ def check(board, cases):
     cases.step("others", done.returncode == 0 and launched == policy.MANAGER[0] and "claude-it-ran-at" in words, (back.stdout, back.stderr, done.stderr, words))
 
 
-def main(args):
-    if args:
-        replay_probe.refuse_call(__doc__, replay_probe.misfit(args))
+def main():
+    replay_probe.no_words(__doc__)
     cases = replay_probe.Cases()
     with replay_probe.scratch("worker-tier-") as work:
         check(Board(work), cases)
@@ -110,4 +102,4 @@ def main(args):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(main())

@@ -58,10 +58,15 @@
   alone, and all go once they ended;
 - `ending`: a close waits for the worker's process, which outlives its row in herdr a moment;
 - `old-git`: a git that does not know `--show-ref-format` closes as one with `files`;
-- `waiting`: a worker that closes while it holds an open task keeps its worktree, and the close names the task.
+- `waiting`: a worker that closes while it holds an open task keeps its worktree, and the close names the task;
+- `inside`: `remove` from inside the worktree, a folder below it or by a linked `--repository` removes nothing, exits 2 and prints the call that would, which then does; nor does it take a live session's;
+- `abandoned`: a `remove` that takes a landed branch abandons the change open on it;
+- `close-first`: a worker that closes itself with `--remove-worktree` is closed first; its unmerged branch and worktree stay, and its task names it no more;
+- `close-timeout`: a close whose wait ends exits 1 and leaves the task's holder;
+- `own-change`: a worker may merge or abandon a change on its own branch, never one whose name only ends in its name nor another's, and a branch holds one open change;
+- `handed`: a worker holding the task a change cites may merge it, no other worker and no manager, who may file none either.
 
 usage: replay-close-cleanup.py [--case <case>]"""
-import concurrent.futures
 import os
 import pathlib
 import re
@@ -128,6 +133,9 @@ class Team:
     def close(self, name=NAME):
         done = self.box.python(SCRIPTS / "use-session.py", "close", name)
         return done.stdout + done.stderr
+
+    def landing(self, *argv, who=None, cwd=None):
+        return self.box.python(SCRIPTS / "use-landing.py", *argv, claude=["--name", who] if who else None, cwd=cwd)
 
     def restore(self, said):
         """What the command the close printed in SAID prints, run as printed."""
@@ -922,35 +930,89 @@ def old_git(team):
 
 def waiting(team):
     tree = team.tree()
-    body = replay_probe.write_text(team.box.work, "task.md", replay_probe.BODY)
-    task = team.script("use-board.py", "file", "--title", "Probe a held task", "--body", body).rsplit("/", 1)[-1].removesuffix(".json")
-    team.script("use-board.py", "hold", task, "--holders", NAME)
+    task = team.box.task("Probe a held task", holders=NAME)
     said = team.close()
     return tree.exists() and team.branches() == {NAME} and f"it still held #{task}" in said, said
+
+
+def inside(team):
+    tree, link = team.tree(), team.box.work / "linked-checkout"
+    (tree / "sub").mkdir()
+    link.symlink_to(team.root)
+    refused = [team.landing("remove", NAME, cwd=tree), team.landing("remove", NAME, cwd=tree / "sub"), team.landing("remove", NAME, "--repository", link, cwd=tree)]
+    team.box.herdr([replay_probe.agent(NAME, 2)])
+    refused.append(team.landing("remove", NAME))
+    team.box.herdr([])
+    stays, said = tree.is_dir(), refused[0].stderr
+    # the stand-in shell is at the sandbox's $HOME, which is where the printed call moves to
+    ran = replay_probe.sh("sh", "-c", said.split("Run: ", 1)[-1].strip(), cwd=tree, environment=team.box.environment, check=False)
+    return stays and [done.returncode for done in refused] == [2] * 4 and "cd ~ && " in said and f"use-landing.py --repository {team.root.resolve()}" in said \
+        and ran.returncode == 0 and not tree.exists(), [(done.returncode, done.stderr) for done in (*refused, ran)]
+
+
+def abandoned(team):
+    tree = team.tree()
+    team.script("use-landing.py", "change", NAME, "Probe change", replay_probe.write_text(team.box.work, "body.md", "Probe.\n"))
+    # a second change, merged at the tip by hand, so the branch counts as landed
+    team.box.put_change(2, {**team.box.change(1), "number": 2, "state": "CLOSED", "mergedAt": "2026-12-11T00:00:00Z", "headRefOid": team.box.git("rev-parse", NAME).strip()})
+    said = team.script("use-landing.py", "remove", NAME)
+    return not tree.exists() and team.box.change(1)["state"] == "CLOSED", said
+
+
+def close_first(team):
+    team.box.herdr([replay_probe.agent(NAME, 2)])
+    tree, task = team.tree(), team.box.task("Probe a held task", holders=NAME)
+    team.commit(tree, "work.txt", "unmerged\n")
+    closing = team.box.python(SCRIPTS / "use-session.py", "close", NAME, "--remove-worktree", pane="w1:p2", cwd=tree, TEAMWORK_CLOSE_SESSION_TIMEOUT="20")
+    log, end = team.root / ".git" / "teamwork" / "close-session" / "closed.log", time.monotonic() + 120
+    while "kept" not in (text := log.read_text() if log.exists() else "") and time.monotonic() < end:  # the detached close runs on after the call
+        time.sleep(0.2)
+    live, held = team.box.herdr_state()["agents"], team.script("use-board.py", "read", task)
+    return closing.returncode == 0 and not live and tree.exists() and team.branches() == {NAME} and 0 <= text.find(f"{NAME} exited") < text.find(f"branch {NAME} kept") \
+        and "\nholders: \n" in held, [closing.stdout, closing.stderr, live, text, held]
+
+
+def close_timeout(team):
+    team.box.herdr([replay_probe.agent(NAME, 2, "working")])
+    task = team.box.task("Probe a held task", holders=NAME)
+    closing = team.box.python(SCRIPTS / "use-session.py", "close", NAME, TEAMWORK_CLOSE_SESSION_TIMEOUT="1")
+    held = team.script("use-board.py", "read", task)
+    return closing.returncode == 1 and f"\nholders: {NAME}\n" in held, [closing.returncode, closing.stderr, held]
+
+
+def own_change(team):
+    seen, body = [], replay_probe.write_text(team.box.work, "body.md", "Probe change. Closes #1.\n")
+    for at, (branch, allowed) in enumerate(((NAME, True), (f"replay-{NAME}", False), ("refactor-lead-worker", False)), 1):
+        tree = team.tree(branch)
+        team.commit(tree, f"{at}.txt", "work\n")
+        team.script("use-landing.py", "change", branch, "Probe change", body, cwd=tree)
+        second = team.landing("change", branch, "Probe change", body, cwd=tree)
+        merged = team.landing("merge", at, "HEAD", who=NAME, cwd=tree)
+        dropped = team.landing("abandon", at, "taken over by another task", who=NAME, cwd=tree)
+        state = team.box.change(at)["state"]
+        seen.append((second.returncode == 1 and "holds one open change" in second.stderr and merged.returncode and allowed != ("may not write a merge" in merged.stderr)
+                     and (dropped.returncode, state) == ((0, "CLOSED") if allowed else (1, "OPEN")), branch, second.stderr, merged.stderr, dropped.stderr, state))
+    foreign = team.landing("add", NAME, "main", f"w1-{NAME}")
+    return all(row[0] for row in seen) and foreign.returncode == 1 and f"is not {NAME}'s" in foreign.stderr, (seen, foreign.stderr)
+
+
+def handed(team):
+    tree = team.tree()
+    team.commit(tree, "b.txt", "work\n")
+    cited = [team.box.task(f"Probe a task of {holder}", holders=holder) for holder in ("heir-worker", "stray-worker")][0]
+    body = replay_probe.write_text(team.box.work, "body.md", "Probe change.\n")
+    team.script("use-landing.py", "change", NAME, f"Probe change (task {cited})", body, cwd=tree)
+    barred = {who: "may not write a merge" in team.landing("merge", "1", "HEAD", who=who, cwd=tree).stderr for who in ("heir-worker", "other-worker", "stray-worker", "teamwork-manager")}
+    filed = team.landing("change", "teamwork-manager", "Probe change", body, who="teamwork-manager").stderr
+    return barred == {who: who != "heir-worker" for who in barred} and "may not write a change" in filed, (barred, filed)
 
 
 CASES = {"landed": landed, "by-hand": by_hand, "folders": folders, "second": second, "no-commit": no_commit, "partly": partly, "unlanded": unlanded,
          "unclean": unclean, "ignored": ignored, "locked": locked, "own-base": own_base, "unfinished": unfinished, "alone": alone, "reftable": reftable, "submodule": submodule, "stray": stray, "half": half, "stale-ref": stale_ref, "clones": clones, "expired": expired, "changed": changed, "copy": copy, "links": links, "reset": reset, "origin-tips": origin_tips, "hangs": hangs, "way-back": way_back, "ended": ended, "spaced": spaced, "inner": inner, "expired-gc": expired_gc, "worker-name": worker_name, "lease": lease, "taken": taken, "other-disk": other_disk,
          "manager": manager, "detached": detached, "missing": missing, "other": other, "peer": peer, "headless": headless, "unpushed": unpushed, "ahead": ahead, "unreachable": unreachable,
-         "flagged": flagged, "unread": unread, "stands": stands, "no-list": no_list, "unlisted": unlisted, "ending": ending, "old-git": old_git, "waiting": waiting}
-
-
-def main(args):
-    if args and (len(args) != 2 or args[0] != "--case" or args[1] not in CASES):
-        replay_probe.refuse_call(__doc__, replay_probe.misfit(args, known=("--case",)))
-    chosen = args[1:] or list(CASES)
-    cases = replay_probe.Cases("close cleanup")
-    with replay_probe.scratch("close-cleanup-") as work:
-        def run(name):
-            try:
-                return CASES[name](Team(work / name, remote=name not in ("no-commit", "own-base", "reset")))
-            except Exception as e:  # one case that cannot be set up leaves the others to run
-                return False, repr(e)
-        with concurrent.futures.ThreadPoolExecutor(4) as pool:
-            for name, (passed, saw) in zip(chosen, pool.map(run, chosen)):
-                cases.step(name, passed, saw)
-    return cases.finish()
+         "flagged": flagged, "unread": unread, "stands": stands, "no-list": no_list, "unlisted": unlisted, "ending": ending, "old-git": old_git, "waiting": waiting,
+         "inside": inside, "abandoned": abandoned, "close-first": close_first, "close-timeout": close_timeout, "own-change": own_change, "handed": handed}
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(replay_probe.run_together(__doc__, CASES, "close-cleanup-", lambda work: Team(work, remote=work.name not in ("no-commit", "own-base", "reset")), "close cleanup"))

@@ -8,17 +8,13 @@ usage: try-session.py open [--plugin <folder>]... [--minutes <n>] [<claude argum
 usage: try-session.py run <scratch> <command>...
 usage: try-session.py end <scratch>
 
-`open` makes the folder, shows that a write outside it is refused, starts a herdr server of its own in it and in that one session, `try`, with a copy of each
-`--plugin`, and prints the folder. HOME, the Claude configuration, plugin data and the git repository `repo` it starts in are all in the folder; its API key is a
-dummy, so menus, hooks and monitors work and no model answers: a test that needs a model's answer has no walled
-way yet, and meanwhile reads the owner's login in place, points its tools and every write at a copy, and saves no default. The wall keeps a test from accidents and is no jail for
-hostile code: a port on this Mac stays in reach, and so does whatever a process outside does when asked. Claude arguments of `open` go after `--`, as does a command of `run` that holds options, each passed on as it is, though herdr takes none that holds a newline or a tab. `run` runs a
-command behind the same wall, such as `run <scratch> -- herdr agent read try --source visible` or `run <scratch> herdr agent send-keys try enter`, from `repo`.
-`end` ends every process behind the wall, a `run` still going and a detached one included, and removes the folder; it exits 1 naming each it could not end.
-Which processes those are the kernel says by `sandbox_check`, a call Apple does not document: `open` tries it first, and starts nothing when a macOS update changed it.
-The wall, the time limit and the environment are kept in `<scratch>.own`, out of the session's reach, which goes with the folder. `open`
-leaves a watcher, this script's own verb `watch`, which does the same once the Claude session that called `open` is gone or `--minutes` (20) pass, and the next `open` clears what a
-killed watcher left. Without a working `sandbox-exec` nothing starts, exit 1."""
+`open` makes the folder, shows that a write outside it is refused, starts a herdr server of its own with one session, `try`, a copy of each `--plugin` and the git repository `repo`, and prints the folder, which holds HOME, the Claude configuration and plugin data too.
+`open` gives a dummy API key: menus, hooks and monitors work and no model answers. A test that needs an answer has no walled way yet; it reads the owner's login in place, points its tools and every write at a copy, and saves no default.
+`open` is a wall against accidents, no jail for hostile code: a port on this Mac stays in reach, and what a process outside does when asked.
+`open` leaves a watcher that does what `end` does once the Claude session that called it is gone or `--minutes` (20) pass, and clears what a killed watcher left. `open` starts nothing, exit 1, without a working `sandbox-exec`, or when a macOS update changed `sandbox_check`, by which it finds the processes behind the wall.
+`open` takes Claude arguments after `--`, none holding a newline or a tab. `run` takes a command that holds options after `--` too.
+`run` runs a command behind the same wall from `repo`, such as `run <scratch> -- herdr agent read try --source visible` or `run <scratch> herdr agent send-keys try enter`.
+`end` ends every process behind the wall, a `run` still going and a detached one included, and removes the folder and its `<scratch>.own`; it exits 1 naming each it could not end."""
 import argparse
 import ctypes
 import json
@@ -45,7 +41,7 @@ NAME = "try"
 KEY = "sk-ant-api03-no-key-a-test-session-reaches-no-model"
 WALL = "/usr/bin/sandbox-exec"
 MINUTES = 20
-PATH_FILTER = 1 | 0x40000000  # SANDBOX_FILTER_PATH and SANDBOX_CHECK_NO_REPORT of the system's sandbox library
+PATH_FILTER = 1 | 0x40000000  # SANDBOX_FILTER_PATH and SANDBOX_CHECK_NO_REPORT
 OWN = ".own"
 AFTER = "--"
 BLIND = "this macOS no longer says which processes the wall holds, so nothing was started or ended"
@@ -72,7 +68,7 @@ PROFILE = """(version 1)
 
 
 def own(folder):
-    """The folder beside FOLDER with what this script itself trusts, its wall, its record and its environment, since the session may rewrite whatever is in FOLDER."""
+    """The folder beside FOLDER with what this script trusts, since the session may rewrite whatever is in FOLDER."""
     return folder.with_name(folder.name + OWN)
 
 
@@ -119,7 +115,7 @@ def prove(folder):
     held = subprocess.Popen(walled(folder, ["/bin/sleep", "60"]))
     try:
         deadline = time.time() + 5
-        while held.pid not in (found := behind(folder)) and time.time() < deadline:  # it is walled only once sandbox-exec has run
+        while held.pid not in (found := behind(folder)) and time.time() < deadline:
             time.sleep(0.1)
     finally:
         held.kill()
@@ -178,7 +174,7 @@ def start(options):
         pane = json.loads(herdr(folder, "workspace", "create", "--cwd", folder / "repo", "--label", NAME, "--no-focus"))["result"]["root_pane"]["pane_id"]
         open_session(folder, pane, [*loaded, *options.argument, *options.words])
     except BaseException as e:
-        if BLIND in str(e):  # raised before anything but the wall's own trial ran
+        if BLIND in str(e):
             remove(folder)
             raise
         for line in end_run(folder):
@@ -208,7 +204,7 @@ def open_session(folder, pane, arguments):
             return
         if '"agent_pane_busy"' not in said:
             break
-        time.sleep(1)  # the pane's shell is still starting
+        time.sleep(1)
     raise OSError(f"herdr agent start: {said.strip()}")
 
 
@@ -240,7 +236,6 @@ def watch(options):
 
 
 def sweep():
-    """Ends each run whose watcher is gone, naming what stays."""
     for beside in PLACE.glob(f"{PREFIX}*{OWN}"):
         folder = beside.with_name(beside.name.removesuffix(OWN))
         if beside.is_dir() and not beside.is_symlink() and beside.stat().st_uid == os.getuid() and (now := kept(folder)):
@@ -270,7 +265,7 @@ def remove(folder):
     for argv in (["/usr/bin/chflags", "-R", "nouchg", folder], ["/bin/chmod", "-R", "u+rwx", folder]):
         subprocess.run(walled(folder, argv), cwd=PLACE, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     shutil.rmtree(folder, ignore_errors=True)
-    if not folder.exists():  # its record last, by which the next `open` finds what is left
+    if not folder.exists():  # last, since the next `open` finds what is left by it
         shutil.rmtree(own(folder), ignore_errors=True)
 
 

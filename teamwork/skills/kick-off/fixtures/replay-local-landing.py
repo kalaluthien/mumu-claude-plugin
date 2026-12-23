@@ -7,6 +7,9 @@ and print `PASS` as the last line when the case holds, else `FAIL: <what differe
 
 usage: replay-local-landing.py [--case <name>]   (no argument: every one in turn)
 - pushes: the merge puts the new commit on `origin`'s base, and the local base, its checkout and the change record show it
+- heard: a merge after the base moved is one commit on it holding both sides, and touches the signal file; the manager's heartbeat, started before it, prints the merge, and that of
+  the worker whose change conflicts now its `rebase` line;
+- race: of six filings at once on one branch one gets a number
 - push-refused: an `origin` that refuses the push makes the merge exit 1 with the remote's reason, and the base here, the remote's base and the change are as they were
 - no-gh: change, merge and remove call no gh
 - no-origin: a repository with no remote merges locally and removes the worker's worktree with no gh call, and pushes nothing
@@ -150,6 +153,41 @@ def case_pushes(work):
     return 0
 
 
+def case_heard(work):
+    sandbox = setup(work, remote=False)
+    sandbox.herdr([replay_probe.agent("probe-manager", 1, "working"), replay_probe.agent("probe-worker", 2), replay_probe.agent("clash-worker", 3, "working")])
+    clash = pathlib.Path(script(sandbox, LANDING, "add", "clash-worker", "main", check=True).stdout.strip())
+    commit_in(sandbox, clash, "a.txt", "theirs\n", "clash")
+    tree, head = worker(sandbox, "a.txt")
+    script(sandbox, LANDING, "change", "clash-worker", "Clash change", sandbox.work / "body.md", cwd=clash, check=True)
+    commit_in(sandbox, sandbox.repository, "c.txt", "moved on\n", "moved")
+    base, log = rev(sandbox, sandbox.repository, "main"), sandbox.work / "heartbeat.log"
+    stamps = lambda: sandbox.evaluate("import json, shell; print(json.dumps([shell.stamp(), shell.signal_stamp()]))")
+    with sandbox.monitor("w1:p1", 4000, log) as live:
+        live.until(lambda: "idle probe-worker" in live.text())
+        time.sleep(1.1)  # the records filed above carry this second, which must not count as the merge
+        before, signal = stamps()
+        run = merged(sandbox, tree, head)
+        live.until(lambda: "merged #1 by probe-worker:" in live.text())
+    commit = run.stdout.strip()
+    whole = sandbox.git("rev-list", "--parents", "-1", commit).split()[1:] == [base] and sandbox.git("rev-parse", f"{commit}^{{tree}}") == sandbox.git("merge-tree", "--write-tree", base, head)
+    changed = stamps()[1] != signal and sandbox.evaluate(f"import json, landing; print(json.dumps(landing.changed_since({before!r})))")
+    told = sandbox.python(replay_probe.MONITOR, "--polls", "1", pane="w1:p3", timeout=60, TEAMWORK_MONITOR_POLL=0).stdout
+    if run.returncode or not whole or not changed or "merged #1 by probe-worker:" not in log.read_text() or "rebase #2: it conflicts with its base" not in told:
+        return replay_probe.fail(f"merge exited {run.returncode}: {run.stderr}; one commit on the base {whole}, signal {changed}; heartbeats: {log.read_text()} | {told}")
+    return 0
+
+
+def case_race(work):
+    sandbox = setup(work, remote=False)
+    sandbox.git("branch", "race-worker", "main")
+    body = replay_probe.write_text(sandbox.work, "body.md", "Closes #1\n")
+    racers = [sandbox.start([LANDING, "change", "race-worker", "Race", body], sandbox.work / f"{n}.log", claude=[]) for n in range(6)]
+    codes = [racer.wait(60) for racer in racers]
+    filed = sandbox.evaluate("import json, landing; print(json.dumps(len(landing.records())))")
+    return 0 if codes.count(0) == filed == 1 else replay_probe.fail(f"{filed} filed, exits {codes}: {[(sandbox.work / f'{n}.log').read_text() for n in range(6)]}")
+
+
 def case_push_refused(work):
     sandbox = setup(work)
     replay_probe.write_text(sandbox.origin / "hooks", "pre-receive", "#!/bin/sh\nfor word in one two three four five six; do echo \"push line $word\" >&2; done\necho 'no pushes today' >&2\nexit 1\n").chmod(0o755)
@@ -171,6 +209,9 @@ def case_no_gh(work, remote=True):
     if run.returncode or rev(sandbox, sandbox.repository, "main") != run.stdout.strip() or not (sandbox.repository / "b.txt").exists():
         return replay_probe.fail(f"merge exited {run.returncode}: {run.stdout}{run.stderr}")
     removed = script(sandbox, LANDING, "remove", "probe-worker")
+    if ("probe-worker: worktree, branch probe-worker removed" not in removed.stdout or sandbox.git("branch", "--list", "probe-worker").strip()
+            or not remote and "fast-forward" in removed.stdout + removed.stderr):
+        return replay_probe.fail(f"remove exited {removed.returncode}: {removed.stdout}{removed.stderr}")
     if sandbox.gh_calls():
         return replay_probe.fail(f"gh was called: {sandbox.gh_calls()} (remove exit {removed.returncode}: {removed.stderr.strip()[-200:]})")
     return 0
@@ -846,7 +887,7 @@ def case_version_trees(work):
                 sandbox.git("merge", "-q", "-s", "ours", "--no-commit", tips[other])
                 committed({part: held(version)}, "crossed")
         (repository / "sub").mkdir()
-        tree = sandbox.evaluate("import json, landing; print(json.dumps(landing.merged_tree('main', 'side')))", cwd=repository / "sub")
+        tree = sandbox.evaluate("import json, landing; print(json.dumps(landing.merged_tree('main', 'side')[0]))", cwd=repository / "sub")
         found = tree and {name: subprocess.run(["git", "show", f"{tree}:{name}"], cwd=repository, capture_output=True).stdout.decode() for name in wanted or ()}
         return [] if found == wanted else [f"{label}: the merge holds {found if wanted else tree}, not {wanted}"]
     with concurrent.futures.ThreadPoolExecutor(4) as pool:
@@ -911,6 +952,9 @@ def case_new_text(work):
     killed = retell(sandbox, tree, "Later", "Later.\n")
     if killed.returncode != 1 or "main already holds it" not in killed.stderr or sandbox.change(1)["title"] != "True title":
         return replay_probe.fail(f"a new text on a landed change whose record is open exited {killed.returncode}: {killed.stderr}")
+    again, closed = merged(sandbox, tree, head), sandbox.change(1)
+    if again.returncode != 1 or "already holds it" not in again.stderr or [closed[key] for key in ("state", "mergeOid", "verdicts")] != ["CLOSED", late["mergeOid"], late["verdicts"]] or not closed["mergedAt"] or rev(sandbox, sandbox.repository, "main") != late["mergeOid"]:
+        return replay_probe.fail(f"the next merge of a landed change whose record is open exited {again.returncode}: {again.stderr}; the change is {closed}")
     sandbox.put_change(1, late)
     after = retell(sandbox, tree, "Later", "Later.\n")
     if sandbox.change(1) != late or after.returncode != 1 or "a merged change keeps its text" not in after.stderr or sandbox.change(2):
@@ -976,21 +1020,16 @@ def case_text_approval(work):
     return 0
 
 
-CASES = {"new-text": case_new_text, "text-approval": case_text_approval, "version-line": case_version_line, "version-trees": case_version_trees, "draft": case_draft, "release": case_release, "hook-timeout": case_hook_timeout, "finder": case_finder, "fix-count": case_fix_count, "pushes": case_pushes, "push-refused": case_push_refused, "no-gh": case_no_gh, "no-origin": case_no_origin, "swap-retired": case_swap_retired, "rebased": case_rebased, "merged-base": case_merged_base,
+CASES = {"new-text": case_new_text, "text-approval": case_text_approval, "version-line": case_version_line, "version-trees": case_version_trees, "draft": case_draft, "release": case_release, "hook-timeout": case_hook_timeout, "finder": case_finder, "fix-count": case_fix_count, "pushes": case_pushes, "heard": case_heard, "race": case_race, "push-refused": case_push_refused, "no-gh": case_no_gh, "no-origin": case_no_origin, "swap-retired": case_swap_retired, "rebased": case_rebased, "merged-base": case_merged_base,
          "dirty-base": case_dirty_base, "owned-branches": case_owned_branches,
          "moved-base-breaks": case_moved_base_breaks, "closed": case_closed, "gathered": case_gathered, "strategy": case_strategy, "approved": case_approved, "pull-request": case_pull_request, "old-record": case_old_record}
 
 
-def main(args):
-    if not args:
-        return replay_probe.run_every(__file__, "--case", CASES)
-    if len(args) == 2 and args[0] == "--case" and args[1] not in CASES:
-        return replay_probe.fail(f"no case {args[1]!r}; the cases are {', '.join(CASES)}")
-    if len(args) != 2 or args[0] != "--case":
-        replay_probe.refuse_call(__doc__, replay_probe.misfit(args) if args[0] != "--case" else replay_probe.misfit(args[2:]) if len(args) > 2 else "--case: wants a name")
+def main():
+    name = replay_probe.one_case(__doc__, CASES)
     with replay_probe.scratch("local-landing-") as work:
         try:
-            if CASES[args[1]](work):
+            if CASES[name](work):
                 return 1
         except RuntimeError as e:
             return replay_probe.fail(str(e)[-400:])
@@ -998,4 +1037,4 @@ def main(args):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(main())

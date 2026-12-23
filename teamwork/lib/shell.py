@@ -369,9 +369,9 @@ def broken_repository():
         return str(e)
 
 
+@functools.cache
 def refuse_store(common):
-    """Refuses the git folder COMMON when it is teamwork's store, a draft or a copy of it, which git takes for a repository. Not told apart: a mirror clone of a
-    store that holds a board and no change yet, which looks like an older repository with a board, so a call still moves the board inside that copy."""
+    """Refuses the git folder COMMON when it is teamwork's store, a draft or a copy of it, which git takes for a repository."""
     name, git = STORE
     if common.name == ".git":
         return
@@ -380,7 +380,7 @@ def refuse_store(common):
         raise model.Refused(f"{common} is where teamwork keeps its records, not a repository: name the repository, {owner.parent if owner.name == '.git' else owner}")
     refs = run(["git", f"--git-dir={common}", "for-each-ref", "--format=%(refname)"], capture_output=True, text=True).stdout.split()
     alone = refs and all(ref.startswith(f"refs/{name}-") for ref in refs) and not (common / "description").exists()  # a store is made with no template of git's
-    if alone or f"refs/{name}-changes" in refs:  # no older layout has that ref
+    if alone or f"refs/{name}-changes" in refs:  # a bare repository an older teamwork wrote has its own refs beside the board's, and never that one
         raise model.Refused(f"{common} is a copy of a teamwork store, not a repository: name the repository whose records you want")
 
 

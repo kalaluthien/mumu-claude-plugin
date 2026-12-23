@@ -26,7 +26,6 @@ import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "lib"))
 import replay_probe  # noqa: E402
-import shell  # noqa: E402
 
 SCRIPT = pathlib.Path(__file__).resolve().parents[1] / "scripts" / "run-criteria.py"
 BODY = ("A summary of the probe.\n\n## Goal\n\nThe probe has a flow.\n\nPath: caller: a probe; meets: the caller\n\n## Definition of done\n\n"
@@ -34,9 +33,8 @@ BODY = ("A summary of the probe.\n\n## Goal\n\nThe probe has a flow.\n\nPath: ca
 CHECK = "import pathlib, sys; print('PASS' if all(pathlib.Path(f).read_text().split()[:len(w.split(','))] == w.split(',') for f, w in zip(sys.argv[1::2], sys.argv[2::2])) else 'FAIL')"
 
 
-def main(args):
-    if args:
-        shell.refuse(__doc__, f"replay-hunk-revert.py: unexpected argument {args[0]}")
+def main():
+    replay_probe.no_words(__doc__)
     with replay_probe.scratch("hunk-revert-") as folder:
         return replay(folder)
 
@@ -142,4 +140,4 @@ def killed(cases, sandbox, folder):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(main())

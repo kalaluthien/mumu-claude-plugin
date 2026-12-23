@@ -22,55 +22,31 @@ usage: use-landing.py find <task>...
 usage: use-landing.py overlaps [--ref <base>] [<file>...]
 usage: use-landing.py strategy [--ref <base>] [--refactor] [<file>...]
 
-`--repository <folder>` names the checkout to act on. `add` prints the path of `.claude/worktrees/<name>` on BRANCH (default NAME) from BASE, refusing a
-branch with commits no merged change holds or one NAME does not own (`<name>` or `<name>-<word>`). `remove` puts away each worktree, in any folder,
-and every landed branch its name owns, here and on `origin`, abandoning an open change on it: git lists them no more, and `restore <held>`, which it prints, brings
-them back whole for {HELD_DAYS} days, until a later `remove` deletes what nobody changed, with it, as `git worktree remove` does at once, ignored files,
-edits `skip-worktree` or `assume-unchanged` hides, and commits only a worktree's own log or refs name; `restore` alone prints what is held and the room it takes. Landed is a commit the default branch or a merged change's head holds, so a squash
-by hand no change records does not count. It leaves in place and names what is not landed, and a worktree plain `git worktree remove` refuses, as one that is unclean, locked or has a submodule, one whose unfinished merge or rebase
-holds a commit no branch has, one on another disk, another worker's, any of a repository whose refs git keeps as `reftable`, or stood in by a live session; with no list from herdr, from inside one, or while its session lives, one that runs though herdr lists it nowhere too, unless Claude Code has kept no record of it yet, it removes nothing, exit 2.
-`change` files a branch, or gives the open change on it a new title and body: its number, earlier text and verdicts stay, no earlier approval
-lands it, and a `verdict` on it names the text `read` numbers by `--text <k>`. `change` runs, as `merge` does, only from a worker owning the branch or a session in no team, never a
-manager, though a worker holding a task the change cites merges it too, as on a handoff. `merge` takes a sha whose newest kept verdict is `approve`,
-and refuses while a task the change cites has an open question to the owner or is paused, with no holder named since; where the merge commit tracks them it runs `.github/check-merge.py
-<base sha> <merge sha>` when the base moved since the judge's first read, also when the head took that move in, and `.github/plan-release.py <base sha> <merge sha> <folder>`, whose files it commits and whose
-printed tags it pushes, a non-zero exit of either refusing it; a plugin's `version` both sides moved is settled there when nothing else conflicts and the change alters more of that plugin; merges started
-together land one after another, and `queue` prints them in the order they land, then each turn at a resource.
-Whether a merge onto a base that moved needs the repository's check first is the repository's to say: `.github/check-merge.py --when <base the first judge read>
-<base> <merge>` prints `behind` where it may land at once, and any other answer has it checked first. After such a landing `merge` names `check`, for its worker to start in the background: it
-runs one check on the base for all that landed since the last, gives way to a merge that waits for its own, and exits 1 on a fault, which `queue` then shows with the changes it may come from.
-A merge that waits while one ahead is checked lands before it when the file answers `behind` for it over each merge ahead as well. The one checked is then made anew on the
-base: at `behind` for what landed meanwhile it lands on the check it had, else it is checked again, and after two such rounds none passes it.
-A merge that needs the whole check takes in those waiting behind it that merge cleanly. Each lands as a commit of its own, and the one check runs on the last,
-whose tree the base then has: a commit between, with its tag, is not checked by itself, and of two changes to one plugin the earlier version is released and
-replaced in the same push. When that check fails or stalls, or the base refuses
-them, each is checked alone, so a stall costs its time limit twice.
-A refusal names each failed runner and whether the base fails it too, in the cases it names. `queue` shows a fault of the base until a whole check passes without it or its mend lands. `mend` names the open change that mends such runners, also one that passed since, or one that failed only in another change, as under load, when it edits that runner itself: it lands before the merges that wait, which hold until it
-lands or is abandoned, at most the `MEND_SECONDS` of `use-session.py policy` and while the session that named it lives.
-`turn` runs COMMAND once every session that asked before for RESOURCE ended its turn, and exits as COMMAND does; run it in the background, whose
-end wakes you. `take-turn <resource> -- <command>` is the same by the name another repository's instructions write, and `take-turn` alone prints the queue;
-a direct call knows its caller's VIRTUAL_ENV only where that leads the PATH. A plain name is a thing of the whole machine, shared by every repository; `repo:<name>` is this repository's.
-`{WHOLE_MACHINE}` is the one that whole checks and release builds of every repository share, and a merge takes it by itself for its check, so start no merge inside a turn.
-With `--alone` it waits for every turn under way on the machine, and none starts beside it. COMMAND runs at nice {TURN_NICE} and is stopped, exit 124, past {TURN_HOURS:g} hours.
-`--light` is for a COMMAND that keeps at most about two cores busy and is no timing; it takes one of the {RUNNER_PLACES} places fixture runners share instead of the turn at `{WHOLE_MACHINE}`: it runs beside
-a whole check at nice {RUNNER_NICE}, waits only for a place or a turn with `--alone`, and shows in no line of the queue; what it starts counts as inside a turn at `{WHOLE_MACHINE}`; while a turn at `{WHOLE_MACHINE}` runs, a session holds one place.
-A stop of `turn` ends COMMAND and all below it, but for a signal the caller ignores, as under `nohup`. However `turn` itself ends, the next in line waits until
-COMMAND has ended too, or its limit is past, with every child that kept the file handles it was given; one that closed them, as those of a Python script are, or that a finished
-COMMAND left behind, holds no turn, so end it yourself. At COMMAND's end a line of `<Claude config>/teamwork/turns/.log.jsonl` keeps the resource, the repository, the command's name alone, the seconds it
-waited, ran and used of the CPU, the machine's load as it began, whether the limit stopped it, `light` for one with `--light`, and the `changes` a landing check was for.
-`merge` refuses a change that holds a head another change, open or landed, was filed or judged at, until its own commits are rebased onto the base alone or that one was abandoned, and `change` and
-`verdict` say so ahead.
-`read` prints a change's record: its branch, base, verdicts and body, then each earlier text. `<change>` is a number or the url `change` printed.
-`accept` keeps the owner's words that a merge with no `approve` verdict stands, so the heartbeat stops naming it; only a manager runs it, with words the owner typed
-or picked in its session.
-`verdict` prints `fix` for a gap of class `code-fault`, `failed-scenario` or `not-run`, else `approve` (`fixture-gap`, `document`, `form`, `scope`, `release`,
-`other`); `--change <n>` names a change record here or a GitHub pull request, whose base each form reads; on a record it keeps the verdict at the judged tip read against the base's sha, and prints `BLOCKED due: ...` once a task's changes
-keep `fix` at {FIX_VERDICTS} heads. `verdict --since <sha>` prints `merge` when a fix since the approved sha changed only documents, fixtures and a `version`,
-carrying the approval to a record's tip, else `judge again`. `strategy` prints the playbook of references/check.md's first row that fits the changed and
-named files, its `Strategy:` line and the judge's tier, read from the playbook's line
-``- **Judge tier**: `<tier>`, `<effort>`; under <n> changed lines, `<tier>`, `<effort>`.``, whose part from `; under` is optional, then what `overlaps` finds. `overlaps` prints a line per other open branch that changes a file this
-branch changes, committed or not, or FILE, or whose commits conflict with this branch's, naming the files, and a line for BASE, `main` by default, when this
-branch conflicts with it."""
+`--repository <folder>` names the checkout to act on.
+`add` prints the path of `.claude/worktrees/<name>` on BRANCH (default NAME) from BASE; it refuses a branch NAME does not own (`<name>` or `<name>-<word>`) or one with commits no merged change holds.
+`remove` puts away each worktree and every landed branch its name owns, here and on `origin`, and abandons an open change on it. `restore <held>`, which `remove` prints, brings them back whole for {HELD_DAYS} days; then a later `remove` deletes what nobody changed, and with it ignored and hidden files and commits only a worktree's own log or refs name. `restore` alone prints what is held and its size.
+`remove` counts as landed a commit that the default branch or a merged change's head holds, so not a squash by hand. `remove` names and leaves what is not landed, what `git worktree remove` refuses, and a worktree with a live session, another worker's, one on another disk, one in a `reftable` repository, or one whose unfinished merge or rebase holds a commit no branch has. `remove` does nothing, exit 2, when herdr gives no list, from inside a worktree it names, or while the session of its name lives.
+`change` files a branch, or gives its open change a new title and body: number, earlier texts and verdicts stay, but no earlier approval lands it.
+`change` and `merge` run only from the worker owning the branch or a session in no team, never a manager; `merge` also from a worker holding a task the change cites.
+`merge` takes a sha whose newest kept verdict is `approve`, and lands it as one commit: the tip when that is the sha rebased with an equal diff, else the sha, without the commits after it. `merge` refuses while a cited task has an open question to the owner, or is paused with no holder named since. `merge` also refuses a change that holds a head another change, open or landed, was filed or judged at, until its own commits are rebased onto the base alone or that one was abandoned; `change` and `verdict` say so ahead.
+`merge` runs, where the repository tracks them, `.github/check-merge.py <base sha> <merge sha>` when the base moved since the judge's first read, also when the head took that move in, unless its answer to `--when <base first read> <base> <merge>` is `behind`, and `.github/plan-release.py <base sha> <merge sha> <folder>`, whose files it commits and whose printed tags it pushes; a non-zero exit of either refuses the merge. `merge` settles a plugin's `version` both sides moved when nothing else conflicts and the change alters more of that plugin.
+`merge` waits its turn, and a whole check takes in those waiting that merge cleanly: each lands as its own commit, only the last one checked. When that check fails or stalls, or the base refuses the push, `merge` checks each alone.
+`merge` lands one that waits before the one being checked when the file answers `behind` for it over each merge ahead too. The one checked is then made anew on the base: at `behind` for what landed meanwhile it lands on the check it had, else it is checked again, and after two such rounds none passes it.
+`merge` names each failed runner and whether the base fails it too. `mend` names the open change that mends such runners, also one that passed since, or one that failed only in another change, as under load, when it edits that runner itself: it lands first, and the waiting merges hold until it lands or is abandoned, at most `MEND_SECONDS` of `use-session.py policy` and while the session that named it lives.
+`check`, which `merge` names after such a landing for its worker to start in the background, runs one check on the base for all that landed since the last, gives way to a merge that waits for its own, and exits 1 on a fault.
+`queue` prints the merges in the order they land, each turn at a resource, and a fault of the base, with the changes it may come from, until a whole check passes without it or its mend lands.
+`turn` runs COMMAND once every session that asked before for RESOURCE ended its turn, and exits as COMMAND does; run it in the background. `turn` is also `take-turn <resource> -- <command>`, the name for another repository's instructions.
+`turn` reads a plain name as a thing of the whole machine and `repo:<name>` as this repository's; whole checks and release builds share `{WHOLE_MACHINE}`, which `merge` takes by itself, so start no merge inside a turn. `turn --alone` waits for every turn on the machine, and none starts beside it.
+`turn --light` is for a COMMAND that keeps at most about two cores busy and is no timing: it runs beside a whole check at nice {RUNNER_NICE}, in one of the {RUNNER_PLACES} places fixture runners share, waits only for a place or a turn with `--alone`, and shows in no line of `queue`. What it starts counts as inside a turn at `{WHOLE_MACHINE}`; while one runs, a session holds one place.
+`turn` runs COMMAND at nice {TURN_NICE} and stops it, exit 124, past {TURN_HOURS:g} hours, and logs what it cost in `<Claude config>/teamwork/turns/.log.jsonl`, with `light` for one by `--light` and the `changes` a landing check was for. A stopped `turn` ends COMMAND and all below it, and the next in line waits until they are gone or the limit is past; end yourself what COMMAND left behind with its file handles closed.
+`read` prints a change's branch, base, verdicts, body and earlier texts; `<change>` is a number or the url `change` printed.
+`accept` keeps the owner's words that a merge with no `approve` verdict stands; only a manager runs it, with words the owner typed or picked in its session.
+`verdict` prints `fix` for a gap of class `code-fault`, `failed-scenario` or `not-run`, else `approve` (`fixture-gap`, `document`, `form`, `scope`, `release`, `other`). `verdict --change <n>` names a change here or a GitHub pull request; it keeps the verdict on a change here at the judged tip, and prints `BLOCKED due: ...` once a task's changes got `fix` at {FIX_VERDICTS} heads.
+`verdict` names by `--text <k>` the text the judge read, as `read` numbers it, once a change here had more than one.
+`verdict --since <sha>` prints `merge` when a fix since the approved sha changed only documents, fixtures and a `version`, and carries the approval to the tip; else `judge again`.
+`strategy` prints the playbook of references/check.md that fits the changed and named files, its `Strategy:` line, the judge's tier and what `overlaps` finds.
+`overlaps` prints a line per open branch that changes a file this branch or FILE names, or conflicts with this branch, and one for BASE, `main` by default, on a conflict.
+`abandon` closes a change that will not land, with its reason; `find` prints the changes that cite each task."""
 import contextlib
 import fnmatch
 import math

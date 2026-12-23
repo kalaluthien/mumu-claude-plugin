@@ -32,6 +32,7 @@ or `fail <case>: <what it saw>` per case, then `PASS work stops` or `FAIL work s
 - `closed-other`: a change lands though the worker of another task it cites closed, since nobody paused that one;
 - `resumed`: a second pause names the first one's snapshot as an earlier state, and the `hand` it prints goes through;
 - `brought-back`: the calls the record of each pause prints bring the closed session back;
+- `refolded`: a task paused twice is folded by the last state kept alone;
 - `went-on`: a task paused while its worker goes on with another is handed on from the work the pause kept;
 - `left-alone`: a `hand` that would start without work left alone is refused, and starts from the base only by `--from`;
 - `two-trees`: what was kept of a worktree gone since is no earlier state of another;
@@ -65,12 +66,11 @@ class Team:
         self.session = f"probe-{work.parent.name}-{work.name}"  # of this case alone, since the cases run together and a program is found by it machine-wide
         self.box = replay_probe.Sandbox(work, [replay_probe.agent(MANAGER, 1), {**replay_probe.agent(NAME, 2), "agent_session": {"value": self.session}}])
         self.tree = pathlib.Path(self.script("use-landing.py", "add", NAME, "main"))
-        self.task, self.waiter, self.other = (self.file(title) for title in ("Probe the stopped work", "Wait on the stopped work", "Take the work over"))
+        self.task, self.waiter, self.other = (self.box.task(title, pane="w1:p1") for title in ("Probe the stopped work", "Wait on the stopped work", "Take the work over"))
         self.script("use-board.py", "hold", self.task, "--holders", NAME)
         self.script("use-board.py", "depend", self.waiter, "--depends", self.task)
         replay_probe.write_text(self.tree, "done.txt", "done\n")
-        self.box.git("add", "-A", cwd=self.tree)
-        self.box.git("commit", "-q", "-m", "half", cwd=self.tree)
+        self.commit(self.tree, "half")
         body = replay_probe.write_text(self.box.work, "change.md", f"Probe (task {self.task}).\n")
         self.script("use-landing.py", "change", NAME, f"Probe change (task {self.task})", body, pane="w1:p2")
         self.report = self.script("use-board.py", "comment", self.task, "--reported", "next: write the second half", pane="w1:p2")
@@ -83,12 +83,37 @@ class Team:
             raise RuntimeError(f"{name} {' '.join(map(str, argv))}: {done.stdout}{done.stderr}")
         return done.stdout.strip() if ok else done
 
-    def file(self, title):
-        return self.script("use-board.py", "file", "--title", title, "--body", replay_probe.write_text(self.box.work, "task.md", replay_probe.BODY)).rsplit("/", 1)[-1]
-
     def stop(self, *argv, **options):
         done = self.script("stop-work.py", *argv, ok=False, **options)
         return done.returncode, done.stdout + done.stderr
+
+    def commit(self, tree, title):
+        self.box.git("add", "-A", cwd=tree)
+        self.box.git("commit", "-q", "-m", title, cwd=tree)
+
+    def extra(self, name="extra.txt"):
+        """A second worktree of the worker, with the file NAME uncommitted."""
+        tree = self.box.work / "extra"
+        self.box.git("worktree", "add", "-q", "-b", f"{NAME}-extra", tree, "main")
+        replay_probe.write_text(tree, name, "extra\n")
+        return tree
+
+    def clash(self, name="done.txt"):
+        """The base takes a commit of the file NAME that the worker's own conflicts with."""
+        replay_probe.write_text(self.box.repository, name, "main\n")
+        self.box.git("add", name)
+        self.box.git("commit", "-q", "-m", "clash")
+
+    def refile(self, *tasks):
+        """The worker's open change makes way for one that cites TASKS."""
+        self.script("use-landing.py", "abandon", "1", "probe", pane="w1:p2")
+        self.script("use-landing.py", "change", NAME, "Probe " + " ".join(f"(task {task})" for task in tasks), replay_probe.write_text(self.box.work, "change.md", "Probe.\n"), pane="w1:p2")
+
+    def owner(self, said, holders):
+        """The owner's words SAID set who holds the task; the options and arguments of a call that quotes them."""
+        options, words = self.box.decider("owner", said, MANAGER)
+        self.script("use-board.py", "decide", self.task, "--decision", "The owner said so", "--holders", holders, *words, pane=None, **options)
+        return {"pane": None, **options}, words[words.index("--owner-said"):]
 
     def read(self, task):
         return self.script("use-board.py", "read", task)
@@ -195,9 +220,7 @@ def waiting(team):
 
 
 def parts(team):
-    body = replay_probe.write_text(team.box.work, "task.md", replay_probe.BODY)
-    part = team.script("use-board.py", "file", "--title", "Do a part of it", "--body", body, "--parent", team.task).rsplit("/", 1)[-1]
-    team.script("use-board.py", "hold", part, "--holders", NAME)
+    part = team.box.task("Do a part of it", "--parent", team.task, holders=NAME, pane="w1:p1")
     code, said = team.stop("pause", team.task)
     return not code and not team.live() and all("holders: owner" in team.head(one) for one in (team.task, part)), said + team.head(part)
 
@@ -228,8 +251,7 @@ def queue(team):
     late = team.box.run(merge, claude=["--name", NAME])
     if not late.returncode or "is paused" not in late.stderr:
         return False, late.stdout + late.stderr
-    options, words = team.box.decider("owner", "go on")
-    team.script("use-board.py", "decide", team.task, "--decision", "Go on with this work", "--holders", NAME, *words, pane=None, **options)
+    team.owner("go on", NAME)
     landed = team.box.run(merge, claude=["--name", NAME])
     return not landed.returncode and team.box.change(1)["mergedAt"] is not None, landed.stdout + landed.stderr
 
@@ -245,9 +267,7 @@ def wait_for(done):
 def rebase(team):
     team.box.git("commit", "-qam", "edit", cwd=team.tree)
     whole = team.box.git("rev-parse", NAME).strip()
-    replay_probe.write_text(team.box.repository, "done.txt", "main\n")
-    team.box.git("add", "done.txt")
-    team.box.git("commit", "-q", "-m", "clash")
+    team.clash()
     team.box.run(["git", "rebase", "main"], cwd=team.tree)
     state = team.box.git("status", cwd=team.tree)
     code, said = team.stop("hand", team.task, "--to", "probe-opus-worker")
@@ -256,9 +276,7 @@ def rebase(team):
 
 def merging(team):
     team.box.git("commit", "-qam", "edit", cwd=team.tree)
-    replay_probe.write_text(team.box.repository, "done.txt", "main\n")
-    team.box.git("add", "done.txt")
-    team.box.git("commit", "-q", "-m", "clash")
+    team.clash()
     team.box.run(["git", "merge", "main"], cwd=team.tree)
     code, said = team.stop("hand", team.task, "--to", "probe-opus-worker")
     return (not code and team.box.git("rev-parse", "MERGE_HEAD", cwd=team.tree) == team.box.git("rev-parse", "main") and "An unfinished merge stands in" in team.read(team.task)
@@ -266,9 +284,7 @@ def merging(team):
 
 
 def several(team):
-    extra = team.box.work / "extra"
-    team.box.git("worktree", "add", "-q", "-b", f"{NAME}-extra", extra, "main")
-    replay_probe.write_text(extra, "extra.txt", "extra\n")
+    extra = team.extra()
     team.box.git("branch", f"{NAME}-loose", NAME)
     team.script("use-landing.py", "abandon", "1", "probe", pane="w1:p2")
     before = team.read(team.task)
@@ -283,7 +299,7 @@ def several(team):
 def refused(team):
     """Each call that cannot end well is refused before it writes anything."""
     team.box.git("branch", "probe-taken-worker", team.box.git("commit-tree", "main^{tree}", "-m", "other work").strip())
-    closed = team.file("Close this one first")
+    closed = team.box.task("Close this one first", pane="w1:p1")
     team.script("use-board.py", "resolve", closed, "--not-planned", "--summary", "Not needed")
     team.script("use-board.py", "depend", team.other, "--depends", team.waiter)  # the target waits on what waits on the stopped task
     before = [team.read(one) for one in (team.task, team.waiter, team.other)]
@@ -301,8 +317,7 @@ def into_waiter(team):
 
 
 def parked_first(team):
-    options, words = team.box.decider("owner", "stop here", MANAGER)
-    team.script("use-board.py", "decide", team.task, "--decision", "Park this", "--holders", "owner", *words, pane=None, **options)
+    team.owner("stop here", "owner")
     process = team.program()
     try:
         code, said = team.stop("drop", team.task)
@@ -325,9 +340,8 @@ def lands(team, change="1"):
 
 def ended(team):
     """A pause until a task still holds once that task is completed, for a part and its change too."""
-    part = team.script("use-board.py", "file", "--title", "Do a part", "--parent", team.task, "--body", replay_probe.write_text(team.box.work, "task.md", replay_probe.BODY), pane="w1:p2").rsplit("/", 1)[-1]
-    team.script("use-landing.py", "abandon", "1", "probe", pane="w1:p2")
-    team.script("use-landing.py", "change", NAME, f"Probe the part (task {part})", replay_probe.write_text(team.box.work, "change.md", f"Probe (task {part}).\n"), pane="w1:p2")
+    part = team.box.task("Do a part", "--parent", team.task, pane="w1:p2")
+    team.refile(part)
     code, said = team.stop("pause", team.task, "--until", team.other)
     if code or f"#{team.other}" not in team.head(part):
         return False, said + team.head(part)
@@ -338,8 +352,7 @@ def ended(team):
 
 def owners_park(team):
     """Only the owner's words take away a pause of theirs."""
-    options, words = team.box.decider("owner", "stop here", MANAGER)
-    team.script("use-board.py", "decide", team.task, "--decision", "Park this", "--holders", "owner", *words, pane=None, **options)
+    team.owner("stop here", "owner")
     before = team.read(team.task)
     for call in (["pause", team.task, "--until", team.other], ["hand", team.task, "--to", "probe-opus-worker"]):
         code, said = team.stop(*call)
@@ -359,7 +372,6 @@ def two_forms(team):
     code, said = team.stop("pause", team.task, "--until", team.other)
     if code:
         return False, said
-    options, words = team.box.decider("owner", "stop here", MANAGER)
     code, said = team.stop("pause", team.task)
     text = team.read(team.task)
     newest = text.rsplit("REPORTED: work stopped: ", 1)[1]
@@ -369,8 +381,7 @@ def two_forms(team):
 def other_change(team):
     """A branch whose open change is for another task the worker holds is named and left."""
     team.script("use-board.py", "hold", team.other, "--holders", NAME)
-    team.script("use-landing.py", "abandon", "1", "probe", pane="w1:p2")
-    team.script("use-landing.py", "change", NAME, f"Probe the other (task {team.other})", replay_probe.write_text(team.box.work, "change.md", f"Probe (task {team.other}).\n"), pane="w1:p2")
+    team.refile(team.other)
     code, said = team.stop("drop", team.task)
     text = team.read(team.task)
     return not code and team.live() and "- Left alone, since its open change" in text and f"for #{team.other}" in text and "edits uncommitted there" in text and "-kept-" not in team.box.git("branch"), said + text
@@ -386,14 +397,9 @@ def taken_up(team):
 
 def second_rebase(team):
     """A second worktree that a rebase took off its branch is found, its edits kept."""
-    extra = team.box.work / "extra"
-    team.box.git("worktree", "add", "-q", "-b", f"{NAME}-extra", extra, "main")
-    replay_probe.write_text(extra, "clash.txt", "extra\n")
-    team.box.git("add", "-A", cwd=extra)
-    team.box.git("commit", "-q", "-m", "extra", cwd=extra)
-    replay_probe.write_text(team.box.repository, "clash.txt", "main\n")
-    team.box.git("add", "clash.txt")
-    team.box.git("commit", "-q", "-m", "clash")
+    extra = team.extra("clash.txt")
+    team.commit(extra, "extra")
+    team.clash("clash.txt")
     team.box.run(["git", "rebase", "main"], cwd=extra)
     replay_probe.write_text(extra, "lone.txt", "lone\n")
     code, said = team.stop("drop", team.task)
@@ -435,23 +441,20 @@ def closed_other(team):
     """A change is not paused because the worker of another task it cites closed."""
     team.script("use-board.py", "hold", team.other, "--holders", "probe-gone-worker")
     team.script("use-board.py", "hold", team.other, "--holders", "")
-    team.script("use-landing.py", "abandon", "1", "probe", pane="w1:p2")
-    team.script("use-landing.py", "change", NAME, f"Probe both (task {team.task}) (task {team.other})", replay_probe.write_text(team.box.work, "change.md", "Probe.\n"), pane="w1:p2")
+    team.refile(team.task, team.other)
     return lands(team, "2")
 
 
 def resumed(team):
     """After a pause, a resume and a commit, a second pause names the first one's snapshot as an earlier state, and the `hand` it prints goes through."""
     team.stop("pause", team.task)
-    options, words = team.box.decider("owner", "go on", MANAGER)
-    team.script("use-board.py", "decide", team.task, "--decision", "Go on with this work", "--holders", NAME, *words, pane=None, **options)
-    team.box.git("add", "-A", cwd=team.tree)
-    team.box.git("commit", "-q", "-m", "whole", cwd=team.tree)
+    options, words = team.owner("go on", NAME)
+    team.commit(team.tree, "whole")
     code, said = team.stop("pause", team.task)
     record = team.read(team.task).rsplit("REPORTED: work stopped: ", 1)[1]
     if code or "it is an earlier state of the worktree" not in record or f"`stop-work.py hand {team.task} --to <name> --owner-said <file>`" not in record:
         return False, said + record
-    code, said = team.stop("hand", team.task, "--to", "probe-opus-worker", *words[words.index("--owner-said"):], pane=None, **options)
+    code, said = team.stop("hand", team.task, "--to", "probe-opus-worker", *words, **options)
     return not code and team.box.git("rev-parse", "probe-opus-worker^{tree}") == team.box.git("rev-parse", f"{NAME}^{{tree}}"), said
 
 
@@ -459,16 +462,12 @@ def brought_back(team):
     """The calls the record of each pause prints bring the closed session back."""
     for way in ("word", "task"):
         one = Team(team.box.work / way)
-        rows = [{"type": "user", "cwd": str(one.tree), "message": {"role": "user", "content": f"Run the teamwork:kick-off skill with these arguments: worker {NAME} manager {MANAGER} git+file:///x/{one.task}"}},
-                {"type": "assistant", "cwd": str(one.tree), "effort": "medium", "message": {"role": "assistant", "model": "claude-sonnet-5-6", "content": []}}]
-        replay_probe.keep_session(one.box, NAME, one.session, one.tree)
-        replay_probe.write_text(one.box.config / "projects" / "probe", f"{one.session}.jsonl", "".join(json.dumps(row, separators=(",", ":")) + "\n" for row in rows))
+        replay_probe.keep_session(one.box, NAME, one.session, one.tree, replay_probe.kick_off(NAME, MANAGER, one.task), ("claude-sonnet-5-6", "medium"))
         one.stop("pause", one.task, *(["--until", one.other] if way == "task" else []))
         time.sleep(1.1)  # the board keeps whole seconds, and the new hold is to be later than the session's last write
         if way == "task":
             one.script("use-board.py", "resolve", one.other, "--summary", "Done")
-        options, words = one.box.decider("owner", "go on", MANAGER)
-        one.script("use-board.py", "decide", one.task, "--decision", "Go on with this work", "--holders", NAME, *words, pane=None, **options)
+        one.owner("go on", NAME)
         done = one.script("use-session.py", "restore", NAME, ok=False)
         if done.returncode or not one.live():
             return False, f"{way}: {done.stdout}{done.stderr}"
@@ -476,7 +475,7 @@ def brought_back(team):
 
 
 def went_on(team):
-    """A task paused while its worker goes on with another is handed on from the work the last pause kept, with the worktree as it was, once it moved on, after more pauses, with edits, a commit or a step back between them, and after a drop."""
+    """A task paused while its worker goes on with another is handed on from the work the pause kept, with the worktree as it was, once it moved on, and after a drop; after more pauses, with edits or a step back between them, from the kept state `--from` names, each being named when it is missing, and with an open change from its branch."""
     for way in ("still", "moved", "again", "dropped", "committed", "back"):
         one = Team(team.box.work / way)
         one.script("use-board.py", "hold", one.other, "--holders", NAME)
@@ -493,16 +492,45 @@ def went_on(team):
             else:
                 replay_probe.write_text(one.tree, "more.txt", "more\n")
             if turn == "commit":
-                one.box.git("add", "-A", cwd=one.tree)
-                one.box.git("commit", "-q", "-m", "more", cwd=one.tree)
+                one.commit(one.tree, "more")
             one.stop("pause", one.task)
         if way in ("moved", "dropped"):
             replay_probe.write_text(one.tree, "other.txt", "other\n")
-            one.box.git("add", "-A", cwd=one.tree)
-            one.box.git("commit", "-q", "-m", "other", cwd=one.tree)
-        code, said = one.stop("hand", one.task, "--to", "probe-opus-worker", *words[words.index("--owner-said"):], pane=None, **options)
-        if code or one.box.git("rev-parse", "probe-opus-worker") != one.box.git("rev-parse", f"{NAME}-kept-{one.task}" + {"again": "-2", "committed": "-2", "back": "-3"}.get(way, "")) or not one.live():
+            one.commit(one.tree, "other")
+        first, second = f"{NAME}-kept-{one.task}", f"{NAME}-kept-{one.task}-2"
+        call = ["hand", one.task, "--to", "probe-opus-worker", *words[words.index("--owner-said"):]]
+        code, said = one.stop(*call, pane=None, **options)
+        start = {"again": second, "committed": second, "back": f"{first}-3"}.get(way, first)
+        if way in ("again", "back"):  # with an open change its branch tells which is meant
+            if code != 2 or "`--from`" not in said or f"`{first if start == second else second}`" not in said:
+                return False, f"{way}: {said}"
+            code, said = one.stop(*call, "--from", start, pane=None, **options)
+        if code or one.box.git("rev-parse", "probe-opus-worker") != one.box.git("rev-parse", start) or not one.live():
             return False, f"{way}: {said}"
+    return True, ""
+
+
+def refolded(team):
+    """A task paused twice while its worker goes on with another is folded there by a merge of the last state kept alone, also once the worktree moved on or, after a step back, is gone."""
+    for way in ("again", "moved", "back"):
+        one = Team(team.box.work / way)
+        one.script("use-board.py", "hold", one.other, "--holders", NAME)
+        one.script("use-landing.py", "abandon", "1", "probe", pane="w1:p2")
+        one.stop("pause", one.task)
+        options, words = one.box.decider("owner", "go on", MANAGER)
+        for turn in ("more", "less") if way == "back" else ("more",):
+            one.script("use-board.py", "decide", one.task, "--decision", "Go on with this work", "--holders", NAME, *words, pane=None, **options)
+            (replay_probe.write_text(one.tree, "more.txt", "more\n") if turn == "more" else (one.tree / "more.txt").unlink())
+            one.stop("pause", one.task)
+        if way == "moved":
+            replay_probe.write_text(one.tree, "other.txt", "other\n")
+            one.commit(one.tree, "other")
+        elif way == "back":
+            one.box.git("worktree", "remove", "--force", one.tree)
+        code, said = one.stop("fold", one.task, "--into", one.other, *words[words.index("--owner-said"):], pane=None, **options)
+        merges = set(re.findall(r"`git merge (\S+)`", one.read(one.other)))
+        if code or merges != {f"{NAME}-kept-{one.task}" + ("-3" if way == "back" else "-2")}:
+            return False, f"{way}: merges {merges}: {said}"
     return True, ""
 
 
@@ -541,8 +569,7 @@ def resolved(team):
 def left_alone(team):
     """A hand that would start without work left alone is refused, and starts from the base only when told."""
     team.script("use-board.py", "hold", team.other, "--holders", NAME)
-    team.script("use-landing.py", "abandon", "1", "probe", pane="w1:p2")
-    team.script("use-landing.py", "change", NAME, f"Probe the other (task {team.other})", replay_probe.write_text(team.box.work, "change.md", f"Probe (task {team.other}).\n"), pane="w1:p2")
+    team.refile(team.other)
     before = team.read(team.task)
     code, said = team.stop("hand", team.task, "--to", "probe-opus-worker")
     if code != 2 or "may be of it was left alone" not in said or team.read(team.task) != before:
@@ -553,9 +580,7 @@ def left_alone(team):
 
 def two_trees(team):
     """What was kept of a worktree gone since is no earlier state of another."""
-    extra = team.box.work / "extra"
-    team.box.git("worktree", "add", "-q", "-b", f"{NAME}-extra", extra, "main")
-    replay_probe.write_text(extra, "extra.txt", "extra\n")
+    extra = team.extra()
     team.stop("pause", team.task)
     team.box.git("worktree", "remove", "--force", extra)
     code, said = team.stop("pause", team.task)
@@ -566,9 +591,8 @@ def two_trees(team):
 
 def part_only(team):
     """A root nobody held, dropped with its held part and reopened alone, still finds the work."""
-    part = team.script("use-board.py", "file", "--title", "Do a part", "--parent", team.other, "--body", replay_probe.write_text(team.box.work, "task.md", replay_probe.BODY)).rsplit("/", 1)[-1]
+    part = team.box.task("Do a part", "--parent", team.other, holders=NAME, pane="w1:p1")
     team.script("use-board.py", "hold", team.task, "--holders", "")
-    team.script("use-board.py", "hold", part, "--holders", NAME)
     team.script("use-landing.py", "abandon", "1", "probe", pane="w1:p2")
     code, said = team.stop("drop", team.other)
     team.script("use-board.py", "reopen", team.other)
@@ -585,9 +609,7 @@ def stash_only(team):
 
 
 def shared(team):
-    body = replay_probe.write_text(team.box.work, "change.md", "Probe.\n")
-    team.script("use-landing.py", "abandon", "1", "probe", pane="w1:p2")
-    team.script("use-landing.py", "change", NAME, f"Probe both (task {team.task}) (task {team.other})", body, pane="w1:p2")
+    team.refile(team.task, team.other)
     code, said = team.stop("drop", team.task)
     return not code and team.box.change(2)["state"] == "OPEN" and f"stays open, since it also carries #{team.other}" in team.read(team.task), said
 
@@ -653,28 +675,11 @@ def worker(team):
 
 
 CASES = {"pause": parked, "until": until, "drop": drop, "by-hand": stopped_by_hand, "fold": fold, "hand": hand, "running": running, "working": working, "waiting": waiting, "queue": queue, "parts": parts, "rebase": rebase, "merging": merging, "several": several, "refused": refused, "into-waiter": into_waiter, "parked-first": parked_first, "shared": shared, "ended": ended, "owners-park": owners_park,
-         "taken-tree": taken_tree, "two-forms": two_forms, "other-change": other_change, "taken-up": taken_up, "second-rebase": second_rebase, "picked": picked, "broken-tree": broken_tree, "closed-other": closed_other, "resumed": resumed, "brought-back": brought_back, "went-on": went_on, "resolved": resolved,
+         "taken-tree": taken_tree, "two-forms": two_forms, "other-change": other_change, "taken-up": taken_up, "second-rebase": second_rebase, "picked": picked, "broken-tree": broken_tree, "closed-other": closed_other, "resumed": resumed, "brought-back": brought_back, "went-on": went_on, "refolded": refolded, "resolved": resolved,
          "left-alone": left_alone, "two-trees": two_trees,
          "part-only": part_only, "stash-only": stash_only, "answered": answered,
          "closed-before": closed_before, "half": half, "other-work": other_work, "worker": worker}
 
 
-def main(args):
-    if args and (len(args) != 2 or args[0] != "--case" or args[1] not in CASES):
-        replay_probe.refuse_call(__doc__, replay_probe.misfit(args, known=("--case",)))
-    cases = replay_probe.Cases("work stops")
-    with replay_probe.scratch("work-stops-") as work:
-        def run(name):
-            try:
-                return CASES[name](Team(work / name))
-            except RuntimeError as e:
-                return False, str(e)
-        chosen = args[1:] or list(CASES)
-        with concurrent.futures.ThreadPoolExecutor(4) as pool:
-            for name, (ok, said) in zip(chosen, pool.map(run, chosen)):
-                cases.step(name, ok, said)
-    return cases.finish()
-
-
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(replay_probe.run_together(__doc__, CASES, "work-stops-", Team, "work stops"))

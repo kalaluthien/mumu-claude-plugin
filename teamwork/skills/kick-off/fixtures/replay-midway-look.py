@@ -51,8 +51,7 @@ class Team:
         return done.stdout.strip()
 
     def file(self, title, *place, body="Look at the work midway.\n"):
-        body = replay_probe.write_text(self.work, "body.md", body)
-        return self.use("w1:p1", "file", "--title", title, "--body", body, *(place or ("--scope", "x"))).splitlines()[0].rsplit("/", 1)[-1].removesuffix(".json")
+        return self.sandbox.task(title, *(place or ("--scope", "x")), body=body, pane="w1:p1")
 
     def heartbeat(self, label, limit=LIMIT, pane="w1:p2", **variables):
         return self.sandbox.monitor(pane, POLLS, self.work / f"{label}.log", **({"TEAMWORK_MIDWAY_SECONDS": limit} if limit else {}), **variables)
@@ -230,16 +229,5 @@ def news_cases(team, cases):
 GROUPS = {"due": due_cases, "quiet": quiet_cases, "news": news_cases}
 
 
-def main(args):
-    if args and (args[0] != "--case" or len(args) != 2 or args[1] not in GROUPS):
-        replay_probe.refuse_call(__doc__, f"no group {args[1]}" if args[:1] == ["--case"] and len(args) == 2 else replay_probe.misfit(args))
-    if not args:
-        return replay_probe.run_every(__file__, "--case", list(GROUPS))
-    cases = replay_probe.Cases("midway look")
-    with replay_probe.scratch("midway-look-") as work:
-        GROUPS[args[1]](Team(work), cases)
-    return cases.finish()
-
-
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(replay_probe.run_case(__doc__, GROUPS, "midway-look-", Team, "midway look"))

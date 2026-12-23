@@ -155,19 +155,11 @@ def locked(path):
     return None
 
 
-def alive(handle):
-    try:
-        fcntl.flock(handle, fcntl.LOCK_SH | fcntl.LOCK_NB)
-    except BlockingIOError:
-        return True
-    return False
-
-
 def prune(folder):
     """Removes the files of FOLDER whose run stopped more than KEPT_SECONDS ago."""
     for path in folder.glob("*.jsonl"):
         with contextlib.suppress(FileNotFoundError), path.open() as handle:
-            if time.time() - path.stat().st_mtime > KEPT_SECONDS and not alive(handle):
+            if time.time() - path.stat().st_mtime > KEPT_SECONDS and not store.locked(handle):
                 path.unlink()
 
 
@@ -178,7 +170,7 @@ def runs():
         raise LookupError("run it inside the repository")
     for path in common.glob(f"*/{FOLDER}/*.jsonl"):
         with contextlib.suppress(FileNotFoundError), path.open(errors="replace") as handle:  # a run that ends removes its file
-            live = alive(handle)  # asked before the read, so a run that ends between them reads as running, never one still going as stopped
+            live = store.locked(handle)  # asked before the read, so a run that ends between them reads as running, never one still going as stopped
             one = state(handle.read())
             if one.head and path.exists():
                 one.live = live

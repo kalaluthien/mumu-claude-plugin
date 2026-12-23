@@ -227,20 +227,5 @@ def line_case(runs, cases):
 GROUPS = {"bound": bound_case, "freed": freed_case, "spared": spared_case, "criteria": criteria_case, "line": line_case}
 
 
-def main(args):
-    if args and (args[0] != "--case" or len(args) != 2 or args[1] not in GROUPS):
-        replay_probe.refuse_call(__doc__, f"no case {args[1]}" if args[:1] == ["--case"] and len(args) == 2 else replay_probe.misfit(args))
-    if not args:
-        return replay_probe.run_every(__file__, "--case", GROUPS)
-    cases = replay_probe.Cases("runner places")
-    with replay_probe.scratch("runner-places-") as work:
-        runs = Runs(work)
-        try:
-            GROUPS[args[1]](runs, cases)
-        finally:
-            runs.end()
-    return cases.finish()
-
-
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(replay_probe.run_case(__doc__, GROUPS, "runner-places-", Runs, "runner places"))

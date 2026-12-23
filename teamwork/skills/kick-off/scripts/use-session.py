@@ -18,24 +18,20 @@ usage: use-session.py pane
 usage: use-session.py remote
 usage: use-session.py history <hand-off> [--grep <regex>] [--last <n>]
 
-`--repository <folder>` names the checkout whose repository a session joins. `start` places a worker in its manager's workspace, a successor
-`<p>-next` (`succeed <p>`) in p's unless another project's manager shares it, any other manager in a workspace of its own, and sends its kick-off; a successor's
-kick-off ends `hand-off: <file>`, the file `succession/<p>-next.md` of the repository's `.git/teamwork/` it writes first from herdr's session id of p and the board: a summary of the open
-tasks, p's live team and the open questions, then p's transcript and those p succeeded from, newest first, refusing to start with a field it cannot fill; a worker
-starts only on `worker <name> manager <manager> <task url>`, in its own worktree `.claude/worktrees/<name>`,
-on the model of the tier `use-board.py decide --tier` recorded on that task, refused where none is recorded or `--model` names another, a manager always at {MANAGER}; `--allow` turns on a tool its role has off, unless a settings deny rule keeps it off. `close` waits while the
-session works, exits it only once its prompt box reads empty, answers the dialogs that raises, closes its tab and, once it is gone, drops its name from each open task's holders, refusing while a task it holds has an open
-question or the board cannot be read, unless `--force`; closing itself it runs
-detached, appending to `.git/teamwork/close-session/closed.log`, and `--remove-worktree` then runs `use-landing.py remove <name>`. `restore` works out
-who the team is from the board's holders, the names sessions kept, their transcripts and their processes, and prints one line per session, whether it is back or missing, with the act that brings
-it back; `restore --all` does those acts, managers first, and `restore <name>` one, also restarting an idle session herdr resumed without its role's options, so a second call changes
-nothing; `start` refuses a manager, or a worker holding a task, it can bring back unless `--fresh`. `hours` prints what share of the last <n> hours, 4 by default, each live worker worked itself,
-waited while its judge, check or merge ran, and did neither. `answer` picks a choice that
-allows only the one action asked. `tell` types the file into a non-Claude session once it is idle. `policy` prints each value of the work policy, one the owner
-set with the task that keeps their word. `pane` asks the Tasks pane to open or come forward.
-A `close` of a worker that held no open task runs that `use-landing.py remove <name>` with no flag.
-`history` prints the owner's typed messages in a hand-off's transcripts, oldest first, only those `--grep` matches (any case), the last `--last` of them, 10 by
-default, so a successor looks up what it needs and never reads a transcript whole."""
+`--repository <folder>` names the checkout whose repository a session joins.
+`start` places a worker in its manager's workspace, a successor `<p>-next` (`succeed <p>`) in p's unless another project's manager shares it, any other manager in one of its own, and sends its kick-off.
+`start` takes a worker only on `worker <name> manager <manager> <task url>`, in its own worktree `.claude/worktrees/<name>`, on the model of the tier `use-board.py decide --tier` recorded, refused when none is or `--model` names another; a manager runs at {MANAGER}. `start --allow` turns on a tool its role has off, unless a settings deny rule keeps it off.
+`start` writes a successor's `succession/<p>-next.md` in the repository's `.git/teamwork/`, named by `hand-off: <file>`: the open tasks, p's live team, the open questions, and the transcripts of p and those before, newest first; it refuses a field it cannot fill.
+`start` refuses a manager, or a worker holding a task, that `restore` can bring back, unless `--fresh`.
+`close` waits while the session works, exits it once its prompt box reads empty, answers the dialogs that raises, closes its tab and drops its name from each open task's holders. `close` refuses while a task it holds has an open question or the board cannot be read, unless `--force`.
+`close` of itself runs detached and logs to `.git/teamwork/close-session/closed.log`. `close --remove-worktree` then runs `use-landing.py remove <name>`, as does a `close` of a worker that held no open task.
+`restore` prints a line per session of the team, whether it is back or missing, with the act that brings it back. `restore --all` does those acts, managers first, and `restore <name>` one, also restarting an idle session herdr resumed without its role's options; a second call changes nothing.
+`hours` prints what share of the last <n> hours, 4 by default, each live worker worked itself, waited while its judge, check or merge ran, and did neither.
+`answer` picks a choice that allows only the one action asked.
+`tell` types the file into a non-Claude session once it is idle.
+`policy` prints each value of the work policy, one the owner set with the task that keeps their word.
+`pane` asks the Tasks pane to open or come forward.
+`history` prints the owner's typed messages in a hand-off's transcripts, oldest first, only those `--grep` matches (any case), the last `--last` of them, 10 by default."""
 import os
 import pathlib
 import re
@@ -45,7 +41,7 @@ import sys
 import time
 
 HERE = pathlib.Path(__file__).resolve().parent
-PLUGIN = HERE.parents[2]  # loaded into the new session too
+PLUGIN = HERE.parents[2]
 sys.path.insert(0, str(PLUGIN / "lib"))
 import agent  # noqa: E402
 import board  # noqa: E402
@@ -70,13 +66,13 @@ WORKER_KICKOFF = re.compile(r"worker \S+ manager \S+ git\+file://\S*/refs/teamwo
 START_TIMEOUT = float(os.environ.get("TEAMWORK_START_SESSION_TIMEOUT", 120))
 CLOSE_TIMEOUT = float(os.environ.get("TEAMWORK_CLOSE_SESSION_TIMEOUT", 3600))
 TELL_TIMEOUT = float(os.environ.get("TEAMWORK_TELL_SESSION_TIMEOUT", 600))
-DRAFT_WAIT = float(os.environ.get("TEAMWORK_RENAME_SESSION_DRAFT_WAIT", 30))  # the owner's time to send or clear a draft, or a prompt box's to show, before a rename or close gives up
+DRAFT_WAIT = float(os.environ.get("TEAMWORK_RENAME_SESSION_DRAFT_WAIT", 30))  # the owner's time to send or clear a draft, or a prompt box's to show
 RESUMING = float(os.environ.get("TEAMWORK_RESTORE_SESSION_SETTLE", 8))  # a herdr just started resumes its own sessions first, so one is missing only when a second look says so
 SETTLE = 8  # seconds Claude Code takes to record a name, measured at 1-6
 PROMPTS = ("Do you want to proceed?", "Do you want to make this edit", "Do you want to create")  # the tool prompts a manager may answer
-WIDER = ("don't ask again", "always allow", "allow all", "during this session")  # a choice granting later actions too
+WIDER = ("don't ask again", "always allow", "allow all", "during this session")
 OPTION = re.compile(r"^\s*(?:[>❯›]\s*)?(\d+)\.\s+(.*\S)\s*$")
-TRANSCRIPTS = "## Transcripts"  # the hand-off's deeper layer, below its summary
+TRANSCRIPTS = "## Transcripts"
 TRANSCRIPT_LINE = re.compile(r"^- `([^`]+)`", re.M)
 
 
@@ -131,7 +127,7 @@ def start(options):
     name, args = options.name, options.kick_off_arguments
     role = "worker" if args.startswith("worker ") else "manager"
     off = agent.TOOLS_OFF[role].split(",")
-    if (named := model.role_of(name.removesuffix("-next"))) is None:  # the heartbeat and hooks know a role by its name's suffix
+    if (named := model.role_of(name.removesuffix("-next"))) is None:
         return refuse(f"{name} ends in no role suffix: name it {FORMS}.")
     if named != role:  # a worker read as a manager would get a workspace of its own, outside its team
         return refuse(f"{name} is named a {named} but its kick-off arguments start a {role}: a worker kick-off begins `{named} <name> manager <manager>`.")
@@ -184,7 +180,7 @@ def start(options):
         sys.exit(f"use-session.py: {refusal}")
     words, workspace = args.split(), None
     if role != "manager":
-        if not (row := team.live(manager := words[3])):  # `WORKER_KICKOFF` holds its place
+        if not (row := team.live(manager := words[3])):
             sys.exit(f"use-session.py: {manager} is not live: its {role} {name} sits in its manager's workspace, so start that manager first.")
         workspace = row["workspace_id"]
     elif words[:1] == ["succeed"]:
@@ -222,7 +218,6 @@ def start(options):
             if refused := session.prompt(name, text):
                 raise RuntimeError(f"herdr refused the kick-off of {name}: {refused}")
             sent = True
-        # typed but left in its box: press Enter
         if not wait(START_TIMEOUT, lambda: status() not in (None, "idle") and not (agent.draft(session.screen(name, styled=True)) or "").startswith(text[:16]),
                     lambda: text[:40] in session.screen(name) and session.send_keys(name, "enter")):
             raise RuntimeError(f"{name} never took its kick-off after {START_TIMEOUT:g}s")
@@ -288,7 +283,7 @@ def revive(seat, restarts):
 def restart(seat):
     if (status := seat.row.get("agent_status")) not in ("idle", "done"):
         return f"it runs without {seats.limits(seat.name)}, and is {status or 'in no known state'}; run this again once it is idle"
-    if why := seats.unresumable(seat.name, seat.last):  # its last session is the one herdr shows; asked before it is ended, since nothing brings it back after
+    if why := seats.unresumable(seat.name, seat.last):  # asked before it is ended, since nothing brings it back after
         raise RuntimeError(f"{why}; it still runs without {seats.limits(seat.name)}, so end it and route its work anew")
     if runs := agent.runs([seat.last.id])[seat.last.id]:  # by its processes, since its transcript still tells of work that died with herdr
         return f"it runs without {seats.limits(seat.name)}, and its background command `{runs[0][1]}` still runs, which a restart would end; run this again once that is over"
@@ -313,7 +308,7 @@ def bring_back(seat):
     """Resume SEAT's session with the options of its role, in the pane herdr kept for it, else in a new tab beside its manager, a manager in a workspace of its own."""
     name, last, workspace = seat.name, seat.last, workspace_of(seat)
     role = seats.role(name)
-    now = seats.Team(shell.main_checkout(), session.sessions()[0]).alone(name)  # it may have come back since the look
+    now = seats.Team(shell.main_checkout(), session.sessions()[0]).alone(name)
     if now.state in ("back", "unnamed"):
         return "it is live by now"
     if now.state == "unsure":
@@ -331,7 +326,6 @@ def bring_back(seat):
 
 
 def transcripts(handoff):
-    """The transcript paths a hand-off's text lists, newest first."""
     return TRANSCRIPT_LINE.findall(handoff.partition(TRANSCRIPTS)[2])
 
 
@@ -351,7 +345,7 @@ def write_handoff(name, peer, listed):
     except LookupError as e:
         raise ValueError(f"the board cannot be read: {e}") from e
     path = folder / f"{name}.md"
-    try:  # the hand-off PEER itself started on, under this same name, which this one replaces
+    try:  # the hand-off PEER itself started on, which this one replaces
         older = transcripts(path.read_text())
     except OSError:
         older = []
@@ -439,7 +433,7 @@ def close(options):
         return refuse(f"{name} waits on {len(asked)} open question(s) above; answer each by `decide --answers <url>`, or pass --force; nothing closed.")
     if own and not os.environ.get("TEAMWORK_CLOSE_SESSION_DETACHED"):  # detached, so it outlives the Bash call that asked for it
         log = subprocess.DEVNULL
-        if root:  # nothing reads the detached run's output, a refusal included, so it goes to a file
+        if root:
             (folder := shell.common_folder() / store.NAME / "close-session").mkdir(parents=True, exist_ok=True)  # by its path, since a forced close outlives a store that cannot be read
             log = open(folder / "closed.log", "a")
         subprocess.Popen([sys.executable, __file__, "close", name, "--force", *(["--remove-worktree"] if options.remove_worktree else [])],
@@ -455,7 +449,7 @@ def close(options):
         sys.exit(unheard(name) if session.find(name) is None else f"use-session.py: {name} still at work after {CLOSE_TIMEOUT:g}s; nothing closed.")
     if (listed := session.find(name)) is None:
         sys.exit(unheard(name))
-    if refusal := unclosable(name, root):  # asked again, since herdr may have restarted meanwhile
+    if refusal := unclosable(name, root):  # herdr may have restarted meanwhile
         sys.exit(f"use-session.py: {refusal}; nothing closed.")
     if listed:
         listed = leave(name, listed)

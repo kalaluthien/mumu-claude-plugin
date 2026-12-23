@@ -125,13 +125,12 @@ def check(box):
     return problems
 
 
-def main(args):
-    if args:
-        replay_probe.refuse_call(__doc__, replay_probe.misfit(args))
+def main():
+    replay_probe.no_words(__doc__)
     with replay_probe.scratch("start-session-") as work:
         problems = check(replay_probe.Sandbox(work))
     return replay_probe.fail("; ".join(problems)) if problems else replay_probe.Cases().finish()
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(main())

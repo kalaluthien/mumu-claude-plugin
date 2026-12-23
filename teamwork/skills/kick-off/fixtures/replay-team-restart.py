@@ -130,9 +130,7 @@ def close_no_panes(box):
 
 
 def close_unanswered(box):
-    body = replay_probe.write_text(box.work, "task.md", replay_probe.BODY)
-    task = box.python(SCRIPTS / "use-board.py", "file", "--title", "Probe a held task", "--body", body).stdout.strip().rsplit("/", 1)[-1].removesuffix(".json")
-    box.python(SCRIPTS / "use-board.py", "hold", task, "--holders", "a-worker")
+    task = held_task(box, "a-worker")
     box.herdr([agent("a-worker", 2)])
     box.state.write_text(json.dumps(state(agent("a-worker", 2), down=99)))
     done = box.run([SCRIPTS / "use-session.py", "close", "a-worker"], TEAMWORK_CLOSE_SESSION_TIMEOUT="2")
@@ -154,12 +152,9 @@ OTHER = str(uuid.uuid4())  # new ids each run, since a process list shows the st
 def kept(box, name, folder=None, ago=0, own_id=None, kickoff=True):
     """The session NAME as Claude Code and teamwork leave it on disk, its last line written AGO seconds before now; without KICKOFF its transcript is one a `/clear` opened, which holds neither a kick-off nor a reply."""
     folder, own_id = folder or (box.worktree(name) if name.endswith("-worker") else box.repository), own_id or ID[name]
-    first = f"Run the teamwork:kick-off skill with these arguments: worker {name} manager b-manager git+file:///x/1" if name.endswith("-worker") and kickoff else "route the work"
-    replies = [{"type": "assistant", "effort": "medium", "message": {"model": "claude-sonnet-5-6", "content": []}}, {"type": "assistant", "effort": "low", "message": {"model": "<synthetic>", "content": []}}]
-    rows = [{"type": "user", "cwd": str(folder), "message": {"role": "user", "content": first}}, *(replies if kickoff else [])]
-    transcript = write(box.config / "projects" / name, f"{own_id}.jsonl", "".join(json.dumps(row) + "\n" for row in rows))
+    said = replay_probe.kick_off(name, "b-manager", 1) if name.endswith("-worker") and kickoff else "route the work"
+    transcript = replay_probe.keep_session(box, name, own_id, folder, said, *((("claude-sonnet-5-6", "medium"), ("<synthetic>", "low")) if kickoff else ()))
     os.utime(transcript, (time.time() + 1 - ago,) * 2)
-    write(box.config / "teamwork" / "session-names", f"{own_id}.json", json.dumps({"name": name}))
     return transcript
 
 
@@ -173,10 +168,7 @@ def row(box, name, number, status="idle", own_id=None, **more):
 
 
 def held_task(box, *names):
-    body = replay_probe.write_text(box.work, "task.md", replay_probe.BODY)
-    task = box.python(SCRIPTS / "use-board.py", "file", "--title", "Probe a held task", "--body", body).stdout.strip().rsplit("/", 1)[-1].removesuffix(".json")
-    box.python(SCRIPTS / "use-board.py", "hold", task, "--holders", " ".join(names))
-    return task
+    return box.task("Probe a held task", holders=" ".join(names))
 
 
 def restore(box, *argv):

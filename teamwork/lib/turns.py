@@ -1,8 +1,7 @@
-"""Lines in which processes wait for one thing at a time, each a folder of tickets a live process holds open: the merges of one base, and what
-`use-landing.py turn` shares out. A ticket is a numbered file under a lock that dies with its process, so a killed one or a restart frees its place.
-A turn's command inherits the lock, so the system frees the place once the last process that holds it ends, however the turn itself ended.
-A plain resource name is the whole machine's, its line kept for the person in `<Claude config>/teamwork/turns/`, one for every repository; `repo:<name>` is
-this repository's, kept beside the merge queue. Every turn also takes a ticket of the machine, which bars nobody but a turn that asked for it alone. LOG keeps what each turn cost.
+"""Lines in which processes wait for one thing at a time, each a folder of tickets: the merges of one base, and what `use-landing.py turn` shares out.
+A ticket is a numbered file under a lock that dies with its process, so a killed one or a restart frees its place; a turn's command inherits the lock.
+A plain resource name is the whole machine's, its line in `<Claude config>/teamwork/turns/`; `repo:<name>` is this repository's, kept beside the merge queue.
+Every turn also takes a ticket of the machine, which bars nobody but a turn that asked for it alone. LOG keeps what each turn cost.
 A run outside a whole check's turn, such as a fixture runner or a command its caller calls light, takes one of a few places over the machine instead and runs behind that check."""
 import contextlib
 import fcntl
@@ -24,29 +23,21 @@ import store
 
 FOLDER, MACHINE, LOG = "turns", ".machine", ".log.jsonl"  # a resource's name opens with no dot, so neither is one
 RESOURCE = re.compile(r"(repo:)?([A-Za-z0-9][\w.-]*)")
-HELD = "TEAMWORK_TURN"  # the turn a command runs in, set for it: ALONE or SHARED, a space, and the folder of the line, since two repositories may name a `repo:` resource alike
+HELD = "TEAMWORK_TURN"  # the turn a command runs in: ALONE or SHARED, a space, and the folder of the line, since two repositories may name a `repo:` resource alike
 ALONE, SHARED = "alone", "shared"
 CHECK_RUNNER = "CHECK_RUNNER"  # set by a repository's whole check for its runners, which hold one of its job slots each
-PLACE = "TEAMWORK_PLACE"  # set for what a run with a place starts, which takes none of its own, or a run could wait for the place it holds; and for all the whole check runs
+PLACE = "TEAMWORK_PLACE"  # set for what a run with a place starts, or it could wait for the place that run holds; and for all the whole check runs
 CALLER_VENV = "TEAMWORK_CALLER_VENV"  # the VIRTUAL_ENV `take-turn` was called with, which uv replaces with its own
 GRACE = 30  # seconds past the limit in which a turn ends its own command; one that has not is frozen, and the next passes it
 STOPPED = 124  # the exit code of a command stopped at the limit, as `timeout` gives
 
 
-def alive(handle):
-    try:
-        fcntl.flock(handle, fcntl.LOCK_SH | fcntl.LOCK_NB)
-    except BlockingIOError:
-        return True
-    return False
-
-
 def tickets(folder):
-    """The live tickets of the line FOLDER, first come first, each as a dict with `path`; a dead process's lock died with it, so its ticket is left out."""
+    """The live tickets of the line FOLDER, first come first, each as a dict with `path`."""
     found = []
     for path in sorted(folder.glob("*.json")):
         with contextlib.suppress(FileNotFoundError), path.open() as handle:  # a new ticket may remove a dead one meanwhile
-            if alive(handle):
+            if store.locked(handle):
                 found.append({**json.load(handle), "path": path})
     return found
 
@@ -58,16 +49,16 @@ def write(handle, ticket):
 
 @contextlib.contextmanager
 def ticket(folder, fields, cut=None):
-    """Takes a ticket holding FIELDS in the line FOLDER and keeps the place inside; yields its path and, before it, a function that starts the turn's time anew, writes the fields it is
-    given and returns the ticket. With CUT, a child started with `close_fds=False` holds the place too, and keeps it past the inside when CUT says that its command was cut off."""
+    """Takes a ticket holding FIELDS in the line FOLDER and keeps the place inside; yields a function that starts the turn's time anew, writes the fields it is given and returns the ticket, and the ticket's path.
+    With CUT, a child started with `close_fds=False` holds the place too, and keeps it past the inside when CUT says that its command was cut off."""
     def start(**changed):
         held = {**json.loads(path.read_text()), "turn": time.time(), **changed}  # read anew, since another process may have marked it
         write(handle, held)
         return {**held, "path": path}
-    with store.alone(folder):  # one at a time, so no ticket appears ahead of one that already looked, and no number is taken while its old ticket goes
+    with store.alone(folder):  # so no ticket appears ahead of one that already looked, and no number is taken while its old ticket goes
         for old in list(folder.iterdir()):
             with old.open() as handle:
-                if not alive(handle):
+                if not store.locked(handle):
                     old.unlink()
         path = folder / f"{max((int(old.stem) for old in folder.glob('*.json')), default=0) + 1:09d}.json"
         draft = path.with_suffix(".new")
@@ -95,9 +86,6 @@ def wait(folder, fields, bars, say, cut):
                 shown = seen
             time.sleep(0.5)
         yield start
-
-
-# --- the turns at a resource
 
 
 def machine_folder():
@@ -129,22 +117,22 @@ def outlasted(ticket):
     return bool(ticket["turn"]) and time.time() - ticket["turn"] > ticket["limit"]
 
 
-def most():  # read at a turn, not at import, since a hook imports this file and must outlive a broken policy file
+def most():  # not at import, since a hook imports this file and must outlive a broken policy file
     # kept TEAMWORK_TURN_LIMIT as a seam: a replay waits seconds on a turn past its limit
     return float(os.environ.get("TEAMWORK_TURN_LIMIT") or policy.TURN_SECONDS)
 
 
 class Turn:
-    """A turn at RESOURCE held by this process: `run` hands a command, given way to the person's own work, and the environment that says so to a caller's function, which starts it with `close_fds=False`, and logs what it cost."""
+    """A turn at RESOURCE held by this process: `run` hands a command, given way to the person's own work, and its environment to a caller's function, which starts it with `close_fds=False`, and logs what it cost."""
 
-    def __init__(self, resource, alone, limit, begin):
-        self.resource, self.limit, self.begin, self.asked, self.begun, self.cut = resource, limit, begin, time.time(), None, False
+    def __init__(self, resource, alone, limit, begin, asked):
+        self.resource, self.limit, self.begin, self.asked, self.begun, self.cut = resource, limit, begin, asked, None, False
         self.nice, self.about = policy.TURN_NICE, {}  # `about`: what else the log keeps of its commands, such as the changes a check is for
         self.environment = {**os.environ, HELD: f"{ALONE if alone else SHARED} {folder_of(resource)}"} | ({PLACE: "1", "MACHINE_HELD": "1"} if resource == policy.WHOLE_MACHINE else {})
 
     def lost(self):
-        """Whether the next in line passed this turn, as `outlasted` tells it, be it in a command or idle between two."""
-        return self.begun is not None and time.time() - self.begun > self.limit
+        """Whether the next in line passed this turn, be it in a command or idle between two."""
+        return outlasted({"turn": self.begun, "limit": self.limit})
 
     def mark(self):
         self.begin()
@@ -173,7 +161,7 @@ class Turn:
 
 
 def places_folder():
-    """The line of the places, one for the account: a check gives its runners an empty home, and a judge its runs a Claude config of their own, yet all of them share the machine."""
+    """The line of the places, one for the account: a check gives its runners an empty home, and a judge its runs a Claude config of their own, yet all share the machine."""
     # kept TEAMWORK_PLACES as a seam: a replay fills a line of its own
     return pathlib.Path(os.environ.get("TEAMWORK_PLACES") or pathlib.Path(pwd.getpwuid(os.getuid()).pw_dir, ".claude", "teamwork", "places"))
 
@@ -209,8 +197,8 @@ def admitted(path, line, alone):
 def place(name, stopped=lambda: False, cut=None, limit=None):
     """One of the `policy.RUNNER_PLACES` places over the machine for the run NAME, held inside, first come first served; yields the environment that spares what it starts a place of its own.
     While a turn at the whole machine runs, a session, its judges and other subagents with it, holds one place, so that none fills them all. CUT is as `ticket` takes it, and past LIMIT seconds the place is another's.
-    It is no full stop while a whole check runs, since checks may follow each other for hours and a judge must end for anything to land; the run gives way by its nice value instead.
-    A run of the whole check in its turn, one a check outside it already bounds, and one of the session that mends a fault of the base, waits for none; a wait ends early, with no place, once STOPPED."""
+    A running whole check never stops it, since checks may follow each other for hours; the run gives way by its nice value instead.
+    A run of the whole check, and one of the session that mends a fault of the base, waits for none; a wait ends early, with no place, once STOPPED."""
     if PLACE in os.environ:
         yield {PLACE: "1"}
         return
@@ -227,7 +215,7 @@ def place(name, stopped=lambda: False, cut=None, limit=None):
                 if admitted(path, line := [one for one in tickets(folder) if not (one.get("limit") and outlasted(one))], one_each()):
                     start()
                     break
-            if looks % 10 == 0 and mends():  # asked again now and then, since the mend may be named while its runs wait
+            if looks % 10 == 0 and mends():  # asked again, since the mend may be named while its runs wait
                 start()
                 break
             if not looks:
@@ -292,8 +280,7 @@ def hold(resource, by, command, limit, alone=False):
         def start():
             begin()
             begin_machine()
-        turn = Turn(resource, alone, limit, start)
-        turn.asked = asked
+        turn = Turn(resource, alone, limit, start, asked)
         yield turn
 
 
@@ -309,8 +296,8 @@ def beside(resource, by, command, limit):
     with wait(machine_folder() / MACHINE, fields, lambda one: one["alone"] and not outlasted(one),
               lambda ahead: print(f"a light command waits for {', '.join(map(name_of, ahead))}", file=sys.stderr, flush=True), cut) as begin, \
          place(name_in(command), cut=cut, limit=limit) as spared:
-        turn = Turn(resource, False, limit, begin)
-        turn.asked, turn.nice, turn.about = asked, 0, {"light": True}  # `place` lowered this process already
+        turn = Turn(resource, False, limit, begin, asked)
+        turn.nice, turn.about = 0, {"light": True}  # `place` lowered this process already
         turn.environment = {**os.environ, **spared, HELD: turn.environment[HELD]}  # so a turn asked for inside cannot wait for this one
         yield turn
 
@@ -319,7 +306,7 @@ def run(resource, command, alone, light=False):
     """Runs COMMAND once the turn at RESOURCE is this session's, with the machine to itself when ALONE, or in a place beside that turn when LIGHT; its exit code."""
     if light and (alone or resource != policy.WHOLE_MACHINE):
         raise model.Refused(f"`--light` is for a command beside the turn at {policy.WHOLE_MACHINE}, so it goes with no other resource and not with `--alone`")
-    folder = folder_of(resource)  # a wrong name told first
+    folder = folder_of(resource)
     kept, _, held = os.environ.get(HELD, "").partition(" ")
     if held:  # a command waiting inside its own turn for another would let two of them wait on each other for ever
         if held != str(folder) or alone and kept != ALONE:
@@ -335,7 +322,7 @@ def run(resource, command, alone, light=False):
 
 
 def callers(environment):
-    """ENVIRONMENT as the caller had it: uv runs this script in an environment of its own, whose Python a command would else find before the caller's."""
+    """ENVIRONMENT as the caller had it: uv runs this script in an environment of its own, whose Python a command would else find first."""
     own = environment.get("VIRTUAL_ENV")
     kept = {key: value for key, value in environment.items() if key != CALLER_VENV}
     if own and pathlib.Path(own).resolve() == pathlib.Path(sys.prefix).resolve():

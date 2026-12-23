@@ -103,16 +103,5 @@ def next_call(sandbox, cases):
 CASES = {"verb-help": verb_help, "next-call": next_call}
 
 
-def main(args):
-    if not args:
-        return replay_probe.run_every(__file__, "--case", CASES)
-    if len(args) != 2 or args[0] != "--case" or args[1] not in CASES:
-        replay_probe.refuse_call(__doc__, replay_probe.misfit(args) if args[0] != "--case" else "--case: wants a name of " + ", ".join(CASES))
-    cases = replay_probe.Cases()
-    with replay_probe.scratch("first-answer-") as work:
-        CASES[args[1]](replay_probe.Sandbox(work, [replay_probe.agent("x-manager", 1, "working")]), cases)
-    return cases.finish()
-
-
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(replay_probe.run_case(__doc__, CASES, "first-answer-", lambda work: replay_probe.Sandbox(work, [replay_probe.agent("x-manager", 1, "working")])))

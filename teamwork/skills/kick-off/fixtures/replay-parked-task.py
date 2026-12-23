@@ -2,16 +2,14 @@
 # /// script
 # requires-python = ">=3.14"
 # ///
-"""Take a root and its parts through every write of `use-board.py`, and print after each step the head of `read` and the pane's rows, numbers and urls replaced by names.
+"""Park a task by the owner's word beside a held, an asking and a waiting one, and print `ok` or `fail` per case, then `PASS` or `FAIL`.
 
-usage: replay-board-scenario.py [parked-task-owner | parked-task-orange]
+usage: replay-parked-task.py [owner | orange]
 
-Then the parked cases print `ok` or `fail` each, then `PASS` or `FAIL`; with a case name only that one runs.
-- parked-task-owner: a task the owner parked waits on their word alone, and only that word unparks it
-- parked-task-orange: the pane draws that row's mark, number and count in orange, and no other text"""
+- owner: a task the owner parked waits on their word alone, and only that word unparks it
+- orange: the pane draws that row's mark, number and count in orange, and no other text"""
 import json
 import pathlib
-import re
 import sys
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -26,14 +24,8 @@ names = {}
 def use(*argv, **options):
     done = box.python(USE, *map(str, argv), **options)
     if done.returncode:
-        sys.exit(f"replay-board-scenario: use-board.py {' '.join(map(str, argv))}: {done.stderr.strip()}")
+        sys.exit(f"replay-parked-task: use-board.py {' '.join(map(str, argv))}: {done.stderr.strip()}")
     return done.stdout.strip()
-
-
-def wrote(verb, name, *argv):
-    out = use(verb, number(name), *argv)
-    if not out.endswith(f"/{number(name)}"):
-        sys.exit(f"replay-board-scenario: use-board.py {verb} printed {out!r}, not the url of #{number(name)}")
 
 
 def text(name, body):
@@ -48,44 +40,21 @@ def number(name):
     return next(task_number for task_number, known in names.items() if known == name)
 
 
-def plain(out):
-    return re.sub(r"(#|parent: )(\d+)", lambda match: match.group(1) + names.get(int(match.group(2)), match.group(2)), re.sub(r"(?:https|(?:git\+)?file)://\S+", "<url>", out))
-
-
-def show(step):
-    print(f"step {step}")
-    for task_number, name in sorted(names.items(), key=lambda item: item[1]):
-        print(plain(use("read", task_number).split("\n\n", 1)[0]))
-    print(plain(box.python(LIST, "rows", "").stdout.rstrip()))
-
-
-def sha_of(name):
-    return re.search(r"body sha: (\w+)", use("read", number(name))).group(1)
-
-
-def body_of(name):
-    return use("read", number(name), "--body") + "\n"
-
-
-def link(name, added, why):
-    use("edit", number(name), "--body", text(f"{name}-link.md", body_of(name).rstrip("\n") + "\n" + added), "--reason", why, "--base", sha_of(name))
-
-
 PANE = HERE.parents[2] / "hooks" / "fixtures" / "replay-task-pane.ts"
-PARKED_CASES = ("parked-task-owner", "parked-task-orange")
+CASES = ("owner", "orange")
 ORANGE = "color:#ff8700 "
 
 
 def board_rows(*options):
     done = box.python(LIST, "rows", "probe", "--json", *options)
     if done.returncode:
-        sys.exit(f"replay-board-scenario: route-event.py rows: {done.stderr.strip()}")
+        sys.exit(f"replay-parked-task: route-event.py rows: {done.stderr.strip()}")
     return json.loads(done.stdout)
 
 
 def parked_cases(cases):
     global box
-    with replay_probe.scratch("board-parked-") as work:
+    with replay_probe.scratch("parked-task-") as work:
         team = ("probe-worker", "d-worker", "b-worker", "c-worker", "a-worker")
         box = replay_probe.Sandbox(work, [replay_probe.agent(name, tab) for tab, name in enumerate(team, 4)])
         filed("parked", "Probe the parked task", replay_probe.BODY)
@@ -111,7 +80,7 @@ def parked_cases(cases):
             return {"state": found["state"], "said": said(found["lines"])}, said(listed["counts"]), use("read", number("parked"))
 
         decide("owner", "hold this, do not start")
-        if cases.wanted("parked-task-owner"):
+        if cases.wanted("owner"):
             parked, summary, read = row()
             decide("", "start it now")
             started, unparked, _ = row()
@@ -141,75 +110,26 @@ def parked_cases(cases):
                   and all(done.returncode for done in refused) and answered == [("owner", False, "parked"), ("owner", True, "ready"), ("owner", False, "ready")]
                   and started == {"state": "ready", "said": "unassigned"} and "parked" not in unparked
                   and seen == {"held": ("held", " ".join([*(f"{name} idle" for name in team), "gone-worker gone"])), "asked": ("owner", "unassigned"), "waits": ("blocked", f"unassigned ← #{number('held')}")})
-            cases.step("parked-task-owner", ok, f"{parked} {summary} {read[:200]!r} started {started} {unparked} {seen} {[done.returncode for done in refused]} {answered}")
-        if cases.wanted("parked-task-orange"):
+            cases.step("owner", ok, f"{parked} {summary} {read[:200]!r} started {started} {unparked} {seen} {[done.returncode for done in refused]} {answered}")
+        if cases.wanted("orange"):
             nodes = box.run([sys.executable, "-c", f"import json, sys; sys.path.insert(0, {str(HERE.parents[2] / 'lib')!r}); import board; print(json.dumps(board.tree(None)))"])
             if nodes.returncode:
-                sys.exit(f"replay-board-scenario: the board read: {nodes.stderr.strip()}")
+                sys.exit(f"replay-parked-task: the board read: {nodes.stderr.strip()}")
             file = replay_probe.write_text(work, "nodes.json", nodes.stdout)
             drawn = box.run(["bun", str(PANE), str(file), "--styled"])
             orange = [line.removeprefix(ORANGE) for line in drawn.stdout.splitlines() if line.startswith(ORANGE)]
             own = f"#{number('parked')}"
             ok = (not drawn.returncode and orange == ["‖ 1 parked", f"‖ {own}"])
-            cases.step("parked-task-orange", ok, f"orange {orange} exit {drawn.returncode} {drawn.stderr[-200:]}")
+            cases.step("orange", ok, f"orange {orange} exit {drawn.returncode} {drawn.stderr[-200:]}")
 
 
 def main(args):
     global box
-    if len(args) > 1 or args and args[0] not in PARKED_CASES:
+    if len(args) > 1 or args and args[0] not in CASES:
         replay_probe.refuse_call(__doc__, replay_probe.misfit(args))
     cases = replay_probe.Cases(only=tuple(args))
-    if not args:
-        scenario()
     parked_cases(cases)
     return cases.finish()
-
-
-def scenario():
-    global box
-    with replay_probe.scratch("board-scenario-") as work:
-        box = replay_probe.Sandbox(work, [replay_probe.agent("probe-worker", 4)])
-        filed("root", "Probe the board root", "Probe the board by a root.\n")
-        filed("task", "Probe the board task", replay_probe.BODY)
-        show("file")
-        link("root", f"\n## Definition of done\n\n1. [task] #{number('task')} Probe the board task\n", "the task is the root's part")
-        show("part")
-        use("depend", number("root"), "--depends", number("task"))
-        show("order")
-        use("hold", number("task"), "--holders", "probe-worker")
-        show("hold")
-        asked = use("comment", number("task"), "--blocked", "which sample proves the probe", "--asks", "owner", "--option", "ok: the first", "--option", "no: the second")
-        show("ask")
-        owner, said = box.decider("owner", "use the first")
-        use("decide", number("task"), "--decision", "use the first sample", *said, "--answers", asked, **owner)
-        show("answer")
-        use("edit", number("task"), "--body", text("edit.md", body_of("task").replace("Do it.", "Do it twice.")), "--reason", "probe the body edit", "--base", sha_of("task"))
-        show("edit")
-        lock = box.repository / ".git" / "teamwork" / "store.git" / "refs" / "teamwork-blackboard.lock"
-        lock.write_text("")
-        locked = box.python(USE, "resolve", str(number("task")), "--summary", "probe landed")
-        lock.unlink()
-        if not locked.returncode or locked.stdout.strip():
-            sys.exit(f"replay-board-scenario: a refused resolve exited {locked.returncode} and printed {locked.stdout.strip()!r}")
-        wrote("resolve", "task", "--summary", "probe landed")
-        show("resolve-task")
-        late = box.python(USE, "hold", str(number("task")), "--holders", "late-worker")
-        if late.returncode != 2 or "is closed, so no one holds it" not in late.stderr:
-            sys.exit(f"replay-board-scenario: a hold on a closed task exited {late.returncode}: {late.stderr.strip()!r}")
-        wrote("title", "root", "--title", "Probe the board again")
-        show("retitle")
-        wrote("reopen", "root")
-        show("reopen")
-        filed("follow-up", "Probe the board follow-up", replay_probe.BODY)
-        link("root", f"2. [task] #{number('follow-up')} Probe the board follow-up\n", "a follow-up part")
-        show("part-again")
-        use("resolve", number("follow-up"), "--summary", "follow-up landed")
-        show("resolve-again")
-        filed("stopped", "Probe the board stop", replay_probe.BODY)
-        use("resolve", number("stopped"), "--summary", "not needed", "--not-planned")
-        show("stop")
-        stored = {name: json.loads(box.store("show", f"refs/teamwork-blackboard:{task_number}/task.json"))["state"] for task_number, name in names.items()}
-        print("stored states: " + ", ".join(f"{name} {state}" for name, state in sorted(stored.items())))
 
 
 if __name__ == "__main__":

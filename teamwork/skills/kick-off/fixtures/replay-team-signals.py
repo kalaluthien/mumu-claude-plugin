@@ -79,11 +79,7 @@ class Team:
         return done.stdout.strip().splitlines()[0]
 
     def file(self, title, parent=None, holder=None, scope="w"):
-        body = replay_probe.write_text(self.work, "body.md", "Carry the change.\n")
-        number = self.use("w-manager", "file", "--title", title, "--body", body, *(("--parent", parent) if parent else ("--scope", scope))).rsplit("/", 1)[-1].removesuffix(".json")
-        if holder:
-            self.use("w-manager", "hold", number, "--holders", holder)
-        return number
+        return self.sandbox.task(title, *(("--parent", parent) if parent else ("--scope", scope)), holders=holder, body="Carry the change.\n", pane=self.panes["w-manager"])
 
     @contextlib.contextmanager
     def heartbeats(self, label, **variables):
@@ -273,11 +269,7 @@ class Uneven:
             self.write(name, [record for start in range(since, 0, -20) for record in turn(start, start - 20 * percent / 100)])
 
     def file(self, title, holder=None, body="Do it.\n", parent=None):
-        path = replay_probe.write_text(self.work, "body.md", body)
-        number = self.use("w-manager", "file", "--title", title, "--body", path, *(("--parent", parent) if parent else ("--scope", "w"))).rsplit("/", 1)[-1].removesuffix(".json")
-        if holder:
-            self.use("w-manager", "hold", number, "--holders", holder)
-        return number
+        return self.sandbox.task(title, *(("--parent", parent) if parent else ("--scope", "w")), holders=holder, body=body, pane=self.panes["w-manager"])
 
     @contextlib.contextmanager
     def heartbeat(self, label):

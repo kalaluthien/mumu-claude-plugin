@@ -266,9 +266,8 @@ def alone_case(cases, plugin):
     cases.step("core-alone", first and not lost and "same operations" in first, lost or first)
 
 
-def main(args):
-    if args:
-        replay_probe.refuse_call(__doc__, replay_probe.misfit(args))
+def main():
+    replay_probe.no_words(__doc__)
     if missing := [name for name in MODULES if not (PLUGIN / name).exists()]:
         return replay_probe.fail(f"no policy module {', '.join(missing)}")
     import policy
@@ -292,4 +291,4 @@ def main(args):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(main())

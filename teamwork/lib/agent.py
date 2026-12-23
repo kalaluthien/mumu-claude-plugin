@@ -15,7 +15,6 @@ import policy
 import rules
 import shell
 
-IDLE_HOURS = 0.5  # a pause inside a session longer than this is an idle gap: the session waited, nothing restarted
 STEERING = pathlib.Path(__file__).resolve().parents[1] / "skills" / "kick-off" / "assets" / "handoff-worker-prompt.md"
 KIND = "claude"
 # claude.ai connectors serve no teamwork role, and their tool list costs ~5k tokens every turn
@@ -55,6 +54,10 @@ def own_id():
     return os.environ.get("CLAUDE_CODE_SESSION_ID")
 
 
+def is_claude(program):
+    return os.path.basename(program) == KIND
+
+
 def own_transcript():
     return transcript_of(own_id())
 
@@ -75,7 +78,7 @@ def nearest():
     at = os.getppid()
     while at in processes and at > 1:
         parent, words = processes[at]
-        if os.path.basename(words[0]) == KIND:
+        if is_claude(words[0]):
             return at, words
         at = parent
     return None, None
@@ -98,7 +101,7 @@ def titles(transcript):
         lines = pathlib.Path(transcript or "").read_text(errors="replace").splitlines()
     except OSError:
         return []
-    return [json.loads(line).get("customTitle") for line in lines if line.startswith('{"type":"custom-title"')]
+    return [kept_line(line).get("customTitle") for line in lines if line.startswith('{"type":"custom-title"')]
 
 
 def named(name, transcript):
@@ -273,7 +276,7 @@ def spent(steps, start, end):
     return found
 
 
-def seconds(elapsed):
+def elapsed_seconds(elapsed):
     """The seconds of a `ps` time, `[[dd-]hh:]mm:ss[.ss]`."""
     days, _, clock = elapsed.rpartition("-")
     return int(days or 0) * 86400 + sum(float(field) * 60 ** place for place, field in enumerate(reversed(clock.split(":"))))
@@ -286,7 +289,7 @@ def runs(session_ids):
     processes, group_of, children = {}, {}, {}
     for fields in (line.split(None, 5) for line in listing.split("\n")):
         if len(fields) == 6 and all(field.isdigit() for field in fields[:3]) and re.fullmatch(r"(\d+-)?(\d+:)?\d+:\d+", fields[3]) and re.fullmatch(r"[\d:.]+", fields[4]):
-            processes[int(fields[0])] = (int(fields[1]), seconds(fields[3]), seconds(fields[4]), fields[5])
+            processes[int(fields[0])] = (int(fields[1]), elapsed_seconds(fields[3]), elapsed_seconds(fields[4]), fields[5])
             group_of[int(fields[0])] = int(fields[2])
     for pid, (parent, *_) in processes.items():
         children.setdefault(parent, []).append(pid)
@@ -299,7 +302,7 @@ def runs(session_ids):
     def served(pid):
         while pid in processes:
             parent = processes[pid][0]
-            if os.path.basename(processes.get(parent, ("",))[-1].split(" ", 1)[0]) == KIND:
+            if is_claude(processes.get(parent, ("",))[-1].split(" ", 1)[0]):
                 return not any(f" CLAUDE_PID={parent} " in (line := processes[member][3] + " ") and " CLAUDE_CODE_EXECPATH=" in line for member in tree(pid))
             pid = parent
     found = {sid: [] for sid in session_ids}
@@ -323,33 +326,23 @@ def without_heartbeat(session_ids):
 
 def remote_control(session_id):
     """Whether the live session record of SESSION_ID names a bridge session, which Claude Code writes while Remote Control is connected."""
-    for path in (shell.config_folder() / "sessions").glob("*.json") if session_id else ():
-        record = kept(path)
-        if record.get("sessionId") == session_id:
-            return bool(record.get("bridgeSessionId"))
-    return False
+    return bool(session_id) and any(record.get("bridgeSessionId") for record in live_records() if record.get("sessionId") == session_id)
 
 
-def restart_summaries(root, names=None):
-    """One summary per project folder and session name, of NAMES or every name: a session is a transcript named by its `agent-name` record, a restart a
-    further one of the same name in the same folder."""
+def session_times(root):
+    """The (first, last) times of each transcript below ROOT, a list per project folder and name its `agent-name` record gives, so a further one is a restart."""
     found = collections.defaultdict(list)
     for path in pathlib.Path(root).glob("*/*.jsonl"):
         names_in, stamps = set(), []
         for line in path.read_text(errors="replace").splitlines():
-            try:
-                record = json.loads(line) if '"agent-name"' in line or '"timestamp"' in line else {}
-            except ValueError:
-                continue
+            record = kept_line(line) if '"agent-name"' in line or '"timestamp"' in line else {}
             if record.get("type") == "agent-name":
                 names_in.add(record.get("agentName"))
             elif record.get("type") in ("user", "assistant") and record.get("timestamp"):
                 stamps.append(rules.parse_time(record["timestamp"]))
-        stamps.sort()
-        idle = sum((later - earlier).total_seconds() / 3600 > IDLE_HOURS for earlier, later in zip(stamps, stamps[1:]))
         for name in names_in if stamps else ():
-            found[(path.parent.name, name)].append((stamps[0], stamps[-1], idle))
-    return [rules.restart_summary(project, name, sorted(sessions)) for (project, name), sessions in sorted(found.items()) if names is None or name in names]
+            found[(path.parent.name, name)].append((min(stamps), max(stamps)))
+    return list(found.values())
 
 
 @dataclasses.dataclass(frozen=True)
@@ -435,9 +428,9 @@ Process = collections.namedtuple("Process", "pid words session folder")  # a `cl
 def processes():
     listed = shell.run(["ps", "-ww", "-A", "-o", "pid=,command="], capture_output=True).stdout.decode(errors="replace").split("\n")
     words = {int(pid): command.split() for pid, _, command in (line.strip().partition(" ") for line in listed) if pid.isdigit()}
-    records = {record.get("pid"): record for record in (kept(path) for path in (shell.config_folder() / "sessions").glob("*.json"))}  # a record outlives a killed process
+    records = {record.get("pid"): record for record in live_records()}
     return [Process(pid, called, records.get(pid, {}).get("sessionId"), records.get(pid, {}).get("cwd")) for pid, called in words.items()
-            if called and os.path.basename(called[0]) == KIND]
+            if called and is_claude(called[0])]
 
 
 def kept_name(session_id):
@@ -449,19 +442,28 @@ def names_folder():
     return shell.config_folder() / "teamwork" / "session-names"
 
 
+def keep_name(session_id, name, process):
+    names_folder().mkdir(parents=True, exist_ok=True)
+    (names_folder() / f"{session_id}.json").write_text(json.dumps({"name": name, "process": process}))
+
+
 def kept(path):
     try:
-        record = json.loads(path.read_text())
-    except (OSError, ValueError):
+        return kept_line(path.read_text())
+    except OSError:
         return {}
-    return record if isinstance(record, dict) else {}
+
+
+def live_records():
+    """What Claude Code keeps of each session's process, one of a killed process too."""
+    return [kept(path) for path in (shell.config_folder() / "sessions").glob("*.json")]
 
 
 def writer():
     """This session as a `model.Writer`: the name it was started with, else the one `record_name` kept for its id, never one a flag or a `/rename` gives,
     and what a person typed into it; a one-shot run is typed by the session that started it, never by a person."""
     session_id = own_id()
-    name = started_name() or (kept(names_folder() / f"{session_id}.json").get("name") if session_id else None)
+    name = started_name() or (kept_name(session_id) if session_id else None)
     return model.Writer(name, model.strict_role(name), tuple(typed(own_transcript())) if interactive() else ())
 
 
@@ -484,8 +486,7 @@ def record_name(name):
     if had and role != had:
         raise ValueError(f"this session is a {had}, and {name} would make it {'a ' + role if role else 'one of no role'}; a session keeps the role it started with")
     if session_id := own_id():
-        names_folder().mkdir(parents=True, exist_ok=True)
-        (names_folder() / f"{session_id}.json").write_text(json.dumps({"name": name, "process": nearest()[0]}))
+        keep_name(session_id, name, nearest()[0])
 
 
 def keep_started(session_id, source):
@@ -493,14 +494,13 @@ def keep_started(session_id, source):
     name kept already, and a `clear`, which gives a new id, takes its process's last, which a `rename` may have changed since the start."""
     if not session_id:
         return
-    path, process = names_folder() / f"{session_id}.json", nearest()[0]
-    name = kept(path).get("name") if source == "compact" else None
+    process = nearest()[0]
+    name = kept_name(session_id) if source == "compact" else None
     if source == "clear":
         earlier = (kept(other) for other in sorted(names_folder().glob("*.json"), key=lambda other: other.stat().st_mtime, reverse=True))
         name = next((record.get("name") for record in earlier if process and record.get("process") == process), None)
-    if name := name or started_name() or kept(path).get("name"):  # written again at each start, so a later `clear` finds it by the process
-        names_folder().mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({"name": name, "process": process}))
+    if name := name or started_name() or kept_name(session_id):  # written again at each start, so a later `clear` finds it by the process
+        keep_name(session_id, name, process)
 
 
 def steering(keys):

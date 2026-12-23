@@ -20,28 +20,21 @@ usage: use-board.py status
 usage: use-board.py scope [<manager-name>]
 usage: use-board.py estimate <task>... [--restarts <n>] [--wait <name>=<hours>]...
 
-`--repository <folder>` on any verb names the checkout whose board it acts on, a relative file read from it. `<task>` is a number, `#n` or this board's
-url; `<names>` and `<numbers>` split by spaces, `""` for none. A write prints its url; a refused one posts nothing, exits 2 and names the fix, the grammar
-being references/task-grammar.md. The script writes each keyword line, so `--text` holds only what follows it; a bare `--blocked`
-or `--reported` takes its line from the first line of `--text`. `read --since <k>` prints only the records after `comment-<k>`, `<k>` a number or that record's url.
-`--tier` records the tier a worker of the task runs at, which `use-session.py start` then uses, with the reason that answers the test of references/policy-manager.md; it goes up one tier at a time.
-`--typed-in` names the session, by its name or id, of the manager or worker where the owner typed or picked the words when that is not this one; its transcript is held to the same test, and the record keeps its id.
-A `comment` or `decide` on several tasks, or on `--every-root`, the open roots of the manager's folder, posts on all or none. The heartbeat of each holder prints the record,
-a decision also to the holders of the parts below; a `tell <name>` line names a holder with no heartbeat, the only one to message.
+`--repository <folder>` on any verb names the checkout whose board it acts on, a relative file read from it. `<task>` is a number, `#n` or this board's url; `<names>` and `<numbers>` split by spaces, `""` for none.
+A write prints its url; a refused one posts nothing, exits 2 and names the fix by references/task-grammar.md. The script writes each keyword line, so `--text` holds only what follows it.
+`read --since <k>` prints only the records after `comment-<k>`, `<k>` a number or that record's url.
+`comment --blocked` or `comment --reported` with no words takes its line from the first line of `--text`.
+`comment` or `decide` on several tasks, or `decide --every-root` on the open roots of the manager's folder, posts on all or none. Each holder's heartbeat prints the record, a decision also to the holders of the parts below; a `tell <name>` line names a holder with no heartbeat, the only one to message.
+`decide --tier` records the tier a worker of the task runs at, for `use-session.py start`, with the reason that answers the test of references/policy-manager.md; it goes up one tier at a time.
+`decide --typed-in` names the session, by name or id, of the manager or worker where the owner typed or picked the words, when it is not this one; its transcript is held to the same test.
 `resolve --not-planned` names each open task that waits on what it stopped, with the call that frees it.
-`file` puts a task in `--scope`, in the parent's folder with `--parent`, else in the manager's project folder or the root; numbers are unique across the repository, and a url
-without `teamwork/store.git/` opens its task too.
-A clone, fetch or push of the repository leaves the board behind: copy it by pushing `refs/teamwork-blackboard` of `<git common dir>/teamwork/store.git` to a
-remote's `refs/boards/teamwork`, and fetching that back into a bare `store.git` there. Never remove a `teamwork-blackboard.lock`: it keeps sessions on older code from
-writing to the board's old place; such a session runs the live checkout's script instead.
-`status` prints the open tasks, a manager's project's alone in its session, as a tree: a task waiting on no open task is a root, and each other sits under
-the last task it waits on; then the live workers.
-`recall` prints the 10 earlier tasks most related to the words and to each path's history, best first, with their first records. `additions` prints
-the owner's decisions on a task that no body edit folded in yet, and its body sha. `scope` prints the folder a manager's roots are filed in, `--scope`'s
-value, this session's when no name is given. `estimate` prints each task's p10-p90 hours from past tasks of its first label (every past task when fewer
-than 5 share it), then a bootstrap total plus `--restarts` at a restart's median cost and each `--wait`.
-`file`, `edit`, `title` and `decide` refuse a write that breaks a plain words cap: a `--title` holds at most {TITLE_CHARS} characters; a body's summary line (its first paragraph), a `--decision`
-and a criterion name at most {SENTENCE_WORDS} words and {SENTENCE_BREAKS} `,`, `;` or `:`, a criterion name at least {SENTENCE_MIN_WORDS} words; none names a task by its `#n`."""
+`file` puts a task in `--scope`, in the parent's folder with `--parent`, else in the manager's project folder or the root; numbers are unique across the repository, and `read` opens a url without `teamwork/store.git/` too.
+`status` prints the open tasks, in a manager's session its project's alone, as a tree, each under the last task it waits on; then the live workers. A clone, fetch or push leaves the board behind: `status` elsewhere needs `refs/teamwork-blackboard` of `<git common dir>/teamwork/store.git` pushed to a remote's `refs/boards/teamwork` and fetched back into a bare `store.git`.
+`recall` prints the 10 earlier tasks most related to the words and to each path's history, best first, with their first records.
+`additions` prints the owner's decisions no body edit folded in yet, and the body sha.
+`scope` prints the folder a manager's roots are filed in, this session's with no name.
+`estimate` prints each task's p10-p90 hours from past tasks of its first label (every past task when fewer than 5 share it), then a total plus `--restarts` at a restart's median cost and each `--wait`.
+`file`, `edit`, `title` and `decide` refuse a write that breaks a plain words cap: a `--title` holds at most {TITLE_CHARS} characters; a body's first paragraph, a `--decision` and a criterion name at most {SENTENCE_WORDS} words and {SENTENCE_BREAKS} `,`, `;` or `:`, a criterion name at least {SENTENCE_MIN_WORDS} words; none names a task by its `#n`."""
 import collections
 import difflib
 import math
@@ -468,7 +461,7 @@ def estimate(options):
             print(f"#{number}\t-\t-\t0\tno past task")
     extra = 0.0
     if options.restarts:
-        each = rules.restart_hours(agent.restart_summaries(shell.config_folder() / "projects"))
+        each = rules.restart_hours(agent.session_times(shell.config_folder() / "projects"))
         if each is None:
             raise LookupError("no restart is recorded, so its hours are unknown; pass --wait instead")
         extra += options.restarts * each

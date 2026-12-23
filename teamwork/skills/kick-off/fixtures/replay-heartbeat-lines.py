@@ -62,11 +62,7 @@ class Team:
             sys.exit(f"replay-heartbeat-lines: decide: {done.stderr.strip()}")
 
     def file(self, title, holder=None, depends=(), text="Probe the heartbeat.\n"):
-        body = replay_probe.write_text(self.work, "body.md", text)
-        number = self.use("file", "--title", title, "--body", body, "--depends", " ".join(depends)).rsplit("/", 1)[-1].removesuffix(".json")
-        if holder:
-            self.use("hold", number, "--holders", holder)
-        return number
+        return self.sandbox.task(title, "--depends", " ".join(depends), holders=holder, body=text, pane="w1:p1")
 
     def herdr(self, read=""):
         """A herdr that runs READ, a shell line, before it passes each call to the fake herdr."""

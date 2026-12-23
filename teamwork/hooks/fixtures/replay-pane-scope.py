@@ -20,12 +20,8 @@ USE_BOARD = ROOT / "skills" / "kick-off" / "scripts" / "use-board.py"
 LISTER = ROOT / "hooks" / "route-event.py"
 
 
-def main(args):
-    if {"-h", "--help"} & set(args):
-        print(__doc__)
-        return 0
-    if args:
-        replay_probe.refuse_call(__doc__, replay_probe.misfit(args))
+def main():
+    replay_probe.no_words(__doc__)
     cases = replay_probe.Cases("pane scope")
     with replay_probe.scratch("pane-scope-") as work:
         agents = [replay_probe.agent("top-manager", 1, "working"), replay_probe.agent("a-worker", 2, "working"), replay_probe.agent("b-worker", 3, "working")]
@@ -55,4 +51,4 @@ def main(args):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(main())

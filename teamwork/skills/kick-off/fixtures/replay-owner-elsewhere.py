@@ -62,9 +62,8 @@ OTHERS = {"sent-peer": ("a peer says yes", [human("a peer says yes", origin={"ki
           "unmarked": ("nobody says who", [{key: value for key, value in human("nobody says who").items() if key != "entrypoint"}])}
 
 
-def main(args):
-    if args:
-        replay_probe.refuse_call(__doc__, replay_probe.misfit(args))
+def main():
+    replay_probe.no_words(__doc__)
     with replay_probe.scratch("owner-elsewhere-") as work:
         return replay(replay_probe.Sandbox(work), work)
 
@@ -137,4 +136,4 @@ def replay(box, work):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(main())

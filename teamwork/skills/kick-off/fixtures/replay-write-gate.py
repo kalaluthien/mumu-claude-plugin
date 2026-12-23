@@ -73,9 +73,8 @@ OTHERS = {kind: (words := f"ship the probe today, says the {kind}", row(words)) 
     "unmarked": lambda words: queued([text_block(words)], humanTurn=None, fromConnector=True)}.items()}
 
 
-def main(args):
-    if args:
-        replay_probe.refuse_call(__doc__, replay_probe.misfit(args))
+def main():
+    replay_probe.no_words(__doc__)
     with replay_probe.scratch("write-gate-") as work:
         return replay(replay_probe.Sandbox(work), work)
 
@@ -245,4 +244,4 @@ def replay(box, work):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(main())

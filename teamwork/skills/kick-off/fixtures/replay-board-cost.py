@@ -16,7 +16,6 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "lib"))
 import replay_probe  # noqa: E402
-import shell  # noqa: E402
 
 USE = pathlib.Path(__file__).resolve().parents[1] / "scripts" / "use-board.py"
 TASKS = 60
@@ -90,9 +89,8 @@ else:
     print(json.dumps([before, board.parent_of(11)]))"""
 
 
-def main(args):
-    if args:
-        shell.refuse(__doc__, f"replay-board-cost.py: unexpected argument {args[0]}")
+def main():
+    replay_probe.no_words(__doc__)
     with replay_probe.scratch("board-cost-") as work:
         return replay(replay_probe.Sandbox(work))
 
@@ -117,4 +115,4 @@ def replay(box):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(main())

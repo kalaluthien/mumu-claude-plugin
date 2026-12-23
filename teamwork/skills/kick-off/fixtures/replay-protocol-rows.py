@@ -102,12 +102,8 @@ def check(name, problems):
     return not problems
 
 
-def main(args):
-    if {"-h", "--help"} & set(args):
-        print(__doc__)
-        return 0
-    if args:
-        replay_probe.refuse_call(__doc__, replay_probe.misfit(args))
+def main():
+    replay_probe.no_words(__doc__)
     holds = check("the protocol, its playbooks, adapters and scripts name the same operations", mismatches(SKILL))
     wanted = {"board `mute`: no playbook names it", "board `phantom`: no playbook names it", "board `ghost`: no playbook names it", "landing-git.md `wander`: no operation of the landing port",
               "use-board.py `drift`: no row of board-git.md calls it", "use-board.py `stray`: no row of board-git.md calls it",
@@ -125,4 +121,4 @@ def main(args):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(main())

@@ -130,9 +130,9 @@ def look(number, reason, to=None):
 
 
 def taken(plan):
-    """The places whose work a stop hands on: those it keeps, else what an earlier stop of this task kept of a worker that went on with other work since."""
+    """The places whose work a stop hands on: those it keeps, else all that earlier stops of this task kept of a worker that went on with other work since."""
     return ([place for place in plan.places if not place.apart]
-            or [place for place in plan.places if place.name in plan.gone and (place.kept or place.snapshot and not place.stale)])
+            or [place for place in plan.places if place.name in plan.gone and (place.kept or place.snapshot)])
 
 
 def successor(plan, to, chosen):
@@ -347,7 +347,9 @@ def fold(options):
     holder = " and ".join(name for name in (model.holder_values(into) or [()])[-1] if name != model.PARK_HOLDER)
 
     def onward():
-        merges = [f"`git merge {place.start()}`" for place in taken(plan)]
+        # of each worktree what stands there, else the last state kept of it, since an earlier one would bring back what the worker took out
+        last = {stopping.snapshot_title(place.tree) if place.tree else place.snapshot or place.branch: place for place in sorted(taken(plan), key=lambda place: bool(place.tree))}
+        merges = [f"`git merge {place.start()}`" for place in last.values()]
         found = holder or "that worker"
         return (("once the owner lets that task go on, " if model.status(into).parked else "")
                 + ("" if holder else f"the manager gives {into['url']} a worker by `use-board.py decide {options.into} --decision <why> --holders <name> --tier \"<tier>: <reason>\"`, then starts it by `use-session.py start` with the arguments"

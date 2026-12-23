@@ -28,13 +28,8 @@ POLLS = 2000
 WAIT = 1  # shorter than the polls a case watches, or `busy` and `manager` pass with nothing tried
 
 
-def main(args):
-    if {"-h", "--help"} & set(args):
-        print(__doc__)
-        return 0
-    if args:
-        print(__doc__, file=sys.stderr)
-        return 2
+def main():
+    replay_probe.no_words(__doc__)
     cases = replay_probe.Cases("worker resume")
     with replay_probe.scratch("worker-resume-") as work:
         manager, worker = replay_probe.agent("r-manager", 1, "working"), replay_probe.agent("r-worker", 2, "working")
@@ -48,7 +43,7 @@ def main(args):
             return run(pane, *argv).stdout.strip()
 
         def task(title):
-            number = use("w1:p1", "file", "--title", title, "--body", replay_probe.write_text(work, "body.md", "Wait for the owner.\n"), "--scope", "r").rsplit("/", 1)[-1].removesuffix(".json")
+            number = sandbox.task(title, "--scope", "r", body="Wait for the owner.\n", pane="w1:p1")
             use("w1:p1", "decide", number, "--decision", "r-worker holds this.", "--holders", "r-worker")
             return number
 
@@ -129,4 +124,4 @@ def main(args):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(main())

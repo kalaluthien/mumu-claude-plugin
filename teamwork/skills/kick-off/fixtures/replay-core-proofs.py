@@ -102,8 +102,6 @@ REF, CHANGES = "refs/teamwork-blackboard", "refs/teamwork-changes"
 KEYWORD = re.compile(r"^(BLOCKED|DECIDED|REPORTED):")
 FENCE = re.compile(r"^```(teamwork|decision)[ \t]*\n(.*?)^```", re.M | re.S)
 STORED = re.compile(r"(?:^|refs/teamwork-blackboard/(?:.*/)?)(\d+)(?:#comment-(\d+))?$")
-CITES = re.compile(r"\((?:#|task )(\d{1,18})\)")
-TASK_URL = re.compile(r"refs/teamwork-blackboard/(?:[^\s#);,]*/)?(\d{1,18})\b")
 MERGE_LINE = "Teamwork-Merge:"
 OWN_KEYS = {"kind", "line", "text", "author", "created", "ref"}
 MIGRATION_PATHS = 20  # a session's write touches a handful of files; a migration rewrites the board
@@ -313,10 +311,6 @@ def board_trace(common):
                     events.append(made)
                 known["comments"][index] = (form, blob)
     return events
-
-
-def cited(entry):
-    return sorted({int(number) for number in CITES.findall(entry["title"]) or TASK_URL.findall(entry["body"])[:1]})
 
 
 def change_trace(common, store):

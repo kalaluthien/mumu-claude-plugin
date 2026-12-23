@@ -14,37 +14,18 @@ usage: run-criteria.py since <sha> <task | body-file>
 usage: run-criteria.py sample <n>=<sample-file>... <body-file>
 
 A task is its number, `#n` or url, read from the board of the checkout `--repository <folder>` names, else of the current one; a body file is read from that folder.
-Each check runs in that checkout's root, a stderr line naming it when the call started in another checkout, or in a copy of it, killed with its process
-group past {CHECK_SECONDS} s, which is a `fail`; in a copy, mise trusts the copy's `mise.toml` and `CARGO_TARGET_DIR` is unset, so each copy builds in its own `target/`. A run ended by SIGTERM or
-SIGHUP kills its checks, removes its `run-criteria-*` temporary folders and exits 128 plus the signal's number; each run first removes those of a dead run.
-
-`lint` prints `<position>: <defects>` per criterion or line of the body's form task-grammar.md refuses, then each defect's fix once, and a `write: <defect>`
-line for each defect `use-board.py file` would refuse in the body, in `--title`, or `edit` in `--reason`; exit 1 on any but `no covers`, a warning.
-`run` prints `REPORTED: criteria at <sha>` and a row per criterion: `pass` or `fail` for a `[check]` in the scenario form (exit 0, last line `PASS`, no line
-`FAIL` or opening `fail `), `unclear` for one in no scenario form, one printing a line that opens `UNCLEAR:`, as a project's tool does when it could not
-judge, or one saying `slot: <command in a code span>` whose command, the project's test that the caller holds a scarce resource, exits non-zero, so the
-check never starts outside that slot, `judged` for a `[score]`; its `sha-256` keys the criterion's kind, name and details. Then
-`BLOCKED due: <name>` for a criterion that failed {SAME_FAILS} times with the same output, this run and the task's earlier tables together, `added or reworded since the first table: <n>` and
-`dropped since the first table: <n>` against the task's first table; exit 1 on any `fail`.
-A live check, whose first pipe stage alone runs `claude -p` and which says `watches: <path>...`, saves that stage's output in the git common dir's
-`teamwork/live/`, keyed by the stage and the watched files, and runs the later stages on it, so a fix to them replays it; each new session counts toward the
-task's `decide --live-runs <n>`, else {LIVE_RUNS}, per worktree; at the cap the check is not run and `BLOCKED due: live runs` follows.
-`base` runs each `[check]` in an export of the base, `--ref` else the first of `origin/HEAD`, `origin/main`, `main`: `base ok` when its last line is `FAIL`, or
-every output line says a file the export lacks is missing, `wrong base` otherwise, `unclear` for a git check, since the export has no `.git`, or as `run` says; exit 1 on any
-`wrong base`. It never fetches.
-`sweep` runs the `[check]`s passing in a clone of the head, then reverts each file the change made from the merge base, and each hunk of a file whose
-revert some check needs, and prints `<file>:<line>: unneeded hunk` for each revert no check fails, exit 1 on any; `--since <sha>` reverts only the hunks
-a line of which changed since that sha. A Markdown hunk is left to the judge. A check saying `paid: <n>` runs at most n times, its head run among them,
-and a live check at most up to the cap; a revert only such a check could judge prints `<file>:<line>: not swept by <n>`.
-A sweep stopped at any moment keeps each pass or fail a check gave, and the same sweep started again, of the same checkout, head, merge base, options, criteria and
-sweep code, takes those and sees the refs the stopped one saw; a check that timed out, was killed, was unclear or starts a session runs again, and so does a finished sweep.
-`progress` is for whoever wonders whether to wait: it prints what each `run`, `base`, `sweep` and whole check of this repository did, runs now and has left, one
-stopped within the last day called partial, and disturbs none.
-`since` prints `<n>: judge again` with the parts that changed since the sha, or `<n>: unchanged since <sha>: keep its verdict`, for each criterion by the
-parts its `covers:` names, a path, a folder or `<path>#<section>`, a section being a Markdown heading's anchor; a criterion naming none is judged again,
-and when every one names some, each changed line none covers prints `<file>:<line>: covered by no criterion`.
-`sample` runs criterion n at the head with its first pipe stage replaced by `cat <sample-file>`: `pass ok` when it passes, `wrong pass` when it does
-not, `unclear` with no sample, a first stage it cannot split surely, the row naming which and the character, or as `run` says; exit 1 on any `wrong pass`."""
+Each check runs in that checkout's root, or in a copy of it, and is killed with its process group past {CHECK_SECONDS} s, which is a `fail`; in a copy `CARGO_TARGET_DIR` is unset, so each builds in its own `target/`. A stopped call kills its checks and removes its temporary folders.
+`lint` prints `<position>: <defects>` per criterion or line of the body's form task-grammar.md refuses, each defect's fix once, and a `write: <defect>` line for each that `use-board.py file` would refuse in the body or `--title`, or `edit` in `--reason`; exit 1 on any but `no covers`, a warning.
+`run` prints `REPORTED: criteria at <sha>` and a row per criterion: `pass` or `fail` for a `[check]` in the scenario form (exit 0, last line `PASS`, no line `FAIL` or opening `fail `), `judged` for a `[score]`, `unclear` for one in no scenario form or printing a line that opens `UNCLEAR:`. `run` also calls `unclear`, and never starts, a check saying `slot: <command in a code span>` whose command, a test that the caller holds a scarce resource, exits non-zero.
+`run` then prints `BLOCKED due: <name>` for a criterion that failed {SAME_FAILS} times with the same output, the task's earlier tables counted, and how many criteria were `added or reworded` or `dropped since the first table`; exit 1 on any `fail`. `run` keys a criterion's kind, name and details by its `sha-256`.
+`run` saves the first pipe stage of a live check, one that runs `claude -p` in that stage alone and says `watches: <path>...`, and replays it until the stage or a watched file changes. `run` counts each new session toward the task's `decide --live-runs <n>`, else {LIVE_RUNS}, per worktree; at the cap the check does not run and `BLOCKED due: live runs` follows.
+`base` runs each `[check]` in an export of the base, `--ref` else the first of `origin/HEAD`, `origin/main`, `main`, and never fetches: `base ok` when its last line is `FAIL`, or every output line says a file the export lacks is missing, `wrong base` otherwise, `unclear` for a git check, as the export has no `.git`, or as `run` says; exit 1 on any `wrong base`.
+`sweep` runs the `[check]`s that pass in a clone of the head, then reverts each file the change made and each hunk of a file some check needs, and prints `<file>:<line>: unneeded hunk` for each revert no check fails, exit 1 on any. `sweep --since <sha>` reverts only the hunks changed since that sha. `sweep` leaves a Markdown hunk to the judge.
+`sweep` runs a check saying `paid: <n>` at most n times, its head run among them, and a live check up to its cap; a revert only such a check could judge prints `<file>:<line>: not swept by <n>`.
+`sweep`, started again after a stop on the same head, base, options and criteria, goes on from each pass or fail it kept.
+`progress` prints what each `run`, `base`, `sweep` and whole check of this repository did, runs now and has left, one stopped within the last day as partial, and disturbs none.
+`since` prints `<n>: judge again` with the parts of its `covers:` that changed since the sha, or `<n>: unchanged since <sha>: keep its verdict`; a part is a path, a folder or `<path>#<section>`, a Markdown heading's anchor. `since` has a criterion with no `covers:` judged again, and when every one has it, prints `<file>:<line>: covered by no criterion` for each changed line outside them.
+`sample` runs criterion n at the head with its first pipe stage replaced by `cat <sample-file>`: `pass ok` when it passes, `wrong pass` when it does not, `unclear` with no sample or a first stage it cannot split surely, or as `run` says; exit 1 on any `wrong pass`."""
 import concurrent.futures
 import contextlib
 import hashlib
@@ -76,8 +57,9 @@ shell.require_values()
 __doc__ = __doc__.format(CHECK_SECONDS=policy.CHECK_SECONDS, LIVE_RUNS=policy.LIVE_RUNS, SAME_FAILS=policy.SAME_FAILS)
 HEADER = f"{model.INFORM}: {model.CRITERIA_REPORT}"
 CELL = 160
+NO_FORM = "no `[check]` in the scenario form"
 CAPPED = "live-run cap of {} reached"
-# only a program that runs the missing file says so, while a read of it names its own program first
+# only a program that runs the missing file says so; a read of it names its own program first
 MISSING_FILE = re.compile(r"can't open file '(?P<python>[^']+)': \[Errno 2\]|^(?:ba|z)?sh(?:: line \d+)?: (?P<shell>[^:]+): No such file or directory$"
                           r'|^error: Module not found "(?P<bun>[^"]+)"$')
 HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
@@ -91,7 +73,6 @@ def git(*argv, cwd=None):
 
 
 def commit(text):
-    """The full sha of the commit TEXT names here."""
     found = git("rev-parse", "--verify", "--quiet", f"{text}^{{commit}}")
     if not found:
         raise ValueError("names no commit here; fetch it first")
@@ -121,8 +102,7 @@ def sample_of(text):
 
 
 def run(command, cwd):
-    """(exit status, or None past policy.CHECK_SECONDS, and stdout and stderr as one text) of COMMAND in bash; its process group is killed when it ends, so a
-    process it left in the group never outlives it. It takes a place on the machine first, so its time starts after the wait."""
+    """(exit status, or None past policy.CHECK_SECONDS, stdout and stderr as one text) of COMMAND in bash. It takes a place on the machine first, so its time starts after the wait."""
     with turns.place("run-criteria.py", ending.is_set) as environment:
         return run_placed(command, cwd, {**os.environ, **environment})
 
@@ -145,15 +125,15 @@ def run_placed(command, cwd, environment):
     return status, out.strip()
 
 
-running, ending = set(), threading.Event()  # the checks' process groups, which a signal ending the run kills
-kept_run = []  # the progress.Run of this call, which a signal marks as stopped
+running, ending = set(), threading.Event()
+kept_run = []
 STARTED = os.getcwd()  # before `--repository` moves the process
 
 
 def end(number, _frame):
-    """Kill each running check, then unwind by SystemExit, so each `with` block removes its temporary folder and the pool starts no queued job."""
+    """Kills each running check, then unwinds by SystemExit, so each `with` block removes its temporary folder and the pool starts no queued job."""
     for each in (signal.SIGTERM, signal.SIGHUP):
-        signal.signal(each, signal.SIG_IGN)  # a second signal would cut the removal short, or wait for ever on the lock of `ending` the first one holds
+        signal.signal(each, signal.SIG_IGN)  # a second signal would cut the removal short, or wait for ever on the lock of `ending`
     ending.set()
     if kept_run:
         kept_run[-1].stop(number)
@@ -164,11 +144,11 @@ def end(number, _frame):
 
 
 def remove_dead():
-    """Remove the temporary folders of each run a SIGKILL ended, which no `with` block removed, each named with its run's pid."""
+    """Removes the temporary folders of each run a SIGKILL ended, each named with its run's pid."""
     for path in pathlib.Path(tempfile.gettempdir()).glob("run-criteria-*"):
         try:
             if found := re.match(r"run-criteria-[a-z]+-(\d+)-", path.name):
-                os.kill(int(found[1]), 0)  # signal 0 only asks whether the process lives
+                os.kill(int(found[1]), 0)
         except ProcessLookupError:
             shutil.rmtree(path, ignore_errors=True)
         except OSError:  # another user's process
@@ -176,8 +156,6 @@ def remove_dead():
 
 
 class Live:
-    """The saved transcripts and the count of live sessions this worktree started, against the task's cap."""
-
     def __init__(self, root, task, strict=True):
         cap = model.live_runs(task)
         self.cap = policy.LIVE_RUNS if cap is None else cap
@@ -190,8 +168,8 @@ class Live:
         return len(self.counted.read_text().split()) if self.counted.exists() else 0
 
     def run(self, first, rest, paths, cwd):
-        """(status, output) of the stages after FIRST on its transcript, which FIRST makes only when none is saved for its key and the cap allows; status
-        None with CAPPED at the cap. A watched path missing at the head is a typo that would pin the key; on the base it may not exist yet."""
+        """(status, output) of the stages after FIRST on its transcript; status None with CAPPED at the cap.
+        A watched path missing at the head is a typo that would pin the key; on the base it may not exist yet."""
         with self.lock:
             missing = [path for path in paths if self.strict and not pathlib.Path(cwd, path).exists()]
             if missing:
@@ -217,7 +195,7 @@ class Live:
                     return status, out
                 transcript.write_text(out)
         result = run(f"cat {shlex.quote(str(transcript))} |{rest}", cwd)
-        if status:  # a failed session, such as a rate limit, is judged once and never replayed
+        if status:  # a failed session, such as a rate limit, is never replayed
             transcript.unlink(missing_ok=True)
         return result
 
@@ -239,7 +217,6 @@ def execute(detail, cwd, live):
 
 
 def keep(verb, task, root, again, inputs=None):
-    """The progress.Run of VERB on TASK."""
     named = f"#{task['number']}" if task.get("number") else f"body file {hashlib.sha256(task['body'].encode()).hexdigest()[:8]}"
     kept_run.append(progress.Run(f"{verb} of {named}", root, again, inputs))
     return kept_run[-1]
@@ -262,19 +239,24 @@ def table(header, columns, rows):
         print("| " + " | ".join([cells[0], cells[1].replace("|", "\\|"), *cells[2:]]) + " |")
 
 
+def close(notes, live, kept):
+    if tail := notes + live.report():
+        print(tail)
+    kept.end()
+
+
 def root_of():
     root = git("rev-parse", "--show-toplevel") or os.getcwd()
     started = git("rev-parse", "--show-toplevel", cwd=STARTED)
-    if started and started != root:  # `--repository` moved the run, so its checks see that checkout's code, not the caller's
+    if started and started != root:
         print(f"run-criteria.py: checks run in {root}, which --repository names, not in {started}, where the call started", file=sys.stderr)
     return root
 
 
 def own_copies(folder):
-    """Set the environment of checks run in this run's copies under FOLDER."""
-    # mise refuses an untrusted mise.toml, so a pinned toolchain would fail every check in a copy; trust this run's copies alone
+    # mise refuses an untrusted mise.toml, so a pinned toolchain would fail every check in a copy
     os.environ["MISE_TRUSTED_CONFIG_PATHS"] = os.pathsep.join(filter(None, [os.environ.get("MISE_TRUSTED_CONFIG_PATHS"), str(pathlib.Path(folder).resolve())]))
-    # copies sharing one target folder overwrite each other's builds, so each builds in its own
+    # copies sharing one target folder overwrite each other's builds
     os.environ.pop("CARGO_TARGET_DIR", None)
 
 
@@ -302,13 +284,12 @@ def row(label, kind, name, detail, cwd, live):
     if kind == "score":
         return label, name, "judged", "not run: a score is judged"
     if kind != "check" or rules.command_of(detail) is None:
-        return label, name, "unclear", "not run: no `[check]` in the scenario form"
+        return label, name, "unclear", f"not run: {NO_FORM}"
     status, out = execute(detail, cwd, live)
     return label, name, rules.check_verdict(status, out), cell(out)
 
 
 def table_rows(comment):
-    """The five cells of each row of a criteria table a comment holds."""
     rows = [[part.strip() for part in re.split(r"(?<!\\)\|", line)[1:-1]] for line in comment["text"].splitlines()]
     return [cells for cells in rows if len(cells) == 5 and cells[0] != "#" and not set(cells[0]) <= set("- ")]
 
@@ -330,7 +311,7 @@ def run_at_head(options):
         rows.append((*cells, hashlib.sha256("\0".join((kind, name, detail)).encode()).hexdigest()[:16]))
     dirty = " with uncommitted changes" if git("status", "--porcelain", cwd=root) else ""
     table(f"{HEADER}{git('rev-parse', 'HEAD', cwd=root)}{dirty}", ("#", "criterion", "result", "output", "sha-256"), rows)
-    earlier = {}  # sha-256 -> outputs of its fails in earlier tables, dropped by a later table that passed it
+    earlier = {}
     for cells in (cells for rows_of in tables(task) for cells in rows_of):
         if cells[2] == "pass":
             earlier.pop(cells[4], None)
@@ -342,9 +323,7 @@ def run_at_head(options):
         first = {cells[4]: cells[0] for cells in tables(task)[0]}
         notes += [f"added or reworded since the first table: {label}" for label, *_, mark in rows if mark not in first]
         notes += [f"dropped since the first table: {label}" for mark, label in first.items() if mark not in {cells[4] for cells in rows}]
-    tail = "".join(f"\n{note}" for note in notes) + live.report()
-    print(tail, end="\n" if tail else "")
-    kept.end()
+    close("".join(f"\n{note}" for note in notes), live, kept)
     return 1 if any(cells[2] == "fail" for cells in rows) else 0
 
 
@@ -361,26 +340,26 @@ def run_on_base(options):
             sys.exit(f"run-criteria.py: could not export {ref}")
         for label, kind, name, detail in criteria(task):
             if kind != "check" or rules.command_of(detail) is None:
-                rows.append((label, name, "unclear", "not run: no `[check]` in the scenario form"))
+                rows.append((label, name, "unclear", f"not run: {NO_FORM}"))
                 continue
             with kept.item(f"{label}. {name}") as said:
                 status, out = execute(detail, copy, live)
                 missing = [MISSING_FILE.search(line) for line in out.splitlines()]
                 absent = out and all(missing) and not any((copy / next(filter(None, hit.groups()))).exists() for hit in missing)
-                rows.append((label, name, "unclear" if "not a git repository" in out or rules.check_verdict(status, out) == "unclear" else "base ok" if out.splitlines()[-1:] == ["FAIL"] or absent else "wrong base", cell(out)))
+                unclear = "not a git repository" in out or rules.check_verdict(status, out) == "unclear"
+                rows.append((label, name, "unclear" if unclear else "base ok" if out.splitlines()[-1:] == ["FAIL"] or absent else "wrong base", cell(out)))
                 said += rows[-1][2:]
     table(f"{model.INFORM}: base outputs at {ref} {git('rev-parse', '--short', ref, cwd=root)}", ("#", "criterion", "result", "output on base"), rows)
     wrong = any(cells[2] == "wrong base" for cells in rows)
-    tail = (WRONG_BASE_FIX if wrong else "") + live.report()
-    print(tail, end="\n" if tail else "")
-    kept.end()
+    close(WRONG_BASE_FIX if wrong else "", live, kept)
     return 1 if wrong else 0
 
 
-def split_hunks(diff):
-    """[(file, line, patch)] of each hunk of a `git diff -U0` text read as latin-1, so each byte stays one character."""
+def patches(root, old, new):
+    """[(file, line, patch)] of each hunk between OLD and NEW, read as latin-1, so each byte stays one character."""
+    diff = subprocess.run(["git", "-c", "core.quotepath=false", "diff", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", "-U0", old, new], cwd=root, capture_output=True)
     found = []
-    for section in re.split(r"(?m)^(?=diff --git )", diff):
+    for section in re.split(r"(?m)^(?=diff --git )", diff.stdout.decode("latin-1")):
         head, *hunks = re.split(r"(?m)^(?=@@ )", section)
         file = re.search(r"^\+\+\+ b/(.+?)\t?$|^--- a/(.+?)\t?$", head, re.M)
         for hunk in hunks:
@@ -414,10 +393,9 @@ def take_back(text, patch):
 
 
 def changed_lines(root, since):
-    """{file: head lines} each hunk between SINCE and the head touches; a file changed with no hunk read maps to an empty set, changed whole."""
-    diff = subprocess.run(["git", "-c", "core.quotepath=false", "diff", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", "-U0", since, "HEAD"], cwd=root, capture_output=True)
+    """{file: head lines} each hunk between SINCE and the head touches; an empty set stands for a file changed whole, with no hunk read."""
     found = {file: set() for file in git("diff", "--no-renames", "--name-only", since, "HEAD", cwd=root).splitlines()}
-    for file, _, patch in split_hunks(diff.stdout.decode("latin-1")):
+    for file, _, patch in patches(root, since, "HEAD"):
         found.setdefault(file, set()).update(hunk_lines(patch))
     return found
 
@@ -429,9 +407,9 @@ def own_code():
 
 
 def clone(copy, root, head, refs):
-    """Whether COPY is now a clone of the repository at ROOT at the commit HEAD with REFS, lines of `git update-ref --stdin`, which fail once an object is gone."""
+    """Whether COPY is now a clone of ROOT at HEAD with REFS, lines of `git update-ref --stdin`, which fail once an object is gone."""
     subprocess.run(["git", "init", "-q", copy], check=True)
-    # the checkout's objects are read in place, so a clone duplicates none
+    # read in place, so a clone duplicates none
     objects = pathlib.Path(git("rev-parse", "--path-format=absolute", "--git-common-dir", cwd=root), "objects")
     (copy / ".git/objects/info/alternates").write_text(f"{objects}\n")
     return not (subprocess.run(["git", "-C", copy, "update-ref", "--stdin"], input=refs.encode(), capture_output=True).returncode
@@ -443,8 +421,7 @@ def sweep(options):
     # read once, so a commit made meanwhile is no part of what this sweep answers for
     head = git("rev-parse", "HEAD", cwd=root)
     base = git("merge-base", ref, head, cwd=root)
-    diff = subprocess.run(["git", "-c", "core.quotepath=false", "diff", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", "-U0", base, head], cwd=root, capture_output=True)
-    hunks = [hunk for hunk in split_hunks(diff.stdout.decode("latin-1")) if not hunk[0].endswith(".md")]
+    hunks = [hunk for hunk in patches(root, base, head) if not hunk[0].endswith(".md")]
     if options.since:
         changed = changed_lines(root, options.since)
         hunks = [hunk for hunk in hunks if hunk[0] in changed and (not changed[hunk[0]] or set(hunk_lines(hunk[2])) & changed[hunk[0]])]
@@ -467,8 +444,7 @@ def sweep(options):
             clones.put(copy)
 
         def judged(label, detail, copy, *change):
-            """The check's verdict on COPY, whose CHANGE from the head is a file and what stands in it, or None when its paid runs or the live cap are spent;
-            the one a stopped sweep kept, when there is one."""
+            """The check's verdict on COPY, whose CHANGE from the head is a file and what stands in it, the one a stopped sweep kept if any; None when its paid runs or the live cap are spent."""
             key = hashlib.sha256(json.dumps([label, *change]).encode()).hexdigest()[:32]
             if key in kept.was.kept:
                 return kept.was.kept[key]
@@ -479,7 +455,7 @@ def sweep(options):
                 kept.note(begun=label)
             status, out = execute(detail, copy, live)
             verdict = rules.check_verdict(status, out)
-            # a status past 127 is a signal's; a session's stage is judged once and replays from its own transcript
+            # a status past 127 is a signal's; a session's stage replays from its own transcript
             if verdict in ("pass", "fail") and status is not None and 0 <= status < 128 and not rules.live_stage(detail):
                 kept.note(kept=key, said=verdict)
             return None if status is None and out.startswith("live-run cap") or verdict == "unclear" else verdict
@@ -614,7 +590,7 @@ def sample(options):
     rows = []
     for label, kind, name, detail in found:
         command = rules.command_of(detail) if kind == "check" else None
-        rest, why = rules.after_first_pipe(command) if command else (None, "no `[check]` in the scenario form")
+        rest, why = rules.after_first_pipe(command) if command else (None, NO_FORM)
         if rest is None or int(label) not in given:
             rows.append((label, name, "unclear", cell(f"not run: {why if int(label) in given else 'no sample given'}")))
             continue

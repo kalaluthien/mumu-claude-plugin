@@ -30,13 +30,8 @@ POLLS = 2000  # far more than the cases take, so the monitor still polls when a 
 BATCH = 4  # seconds of the batch window, several polls long; `main` widens it where writes are slow, as under load
 
 
-def main(args):
-    if {"-h", "--help"} & set(args):
-        print(__doc__)
-        return 0
-    if args:
-        print(__doc__, file=sys.stderr)
-        return 2
+def main():
+    replay_probe.no_words(__doc__)
     cases = replay_probe.Cases("change wakes")
     with replay_probe.scratch("change-wakes-") as work:
         sandbox = replay_probe.Sandbox(work, [replay_probe.agent("w-manager", 1, "working"), replay_probe.agent("w-worker", 2, "working")])
@@ -49,7 +44,7 @@ def main(args):
             return run(pane, *argv).stdout.strip()
 
         def file(title):
-            return use("w1:p1", "file", "--title", title, "--body", replay_probe.write_text(work, "body.md", "Carry the change.\n"), "--scope", "x").rsplit("/", 1)[-1].removesuffix(".json")
+            return sandbox.task(title, "--scope", "x", body="Carry the change.\n", pane="w1:p1")
 
         def changes():
             return [line for line in live.text().splitlines() if line.startswith(f"changed #{number} ")]
@@ -133,4 +128,4 @@ def main(args):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(main())

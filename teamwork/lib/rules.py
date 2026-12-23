@@ -6,6 +6,7 @@
 - the time estimate: `group`, `bounds`, `total_range`, `restart_hours`, `durations`
 - the worker prompt's steering lines: `steering`, from the table assets/handoff-worker-prompt.md holds
 - the criteria form: `command_of`, `check_verdict`, `slot`, `live_stage`, `lint` and `body_refusals`, which run-criteria.py and every body write read a criterion by"""
+import dataclasses
 import datetime
 import random
 import re
@@ -310,9 +311,24 @@ def begun(task, changed):
     return task["number"] in changed or any(holds(task, record["author"]) and is_work(record) for record in task["comments"])
 
 
-def uneven_line(team, found, open_tasks, blockers, changed, hours, named):
+@dataclasses.dataclass
+class Memory:
+    """What one heartbeat keeps between its polls, so a line comes again only for news: a manager's `readings` of each run's CPU, the report urls `fed`, the workers and tasks `uneven` last named
+    and those `ordered` named; a worker's tasks seen waiting, what each last showed, the last record read of each parent, whether a read is the first and when it was `told` to look midway."""
+    readings: dict = dataclasses.field(default_factory=dict)
+    fed: set = dataclasses.field(default_factory=set)
+    uneven: tuple = (None, None)
+    ordered: dict = dataclasses.field(default_factory=dict)
+    waited: set = dataclasses.field(default_factory=set)
+    read_of: dict = dataclasses.field(default_factory=dict)
+    above: dict = dataclasses.field(default_factory=dict)
+    first: bool = True
+    told: float = 0.0
+
+
+def uneven_line(team, found, open_tasks, blockers, changed, hours, memory):
     """At most one `rebalance` line: a worker of TEAM that by HOURS, {name: its seconds by state}, mostly worked and holds tasks of FOUND it has not begun, and one that worked
-    little and holds none; a task that changes a file of one the first has begun is left out, since it would wait on that. NAMED keeps the last pair and tasks, so the line comes again only with other names, and the last pair stays while it fits."""
+    little and holds none; a task that changes a file of one the first has begun is left out, since it would wait on that. The line comes again only with other names, and the last pair stays while it fits."""
     waiting_for = {}
     for task in sorted(found, key=lambda task: task["number"]):
         status = model.status(task)
@@ -328,12 +344,12 @@ def uneven_line(team, found, open_tasks, blockers, changed, hours, named):
     spare = [name for name, percent in worked.items() if name not in waiting_for and percent <= policy.UNEVEN["spare"]]
     if not (busy and spare):
         return []
-    last = named.get("last", (None, None))
+    last = memory.uneven
     full = last[0] if last[0] in busy else max(busy, key=lambda name: (len(movable[name]), worked[name]))
     free = last[1] if last[1] in spare else min(spare, key=worked.get)
     if (names := (full, free, *movable[full])) == last:
         return []
-    named["last"] = names
+    memory.uneven = names
     tier = lambda number: (model.tier(open_tasks[number]) or "").partition(":")[0]
     return [f"rebalance {full} worked {worked[full]}% of the last {policy.UNEVEN['hours']} hours and shows no start on {', '.join(f'#{number}' + f' at {tier(number)}' * bool(tier(number)) for number in movable[full])}, while {free} worked {worked[free]}% and holds nothing "
             f"it could begin now; ask {full} which it has not begun, and decide what moves to {free}, as rebalancing.md says"]
@@ -341,8 +357,8 @@ def uneven_line(team, found, open_tasks, blockers, changed, hours, named):
 
 def order_lines(team, found, open_tasks, blockers, ordered):
     """An `order` line per task of the manager's FOUND that others wait on and that can run, while the worker of TEAM who holds it is on one that only some of
-    them wait on, or, when nobody holds it, while some worker is; a task that waits on both counts for neither. A part takes its parents' holder and the tasks that wait on them. ORDERED keeps the waiting tasks each line
-    named, so only one more prints again; the manager decides."""
+    them wait on, or, when nobody holds it, while some worker is; a task that waits on both counts for neither. A part takes its parents' holder and the tasks that wait on them. A line comes again only for one more
+    waiting task; the manager decides."""
     waiters = {}
     for number, task in open_tasks.items():
         for blocker in blockers.get(number, []) if not model.status(task).parked else ():
@@ -376,9 +392,9 @@ def order_lines(team, found, open_tasks, blockers, ordered):
     return lines
 
 
-def manager_gaps(me, listed, data, live, clock, epoch, limits, readings=None, fed=None, named=None, ordered=None):
-    """A manager's gaps between DATA and its team LISTED and LIVE; READINGS keeps each run's CPU reading (none: no run is stuck), FED the report urls fed,
-    NAMED what `uneven_line` last named, ORDERED the tasks `order_lines` named."""
+def manager_gaps(me, listed, data, live, clock, epoch, limits, memory=None):
+    """A manager's gaps between DATA and its team LISTED and LIVE; with no MEMORY, for a single look, no run is stuck and no report is fed."""
+    feeds, memory = memory is not None, memory or Memory()
     team, found, blockers = members(me, listed), data["found"], data["blockers"]
     open_tasks = {task["number"]: task for task in [*data["everything"], *found]}
     near = set(team) | set(live["labels"].get(me.get("workspace_id", ""), ()))
@@ -414,15 +430,14 @@ def manager_gaps(me, listed, data, live, clock, epoch, limits, readings=None, fe
                 and (not held or any(not waiting(task, open_tasks, blockers) and not model.status(task).asking for task in held)):
             lines.append(f"idle {name}: holds {' '.join(f'#{task['number']}' for task in held) or 'nothing open'}; give it its next step, answer what it waits on, or close it when it holds nothing open")
     lines += rebalance_lines(team, found, open_tasks, blockers)
-    lines += uneven_line(team, found, open_tasks, blockers, data["changed"], live.get("hours", {}), {} if named is None else named)
-    lines += order_lines(team, found, open_tasks, blockers, {} if ordered is None else ordered)
+    lines += uneven_line(team, found, open_tasks, blockers, data["changed"], live.get("hours", {}), memory)
+    lines += order_lines(team, found, open_tasks, blockers, memory.ordered)
     session_of = {agent.get("name"): (agent.get("agent_session") or {}).get("value") for agent in listed}
-    readings = {} if readings is None else readings
     for name in team:
         for pid, command, reading, criteria in live["runs"].get(session_of.get(name), []):
-            last, since = readings.get(pid, (None, clock))
-            readings[pid] = (reading, since if last == reading else clock)
-            if clock - readings[pid][1] >= limits["stuck"]:
+            last, since = memory.readings.get(pid, (None, clock))
+            memory.readings[pid] = (reading, since if last == reading else clock)
+            if clock - memory.readings[pid][1] >= limits["stuck"]:
                 lines.append(f"stuck {name}: pid {pid} (`{command}`) has used no CPU for {limits['stuck'] / 60:g} minutes; ask {name} what it waits on, "
                              f"and to stop it by TaskStop or `kill {pid}` and name the cause on its task if it hangs")
             if criteria and criteria[0] >= limits["slow"]:
@@ -434,8 +449,8 @@ def manager_gaps(me, listed, data, live, clock, epoch, limits, readings=None, fe
                          f"ask {ticket['by']} whether it still moves, and to stop it by TaskStop if not, since the others in line wait on it")
     news = {}
     for task, comment in data.get("feed", []):
-        if fed is not None and comment["url"] not in fed and comment["author"] != me["name"]:  # what this manager posted itself is no news to it
-            fed.add(comment["url"])
+        if feeds and comment["url"] not in memory.fed and comment["author"] != me["name"]:  # what this manager posted itself is no news to it
+            memory.fed.add(comment["url"])
             news.setdefault(task["number"], (task, []))[1].append(comment)
     tell = "push it to the owner by PushNotification" if live.get("push") else "tell the owner in your tab; send no push, since Remote Control is off in your session"
     return lines + [model.line(f"feed #{task['number']} has a report ({posted[-1]['url']}): {tell};", title=task["title"],
@@ -449,10 +464,9 @@ def taken_line(seen, task, me):
     return None if kept["author"] == me else f"changed #{task['number']} (`holders` by comment-{model.comment_number(kept['url'])}): it now names you; read it by `use-board.py read {task['number']}`, {CHECK}"
 
 
-def worker_gaps(me, data, clock, epoch, waited, read_of, above, first, limits):
-    """What ended a wait of the worker ME, as the act it needs; WAITED, READ_OF and ABOVE, kept by the caller, hold the tasks seen waiting, what each last showed
-    and the last record read of each parent; FIRST says nothing was read before, so a task held now is no news."""
-    name, found = me["name"], data["found"]
+def worker_gaps(me, data, clock, epoch, limits, memory):
+    """What ended a wait of the worker ME, as the act it needs; at the first read of MEMORY a task held now is no news."""
+    name, found, waited, read_of, above = me["name"], data["found"], memory.waited, memory.read_of, memory.above
     open_tasks = {task["number"]: task for task in found}
     held = [task for task in found if holds(task, name)]
     lines = []
@@ -466,7 +480,7 @@ def worker_gaps(me, data, clock, epoch, waited, read_of, above, first, limits):
     if not held:
         lines.append("holds nothing: no open task names you in its `holders`; read your task and name yourself by `hold`, or close yourself when your work is done")
     for task in held:
-        lines += filter(None, [taken_line(read_of, task, name)] if not first and task["number"] not in read_of else [])
+        lines += filter(None, [taken_line(read_of, task, name)] if not memory.first and task["number"] not in read_of else [])
         read_of.get(task["number"], {}).pop("left", None)
         lines += filter(None, [change_line(read_of, task, name, clock, limits["batch"])])
         if waiting(task, open_tasks, data["blockers"]):
@@ -474,6 +488,7 @@ def worker_gaps(me, data, clock, epoch, waited, read_of, above, first, limits):
         elif task["number"] in waited:
             waited.discard(task["number"])
             lines.append(f"start #{task['number']}: every task it waited on is closed")
+    memory.first = False
     lines += parent_lines(above, held, open_tasks, name)
     waits = [(model.status(task).owner_since, task["number"]) for task in held]
     if held and all(since for since, _ in waits) and epoch - model.seconds(min(waits)[0]) >= limits["close_wait"]:
@@ -657,14 +672,10 @@ def total_range(groups, seed=0):
     return bounds([sum(generator.choice(hours) for hours in groups) for _ in range(DRAWS)])
 
 
-def restart_hours(summaries):
-    hours = [hour for one in summaries for hour in one["restart_hours"] if hour > MIN_COST]
-    return statistics.median(hours) if hours else None
-
-
-def restart_summary(project, name, sessions):
-    """The hours between each of NAME's sessions in PROJECT, by SESSIONS as (first, last, idle gaps), oldest first."""
-    return {"worker": name, "project": project, "restart_hours": [max(0.0, (later[0] - earlier[1]).total_seconds() / 3600) for earlier, later in zip(sessions, sessions[1:])]}
+def restart_hours(sessions):
+    """The median hours between a session and the next of its name, by SESSIONS, for each name its (first, last) times; None when no restart took longer than MIN_COST."""
+    gaps = [(later[0] - earlier[1]).total_seconds() / 3600 for one in map(sorted, sessions) for earlier, later in zip(one, one[1:])]
+    return statistics.median(hours) if (hours := [gap for gap in gaps if gap > MIN_COST]) else None
 
 
 # --- the worker prompt's steering lines

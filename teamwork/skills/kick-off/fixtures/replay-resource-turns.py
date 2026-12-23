@@ -629,20 +629,5 @@ def lives(pid):
 GROUPS = {"line": line_case, "lost": lost_case, "limit": limit_case, "cost": cost_case, "merge": merge_case, "light-beside": light_case}
 
 
-def main(args):
-    if args and (args[0] != "--case" or len(args) != 2 or args[1] not in GROUPS):
-        replay_probe.refuse_call(__doc__, f"no case {args[1]}" if args[:1] == ["--case"] and len(args) == 2 else replay_probe.misfit(args))
-    if not args:
-        return replay_probe.run_every(__file__, "--case", GROUPS)
-    cases = replay_probe.Cases("resource turns")
-    with replay_probe.scratch("resource-turns-") as work:
-        turns = Turns(work)
-        try:
-            GROUPS[args[1]](turns, cases)
-        finally:
-            turns.end()
-    return cases.finish()
-
-
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(replay_probe.run_case(__doc__, GROUPS, "resource-turns-", Turns, "resource turns"))

@@ -271,11 +271,8 @@ GROUPS = {"menu": menu, "caller": caller, "watcher": watcher, "expiry": expiry, 
 
 
 def main(args):
-    if {"-h", "--help"} & set(args):
-        print(__doc__)
-        return 0
-    if args and (len(args) != 2 or args[0] != "--case" or args[1] not in GROUPS):
-        replay_probe.refuse_call(__doc__, replay_probe.misfit(args))
+    if args:
+        name = replay_probe.one_case(__doc__, GROUPS)
     missing = [name for name in ("sandbox-exec", "claude", "herdr") if not shutil.which(name)]
     if missing:
         print(f"skip: {', '.join(missing)}")
@@ -290,7 +287,7 @@ def main(args):
     with replay_probe.scratch("try-owner-") as work:
         owner = Owner(work)
         try:
-            GROUPS[args[1]](cases, owner)
+            GROUPS[name](cases, owner)
         finally:
             owner.clean()
         cases.step("owner-unchanged", owner.unchanged(), set(sums(owner.home).items()) ^ set(owner.before.items()))

@@ -32,7 +32,6 @@ import sys
 SKILL = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SKILL.parents[1] / "lib"))
 import replay_probe  # noqa: E402
-import shell  # noqa: E402
 
 RUNNER = SKILL / "scripts" / "run-criteria.py"
 GOAL = "A summary.\n\n## Goal\n\nDo it.\n\nPath: caller: the probe run; meets: the owner\n\n## Definition of done\n\n"
@@ -43,9 +42,8 @@ def criterion(command, base="on base `FAIL`", name="The probe prints PASS when i
     return f"1. [check] **{name}**: {span} prints `PASS`; {base}; covers: `probe.py`.\n"
 
 
-def main(args):
-    if args:
-        shell.refuse(__doc__, f"replay-criterion-forms.py: unexpected argument {args[0]}")
+def main():
+    replay_probe.no_words(__doc__)
     with replay_probe.scratch("criterion-forms-") as work:
         return replay(replay_probe.Sandbox(work, commit=False))
 
@@ -213,4 +211,4 @@ def replay(box):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(main())

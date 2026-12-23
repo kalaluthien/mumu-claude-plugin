@@ -6,12 +6,10 @@
 
 usage: replay-local-task.py [--case <name>]   (no argument: every one in turn)
 
-- whole: file, hold, branch, change, judge, merge, push and resolve, with no call of `gh`
+- whole: file, hold, branch, change, judge, merge, push and resolve, with no call of `gh`, and a leftover TEAMWORK_BOARD or TEAMWORK_LANDING changes nothing
 - layout: a task sits in its scope's folder, and a pane reads its own folder and below
-- old-setting: a leftover TEAMWORK_BOARD or TEAMWORK_LANDING changes nothing
-- base-required: an edit needs `--base`
 - cloud-refused: a comment holding a `teamwork` fence is refused
-- atomic: each write is one commit, whatever it cascades to, and a refused one none
+- atomic: each write is one commit, whatever it cascades to, and a refused one none, such as an edit with no `--base`
 - advised-log: the `git log` that `add` advises lists only the branch's unlanded commit"""
 import json
 import pathlib
@@ -56,14 +54,27 @@ def commits(sandbox):
     return int(sandbox.store("rev-list", "--count", REF, check=False).strip() or 0)
 
 
+def filed(sandbox, title, body, *place):
+    """The url of the new task TITLE."""
+    return use(sandbox, "use-board.py", "file", "--title", title, "--body", replay_probe.write_text(sandbox.work, "filed.md", body), *place).stdout.strip()
+
+
+def add_faults(sandbox, *rows):
+    """What differs where `use-landing.py add` must refuse each of ROWS: (what it tells apart, branch, base, a word of the refusal)."""
+    done = [(why, use(sandbox, "use-landing.py", "add", name, base, check=False), word) for why, name, base, word in rows]
+    return [f"{why}: exit {run.returncode}, {run.stderr.strip()}" for why, run, word in done if run.returncode != 1 or word not in run.stderr]
+
+
 def state(sandbox, number):
     return [line.split(",")[0] for line in use(sandbox, "use-board.py", "read", number, check=False).stdout.splitlines()[1:2]]
 
 
 def case_whole(sandbox):
-    use(sandbox, "use-board.py", "file", "--title", "Probe the part", "--body", replay_probe.write_text(sandbox.work, "part.md", PART), "--scope", "probe")
-    use(sandbox, "use-board.py", "file", "--title", "Probe the root", "--body", replay_probe.write_text(sandbox.work, "root.md", ROOT), "--scope", "probe")
-    use(sandbox, "use-board.py", "file", "--title", "Probe the late task", "--body", replay_probe.write_text(sandbox.work, "late.md", "Unrouted.\n"), "--scope", "probe")
+    (sandbox.repository / ".claude").mkdir(exist_ok=True)
+    (sandbox.repository / ".claude" / "settings.local.json").write_text(json.dumps({"env": {"TEAMWORK_BOARD": "github", "TEAMWORK_LANDING": "github"}}))
+    sandbox.environment.update({"TEAMWORK_BOARD": "files", "TEAMWORK_LANDING": "github"})
+    for title, body in (("Probe the part", PART), ("Probe the root", ROOT), ("Probe the late task", "Unrouted.\n")):
+        filed(sandbox, title, body, "--scope", "probe")
     use(sandbox, "use-board.py", "hold", "1", "--holders", "probe-worker")
     beat = sandbox.python(MONITORS / "print-team-gaps.py", "--polls", "1", pane="w1:p1", timeout=60, TEAMWORK_MONITOR_POLL=0)
     if "route #3" not in beat.stdout:
@@ -73,23 +84,13 @@ def case_whole(sandbox):
     if spare.returncode or not pathlib.Path(spare.stdout.strip()).is_dir():
         return replay_probe.fail(f"use-landing.py add refused a branch with no commit of its own: exit {spare.returncode}, {spare.stderr.strip()}")
     sandbox.git("worktree", "remove", spare.stdout.strip())
-    unknown = use(sandbox, "use-landing.py", "add", "spare-worker", "no-such-base", check=False)
-    if unknown.returncode != 1 or "no-such-base" not in unknown.stderr or "holds commits" in unknown.stderr:
-        return replay_probe.fail(f"use-landing.py add misread an unknown base: exit {unknown.returncode}, {unknown.stderr.strip()}")
+    wrong = add_faults(sandbox, ("an unknown base", "spare-worker", "no-such-base", "no-such-base' names no commit"))
     sandbox.git("branch", "-f", "spare-worker", sandbox.git("commit-tree", "main^{tree}", "-p", "main", "-m", "unlanded").strip())
-    busy = use(sandbox, "use-landing.py", "add", "spare-worker", "main", check=False)
-    if busy.returncode != 1 or "holds commits" not in busy.stderr:
-        return replay_probe.fail(f"use-landing.py add took a branch with an unlanded commit: exit {busy.returncode}, {busy.stderr.strip()}")
-    empty = use(sandbox, "use-landing.py", "add", "spare-worker", "", check=False)
-    if empty.returncode != 1 or "base '' names no commit" not in empty.stderr:
-        return replay_probe.fail(f"use-landing.py add misread an empty base: exit {empty.returncode}, {empty.stderr.strip()}")
-    tree_base = use(sandbox, "use-landing.py", "add", "spare-worker", "main^{tree}", check=False)
-    if tree_base.returncode != 1 or "names no commit" not in tree_base.stderr:
-        return replay_probe.fail(f"use-landing.py add took a tree as its base: exit {tree_base.returncode}, {tree_base.stderr.strip()}")
+    wrong += add_faults(sandbox, ("an unlanded commit", "spare-worker", "main", "holds commits"), ("an empty base", "spare-worker", "", "base '' names no commit"), ("a tree as base", "spare-worker", "main^{tree}", "names no commit"))
     sandbox.git("tag", "spare-worker", "main")
-    tagged = use(sandbox, "use-landing.py", "add", "spare-worker", "main", check=False)
-    if tagged.returncode != 1 or "holds commits" not in tagged.stderr:
-        return replay_probe.fail(f"use-landing.py add read a tag as the branch: exit {tagged.returncode}, {tagged.stderr.strip()}")
+    wrong += add_faults(sandbox, ("a tag of the branch's name", "spare-worker", "main", "holds commits"))
+    if wrong:
+        return replay_probe.fail(f"use-landing.py add misread {'; '.join(wrong)}")
     sandbox.git("tag", "-d", "spare-worker")
     sandbox.git("branch", "-D", "spare-worker")
     tree = pathlib.Path(use(sandbox, "use-landing.py", "add", "probe-worker", "main").stdout.strip())
@@ -117,9 +118,8 @@ def case_whole(sandbox):
         return replay_probe.fail(f"use-landing.py add refused a branch landed under another name: exit {renamed.returncode}, {renamed.stderr.strip()}")
     sandbox.git("worktree", "remove", renamed.stdout.strip())
     sandbox.git("branch", other + "-stacked", sandbox.git("commit-tree", "main^{tree}", "-p", head, "-m", "stacked").strip())
-    stacked = use(sandbox, "use-landing.py", "add", other + "-stacked", "main", check=False)
-    if stacked.returncode != 1 or "holds commits" not in stacked.stderr:
-        return replay_probe.fail(f"use-landing.py add dropped a commit stacked on a merged head: exit {stacked.returncode}, {stacked.stderr.strip()}")
+    if wrong := add_faults(sandbox, ("a commit stacked on a merged head", other + "-stacked", "main", "holds commits")):
+        return replay_probe.fail(f"use-landing.py add dropped {wrong[0]}")
     landed = use(sandbox, "use-landing.py", "add", "probe-worker", "main", check=False)
     if landed.returncode:
         return replay_probe.fail(f"use-landing.py add refused a squash-landed branch: exit {landed.returncode}, {landed.stderr.strip()}")
@@ -130,9 +130,8 @@ def case_whole(sandbox):
     use(sandbox, "use-landing.py", "change", "probe-worker", "Probe dropped change", replay_probe.write_text(sandbox.work, "dropped.md", "Probe dropped change. Closes #1.\n"), cwd=tree)
     sandbox.put_change(2, {**sandbox.change(2), "state": "CLOSED"})
     sandbox.git("worktree", "remove", str(tree))
-    dropped = use(sandbox, "use-landing.py", "add", "probe-worker", "main", check=False)
-    if dropped.returncode != 1 or "holds commits" not in dropped.stderr:
-        return replay_probe.fail(f"use-landing.py add took a branch whose change was abandoned: exit {dropped.returncode}, {dropped.stderr.strip()}")
+    if wrong := add_faults(sandbox, ("a branch whose change was abandoned", "probe-worker", "main", "holds commits")):
+        return replay_probe.fail(f"use-landing.py add took {wrong[0]}")
     if sandbox.gh_calls():
         return replay_probe.fail(f"gh was called: {sandbox.gh_calls()[:300]}")
     pulled = sandbox.git("commit-tree", "main^{tree}", "-p", "main", "-m", "pulled").strip()
@@ -164,30 +163,8 @@ def case_whole(sandbox):
     return 0
 
 
-def case_old_setting(sandbox):
-    (sandbox.repository / ".claude").mkdir(exist_ok=True)
-    (sandbox.repository / ".claude" / "settings.local.json").write_text(json.dumps({"env": {"TEAMWORK_BOARD": "github", "TEAMWORK_LANDING": "github"}}))
-    sandbox.environment.update({"TEAMWORK_BOARD": "files", "TEAMWORK_LANDING": "github"})
-    return case_whole(sandbox)
-
-
-def case_base_required(sandbox):
-    use(sandbox, "use-board.py", "file", "--title", "Probe the part", "--body", replay_probe.write_text(sandbox.work, "part.md", PART))
-    (sandbox.work / "edit.md").write_text(PART.replace("Probe the part.", "Probe the part, edited."))
-    before = commits(sandbox)
-    run = use(sandbox, "use-board.py", "edit", "1", "--body", sandbox.work / "edit.md", "--reason", "probe the edit", check=False)
-    if run.returncode != 2 or commits(sandbox) != before:
-        return replay_probe.fail(f"an edit with no --base exited {run.returncode} and added {commits(sandbox) - before} commits")
-    sha = next(line.split(": ", 1)[1] for line in use(sandbox, "use-board.py", "read", "1").stdout.splitlines() if line.startswith("body sha: "))
-    run = use(sandbox, "use-board.py", "edit", "1", "--body", sandbox.work / "edit.md", "--reason", "probe the edit", "--base", sha, check=False)
-    if run.returncode or commits(sandbox) != before + 1:
-        return replay_probe.fail(f"an edit with --base exited {run.returncode} and added {commits(sandbox) - before} commits: {run.stderr[-200:]}")
-    return 0
-
-
 def case_layout(sandbox):
-    part = use(sandbox, "use-board.py", "file", "--title", "Probe the part", "--body", replay_probe.write_text(sandbox.work, "part.md", PART), "--scope", "probe").stdout.strip()
-    root = use(sandbox, "use-board.py", "file", "--title", "Probe the root", "--body", replay_probe.write_text(sandbox.work, "root.md", ROOT)).stdout.strip()
+    part, root = filed(sandbox, "Probe the part", PART, "--scope", "probe"), filed(sandbox, "Probe the root", ROOT)
     held = set(sandbox.store("ls-tree", "-r", "--name-only", REF).split())
     if not {"probe/1/task.json", "probe/1/body.md", "2/task.json", "2/body.md"} <= held:
         return replay_probe.fail(f"the ref holds {sorted(held)}")
@@ -214,52 +191,51 @@ def case_layout(sandbox):
 
 
 def case_atomic(sandbox):
-    sandbox.environment["TEAMWORK_BOARD"] = "git"
-    use(sandbox, "use-board.py", "file", "--title", "Probe the part", "--body", replay_probe.write_text(sandbox.work, "part.md", PART), "--scope", "probe")
-    use(sandbox, "use-board.py", "file", "--title", "Probe the root", "--body", replay_probe.write_text(sandbox.work, "root.md", ROOT), "--scope", "probe")
-    use(sandbox, "use-board.py", "file", "--title", "Probe the stopped part", "--body", replay_probe.write_text(sandbox.work, "stoppart.md", "Stopped part.\n"), "--scope", "probe")
-    use(sandbox, "use-board.py", "file", "--title", "Probe the stopped task", "--body", replay_probe.write_text(sandbox.work, "stopped.md", "Stopped.\n\n## Definition of done\n\n1. [task] #3 Probe the stopped part\n"), "--scope", "probe")
+    for title, body in (("Probe the part", PART), ("Probe the root", ROOT), ("Probe the stopped part", "Stopped part.\n"), ("Probe the stopped task", "Stopped.\n\n## Definition of done\n\n1. [task] #3 Probe the stopped part\n")):
+        filed(sandbox, title, body, "--scope", "probe")
 
-    def added(why, run, want=1):
+    def added(why, run, want=1, refusal=""):
         before = commits(sandbox)
         done = run()
         got = commits(sandbox) - before
-        return None if got == want else f"{why} added {got} commits, wanted {want}: {getattr(done, 'stderr', '')[-200:]}"
+        right = got == want and (not refusal or done.returncode == 2 and refusal in done.stderr)
+        return None if right else f"{why} added {got} commits, wanted {want}: {getattr(done, 'stderr', '')[-200:]}"
 
-    def make_body():
-        (sandbox.work / "edit.md").write_text(ROOT + "\nExtra paragraph.\n")
+    def edit(name, body, *base):
+        return use(sandbox, "use-board.py", "edit", "2", "--body", replay_probe.write_text(sandbox.work, name, body), "--reason", "probe the edit", *base, check=False)
 
-    def body_sha():
-        return next(line.split(": ", 1)[1] for line in use(sandbox, "use-board.py", "read", "2").stdout.splitlines() if line.startswith("body sha: "))
+    def current():
+        return "--base", next(line.split(": ", 1)[1] for line in use(sandbox, "use-board.py", "read", "2").stdout.splitlines() if line.startswith("body sha: "))
 
-    def edit_body():
-        make_body()
-        return use(sandbox, "use-board.py", "edit", "2", "--body", sandbox.work / "edit.md", "--reason", "probe the edit", "--base", body_sha(), check=False)
-
-    def refused_edit():
-        (sandbox.work / "bad.diff").write_text("--- a/body\n+++ b/body\n@@ -1 +1 @@\n-Other text.\n+Changed.\n")
-        return use(sandbox, "use-board.py", "edit", "2", "--body", sandbox.work / "bad.diff", "--reason", "probe the edit", "--base", body_sha(), check=False)
-
-    def stale_edit():
-        make_body()
-        return use(sandbox, "use-board.py", "edit", "2", "--body", sandbox.work / "edit.md", "--reason", "probe the edit", "--base", "0" * 12, check=False)
+    def locked_resolve():
+        lock = sandbox.repository / ".git" / "teamwork" / "store.git" / f"{REF}.lock"
+        lock.write_text("")
+        done = use(sandbox, "use-board.py", "resolve", "1", "--summary", "Part done.", check=False)
+        lock.unlink()
+        if not done.returncode or done.stdout.strip():
+            raise RuntimeError(f"a refused resolve exited {done.returncode} and printed {done.stdout.strip()!r}")
+        return done
+    longer = ROOT + "\nExtra paragraph.\n"
 
     def reopening_edit():
         return replay_probe.sh(sys.executable, "-c", "import sys; sys.path.insert(0, sys.argv[1]); import board; board.edit(2, board.body(2) + '\\n2. [task] #5 Probe the new part\\n')",
                   HERE.parents[2] / "lib", cwd=sandbox.repository, environment=sandbox.environment, check=False)
 
-    for why, run, want in (("a new body made from one that changed since it was read", stale_edit, 0),
-                           ("use-board.py edit", edit_body, 1),
-                           ("a diff handed over as the new body", refused_edit, 0),
+    for why, run, want, *refusal in (("a new body made from one that changed since it was read", lambda: edit("edit.md", longer, "--base", "0" * 12), 0),
+                           ("an edit with no --base", lambda: edit("edit.md", longer), 0, "--base"),
+                           ("use-board.py edit", lambda: edit("edit.md", longer, *current()), 1),
+                           ("a diff handed over as the new body", lambda: edit("bad.diff", "--- a/body\n+++ b/body\n@@ -1 +1 @@\n-Other text.\n+Changed.\n", *current()), 0),
+                           ("a resolve while git holds the ref's lock", locked_resolve, 0),
                            ("resolve of a part whose parent closes", lambda: use(sandbox, "use-board.py", "resolve", "1", "--summary", "Part done."), 1),
-                           ("resolve --not-planned of a task with an open part", lambda: use(sandbox, "use-board.py", "resolve", "4", "--summary", "Not now.", "--not-planned"), 1)):
-        problem = added(why, run, want)
+                           ("resolve --not-planned of a task with an open part", lambda: use(sandbox, "use-board.py", "resolve", "4", "--summary", "Not now.", "--not-planned"), 1),
+                           ("a hold on a closed task", lambda: use(sandbox, "use-board.py", "hold", "1", "--holders", "late-worker", check=False), 0, "is closed, so no one holds it")):
+        problem = added(why, run, want, *refusal)
         if problem:
             return replay_probe.fail(problem)
     if state(sandbox, "2") != ["state: completed"] or state(sandbox, "4") != ["state: stopped"]:
         return replay_probe.fail(f"the verbs did not close what they should: {state(sandbox, '2')} {state(sandbox, '4')}")
     # the part is filed first, so the reopening edit is the only write counted
-    use(sandbox, "use-board.py", "file", "--title", "Probe the new part", "--body", replay_probe.write_text(sandbox.work, "newpart.md", "New part.\n"), "--scope", "probe")
+    filed(sandbox, "Probe the new part", "New part.\n", "--scope", "probe")
     problem = added("an edit that reopens a closed root", reopening_edit, 1)
     if problem:
         return replay_probe.fail(problem)
@@ -269,7 +245,7 @@ def case_atomic(sandbox):
 
 
 def case_cloud_refused(sandbox):
-    use(sandbox, "use-board.py", "file", "--title", "Probe the part", "--body", replay_probe.write_text(sandbox.work, "part.md", PART), "--scope", "probe")
+    filed(sandbox, "Probe the part", PART, "--scope", "probe")
     before = commits(sandbox)
     held = replay_probe.write_text(sandbox.work, "cloud.md", "```teamwork\ncloud: probe-worker\n```\n")
     run = use(sandbox, "use-board.py", "comment", "1", "--reported", "probe", "--text", held, check=False)
@@ -291,19 +267,14 @@ def case_advised_log(sandbox):
     return 0
 
 
-CASES = {"advised-log": case_advised_log, "whole": case_whole, "cloud-refused": case_cloud_refused, "layout": case_layout, "old-setting": case_old_setting, "base-required": case_base_required, "atomic": case_atomic}
+CASES = {"advised-log": case_advised_log, "whole": case_whole, "cloud-refused": case_cloud_refused, "layout": case_layout, "atomic": case_atomic}
 
 
-def main(args):
-    if not args:
-        return replay_probe.run_every(__file__, "--case", CASES)
-    if len(args) == 2 and args[0] == "--case" and args[1] not in CASES:
-        return replay_probe.fail(f"no case {args[1]!r}; the cases are {', '.join(CASES)}")
-    if len(args) != 2 or args[0] != "--case":
-        replay_probe.refuse_call(__doc__, replay_probe.misfit(args) if args[0] != "--case" else replay_probe.misfit(args[2:]) if len(args) > 2 else "--case: wants a name")
+def main():
+    name = replay_probe.one_case(__doc__, CASES)
     with replay_probe.scratch("local-task-") as work:
         try:
-            if CASES[args[1]](setup(work)):
+            if CASES[name](setup(work)):
                 return 1
         except (RuntimeError, subprocess.TimeoutExpired) as e:
             return replay_probe.fail(str(e)[-400:])
@@ -311,4 +282,4 @@ def main(args):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(main())

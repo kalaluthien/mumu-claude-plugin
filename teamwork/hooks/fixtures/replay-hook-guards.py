@@ -441,9 +441,8 @@ def zsh_loop(sandbox, work):
     return None if status == 0 and "bash" in out else f"the loop under a missing shell ended {status}: {out.strip()[-200:]!r}"
 
 
-def main(args):
-    if args:
-        replay_probe.refuse_call(__doc__, replay_probe.misfit(args))
+def main():
+    replay_probe.no_words(__doc__)
     cases = replay_probe.Cases("hook guards")
     with replay_probe.scratch("hook-guards-") as work:
         sandbox = setup(work)
@@ -454,4 +453,4 @@ def main(args):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(main())
