@@ -22,6 +22,7 @@ BATCHED = {"report", "event"}  # record kinds that wait for a batch; every other
 # --- checks and rounds
 
 CHECK_SECONDS = 900  # a check running longer fails
+MEND_SECONDS = 1800  # how long the waiting merges hold for the mend of a base fault
 LIVE_RUNS = 4  # live sessions a task's checks may start
 WHOLE_CHECK = "check-repository.py"  # the costly check no criterion may run
 CRITERIA = 5  # criteria of one task

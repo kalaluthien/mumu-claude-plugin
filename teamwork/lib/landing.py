@@ -9,6 +9,7 @@ import json
 import os
 import pathlib
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -17,6 +18,7 @@ import urllib.parse
 
 import agent
 import model
+import policy
 import rules
 import shell
 import store
@@ -26,6 +28,9 @@ RELEASE_HOOK, CHECK_HOOK = ".github/plan-release.py", ".github/check-merge.py"
 CHECK_SECONDS = float(os.environ.get("TEAMWORK_CHECK_SECONDS") or 3600)  # a repository's whole check takes far longer than a git call
 RELEASE_SECONDS = 280
 QUEUE = "landing-queue"
+FAULTS = "landing-faults"  # the runners the queue found failing on the base itself, and the change that mends them
+FAILED = re.compile(r"fixture (.+?): (?:exit [0-9]+, )?")  # how CHECK_HOOK names a runner that failed, its failed cases there or indented beneath
+CASE = re.compile(r"(?:fail|FAIL) ([^\s:][^:]*)")
 MERGE_LINE = "Teamwork-Merge:"  # the last line of a merge's commit, `<change> <head squashed> <sha asked for>` after it
 WORKER_BRANCH = re.compile(r"-worker(-[A-Za-z0-9]+)?$")  # only such a branch is deleted on `origin`; another may be somebody's live branch
 UNJUDGED = ("*.md", "fixtures/*", "*/fixtures/*")  # what a fix of a listed gap may change with no judge reading it
@@ -424,12 +429,148 @@ def turn(number, sha, name):
         draft.rename(path)
     with handle:  # closing it ends the ticket
         shown = None
-        while ahead := [one["change"] for one in tickets() if one["path"] < path and not passed(one)]:
-            if ahead != shown:
-                print(f"change {number} waits to land after change {', '.join(map(str, ahead))}", file=sys.stderr, flush=True)
-                shown = ahead
+        while True:
+            with store.alone(folder):  # so no two take the turn when a mend is named between their looks
+                kept = faults()
+                mend, held = kept["mend"], kept["mend"] not in (None, number) and not hold_over(kept)
+                # a mend waits only for the merge that has the turn, and the others for a mend that waits
+                ahead = [one["change"] for one in tickets()
+                         if one["path"] != path and not passed(one) and (one["turn"] if mend == number else one["path"] < path or one["change"] == mend)]
+                if not ahead and not held:
+                    start()
+                    break
+            told = (f"change {number} holds until change {mend}, which mends the base, lands or is abandoned, {mend_seconds() / 60:g} minutes at most" if held
+                    else f"change {number} waits to land after change {', '.join(map(str, ahead))}")
+            if told != shown:
+                print(told, file=sys.stderr, flush=True)
+                shown = told
             time.sleep(0.5)
         yield start
+
+
+# --- a fault of the base, which refuses every merge until its mend lands
+
+
+def faults():
+    """What the queue knows of the base's faults: `runners`, each {`base`, `change`, `at`} of the refused merge that found it, `mend`, the open change named their mend, `of`, the runners it mends, `named`, when, and `session`, the process of the session that named it;
+    a mend that landed takes its runners with it, and an abandoned one leaves them."""
+    try:
+        kept = json.loads((store.data_folder(FAULTS) / "faults.json").read_text())
+    except FileNotFoundError:
+        return {"runners": {}, "mend": None, "of": []}
+    if not kept["mend"] or (entry := record(kept["mend"]))["state"] == "OPEN":
+        return kept
+    return {"runners": {runner: found for runner, found in kept["runners"].items() if not entry.get("mergeOid") or runner not in kept["of"]}, "mend": None, "of": []}
+
+
+def keep_faults(update):
+    """Writes `faults` as UPDATE makes it of the newest."""
+    folder = store.data_folder(FAULTS)
+    with store.alone(folder):
+        draft = folder / "faults.new"
+        draft.write_text(json.dumps(update(faults())))
+        draft.rename(folder / "faults.json")
+
+
+def mend_seconds():
+    # read when asked, since the hook imports this module and must work with a broken policy file
+    # kept TEAMWORK_MEND_SECONDS as a seam: a replay waits a second for a mend's time to end
+    return float(os.environ.get("TEAMWORK_MEND_SECONDS") or policy.MEND_SECONDS)
+
+
+def hold_over(kept):
+    """Why the other merges no longer hold for the open mend `faults` KEPT names, though it still lands before those not begun; None while they hold."""
+    if time.time() - kept["named"] > (limit := mend_seconds()):
+        return f"its {limit / 60:g} minutes are over"
+    if kept["session"]:
+        try:
+            os.kill(kept["session"], 0)
+        except ProcessLookupError:
+            return "the session that named it ended"
+        except PermissionError:  # another user's process took the number
+            return "the session that named it ended"
+    return None
+
+
+def failures(out):
+    """({each runner the check's output OUT names as failed: (the cases it names, its last lines that name none, such as a crash's)}, OUT's other lines but a summary, which opens with its result)."""
+    runners, loose, cases = {}, [], None
+    for line in out.splitlines():
+        if found := FAILED.match(line):
+            cases, ends = runners.setdefault(found[1], (set(), set()))
+            said = line[found.end():]
+            if not CASE.match(said):
+                ends.add(said)
+        elif line[:1].isspace() and cases is not None:
+            said = line.strip()
+        else:
+            cases = None
+            loose.append(line)
+            continue
+        if named := CASE.match(said):
+            cases.add(named[1])
+    return runners, [line for line in loose if line.strip() and not re.match(r"(?:ok|PASS|FAIL)\b", line)]
+
+
+def mend(number, runners, writer, held):
+    """Names the open change NUMBER the mend of RUNNERS, which a refused merge found failing on the base, when WRITER, who holds the tasks HELD, may merge it: every other merge then holds until it lands,
+    is abandoned or `hold_over` says why not. Naming it again adds RUNNERS and starts no new time."""
+    if refusals := rules.write_refusals("merge", number, {**opened(number), "held": held}, writer):
+        raise LookupError(f"change {number} mends nothing: " + "; ".join(refusals))
+
+    def named(kept):
+        if unknown := [runner for runner in runners if runner not in kept["runners"]]:
+            raise LookupError(f"no refused merge found {', '.join(unknown)} failing on the base; it found {', '.join(kept['runners']) or 'none'}")
+        if (other := kept["mend"]) not in (None, number):
+            raise LookupError(f"change {other} already mends {', '.join(kept['of'])}, and one mend lands at a time")
+        return {**kept, "mend": number, "of": list(dict.fromkeys([*kept["of"], *runners])), "named": kept["named"] if other else time.time(), "session": agent.nearest()[0]}
+    keep_faults(named)
+
+
+def passes(runners=None):
+    """Marks in `faults` each of RUNNERS, every one for None, that the base was just seen to pass; a mend may still be named for it, since a fault may show only at times."""
+    def marked(kept):
+        return {**kept, "runners": {runner: {**seen, "passed": True} if runners is None or runner in runners else seen for runner, seen in kept["runners"].items()}}
+    if marked(kept := faults()) != kept:
+        keep_faults(marked)
+
+
+def blamed(number, base, refused):
+    """The refusal REFUSED of change NUMBER with whose fault each runner is that failed: the base's own, kept in `faults`, or this change's, told apart by the cases each names.
+    It runs inside the turn, since its copies at once would load the next merge's check."""
+    mended = "Rebase onto the base, fix what broke and judge the tip again."
+    if not refused.runners:
+        return LookupError(f"{refused}\n{mended}")
+    names = ", ".join(refused.runners)
+    try:
+        done = run_hook(number, base, base, *refused.runners)
+    except LookupError:
+        done = None
+    found = failures(done.stdout)[0] if done else {}
+    if done is None or done.returncode != bool(found):  # as a check that takes no runner names, or crashed
+        return LookupError(f"{refused}\nNot known whether the base fails {names} too: its {CHECK_HOOK} gave no answer for them alone.\n{mended}")
+    shared = [runner for runner in refused.runners if runner in found]
+    said = [str(refused)]
+    own = [runner for runner in refused.runners if runner not in shared]
+    here, there = ({runner: seen[runner][0] for runner in shared} for seen in (refused.runners, found))
+    more = {runner: here[runner] - there[runner] for runner in shared if there[runner] and here[runner] - there[runner]}
+    # cases alone tell whose a failure is, so one side naming none, or ending in other words, clears nobody
+    unsure = [runner for runner in shared if runner not in more and not (here[runner] and there[runner] and refused.runners[runner][1] <= found[runner][1])]
+    if own:
+        passes(own)
+        said.append(f"The base passes {', '.join(own)}, so this change broke them, unless they fail only at times.")
+    said += [f"The base passes {runner}'s {', '.join(sorted(cases))}, so this change broke it, unless it fails only at times." for runner, cases in more.items()]
+    said += [f"{runner} may fail here in a way of its own: it ends in {', '.join(sorted(refused.runners[runner][1] or here[runner]))}, and on the base in {', '.join(sorted(found[runner][1] or there[runner]))}."
+             for runner in unsure]
+    if refused.loose:
+        said.append(f"The check also printed {'; '.join(refused.loose[:3])}, which no run of the base covers: what fails there is this change's until the base shows it too.")
+    if own or more or unsure or refused.loose:
+        said.append(mended)
+    if shared:
+        keep_faults(lambda kept: {**kept, "runners": {**kept["runners"], **{runner: {"base": base, "change": number, "at": shell.stamp()} for runner in shared}}})
+        said.append(f"The base fails {', '.join(shared)} too{', and that' if not (more or unsure) else '; what the base fails'} is no fault of this change. Tell your manager; whoever mends it files the mend and names it by "
+                    f"`use-landing.py mend <change> {shlex.join(shared)}`, and it lands first. Then merge this one again.")
+    return LookupError("\n".join(said))
 
 
 # --- merge
@@ -504,22 +645,33 @@ def hook(commit):
     return "" if found.returncode else found.stdout.strip()
 
 
-def check(number, base, commit):
-    """Runs CHECK_HOOK as `check-merge.py <base sha> <merge sha>` in a scratch worktree of COMMIT; LookupError with its last lines when it fails."""
+def run_hook(number, base, commit, *runners):
+    """CHECK_HOOK's run as `check-merge.py <base sha> <merge sha> [<runner>...]` in a scratch worktree of COMMIT for change NUMBER."""
     with tempfile.TemporaryDirectory() as scratch:
         tree = pathlib.Path(scratch, "merged")
         if (added := git("worktree", "add", "-q", "--detach", str(tree), commit)).returncode:
             raise LookupError(f"change {number}: no worktree of the merged tree for {CHECK_HOOK}, so nothing was merged: {added.stderr.strip()}")
         try:
-            done = shell.run([sys.executable, CHECK_HOOK, base, commit], CHECK_SECONDS, whole=True, cwd=tree, capture_output=True, text=True, errors="replace")
+            return shell.run([sys.executable, CHECK_HOOK, base, commit, *runners], CHECK_SECONDS, whole=True, cwd=tree, capture_output=True, text=True, errors="replace")
         except shell.NoAnswer as e:
             raise LookupError(f"change {number}: {CHECK_HOOK} gave no answer, so nothing was merged: {e}") from e
         finally:
             git("worktree", "remove", "--force", str(tree))
+
+
+class CheckFailed(LookupError):
+    """A refusal by CHECK_HOOK, with what `failures` reads from its output."""
+    runners, loose = {}, []
+
+
+def check(number, base, commit):
+    """Runs CHECK_HOOK on COMMIT over BASE; CheckFailed with its last lines when it fails."""
+    done = run_hook(number, base, commit)
     if done.returncode:
         said = "\n".join((done.stdout + done.stderr).strip().splitlines()[-10:])
-        raise LookupError(f"change {number}: the base moved since a judge first read it, and the merged tree fails {CHECK_HOOK} (exit {done.returncode}), so nothing was merged; "
-                          f"rebase onto the base, fix what broke and judge the tip again:\n{said}")
+        failed = CheckFailed(f"change {number}: the base moved since a judge first read it, and the merged tree fails {CHECK_HOOK} (exit {done.returncode}), so nothing was merged:\n{said}")
+        failed.runners, failed.loose = failures(done.stdout)
+        raise failed
 
 
 def release(number, base, commit):
@@ -627,14 +779,14 @@ def merge(number, sha, writer, holds_now):
             return commit
         own = start()
         while True:
-            stack = stacked(own, holds_now, not own.get("alone"))
+            stack = stacked(own, holds_now, not own.get("alone") and faults()["mend"] != number)
             base, last = stack[0]["base"], stack[-1]["commit"]
             others = [one["change"] for one in stack[1:]]
             if others:
                 print(f"change {number} shares one check with change {', '.join(map(str, others))}", file=sys.stderr, flush=True)
             start(**{"with": others})
             try:
-                if due(base, stack[0]["entry"], last):
+                if checked := due(base, stack[0]["entry"], last):
                     check(number, base, last)
                 refused = None
             except LookupError as e:
@@ -644,13 +796,16 @@ def merge(number, sha, writer, holds_now):
                     continue
                 try:
                     land(stack)
+                    if checked:
+                        passes()
                     return stack[0]["commit"]
                 except Unmoved:
                     raise
                 except LookupError as e:
                     refused = e
             if not others:  # else it may be another's fault, which this one's worker need not hear of
-                raise refused
+                start()  # the base's run has a time of its own
+                raise blamed(number, base, refused) if isinstance(refused, CheckFailed) else refused
             print(f"change {number}: the changes checked together do not land together, so each is checked alone now", file=sys.stderr, flush=True)
             for one in stack[1:]:
                 mark_alone(one["path"])

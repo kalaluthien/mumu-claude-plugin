@@ -58,7 +58,7 @@ def other_command(verb):
 
 
 # every value a command reads from policy, so a policy file that lacks one stops a command before it acts, not halfway
-POLICY = ("TIERS", "MANAGER", "COMPACT_WINDOW", "LIVE_WORKERS", "QUEUE", "LIMITS", "BATCHED", "CHECK_SECONDS", "LIVE_RUNS", "WHOLE_CHECK", "CRITERIA", "SAME_FAILS", "FIX_VERDICTS",
+POLICY = ("TIERS", "MANAGER", "COMPACT_WINDOW", "LIVE_WORKERS", "QUEUE", "LIMITS", "BATCHED", "CHECK_SECONDS", "MEND_SECONDS", "LIVE_RUNS", "WHOLE_CHECK", "CRITERIA", "SAME_FAILS", "FIX_VERDICTS",
           "TITLE_CHARS", "SENTENCE_WORDS", "SENTENCE_MIN_WORDS", "SENTENCE_BREAKS", "STEERING_WORDS", "EARLIER_DECISIONS", "CLAIMS", "GO_ON", "OWNER")
 
 

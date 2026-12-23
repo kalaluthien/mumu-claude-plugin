@@ -12,6 +12,7 @@ usage: use-landing.py verdict [<class>...] [--change <n> --head <sha> --base <sh
 usage: use-landing.py verdict --since <sha> [--change <n>]
 usage: use-landing.py merge <change> <sha>
 usage: use-landing.py queue
+usage: use-landing.py mend <change> <runner>...
 usage: use-landing.py abandon <change> <reason>
 usage: use-landing.py accept <change> --owner-said <file>
 usage: use-landing.py find <task>...
@@ -29,6 +30,8 @@ A merge that needs the whole check takes in those waiting behind it that merge c
 whose tree the base then has: a commit between, with its tag, is not checked by itself, and of two changes to one plugin the earlier version is released and
 replaced in the same push. When that check fails or stalls, or the base refuses
 them, each is checked alone, so a stall costs its time limit twice.
+A refusal names each failed runner and whether the base fails it too, in the cases it names. `queue` shows a fault of the base until a whole check passes without it or its mend lands; a mend may be named for one that passed since. `mend` names the open change that mends such runners: it lands before the merges that wait, which hold until it
+lands or is abandoned, at most the `MEND_SECONDS` of `use-session.py policy` and while the session that named it lives.
 `read` prints a change's record: its branch, base, verdicts and body. `<change>` is a number or the url `change` printed.
 `accept` keeps the owner's words that a merge with no `approve` verdict stands, so the heartbeat stops naming it; only a manager runs it, with words the owner typed
 or picked in its session.
@@ -124,24 +127,40 @@ def verdict(options):
     return 0
 
 
+def held_by(writer):
+    return [task["number"] for task in board.tasks("open") or [] if rules.holds(task, writer.name)]
+
+
 def merge(options):
     def holds_now(entry, writer):
         """The open tasks WRITER holds; LookupError while a task the change ENTRY cites waits on the owner."""
         if waits := [question["ask"]["url"] for number in sorted(rules.cited(entry)) if (task := board.fresh(number))
                      for question in model.open_questions(task) if question["fields"].get("asks") == "owner"]:
             raise LookupError(f"change {entry['number']} stays open: its task asks the owner at {', '.join(waits)}; merge once `decide --by owner --answers <that url>` records the answer")
-        return [task["number"] for task in board.tasks("open") or [] if rules.holds(task, writer.name)]
+        return held_by(writer)
     print(landing.merge(options.change, options.sha, agent.writer(), holds_now))
 
 
 def queue(_options):
-    found = landing.tickets()
+    found, kept = landing.tickets(), landing.faults()
+    over = kept["mend"] and landing.hold_over(kept)
+    for runner, seen in kept["runners"].items():
+        if seen.get("passed") and runner not in kept["of"]:
+            continue  # it may have been a fault that shows only at times, so a mend can still name it
+        print(f"the base fails {runner}, as the merge of change {seen['change']} found at {seen['at']}: "
+              + (f"change {kept['mend']} mends it and lands before the merges not begun, which " + (f"no longer hold for it: {over}" if over else "hold until it lands or is abandoned") if runner in kept["of"] else "no change is named its mend"))
     if not found:
         print("no merge is under way")
     for ticket in found:
         state = "past its limit, so the next one passes it" if landing.passed(ticket) else f"landing since {shell.stamp(ticket['turn'])}" if ticket["turn"] else "waiting"
         state += f", one check shared with change {', '.join(map(str, ticket['with']))}" if ticket.get("with") else ""
         print(f"change {ticket['change']}{' by ' + ticket['by'] if ticket['by'] else ''}: {state}, asked {ticket['at']}")
+
+
+def mend(options):
+    writer = agent.writer()
+    landing.mend(options.change, options.runner, writer, held_by(writer))
+    print(f"change {options.change} lands before every merge that waits; they hold until it lands or is abandoned, at most {landing.mend_seconds() / 60:g} minutes and while this session lives")
 
 
 def abandon(options):
@@ -215,6 +234,6 @@ def gap(text):
 
 
 shell.command(__doc__, {"add": (add, "<name> <base> <branch>?"), "remove": (remove, "<name>+"), "change": (change, "<branch> <title> <body-file> <base>?"),
-                        "read": (read, "<change>"), "verdict": (verdict, "<class>... --change= --head= --base= --since="), "merge": (merge, "<change> <sha>"), "queue": (queue, ""), "abandon": (abandon, "<change> <reason>"), "accept": (accept, "<change> --owner-said=!"), "find": (find, "<task>+"),
+                        "read": (read, "<change>"), "verdict": (verdict, "<class>... --change= --head= --base= --since="), "merge": (merge, "<change> <sha>"), "queue": (queue, ""), "mend": (mend, "<change> <runner>+"), "abandon": (abandon, "<change> <reason>"), "accept": (accept, "<change> --owner-said=!"), "find": (find, "<task>+"),
                         "overlaps": (overlaps, "--ref= <file>..."), "strategy": (strategy, "--ref= --refactor <file>...")},
               types={"change": landing.number_of, "task": number, "class": gap})

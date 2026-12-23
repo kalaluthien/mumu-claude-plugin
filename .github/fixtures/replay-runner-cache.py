@@ -17,6 +17,7 @@ or `fail <case>: <detail>` per case, then `PASS` or `FAIL`, and exit 1 on any fa
 - `no-git-runs`: a folder that is no git checkout runs every runner on every call and keeps no memory;
 - `locked-git-dir-runs`: a git dir the run cannot write still runs every runner and prints a summary with 0 failures;
 - `failure-runs`: a failing runner runs on every call, and its `fixture` line is printed each time;
+- `only-named-runs`: `--only <runner>...` runs those runners afresh and nothing else, names one that fails, also one that fails only beside a copy of itself and while a script fails to list its steps, keeps no pass and leaves out a runner the root lacks;
 - `case-lines-shown`: the check prints the `fail <case>` line of a runner that failed a case and the error line of one that crashed after a case line.
 
 usage: replay-runner-cache.py"""
@@ -156,6 +157,19 @@ def main(args):
     subprocess.run(["git", "add", "."], cwd=shown, check=True)
     out = subprocess.run([sys.executable, str(CHECK), str(shown)], capture_output=True, text=True).stdout
     step("case-lines-shown", "fail second: the count was 3" in out and "FAIL third: a runner of the older form" in out and "\n    FAIL\n" not in out and "RuntimeError: the sandbox broke" in out, out)
+    crowd = shown / "crowd"
+    (shown / "p" / "fixtures" / "replay-crowded.py").write_text(f"import os, time\ntry:\n    os.mkdir({str(crowd)!r})\nexcept FileExistsError:\n    raise SystemExit('two at once')\ntime.sleep(1)\nos.rmdir({str(crowd)!r})\n")
+    (shown / "p" / "fixtures" / "replay-sound.py").write_text(f"open({str(shown / 'sound.log')!r}, 'a').write('ran ')\n")
+    lister = shown / "p" / "skills" / "s" / "scripts" / "run-steps.py"
+    lister.parent.mkdir(parents=True)
+    lister.write_text('"""Run steps.\n\nusage: run-steps.py steps"""\nraise SystemExit("no steps today")\n')
+    subprocess.run(["git", "add", "."], cwd=shown, check=True)
+    names = [f"p/fixtures/replay-{name}.py" for name in ("crowded", "sound", "crash", "gone")]
+    steps = "p/skills/s/scripts/run-steps.py steps"
+    done = [subprocess.run([sys.executable, str(CHECK), "--only", *runners, str(shown)], capture_output=True, text=True) for runners in (names, names[1:2], names[1:2], [steps])]
+    ran = (shown / "sound.log").read_text().split()
+    step("only-named-runs", [one.returncode for one in done] == [1, 0, 0, 1] and [line for line in done[0].stdout.splitlines() if not line.startswith(" ")] == [
+        f"fixture {names[0]}: exit 1, two at once", f"fixture {names[2]}: exit 1, ok first", "4 runners, 2 failed"] and f"fixture {steps}: exit 1" in done[3].stdout and len(ran) >= 6 and len(ran) % 3 == 0, ([one.stdout for one in done], ran))
     print("PASS" if all(results.values()) else "FAIL")
     return 0 if all(results.values()) else 1
 

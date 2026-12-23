@@ -19,6 +19,12 @@ usage: replay-landing-queue.py [--case <name>]   (no argument: every one in turn
 - unmoved: when `origin` took the merges checked together but the base here did not move, the first one's worker is told to read the base and nothing is checked again
 - newer: a change merged again at a newer approved head while a shared check holds its older one lands that older one alone, and the second call says the change is closed
 - untagged: with no `origin`, when the base does not move to merges checked together, no tag of theirs stays, and each lands when merged again
+- base-fault: a refusal names each failed runner, whether the base fails it too, and says so when the base's check takes no runner names; nothing of it lands, and `queue` shows the fault
+- fault-owner: a runner the base fails in one case is this change's fault in another, and so is a failure no runner names; one that crashes here is cleared of nothing; each says what to fix
+- fault-gone: a fault goes from `queue` when any change lands by a check that passes, a mend may still be named for it, and one named again for a second runner takes both with it
+- mend-first: only an open change is named the mend of a fault a refused merge found, by a worker who may merge it, one at a time; the waiting merges then hold, start no check and keep their order, the mend lands before
+  them, and they go on by themselves once it lands or is abandoned
+- mend-late: the waiting merges hold no longer than the mend's time, which naming it again does not start anew, nor once the session that named it ended, as `queue` says, and a mend merged later still lands before those not begun
 - turns: four merges started at once, on a base that moved, all land, no two checks at once, so none is lost to another landing
 - order: while one merges and two wait, `use-landing.py queue` prints the three changes in the order they land, and none once all have landed, and each that waits says after which
 - conflict: of three merges started at once, the one that conflicts with what landed before it exits 1 naming the conflict and runs no check, and the others land; one that
@@ -47,6 +53,31 @@ log.write("start %d %s\\n" % (os.getpid(), sys.argv[2]))
 time.sleep(60 if pathlib.Path("hang.txt").exists() else 1.5)
 while pathlib.Path({log!r}).with_name("hold").exists():
     time.sleep(0.1)
+def broken(name):
+    return pathlib.Path(name + ".txt").exists() and not pathlib.Path("mend.txt").exists()
+if sys.argv[3:] and pathlib.Path("strict.txt").exists():
+    sys.exit(int(pathlib.Path("strict.txt").read_text()))
+failed = [name for name in ("sick", "own") if broken(name) and (not sys.argv[3:] or name + ".py" in sys.argv[3:])]
+if "sick" in failed and pathlib.Path("crash.txt").exists():
+    print("fixture sick.py: exit 1, RuntimeError: boom")
+    if "late" in pathlib.Path("crash.txt").read_text():
+        print("    fail first: seen")
+    failed.remove("sick")
+    failed.append("crash")
+for name in failed:
+    if name == "crash":
+        continue
+    print("fixture " + name + ".py: exit 1, FAIL")
+    print("    fail first: seen")
+    if name == "sick" and pathlib.Path("more.txt").exists():
+        print("    fail second: seen")
+if pathlib.Path("loose.txt").exists() and not sys.argv[3:]:
+    print("unreached loose.txt")
+    failed.append("loose")
+if failed:
+    print("FAIL: summary")
+    log.write("end %d\\n" % os.getpid())
+    sys.exit(1)
 bad = pathlib.Path("bad.txt").exists() and pathlib.Path("moved.txt").exists() and not pathlib.Path("mend.txt").exists()
 log.write("end %d\\n" % os.getpid())
 sys.exit("bad beside moved" if bad else 0)
@@ -113,6 +144,13 @@ class Team:
         self.commit(self.repository, files or {"moved.txt": "moved\n"}, "main moves")
         self.sandbox.git("push", "-q", "origin", "main")
 
+    def mend(self, number, runner):
+        """The session of change NUMBER's worker, which named it the mend of RUNNER and lives on until it is killed."""
+        argv = replay_probe.as_claude(["/bin/sh", "-c", '"$@"; sleep 120', "sh", LANDING, "mend", number, runner], ["--name", f"part{number}-worker"], self.work / "stand-in")
+        session = replay_probe.Group(argv, cwd=self.trees[number], env=self.sandbox.environment, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.until(lambda: any(line.startswith(f"the base fails {runner},") and f"change {number} mends it" in line for line in self.use("queue").splitlines()))
+        return session
+
     def merge(self, number, **variables):
         """The merge of change NUMBER, started and not waited for, in a process group of its own."""
         argv = replay_probe.as_claude([LANDING, "merge", number, self.heads[number]], [], self.work / "stand-in")
@@ -146,7 +184,8 @@ class Team:
         end = time.time() + seconds
         while time.time() < end and not done():
             time.sleep(0.05)
-        return done()
+        if not done():
+            raise RuntimeError(f"line {sys._getframe(1).f_lineno} waited {seconds} s for what never came")
 
     def landed(self):
         """The numbers of the changes on `origin`'s main, first landed first, when the local main is the same commit."""
@@ -158,7 +197,7 @@ class Team:
 def ends(runs, timeout=60):
     """The last words and exit code of each of RUNS, all killed when one outlasts TIMEOUT."""
     try:
-        return [(run.communicate(timeout=timeout)[0].strip()[-300:], run.returncode) for run in runs]
+        return [(run.communicate(timeout=timeout)[0].strip()[-900:], run.returncode) for run in runs]
     except subprocess.TimeoutExpired:
         for run in runs:
             run.kill()
@@ -310,7 +349,7 @@ def together(team, cases):
     again = ends([team.merge(dead)])
     wrong = [name for name, right in {
         "each lands or its worker learns why": slow_code == clash_code == 1 and "check-merge.py" in slowed and "conflicts with main" in clashed and good_code == 0 and first == [good],
-        "no check is lost to another landing": checks == 4,  # the killed one's, the stalled one's with the fine one and alone, and the fine one's
+        "no check is lost to another landing": checks in (3, 4),  # the killed one's, the stalled one's with the fine one and alone, or alone at once where a slow start let it pass the killed one, and the fine one's
         "a killed merge frees its place": again[0][1] == 0 and team.landed() == [good, dead],
         "the order can be read": -1 < shown.find(f"change {dead}") < shown.find(f"change {slow}") < shown.find(f"change {good}")}.items() if not right]
     cases.step("together", not wrong, f"{wrong}: {shown} | {said} {first} {checks} | {again} {team.landed()}")
@@ -406,6 +445,130 @@ def left_out(team, cases):
     cases.step("left-out", not wrong, f"{wrong}: {said} {first} {entry} | {last} {team.landed()} {team.checks()}")
 
 
+def base_fault(team, cases):
+    both, old, later = team.ready({"own.txt": "own\n"}), team.ready({"b.txt": "b\n"}), team.ready({"c.txt": "c\n"})
+    team.move({"sick.txt": "a fault of the base\n"})
+    said = ends([team.merge(both)])
+    said += ends([team.merge(old)])
+    shown = team.use("queue")
+    for code in "2", "1":  # a check that takes no runner names, and one that crashes
+        team.move({"strict.txt": code})
+        said += ends([team.merge(later)])
+    wrong = [name for name, right in {
+        "none lands": [code for _, code in said] == [1, 1, 1, 1] and not team.landed(),
+        "each runner has its owner": "The base passes own.py" in said[0][0] and "The base fails sick.py too" in said[0][0],
+        "a fault of the base alone": "The base fails sick.py too" in said[1][0] and "The base passes" not in said[1][0] and "Rebase onto" not in said[1][0] and "Rebase onto" in said[0][0],
+        "an older check": all("Not known whether the base fails sick.py" in one for one, _ in said[2:]),
+        "the queue shows it": f"the base fails sick.py, as the merge of change {old} found" in shown and "own.py" not in shown}.items() if not right]
+    cases.step("base-fault", not wrong, f"{wrong}: {said} {shown} {team.landed()}")
+
+
+def fault_owner(team, cases):
+    case, loose, crash = [team.ready({f"{name}.txt": f"{name}\n"}) for name in ("more", "loose", "crash")]
+    late = team.ready({"crash.txt": "late\n"})
+    team.move({"sick.txt": "a fault of the base\n"})
+    said = [ends([team.merge(number)])[0][0] for number in (case, loose, crash, late)]
+    cases.step("fault-owner", "The base passes sick.py's second, so this change broke it" in said[0] and "also printed unreached loose.txt" in said[1] and "The base passes" not in said[1] and all("may fail here in a way of its own: it ends in RuntimeError: boom" in one for one in said[2:])
+               and "may fail" not in said[0] + said[1]
+               and all("Rebase onto" in one and "The base fails sick.py too" in one for one in said) and not team.landed(), said)
+
+
+def fault_gone(team, cases):
+    refused, plain = team.ready({"a1.txt": "a\n"}), team.ready({"mend.txt": "mend\n"})
+    team.move({"sick.txt": "a fault of the base\n"})
+    ends([team.merge(refused)])
+    before = team.use("queue")
+    landed = ends([team.merge(plain)])[0]
+    after = team.use("queue")
+    team.move({"mend.txt": None, "own.txt": "another fault\n"})
+    mend = team.ready({"mend.txt": "again\n"})
+    late = team.sandbox.python(LANDING, "mend", mend, "sick.py", claude=["--name", f"part{mend}-worker"])
+    team.move()
+    ends([team.merge(refused)])
+    sessions = [team.mend(mend, "sick.py"), team.mend(mend, "own.py")]
+    both = team.use("queue").count(f"change {mend} mends it")
+    last = ends([team.merge(mend)])[0]
+    left = team.use("queue")
+    for session in sessions:
+        session.kill()
+        session.wait()
+    cases.step("fault-gone", "the base fails sick.py" in before and landed[1] == 0 and "the base fails" not in after and late.returncode == 0 and both == 2 and last[1] == 0 and "the base fails" not in left,
+               [before, landed, after, late.stderr, both, last, left])
+
+
+def mend_first(team, cases):
+    refused, one, two, mend, idle, last = [team.ready({f"{name}.txt": f"{name}\n"}) for name in ("refused", "one", "two", "mend", "idle", "last")]
+    team.move({"sick.txt": "a fault of the base\n"})
+    early = team.sandbox.python(LANDING, "mend", mend, "sick.py")
+    first = ends([team.merge(refused)])
+    other = team.sandbox.python(LANDING, "mend", mend, "own.py")
+    stranger = team.sandbox.python(LANDING, "mend", mend, "sick.py", claude=["--name", "other-worker"])
+    sessions = [team.mend(idle, "sick.py")]
+    second = team.sandbox.python(LANDING, "mend", mend, "sick.py")
+    runs = [team.merge(two)]
+    team.until(lambda: f"change {two}:" in team.use("queue"))
+    time.sleep(1.5)
+    started, shown = team.checks()[0], team.use("queue")
+    hold = team.work / "hold"
+    hold.touch()
+    team.use("abandon", idle, "another mends it", claude=["--name", f"part{idle}-worker"])
+    team.until(lambda: team.checks()[0] > started)  # the first that waits goes on, and is refused for the fault
+    sessions.append(team.mend(mend, "sick.py"))
+    for number in (one, mend, last):
+        runs.append(team.merge(number))
+        team.until(lambda: f"change {number}:" in team.use("queue"))
+    hold.unlink()
+    after, *said = ends(runs)
+    left = team.use("queue")
+    for session in sessions:
+        session.kill()
+        session.wait()
+    wrong = [name for name, right in {
+        "only a fault the queue found": early.returncode == other.returncode == 1 and "found none" not in other.stderr and "it found sick.py" in other.stderr and "it found none" in early.stderr,
+        "only by its worker": stranger.returncode == 1 and "mends nothing" in stranger.stderr,
+        "one mend at a time": second.returncode == 1 and f"change {idle} already mends sick.py" in second.stderr,
+        "the waiting ones hold": started == 2 and f"change {idle} mends it" in shown and f"change {two}: waiting" in shown,
+        "they go on when it is abandoned": after[1] == 1 and f"holds until change {idle}" in after[0] and "The base fails sick.py too" in after[0],
+        "the mend lands first and alone": [code for _, code in said] == [0, 0, 0] and "shares" not in said[1][0] and team.landed() == [mend, one, last],
+        "the fault goes with it": "the base fails" not in left}.items() if not right]
+    cases.step("mend-first", not wrong, f"{wrong}: {early.stderr} {first} {other.stderr} {second.stderr} {started} {shown} | {after} | {said} {team.landed()} {left}")
+
+
+def mend_late(team, cases):
+    refused, one, two, three, mend = [team.ready({f"{name}.txt": f"{name}\n"}) for name in ("refused", "one", "two", "three", "mend")]
+    team.move({"sick.txt": "a fault of the base\n"})
+    ends([team.merge(refused)])
+    named, first = time.time(), team.mend(mend, "sick.py")
+    begun = team.checks()[0]
+    time.sleep(max(0, named + 6 - time.time()))
+    session = team.mend(mend, "sick.py")
+    time.sleep(1)  # until this second naming is written
+    timed = ends([team.merge(one, TEAMWORK_MEND_SECONDS="6")])  # its time is over for this one alone
+    first.kill()
+    first.wait()
+    waiting = team.merge(two)
+    team.until(lambda: f"change {two}:" in team.use("queue"))
+    time.sleep(1.5)
+    held = team.checks()[0]
+    hold = team.work / "hold"
+    hold.touch()
+    session.kill()
+    session.wait()
+    team.until(lambda: team.checks()[0] > held)  # the one that waits goes on
+    shown = team.use("queue")
+    runs = [waiting, team.merge(three)]
+    team.until(lambda: f"change {three}:" in team.use("queue"))
+    runs.append(team.merge(mend))
+    team.until(lambda: f"change {mend}:" in team.use("queue"))
+    hold.unlink()
+    said = ends(runs)
+    wrong = [name for name, right in {
+        "a hold ends with its time": timed[0][1] == 1 and "holds until" not in timed[0][0] and "The base fails sick.py too" in timed[0][0] and held == begun + 2,
+        "a hold ends with its session": f"holds until change {mend}" in said[0][0] and "no longer hold for it: the session that named it ended" in shown,
+        "a late mend lands before those not begun": [code for _, code in said] == [1, 0, 0] and team.landed() == [mend, three]}.items() if not right]
+    cases.step("mend-late", not wrong, f"{wrong}: {timed} {begun} {held} {shown} | {said} {team.landed()}")
+
+
 def newer(team, cases):
     head, lead, twin = [team.ready({f"{name}.txt": f"{name}\n"}) for name in ("head", "lead", "twin")]
     team.move()
@@ -467,7 +630,7 @@ def mended(team, cases):
                and team.landed() == [head, front, bad, mend] and team.checks() == (5, 1, 5), f"{alone} {first} | {both} {team.landed()} {team.checks()}")
 
 
-CASES = {"newer": newer, "untagged": untagged, "left-out": left_out, "unmoved": unmoved, "mended": mended, "shared": shared, "shared-failure": shared_failure, "withdrawn": withdrawn, "asked": asked, "together": together, "turns": turns, "order": order, "conflict": conflict, "killed": killed, "stalled": stalled, "frozen": frozen, "merged-base": merged_base, "older-code": older_code}
+CASES = {"base-fault": base_fault, "fault-owner": fault_owner, "fault-gone": fault_gone, "mend-first": mend_first, "mend-late": mend_late, "newer": newer, "untagged": untagged, "left-out": left_out, "unmoved": unmoved, "mended": mended, "shared": shared, "shared-failure": shared_failure, "withdrawn": withdrawn, "asked": asked, "together": together, "turns": turns, "order": order, "conflict": conflict, "killed": killed, "stalled": stalled, "frozen": frozen, "merged-base": merged_base, "older-code": older_code}
 
 
 def main(args):
