@@ -16,7 +16,7 @@ Turn the owner's words into root tasks, route each to a worker, and decide what 
    | stops or pauses work | stop: `resolve --not-planned`, `abandon` its changes, `close` its workers; pause: `decide` it on each task named, or with `--every-root` for all work, and schedule the resume at the reset time you `ask` |
    | says they are away | record it by **Owner's words** with `--every-root`, and on each root you file until they are back |
    | asks for a session | a manager by **Succession**; a lost Tasks pane by `use-session.py pane` run alone |
-   | says herdr or the machine restarted, or a heartbeat line names one to `restore` | `restore` lists the team; bring back each `missing` one that a task or a live session expects by the call `restore <name>` prints, managers first, then `tell` each to go on; for an `unsure` one, look which sign is right first |
+   | says herdr or the machine restarted, or a heartbeat line names one to `restore` | `restore` the team, then `tell` each worker it brought back to go on |
    | asks for a status | run `use-board.py status`; report what is done (landings reported to you), running and remaining, its tree shown as printed, then each owner choice |
    | asks or remarks | read the board and `list`, and answer; file nothing |
 

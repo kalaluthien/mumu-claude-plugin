@@ -4,9 +4,9 @@
 # ///
 """Do one session operation in herdr: start, close, restore, list, answer, rename or tell a session, and print the steering lines, the pane call, Remote Control or a hand-off's history.
 
-usage: use-session.py start <name> <cwd> <kick-off arguments> --model <model> --effort <effort> [--allow <tool>]... [--steer <key>]...
+usage: use-session.py start <name> <cwd> <kick-off arguments> --model <model> --effort <effort> [--allow <tool>]... [--steer <key>]... [--fresh]
 usage: use-session.py close <name> [--force] [--remove-worktree]
-usage: use-session.py restore [<name>]
+usage: use-session.py restore [<name> | --all]
 usage: use-session.py list
 usage: use-session.py answer <name> <choice>
 usage: use-session.py rename <name>
@@ -24,9 +24,10 @@ tasks, p's live team and the open questions, then p's transcript and those p suc
 starts only on `worker <name> manager <manager> <task url>`, in its own worktree `.claude/worktrees/<name>`, a manager always at {MANAGER}; `--allow` turns on a tool its role has off, unless a settings deny rule keeps it off. `close` waits while the
 session works, exits it only once its prompt box reads empty, answers the dialogs that raises, closes its tab and, once it is gone, drops its name from each open task's holders, refusing while a task it holds has an open
 question or the board cannot be read, unless `--force`; closing itself it runs
-detached, appending to `.git/teamwork/close-session/closed.log`, and `--remove-worktree` then runs `use-landing.py remove <name>`. `restore` works out who the team is
-from the board's holders, the names sessions kept, their transcripts and their processes, and prints one line per session, whether it is back or missing; with
-a name it adds the calls that bring that one back with its role's options, for you to run, and starts and ends nothing itself. `answer` picks a choice that
+detached, appending to `.git/teamwork/close-session/closed.log`, and `--remove-worktree` then runs `use-landing.py remove <name>`. `restore` works out
+who the team is from the board's holders, the names sessions kept, their transcripts and their processes, and prints one line per session, whether it is back or missing, with the act that brings
+it back; `restore --all` does those acts, managers first, and `restore <name>` one, also restarting an idle session herdr resumed without its role's options, so a second call changes
+nothing; `start` refuses a manager, or a worker holding a task, it can bring back unless `--fresh`. `answer` picks a choice that
 allows only the one action asked. `tell` types the file into a non-Claude session once it is idle. `policy` prints each value of the work policy, one the owner
 set with the task that keeps their word. `pane` asks the Tasks pane to open or come forward.
 `history` prints the owner's typed messages in a hand-off's transcripts, oldest first, only those `--grep` matches (any case), the last `--last` of them, 10 by
@@ -61,10 +62,12 @@ WORKER_KICKOFF = re.compile(r"worker \S+ manager \S+ git\+file://\S*/refs/teamwo
 # kept TEAMWORK_CLOSE_SESSION_TIMEOUT as a seam: the same
 # kept TEAMWORK_TELL_SESSION_TIMEOUT as a seam: the same
 # kept TEAMWORK_RENAME_SESSION_DRAFT_WAIT as a seam: the same
+# kept TEAMWORK_RESTORE_SESSION_SETTLE as a seam: the same
 START_TIMEOUT = float(os.environ.get("TEAMWORK_START_SESSION_TIMEOUT", 120))
 CLOSE_TIMEOUT = float(os.environ.get("TEAMWORK_CLOSE_SESSION_TIMEOUT", 3600))
 TELL_TIMEOUT = float(os.environ.get("TEAMWORK_TELL_SESSION_TIMEOUT", 600))
 DRAFT_WAIT = float(os.environ.get("TEAMWORK_RENAME_SESSION_DRAFT_WAIT", 30))  # the owner's time to send or clear a draft, or a prompt box's to show, before a rename or close gives up
+RESUMING = float(os.environ.get("TEAMWORK_RESTORE_SESSION_SETTLE", 8))  # a herdr just started resumes its own sessions first, so one is missing only when a second look says so
 SETTLE = 8  # seconds Claude Code takes to record a name, measured at 1-6
 PROMPTS = ("Do you want to proceed?", "Do you want to make this edit", "Do you want to create")  # the tool prompts a manager may answer
 WIDER = ("don't ask again", "always allow", "allow all", "during this session")  # a choice granting later actions too
@@ -95,6 +98,29 @@ def is_worktree(folder):
         return False  # a copied worktree answers as the one it was copied from
     asked = shell.run(["git", "-C", str(path), "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"], capture_output=True, text=True)
     return [pathlib.Path(line).resolve() for line in asked.stdout.splitlines()] == [path, shell.common_folder().resolve()]
+
+
+def second_session(name, team, options):
+    """Why starting NAME in TEAM would make a second session of one that runs or can be brought back, else None; `--fresh` passes over one that ended, never one that runs."""
+    tasks = board.open_tasks() or [] if team.root else []
+    own, seat = team.alone(name, tasks), team.seat(name, tasks)
+    if own.state == "back":
+        return f"{name} is already live: hand it the work instead of starting another."
+    if own.state in ("unnamed", "unsure"):
+        return f"{seats.described(own)}."
+    if not team.root or options.kick_off_arguments.startswith("succeed "):  # a successor stands beside the one it succeeds, and starts anew
+        return None
+    first = "bring it back with what it knew by `use-session.py restore {}`, or pass --fresh to start anew"
+    if seat.state == "unsure":
+        other = team.alone(seats.pair(name))
+        if other.lives:
+            return f"{other.name} runs in the place of {name}: hand it the work instead of starting another."
+        return None if options.fresh else f"{other.name} came after {name} and ended: {first.format(other.name)}."
+    if seat.state == "missing" and not options.fresh:
+        if seat.tasks:
+            return f"{name} ended while it held {' '.join(f'#{number}' for number in seat.tasks)}: {first.format(name)}."
+        if seats.role(name) == model.Role.MANAGER:
+            return f"{name} ended, and may have gone down with herdr: {first.format(name)}."
 
 
 def start(options):
@@ -132,21 +158,22 @@ def start(options):
         print(f"use-session.py: a manager runs at {', '.join(policy.MANAGER)}: using that, not {options.model}, {options.effort}.", file=sys.stderr)
         model_effort = policy.MANAGER
     listed = session.sessions()[0]
-    live = {each.get("name"): each for each in listed}
-    if name in live:
-        sys.exit(f"use-session.py: {name} is already live: hand it the work instead of starting another.")
+    common = shell.asked_common_folder(options.cwd)
+    team = seats.Team(common and common.parent, listed)
+    if refusal := second_session(name, team, options):
+        sys.exit(f"use-session.py: {refusal}")
     words, workspace = args.split(), None
     if role != "manager":
-        if (manager := words[3] if words[2:3] == ["manager"] else None) not in live:
+        if not (row := team.live(manager := words[3])):  # `WORKER_KICKOFF` holds its place
             sys.exit(f"use-session.py: {manager} is not live: its {role} {name} sits in its manager's workspace, so start that manager first.")
-        workspace = live[manager]["workspace_id"]
+        workspace = row["workspace_id"]
     elif words[:1] == ["succeed"]:
         peer = words[1] if len(words) == 2 else ""
         if name != f"{peer}-next":
             sys.exit(f"use-session.py: {name} is not named {peer}-next, as the successor of {peer} is.")
-        if peer not in live:
+        if not (row := team.live(peer)):
             sys.exit(f"use-session.py: {peer} is not live: start {name} only while the manager it succeeds runs.")
-        workspace = None if rules.crowding(live[peer], listed) else live[peer]["workspace_id"]
+        workspace = None if rules.crowding(row, listed) else row["workspace_id"]
         try:
             args = f"{args} — hand-off: {write_handoff(name, peer, listed)}"
         except ValueError as e:
@@ -191,37 +218,96 @@ def start(options):
 
 
 def restore(options):
+    if options.name and options.all:
+        return refuse("name one session or pass --all, not both")
     if options.name and not seats.role(options.name):
         return refuse(f"{options.name} ends in no role suffix: name it {FORMS}.")
     if (root := shell.main_checkout()) is None:
+        if why := shell.broken_repository():
+            sys.exit(f"use-session.py: git cannot read this repository, so whose team is meant is unknown: {why}")
         return refuse("this call stands in no git repository: pass `--repository <checkout>`, whose team is meant.")
-    listed = session.sessions()[0]
-    if session.live_names() is None:
-        sys.exit("use-session.py: herdr gives no list, so who lives is unknown; start herdr, then run this again.")
-    found = seats.Team(root, listed).look(board.tasks("open") or [], [options.name] if options.name else [])
+
+    def look():
+        listed = session.sessions()[0]
+        if session.live_names() is None:
+            sys.exit("use-session.py: herdr gives no list, so who lives is unknown; start herdr, then run this again.")
+        found = seats.Team(root, listed).look(board.tasks("open") or [], [options.name] if options.name else [])
+        return [seat for seat in found if options.name in (None, seat.name)]
+    found, failed = look(), False
+    if (options.all or options.name) and any(seat.state == "missing" for seat in found):
+        time.sleep(RESUMING)
+        found = look()
     for seat in found:
-        if options.name in (None, seat.name):
-            print(seats.described(seat))
-    if options.name and (steps := by_hand(next(seat for seat in found if seat.name == options.name))):
-        print("\n".join(steps))
+        if options.name and (seat.state in ("missing", "unnamed") or seat.bare and seat.state == "back") or options.all and seat.wanted and seat.state in ("missing", "unnamed"):
+            try:
+                print(f"{'bare' if seat.bare else seat.state} {seat.name}: {revive(seat, bool(options.name))}", flush=True)
+            except RuntimeError as e:
+                failed = True
+                print(f"{'bare' if seat.bare else seat.state} {seat.name}: not brought back: {e}", flush=True)
+        else:
+            print(seats.described(seat), flush=True)
     if not found:
         print("use-session.py: no open task has a holder and no session of this repository is live or a manager's, so no session is expected.")
+    return 1 if failed else 0
 
 
-def by_hand(seat):
-    """The calls that bring SEAT back under its name with the options of its role, [] when it needs none or none can."""
+def revive(seat, restarts):
+    """Bring SEAT back by the act its state asks, a bare one restarted only when RESTARTS; what was done."""
+    if seat.state == "missing":
+        return bring_back(seat)
+    done = []
     if seat.state == "unnamed":
-        return [f"Name it again: herdr agent rename {seat.row['pane_id']} {seat.name}"]
-    if not (seat.state == "missing" or seat.state == "back" and seat.bare):
-        return []
-    if why := seats.unresumable(seat.name, seat.last):
-        return [f"It cannot be resumed, since {why}: leave it running, or end it and route its work anew."]
-    role = seats.role(seat.name)
-    model_effort = policy.MANAGER if role == model.Role.MANAGER else (seat.last.model, seat.last.effort)
-    words = shlex.join([agent.KIND, *agent.command(seat.name, str(PLUGIN), *model_effort, agent.TOOLS_OFF[role].split(",")), "--resume", seat.last.id])
-    beside = "a tab of its own" if role == model.Role.MANAGER else f"a tab beside {seat.last.manager}"
-    return [("Exit it by `/exit` once it is idle, then in its pane run: " if seat.bare else f"In {beside}, unless herdr is still resuming its sessions, run: ") + f"cd {shlex.quote(seat.last.folder)} && {words}",
-            f"Then run `use-session.py restore {seat.name}` again: herdr lists it with no name at first."]
+        session.rename(seat.row, seat.name)
+        session.name_session(seat.row["pane_id"], seat.name)
+        done.append(f"named again in pane {seat.row['pane_id']}")
+    if seat.bare:
+        done.append(restart(seat) if restarts else f"it runs without {seats.limits(seat.name)}; to restart it with them once it is idle, run `use-session.py restore {seat.name}`")
+    return "; ".join(done)
+
+
+def restart(seat):
+    if (status := seat.row.get("agent_status")) not in ("idle", "done"):
+        return f"it runs without {seats.limits(seat.name)}, and is {status or 'in no known state'}; run this again once it is idle"
+    if why := seats.unresumable(seat.name, seat.last):  # its last session is the one herdr shows; asked before it is ended, since nothing brings it back after
+        raise RuntimeError(f"{why}; it still runs without {seats.limits(seat.name)}, so end it and route its work anew")
+    if runs := agent.runs([seat.last.id])[seat.last.id]:  # by its processes, since its transcript still tells of work that died with herdr
+        return f"it runs without {seats.limits(seat.name)}, and its background command `{runs[0][1]}` still runs, which a restart would end; run this again once that is over"
+    workspace_of(seat)
+    leave(seat.name, seat.row)
+    if not wait(START_TIMEOUT, lambda: all(each.session != seat.last.id for each in agent.processes())):  # its process outlives its row in herdr a moment
+        raise RuntimeError("it left herdr, but its process still runs; run this again once it ended")
+    return bring_back(seat)
+
+
+def workspace_of(seat):
+    """The workspace of the manager the worker of SEAT works for, None for a manager's seat; a RuntimeError when no such manager of this repository is live."""
+    if seats.role(seat.name) == model.Role.MANAGER:
+        return None
+    team = seats.Team(shell.main_checkout(), session.sessions()[0])
+    if manager := team.live(seat.last.manager) or team.live(seats.pair(seat.last.manager)):
+        return manager["workspace_id"]
+    raise RuntimeError(f"its manager {seat.last.manager} is not live in this repository; restore that one first")
+
+
+def bring_back(seat):
+    """Resume SEAT's session with the options of its role, in the pane herdr kept for it, else in a new tab beside its manager, a manager in a workspace of its own."""
+    name, last, workspace = seat.name, seat.last, workspace_of(seat)
+    role = seats.role(name)
+    now = seats.Team(shell.main_checkout(), session.sessions()[0]).alone(name)  # it may have come back since the look
+    if now.state in ("back", "unnamed"):
+        return "it is live by now"
+    if now.state == "unsure":
+        raise RuntimeError("; ".join(now.signs))
+    model_effort = policy.MANAGER if role == model.Role.MANAGER else (last.model, last.effort)
+    place = seats.empty_pane(seat, workspace)
+    kept = place is not None
+    if not kept:
+        place = session.open_tab(workspace, last.folder, name) if workspace else session.open_workspace(last.folder, model.project(name.removesuffix("-next")))
+    session.rename(place, name)
+    session.start(name, place["pane_id"], agent.KIND, [*agent.command(name, str(PLUGIN), *model_effort, agent.TOOLS_OFF[role].split(",")), "--resume", last.id], START_TIMEOUT)
+    if not wait(START_TIMEOUT, lambda: (session.agent(name) or {}).get("interactive_ready")):
+        raise RuntimeError(f"not ready after {START_TIMEOUT:g}s; look at `{session.LOOK.format(place['pane_id'])}` and start no second one")
+    return f"resumed at {model_effort[0]}, {model_effort[1]} in {'its old' if kept else 'a new'} pane {place['pane_id']}; it is idle until it is told to go on"
 
 
 def transcripts(handoff):
@@ -266,6 +352,55 @@ def write_handoff(name, peer, listed):
     return path
 
 
+def unheard(name):
+    return f"use-session.py: herdr gives no list, so whether {name} lives is unknown; nothing closed."
+
+
+def leave(name, listed):
+    """Exit the session NAME, herdr's LISTED, typing `/exit` only into an empty prompt box, and answer the dialogs that raises; its last row in herdr once it is gone."""
+    draft = None
+
+    def gone_or_box():
+        nonlocal draft
+        if session.find(name) == {}:
+            return True
+        draft = agent.draft(session.screen(name, styled=True))
+        return draft is not None
+
+    # only an empty box gets a key: telling a dialog from a menu or a draft by its words has sent keys into both
+    if listed.get("agent_status") != "blocked":
+        wait(DRAFT_WAIT, gone_or_box)
+    if (found := session.find(name)) is None:
+        sys.exit(unheard(name))
+    if found:
+        if draft:  # a typed /exit would be sent as one line with it
+            sys.exit(f"use-session.py: {name}'s prompt box holds an unsent draft, {draft!r}, which /exit would send; nothing closed.")
+        if draft is None:  # Enter in a menu or dialog picks, and may save, its highlighted row
+            sys.exit(f"use-session.py: {name} shows a prompt, dialog or menu, or no prompt box, where /exit and Enter could pick from it; nothing closed.")
+        if refused := session.prompt(name, agent.EXIT):
+            sys.exit(f"use-session.py: herdr did not type /exit into {name}: {refused}; nothing closed.")
+    answered = set()
+
+    def dialogs():
+        nonlocal listed
+        listed, screen = session.agent(name) or listed, agent.dialog_region(session.screen(name))
+        for text, key in agent.DIALOGS:
+            if text in screen and text not in answered:
+                answered.add(text)
+                return session.send_keys(name, key)
+    if not wait(CLOSE_TIMEOUT, lambda: session.find(name) == {}, dialogs):
+        sys.exit(unheard(name) if session.find(name) is None else f"use-session.py: {name} is still live after {CLOSE_TIMEOUT:g}s; its tab stays open.")
+    return listed
+
+
+def unclosable(name, root):
+    """Why a close of NAME from the checkout ROOT would shut another repository's session, or free the tasks of one that still runs, else None."""
+    seat = seats.Team(root, session.sessions()[0]).alone(name)
+    if seat.state == "unnamed":
+        return f"{name} still runs, though herdr lost its name: run `use-session.py restore {name}`, then close it"
+    return seats.described(seat) if seat.state == "unsure" else None
+
+
 def close(options):
     name, root = options.name, shell.main_checkout()
     own = session.own_name() == name
@@ -289,50 +424,22 @@ def close(options):
                          env={**os.environ, "TEAMWORK_CLOSE_SESSION_DETACHED": "1"}, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
         print(f"{name} closes once this turn ends" + (", then its worktree is removed" if options.remove_worktree else "") + (f", the output appended to {log.name}." if log != subprocess.DEVNULL else "."))
         return 0
-    silent = f"use-session.py: herdr gives no list, so whether {name} lives is unknown; nothing closed."
     if session.find(name) is None:
-        sys.exit(silent)
+        sys.exit(unheard(name))
+    if refusal := unclosable(name, root):
+        sys.exit(f"use-session.py: {refusal}; nothing closed.")
     # a list herdr does not give, as while it restarts, ends no wait below, so a session at work is never typed into nor taken for gone
     if not wait(CLOSE_TIMEOUT, lambda: (found := session.find(name)) is not None and found.get("agent_status") != "working"):
-        sys.exit(f"use-session.py: {name} still at work after {CLOSE_TIMEOUT:g}s; nothing closed.")
+        sys.exit(unheard(name) if session.find(name) is None else f"use-session.py: {name} still at work after {CLOSE_TIMEOUT:g}s; nothing closed.")
     if (listed := session.find(name)) is None:
-        sys.exit(silent)
+        sys.exit(unheard(name))
+    if refusal := unclosable(name, root):  # asked again, since herdr may have restarted meanwhile
+        sys.exit(f"use-session.py: {refusal}; nothing closed.")
     if listed:
-        draft = None
-
-        def gone_or_box():
-            nonlocal draft
-            if session.find(name) == {}:
-                return True
-            draft = agent.draft(session.screen(name, styled=True))
-            return draft is not None
-
-        # only an empty box gets a key: telling a dialog from a menu or a draft by its words has sent keys into both
-        if listed.get("agent_status") != "blocked":
-            wait(DRAFT_WAIT, gone_or_box)
-        if (found := session.find(name)) is None:
-            sys.exit(silent)
-        if found:
-            if draft:  # a typed /exit would be sent as one line with it
-                sys.exit(f"use-session.py: {name}'s prompt box holds an unsent draft, {draft!r}, which /exit would send; nothing closed.")
-            if draft is None:  # Enter in a menu or dialog picks, and may save, its highlighted row
-                sys.exit(f"use-session.py: {name} shows a prompt, dialog or menu, or no prompt box, where /exit and Enter could pick from it; nothing closed.")
-            if refused := session.prompt(name, agent.EXIT):
-                sys.exit(f"use-session.py: herdr did not type /exit into {name}: {refused}; nothing closed.")
-        answered = set()
-
-        def dialogs():
-            nonlocal listed
-            listed, screen = session.agent(name) or listed, agent.dialog_region(session.screen(name))
-            for text, key in agent.DIALOGS:
-                if text in screen and text not in answered:
-                    answered.add(text)
-                    return session.send_keys(name, key)
-        if not wait(CLOSE_TIMEOUT, lambda: session.find(name) == {}, dialogs):
-            sys.exit(f"use-session.py: {name} is still live after {CLOSE_TIMEOUT:g}s; its tab stays open.")
+        listed = leave(name, listed)
         closed = session.close(listed)
         print(f"{name} exited and its {closed} closed." if closed else f"{name} exited; " + (
-            f"herdr gave no list of panes, so its own stays open, labelled {name}; close it by hand." if closed is None else "herdr shows its pane no more, so nothing more closed."))
+            f"herdr did not answer, so its own stays open, labelled {name}; close it by hand." if closed is None else "herdr shows its pane no more, so nothing more closed."))
     else:
         print(f"{name} is not live; nothing to close.")
     for task in [task for task in board.tasks("open") or [] if rules.holds(task, name)] if held else []:  # only once it is gone, so a live session keeps its tasks
@@ -470,7 +577,7 @@ def remote(_options):
           "inactive: Remote Control is off in this session; send no push, and keep the step in your tab.")
 
 
-shell.command(__doc__, {"start": (start, "<name> <cwd> <kick-off-arguments> --model=! --effort=! --allow=* --steer=*"),
-                        "close": (close, "<name> --force --remove-worktree"), "restore": (restore, "<name>?"), "list": (list_sessions, ""), "answer": (answer, "<name> <choice>"),
+shell.command(__doc__, {"start": (start, "<name> <cwd> <kick-off-arguments> --model=! --effort=! --allow=* --steer=* --fresh"),
+                        "close": (close, "<name> --force --remove-worktree"), "restore": (restore, "<name>? --all"), "list": (list_sessions, ""), "answer": (answer, "<name> <choice>"),
                         "rename": (rename, "<name>"), "tell": (tell, "<name> <text-file>"), "steer": (steer, "<key>..."), "policy": (show_policy, ""), "pane": (pane, ""), "remote": (remote, ""),
                         "history": (history, "<hand-off> --grep= --last=")}, types={"last": positive})

@@ -8,7 +8,7 @@ takes a prompt but never shows it, a `late` agent's start is refused `timeout` a
 agent's turn at once and times out on a blocked one, an agent with `flip` swaps idle and working at each list, or at every `period`th (`"flip": "blocked"` swaps blocked and working), and an agent with `move`, or one started with `moving` in its
 name, moves to that pane after the `move_after`th list that shows it (default the first). `pane list` lists each agent's pane and each empty shell of `shells`, which an agent that exits, or whose screen was read `leave_after` times, leaves, and a pane, tab or workspace close shuts
 every one in it. An agent with `exit_state` replaces the whole state by it on `/exit`, as a herdr restarted meanwhile does, and a state with `down` refuses every call, one fewer each;
-one with `silent`, such as ["agent", "list", 3], refuses the third such call alone. A target no agent has is refused
+one with `then`, such as [2, <state>], becomes that state after the second `agent list`; one with `silent`, such as ["agent", "list", 3], refuses the third such call alone. A target no agent has is refused
 `agent_not_found`; with TEAMWORK_FAKE_HERDR_CONFIG set to a Claude config folder, a `/rename <name>` prompt is recorded in that folder's transcript, as
 Claude Code does.
 It answers only the calls of CALLS, the ones the plugin makes, with their options; any other is refused as herdr refuses one, exit 1, and appended to
@@ -110,6 +110,10 @@ if head == ["agent", "list"]:
         if agent.get("ticks"):
             agent["ticks"] -= 1
             agent["agent_status"] = "working" if agent["ticks"] else "idle"
+    if state.get("then"):
+        state["then"][0] -= 1
+        if not state["then"][0]:
+            state = state["then"][1]
 elif head == ["tab", "create"]:
     ok({"root_pane": new_pane(option("--workspace"))})
 elif head == ["workspace", "create"]:

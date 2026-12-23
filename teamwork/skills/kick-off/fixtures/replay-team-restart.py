@@ -10,16 +10,24 @@
   none closed, and the close says that the worker's stays open;
 - `close-unanswered`: a close while herdr gives no list closes nothing, says so, and the worker's task keeps its holder; one list or prompt herdr does not take, whichever it is, never
   gets a session at work or at a dialog typed into or closed, and the close of an idle one shuts its own pane, or none and names herdr's silence;
-- `missing`: sessions that ended are named, the manager first, each with the call that resumes it with its role's options, also after a `/clear`; one whose transcript names no manager,
-  model or effort is called one that cannot be resumed;
+- `reboot`: sessions that ended come back with their roles' options, the manager first, in the panes herdr kept, and a second call starts nothing;
+- `state-lost`: a herdr that kept nothing gets the manager in a workspace of its own and the worker in a tab of it, and a worker alone waits for its manager;
+- `resuming`: a session herdr resumes meanwhile is started by no one else;
+- `idle-manager`: a manager no task expects stays ended;
+- `missing`: a worker that was cleared keeps the manager, model and effort of its session before, and one whose transcript names none is called one that cannot be resumed;
 - `live`: a session herdr resumed without its options is named with its lost limits first, and one with no name, another name or no pane in herdr, or that starts just now, is not called ended,
   its signs told where they disagree; a renamed manager keeps its new name over a `/clear`;
+- `bare`: a session herdr resumed without its options is left alone by `--all` and restarted by its name once idle and with no background command, never ended when it could not come back; a labelled shell in
+  another folder or workspace is not taken for the worker's pane;
+- `unnamed`: a live session herdr lists with no name gets it back, with nothing started;
+- `start`: a start of a name that runs, or that ended holding its task, or of a manager that can come back, is refused naming `restore`, and `--fresh` passes all but the first;
+- `close-unsure`: a close of a worker that runs without its name in herdr closes nothing and keeps its task;
 - `elsewhere`: a session of the same name in another repository, one nested in this checkout too, is not taken for the team's;
 - `two-managers`: of a manager and its successor the live one, else the one that wrote last, is right;
 - `gone-folder`: a holder whose folder is gone, that kept no session, or whose last session ended before the hold, is named as such;
 - `heartbeat`: the manager's heartbeat, and its session start, names a holder whose session ended though its tab's label stays, and prints no `route` line for it or for a live nameless one;
   a manager with no other worker is told too, also of one that cannot be resumed;
-- `unanswered`: a `restore` while herdr gives no list says so.
+- `unanswered`: a `restore` while herdr gives no list, or git cannot read the repository, says so.
 
 usage: replay-team-restart.py [--only <case>,...]"""
 import concurrent.futures
@@ -27,7 +35,9 @@ import json
 import os
 import pathlib
 import shlex
+import subprocess
 import sys
+import threading
 import time
 import uuid
 
@@ -56,7 +66,7 @@ def close(box, *agents, limit="60", **more):
     box.state.write_text(json.dumps(state(*agents, **more)))
     done = box.run([SCRIPTS / "use-session.py", "close", "a-worker"], TEAMWORK_CLOSE_SESSION_TIMEOUT=limit, TEAMWORK_RENAME_SESSION_DRAFT_WAIT="60")
     left = box.herdr_state()
-    return done, sorted(each.get("name") or each.get("label") for each in [*left["agents"], *left.get("shells", [])]), (done.returncode, done.stdout, done.stderr)
+    return done, sorted(each.get("name") or each.get("label") or "" for each in [*left["agents"], *left.get("shells", [])]), (done.returncode, done.stdout, done.stderr)
 
 
 def close_own(box):
@@ -180,17 +190,33 @@ def held_task(box, *names):
 
 
 def restore(box, *argv):
-    """(the finished `restore`, what a failure shows), which never starts, types into or closes a session."""
+    """(the finished `restore`, its `starts` the words of each `claude` it had herdr start by name and pane; what a failure shows); one that only lists never acts."""
     box.calls.unlink(missing_ok=True)
-    done = box.run([SCRIPTS / "use-session.py", "restore", *argv])
-    acts = [call for call in box.herdr_calls() if call[:2] != ["agent", "list"]]
-    assert not acts, acts
-    return done, (done.returncode, done.stdout, done.stderr)
+    done = box.run([SCRIPTS / "use-session.py", "restore", *argv], TEAMWORK_RESTORE_SESSION_SETTLE="0", TEAMWORK_START_SESSION_TIMEOUT="60", TEAMWORK_CLOSE_SESSION_TIMEOUT="60",
+                   TEAMWORK_RENAME_SESSION_DRAFT_WAIT="60")
+    calls = box.herdr_calls()
+    assert argv or all(call[:2] == ["agent", "list"] for call in calls), calls
+    done.starts = [(call[2], call[call.index("--pane") + 1], call[call.index("--") + 1:]) for call in calls if call[:2] == ["agent", "start"]]
+    return done, (done.returncode, done.stdout, done.stderr, done.starts)
 
 
-def printed(done):
-    """The words of the `claude` call the finished `restore` DONE printed, [] when it printed none."""
-    return next((shlex.split(line.partition(" && ")[2]) for line in done.stdout.splitlines() if " && claude " in line), [])
+def resumed(done):
+    """The words of the one `claude` the finished `restore` DONE started, [] when it started none or several."""
+    return done.starts[0][2] if len(done.starts) == 1 else []
+
+
+def typed(box):
+    return [call for call in box.herdr_calls() if call[:2] == ["agent", "prompt"]]
+
+
+def end_with_row(box, running, name="a-worker"):
+    """Ends RUNNING, the process of NAME, a moment after its row left herdr, as Claude Code does; a daemon, so a close that never comes leaves the case to fail and not to hang."""
+    def end():
+        while any(name == each.get("name") or ID[name] == (each.get("agent_session") or {}).get("value") for each in box.herdr_state()["agents"]):
+            time.sleep(0.1)
+        time.sleep(1)
+        running.__exit__()
+    threading.Thread(target=end, daemon=True).start()
 
 
 def whole(words, name, off, model, effort, own_id=None):
@@ -201,6 +227,11 @@ def whole(words, name, off, model, effort, own_id=None):
 
 
 WORKER, MANAGER = ("Artifact,AskUserQuestion,ReportFindings", "claude-sonnet-5-6", "medium"), ("Artifact,Workflow,ReportFindings", "opus", "low")
+
+
+def shell_pane(box, name, pane, workspace="w1"):
+    folder = box.worktree(name) if name.endswith("-worker") else box.repository
+    return {"pane_id": f"{workspace}:p{pane}", "tab_id": f"{workspace}:t{pane}", "workspace_id": workspace, "label": name, "terminal_id": f"new-{name}", "cwd": str(folder)}
 
 
 def set_state(box, *agents, **more):
@@ -215,14 +246,36 @@ def team(box):
     return task
 
 
-def missing(box):
-    """A manager and a worker that ended are named with the task held, the manager first, each with the call that resumes it with its role's options."""
+def reboot(box):
+    """Sessions whose labelled panes herdr left as shells come back in them, the manager first, once."""
     task = team(box)
+    set_state(box, shells=[shell_pane(box, "a-worker", 2), shell_pane(box, "b-manager", 1)])
+    (listed, seen), (first, seen_first), (second, seen_second) = restore(box), restore(box, "--all"), restore(box, "--all")
+    heads = lambda done: [line.split(":")[0] for line in done.stdout.splitlines()]
+    return listed.returncode == first.returncode == second.returncode == 0 and f"holds #{task}" in listed.stdout and heads(listed) == ["missing b-manager", "missing a-worker"] \
+        and [start[:2] for start in first.starts] == [("b-manager", "w1:p1"), ("a-worker", "w1:p2")] and whole(first.starts[0][2], "b-manager", *MANAGER) \
+        and whole(first.starts[1][2], "a-worker", *WORKER) and not second.starts and heads(second) == ["back b-manager", "back a-worker"], (seen, seen_first, seen_second)
+
+
+def state_lost(box):
+    """A herdr that kept nothing gets the manager in a workspace of its own and the worker in a tab of it, and a worker alone waits for its manager."""
+    team(box)
     set_state(box)
-    (done, seen), (worker, seen_worker), (manager, seen_manager) = restore(box), restore(box, "a-worker"), restore(box, "b-manager")
-    return done.returncode == 0 and f"holds #{task}" in done.stdout and [line.split(":")[0] for line in done.stdout.splitlines()] == ["missing b-manager", "missing a-worker"] \
-        and whole(printed(worker), "a-worker", *WORKER) and f"cd {box.worktree('a-worker')} && " in worker.stdout and "a tab beside b-manager" in worker.stdout \
-        and whole(printed(manager), "b-manager", *MANAGER), (seen, seen_worker, seen_manager)
+    (alone, seen_alone), (lost, seen) = restore(box, "a-worker"), restore(box, "--all")
+    places = {each["name"]: each["workspace_id"] for each in box.herdr_state()["agents"]}
+    return alone.returncode == 1 and not alone.starts and "restore that one first" in alone.stdout and [start[0] for start in lost.starts] == ["b-manager", "a-worker"] \
+        and places["b-manager"] == places["a-worker"], (seen_alone, seen, places)
+
+
+def resuming(box):
+    """A session herdr resumes after the first look, or after the second, is started by no one else, nor one that comes back in doubt."""
+    team(box)
+    manager, worker, results = row(box, "b-manager", 1), row(box, "a-worker", 2), []
+    for lists, back, says in ((1, worker, "back a-worker: "), (2, worker, "a-worker: it is live by now"), (2, {**worker, "name": "scratch"}, "not brought back: herdr lists it in pane w1:p2 as scratch")):
+        set_state(box, manager, then=[lists, state(manager, back)])
+        done, seen = restore(box, "--all")
+        results.append((not done.starts and says in done.stdout and done.returncode == ("not brought back" in says), seen))
+    return all(ok for ok, _ in results), results
 
 
 def cleared(box):
@@ -243,7 +296,7 @@ def cleared(box):
     os.utime(queued, (time.time() - 60,) * 2)
     set_state(box, agent("b-manager", 1))
     (done, seen), (named, seen_named) = restore(box), restore(box, "a-worker")
-    return done.returncode == 0 and whole(printed(named), "a-worker", *WORKER, own_id=OTHER) and "ended c-worker: its session ended 20" in done.stdout \
+    return done.returncode == 0 and whole(resumed(named), "a-worker", *WORKER, own_id=OTHER) and "ended c-worker: its session ended 20" in done.stdout \
         and "cannot be resumed, since its transcript names no model" in done.stdout and "cannot be resumed, since its transcript names no manager" in done.stdout, (seen, seen_named)
 
 
@@ -253,63 +306,66 @@ def live(box):
     kept(box, "a-worker")
     kept(box, "b-manager")
     kept(box, "a-worker", own_id=OTHER, ago=-60)
-    manager, worker = row(box, "b-manager", 1), row(box, "a-worker", 2)
+    manager, worker = row(box, "b-manager", 1), row(box, "a-worker", 2, "working")
     results, first = [], "bare a-worker: it runs without its role's limits"
     with running_as(box, "a-worker"):
         for rows, says, words in ((worker, first, "it is live; to restart it"), ({**worker, "name": None}, first, "herdr lost its name"),
                                   ({**worker, "name": "scratch"}, "unsure a-worker: ", "herdr lists it in pane w1:p2 as scratch; a `claude` of it runs as pid"), (None, "unsure a-worker: ", "in no pane herdr lists")):
             set_state(box, manager, *([rows] if rows else []))
             (done, seen), (named, seen_named) = restore(box), restore(box, "a-worker")
-            results.append((says in done.stdout and words in done.stdout and done.stdout.count("a-worker:") == 1 and (says == first or not printed(named) and "rename" not in named.stdout), (seen, seen_named)))
+            results.append((says in done.stdout and words in done.stdout and done.stdout.count("a-worker:") == 1 and (says == first or not resumed(named) and not named.starts), (seen, seen_named)))
         set_state(box, manager, {**worker, "name": "c-worker"})  # herdr gave it another's name: neither line takes it for that one's
         kept(box, "c-worker")
         done, seen = restore(box, "c-worker")
-        results.append(("unsure c-worker: herdr lists a session kept as a-worker in pane w1:p2 as c-worker; its session ended 20" in done.stdout and not printed(done), seen))
+        results.append(("unsure c-worker: herdr lists a session kept as a-worker in pane w1:p2 as c-worker; its session ended 20" in done.stdout and not resumed(done), seen))
         set_state(box, manager, worker)
         done, seen = restore(box, "a-worker")
-        results.append(("Exit it by `/exit` once it is idle" in done.stdout and whole(printed(done), "a-worker", *WORKER), seen))
+        results.append((done.returncode == 0 and "and is working; run this again once it is idle" in done.stdout and not typed(box) and not done.starts, seen))
         with running_as(box, "a-worker", own_id=OTHER):
             done, seen = restore(box, "a-worker")
-        results.append(("unsure a-worker: herdr lists it in pane w1:p2 as a-worker; a `claude` of it runs as pid" in done.stdout and not printed(done), seen))
+        results.append(("unsure a-worker: herdr lists it in pane w1:p2 as a-worker; a `claude` of it runs as pid" in done.stdout and not resumed(done), seen))
         with running_as(box, "a-worker"):  # one session resumed twice
             done, seen = restore(box, "a-worker")
-        results.append(("unsure a-worker: " in done.stdout and done.stdout.count("runs as pid") == 2 and not printed(done), seen))
+        results.append(("unsure a-worker: " in done.stdout and done.stdout.count("runs as pid") == 2 and not resumed(done), seen))
         set_state(box, manager, {**worker, "name": None})
         done, seen = restore(box, "a-worker")
-        results.append(("herdr agent rename w1:p2 a-worker" in done.stdout and not printed(done), seen))
+        results.append(("bare a-worker: named again in pane w1:p2; it runs without" in done.stdout and [each["name"] for each in box.herdr_state()["agents"]] == ["b-manager", "a-worker"]
+                        and not done.starts, seen))
     kept(box, "c-worker", kickoff=False)
     with running_as(box, "c-worker"):
         set_state(box, manager, row(box, "c-worker", 3))
         done, seen = restore(box, "c-worker")
-        results.append(("bare c-worker: " in done.stdout and "It cannot be resumed, since its transcript names no model" in done.stdout and not printed(done), seen))
+        results.append(("bare c-worker: " in done.stdout and done.returncode == 1 and "names no model and effort; it still runs without" in done.stdout and not typed(box) and not resumed(done), seen))
     with running_as(box, "a-worker", own_id=OTHER):  # herdr lists one session of the name, and another runs
         set_state(box, manager, worker)
         done, seen = restore(box, "a-worker")
-    results.append(("unsure a-worker: " in done.stdout and "in no pane herdr lists" in done.stdout and not printed(done), seen))
-    with running_as(box, "a-worker"):  # herdr gives no session id, so the process tells which one runs, and which one the call resumes
+    results.append(("unsure a-worker: " in done.stdout and "in no pane herdr lists" in done.stdout and not resumed(done), seen))
+    with running_as(box, "a-worker") as running:  # herdr gives no session id, so the process tells which one runs, and which one the call resumes
         set_state(box, manager, agent("a-worker", 2))
+        end_with_row(box, running)
         done, seen = restore(box, "a-worker")
-        results.append((done.stdout.startswith(first) and whole(printed(done), "a-worker", *WORKER), seen))
+        results.append((done.stdout.startswith("bare a-worker: resumed at ") and whole(resumed(done), "a-worker", *WORKER), seen))
         (box.config / "teamwork" / "session-names" / f"{ID['a-worker']}.json").unlink()  # its name was not kept, but its words resume a session of the name
     with running_as(box, "a-worker", "--name", "a-worker"):
         set_state(box, manager)
         done, seen = restore(box, "a-worker")
-        results.append(("unsure a-worker: a `claude` of it runs as pid" in done.stdout and not printed(done), seen))
+        results.append(("unsure a-worker: a `claude` of it runs as pid" in done.stdout and not resumed(done), seen))
     kept(box, "a-worker")
     cleared = str(uuid.uuid4())
     write(box.config / "teamwork" / "session-names", f"{cleared}.json", json.dumps({"name": "a-worker"}))
     set_state(box, manager, {**row(box, "a-worker", 2, own_id=cleared), "name": None})
     done, seen = restore(box, "a-worker")
-    results.append(("unsure a-worker: herdr lists it in pane w1:p2 with no name" in done.stdout and not printed(done), seen))
+    results.append(("unsure a-worker: herdr lists it in pane w1:p2 with no name" in done.stdout and not resumed(done), seen))
     write(box.config / "teamwork" / "session-names", f"{OTHER}.json", json.dumps({"name": "scratch"}))
     kept(box, "a-worker", ago=60)
     after = str(uuid.uuid4())
     kept(box, "a-worker", own_id=after, kickoff=False)
-    with running_as(box, "a-worker", own_id=after):  # it was cleared, so only the session before it tells its manager and model
-        for listed in (row(box, "a-worker", 2, own_id=after), agent("a-worker", 2)):
+    for listed in (row(box, "a-worker", 2, own_id=after), agent("a-worker", 2)):
+        with running_as(box, "a-worker", own_id=after) as running:  # it was cleared, so only the session before it tells its manager and model
             set_state(box, manager, listed)
+            end_with_row(box, running)
             done, seen = restore(box, "a-worker")
-            results.append((whole(printed(done), "a-worker", *WORKER, own_id=after), seen))
+            results.append((whole(resumed(done), "a-worker", *WORKER, own_id=after), seen))
     (box.config / "projects" / "a-worker" / f"{after}.jsonl").unlink()
     set_state(box, manager, {**row(box, "a-worker", 2, own_id=cleared), "name": None, "cwd": str(box.work)})  # cleared just now in another repository
     done, seen = restore(box, "a-worker")
@@ -317,7 +373,7 @@ def live(box):
     for rows in ({**worker, "name": None}, {**worker, "name": "scratch"}, row(box, "a-worker", 2, own_id=OTHER)):  # herdr lists its session though no process shows, or one kept as another's
         set_state(box, manager, rows)
         done, seen = restore(box, "a-worker")
-        results.append(("unsure a-worker: herdr lists " in done.stdout and not printed(done), seen))
+        results.append(("unsure a-worker: herdr lists " in done.stdout and not resumed(done), seen))
     with running_as(box, "b-manager", resumed=False):
         set_state(box, manager)
         done, seen = restore(box, "b-manager")
@@ -335,7 +391,7 @@ def starting(box):
     for own_id, words in ((OTHER, ["--name", "a-worker"]), (None, ["--resume", ID["a-worker"]])):
         with replay_probe.ClaudeProcess(box, own_id, *words):
             done, seen = restore(box, "a-worker")
-        results.append(("unsure a-worker: a `claude` of it runs as pid" in done.stdout and not printed(done), seen))
+        results.append(("unsure a-worker: a `claude` of it runs as pid" in done.stdout and not resumed(done), seen))
     return all(ok for ok, _ in results), results
 
 
@@ -370,7 +426,7 @@ def elsewhere(box):
     stale, seen_stale = restore(box, "b-manager")
     taken = "unsure b-manager: herdr lists a session of another repository, in "
     return "awaited a-worker: no session of this name was kept" in other.stdout and taken in other.stdout and taken in beside.stdout and "back a-worker: it is live" in aside.stdout \
-        and "awaited a-worker: " in nested.stdout and "missing b-manager: " in next_taken.stdout and printed(next_taken) and ", and b-manager-next ended later" in stale.stdout and not printed(stale) \
+        and "awaited a-worker: " in nested.stdout and "missing b-manager: " in next_taken.stdout and resumed(next_taken) and ", and b-manager-next ended later" in stale.stdout and not resumed(stale) \
         and not inside(*map(str, loose)), (seen, seen_beside, seen_aside, seen_nested, seen_next, seen_stale)
 
 
@@ -394,7 +450,7 @@ def two_managers(box):
         for rows in ([], [{**row(box, "b-manager-next", 1), "name": None}], [{**row(box, "b-manager-next", 1), "name": "scratch"}]):  # however herdr lists the one that runs
             set_state(box, *rows)
             done, seen = restore(box, "b-manager")
-            results.append(("unsure b-manager: " in done.stdout and ", and b-manager-next lives" in done.stdout and not printed(done), seen))
+            results.append(("unsure b-manager: " in done.stdout and ", and b-manager-next lives" in done.stdout and not resumed(done), seen))
     (box.config / "projects" / "a-worker" / f"{ID['a-worker']}.jsonl").unlink()
     kept(box, "b-manager-next", folder=box.repository / "gone")
     set_state(box)
@@ -419,8 +475,168 @@ def gone_folder(box):
     set_state(box, agent("b-manager", 1))
     (done, seen), (named, seen_named) = restore(box), restore(box, "a-worker")
     return f"since its folder {box.repository / 'removed'} is gone; route its work anew" in done.stdout and "awaited c-worker: no session of this name was kept" in done.stdout \
-        and ", before it was given this work and holds" in done.stdout and "awaited d-worker: " in done.stdout and not printed(named) \
+        and ", before it was given this work and holds" in done.stdout and "awaited d-worker: " in done.stdout and not resumed(named) \
         and "missing e-worker: " in done.stdout, (seen, seen_named)
+
+
+def bare(box):
+    """A bare session is left alone by `--all`, and restarted by its name once idle, in its own tab, also when herdr lost its name or its successor runs beside it; with its manager
+    not live it is not ended."""
+    kept(box, "a-worker")
+    kept(box, "b-manager")
+    manager, worker, results = row(box, "b-manager", 1), row(box, "a-worker", 2), []
+    with running_as(box, "a-worker"):
+        for argv, agents, words in ((["--all"], [manager, worker], "to restart it with them once it is idle"), (["--all"], [manager, {**worker, "name": None}], "named again in pane w1:p2; it runs without"),
+                                    (["a-worker"], [worker], "its manager b-manager is not live")):
+            set_state(box, *agents)
+            done, seen = restore(box, *argv)
+            results.append((not done.starts and not typed(box) and "bare a-worker: " in done.stdout and words in done.stdout, seen))
+    with running_as(box, "a-worker"), subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], env={**os.environ, "CLAUDE_CODE_SESSION_ID": ID["a-worker"]}) as work:
+        set_state(box, manager, worker)
+        done, seen = restore(box, "a-worker")
+        work.kill()
+        results.append((not done.starts and not typed(box) and "its background command `" in done.stdout and "still runs" in done.stdout, seen))
+    kept(box, "b-manager-next", ago=-60)
+    set_state(box, row(box, "b-manager-next", 1))  # its manager lives as the successor alone
+    done, seen = restore(box, "a-worker")
+    results.append((whole(resumed(done), "a-worker", *WORKER) and done.starts[0][1].startswith("w1:"), seen))
+    (box.config / "projects" / "b-manager-next" / f"{ID['b-manager-next']}.jsonl").unlink()
+    for listed in (worker, {**worker, "name": None}):
+        with running_as(box, "a-worker") as running:
+            set_state(box, manager, listed)
+            end_with_row(box, running)
+            done, seen = restore(box, "a-worker")
+            results.append((done.returncode == 0 and whole(resumed(done), "a-worker", *WORKER) and done.starts[0][1].startswith("w1:"), seen))
+    kept(box, "b-manager-next")
+    with running_as(box, "b-manager") as running, running_as(box, "b-manager-next"):
+        set_state(box, manager, row(box, "b-manager-next", 2))
+        end_with_row(box, running, "b-manager")
+        done, seen = restore(box, "b-manager")
+        results.append((done.returncode == 0 and whole(resumed(done), "b-manager", *MANAGER), seen))
+    return all(ok for ok, _ in results), results
+
+
+def idle_manager(box):
+    """A manager no task expects stays ended under `--all`."""
+    kept(box, "b-manager", ago=40 * 24 * 3600)
+    set_state(box)
+    done, seen = restore(box, "--all")
+    return done.returncode == 0 and not done.starts and "no task or live session expects it" in done.stdout, seen
+
+
+def unnamed(box):
+    """A live session with only a lost name is named again; a manager of another repository stands for no worker's, whether the worker lives or ended."""
+    kept(box, "a-worker")
+    kept(box, "b-manager", ago=60)
+    results = []
+    kept(box, "b-manager", folder=box.work / "elsewhere", own_id=OTHER)
+    foreign = row(box, "b-manager", 1, own_id=OTHER)
+    set_state(box, foreign)
+    done, seen = restore(box, "a-worker")
+    results.append((done.returncode == 1 and not done.starts and "b-manager is not live in this repository" in done.stdout, seen))
+    with running_as(box, "a-worker"):
+        set_state(box, foreign, row(box, "a-worker", 2))
+        done, seen = restore(box, "a-worker")
+        results.append((done.returncode == 1 and not done.starts and not typed(box), seen))
+    with running_as(box, "a-worker", "--disallowedTools", "x"):
+        set_state(box, row(box, "b-manager", 1, own_id=ID["b-manager"]), {**row(box, "a-worker", 2), "name": None})
+        done, seen = restore(box, "--all")
+        names = [each["name"] for each in box.herdr_state()["agents"]]
+        results.append((done.returncode == 0 and not done.starts and names == ["b-manager", "a-worker"] and "unnamed a-worker: named again" in done.stdout, seen))
+    return all(ok for ok, _ in results), results
+
+
+def other_pane(box):
+    kept(box, "a-worker")
+    kept(box, "b-manager")
+    results = []
+    for pane in ({**shell_pane(box, "a-worker", 2), "cwd": str(box.work)}, shell_pane(box, "a-worker", 2, "w5")):
+        set_state(box, agent("b-manager", 1), shells=[pane])
+        done, seen = restore(box, "a-worker")
+        results.append((done.returncode == 0 and len(done.starts) == 1 and done.starts[0][1] != pane["pane_id"] and done.starts[0][1].startswith("w1:"), seen))
+    return all(ok for ok, _ in results), results
+
+
+def begin(box, name, *flags, words=None):
+    """(the finished `start` of NAME, how many sessions it had herdr start, what a failure shows)"""
+    worker = name.endswith("-worker")
+    box.calls.unlink(missing_ok=True)
+    done = box.run([SCRIPTS / "use-session.py", "start", name, box.worktree(name) if worker else box.repository,
+                    words or (f"worker {name} manager b-manager git+file:///r/.git/refs/teamwork-blackboard/1" if worker else "route the work"), "--model", "opus", "--effort", "low", *flags],
+                   TEAMWORK_START_SESSION_TIMEOUT="60")
+    starts = sum(call[:2] == ["agent", "start"] for call in box.herdr_calls())
+    return done, starts, (done.returncode, done.stdout, done.stderr, starts)
+
+
+def start(box):
+    """Each start says why it is refused, or starts one session."""
+    team(box)
+    manager, results = row(box, "b-manager", 1), []
+
+    def expect(says, name, *flags, rows=(), **more):
+        set_state(box, *rows)
+        done, starts, seen = begin(box, name, *flags, **more)
+        results.append((done.returncode == 1 and not starts and all(word in done.stderr for word in says) if says else done.returncode == 0 and starts == 1, seen))
+    expect(["ended while it held", "restore a-worker`, or pass --fresh"], "a-worker", rows=[manager])
+    with running_as(box, "a-worker"):
+        expect(["runs as pid"], "a-worker", "--fresh", rows=[manager])
+        expect(["herdr lost its name"], "a-worker", "--fresh", rows=[manager, {**row(box, "a-worker", 2), "name": None}])
+    expect(["a-worker is already live"], "a-worker", "--fresh", rows=[manager, row(box, "a-worker", 2)])
+    expect(None, "a-worker", "--fresh", rows=[manager])
+    kept(box, "c-worker")
+    with running_as(box, "b-manager"):
+        expect(["b-manager is not live"], "c-worker", rows=[{**manager, "name": None}])
+    expect(None, "c-worker", rows=[manager])  # it held nothing
+    expect(["restore b-manager`, or pass --fresh"], "b-manager")
+    kept(box, "b-manager", ago=60)
+    kept(box, "b-manager-next")
+    expect(["restore b-manager-next`, or pass --fresh"], "b-manager")
+    expect(["b-manager-next runs in the place of b-manager"], "b-manager", "--fresh", rows=[row(box, "b-manager-next", 1)])
+    expect(None, "b-manager", "--fresh")
+    succeed = {"words": "succeed b-manager"}
+    with running_as(box, "b-manager-next"):
+        for name in (None, "scratch"):
+            expect(["b-manager-next: "], "b-manager-next", rows=[manager, {**row(box, "b-manager-next", 2), "name": name}], **succeed)
+    expect(None, "b-manager-next", rows=[manager], **succeed)
+    return all(ok for ok, _ in results), results
+
+
+def start_elsewhere(box):
+    """A session of another repository is no manager to start a worker beside, bars its name here, and is shut by no close, with this repository's own of that name on disk or not."""
+    results = []
+    for mine in (False, True):
+        if mine:
+            kept(box, "b-manager")
+        kept(box, "b-manager", folder=box.work / "elsewhere", own_id=OTHER)
+        foreign = row(box, "b-manager", 1, own_id=OTHER)
+        for act, says in ((lambda: begin(box, "a-worker")[0], "b-manager is not live"), (lambda: begin(box, "b-manager", "--fresh")[0], "of another repository"),
+                          (lambda: box.run([SCRIPTS / "use-session.py", "close", "b-manager"], TEAMWORK_CLOSE_SESSION_TIMEOUT="60"), "of another repository")):
+            set_state(box, foreign)
+            done = act()
+            results.append((done.returncode == 1 and says in done.stderr and len(box.herdr_state()["agents"]) == 1, (done.returncode, done.stdout, done.stderr)))
+    kept(box, "b-manager-next", folder=box.work / "elsewhere", own_id=OTHER)
+    set_state(box, row(box, "b-manager", 1), row(box, "b-manager-next", 2, own_id=OTHER))
+    done, starts, seen = begin(box, "b-manager-next", words="succeed b-manager")
+    results.append((done.returncode == 1 and not starts and "of another repository" in done.stderr, seen))
+    return all(ok for ok, _ in results), results
+
+
+def close_unsure(box):
+    """A worker that runs with no name in herdr, or with another, or that loses its name while the close waits for its turn to end, is not called gone and keeps its task; one in a
+    worktree outside the checkout closes."""
+    task, results = team(box), []
+    manager, hidden = row(box, "b-manager", 1), lambda name: {**row(box, "a-worker", 2), "name": name}
+    with running_as(box, "a-worker"):
+        for agents, more in (([hidden(None)], {}), ([hidden("scratch")], {}), ([row(box, "a-worker", 2, "working")], {"then": [4, state(manager, hidden(None))]})):
+            done, _, seen = close(box, manager, *agents, **more)
+            results.append((done.returncode == 1 and "nothing closed" in done.stderr and not typed(box), seen))
+    read = box.python(SCRIPTS / "use-board.py", "read", task).stdout
+    results.append(("holds this no more" not in read, read))
+    box.git("worktree", "add", "-q", str(box.work / "aside"), "-b", "aside")
+    kept(box, "a-worker", folder=box.work / "aside")
+    done, left, seen = close(box, manager, row(box, "a-worker", 2))
+    results.append((done.returncode == 0 and left == ["b-manager"], seen))
+    return all(ok for ok, _ in results), results
 
 
 def renamed(box):
@@ -491,7 +707,7 @@ def heartbeat(box):
         set_state(box, manager, other, {**agent("a-worker", 2, agent_session={"value": ID["a-worker"]}), "name": None})
         nameless = lines()
     about = lambda found: [line for line in found if line.startswith(("route ", "missing ", "error "))]
-    return len(about(ended)) == 1 and ended[0].startswith("missing a-worker: its session ended ") and f"holds #{task}; `use-session.py restore a-worker` prints how" in ended[0] and "missing a-worker: its session ended" in json.dumps(begun) \
+    return len(about(ended)) == 1 and ended[0].startswith("missing a-worker: its session ended ") and f"holds #{task}; run `use-session.py restore a-worker`" in ended[0] and "missing a-worker: its session ended" in json.dumps(begun) \
         and not about(nameless) and len(nameless) == 1 and "herdr lost its name" in nameless[0], (ended, begun, nameless)
 
 
@@ -499,12 +715,17 @@ def unanswered(box):
     team(box)
     set_state(box, down=99)
     done, seen = restore(box)
-    return done.returncode == 1 and "herdr gives no list" in done.stderr, seen
+    (box.repository / ".git" / "config").write_text("[core\n")
+    unread, seen_unread = restore(box)
+    return done.returncode == 1 and "herdr gives no list" in done.stderr and unread.returncode == 1 and "git cannot read this repository" in unread.stderr and "bad config" in unread.stderr, \
+        (seen, seen_unread)
 
 
 CASES = {"close-own": both(close_own, both(close_moved, close_leaving)), "close-relabelled": close_relabelled, "close-down": both(close_down, close_no_panes),
          "close-unanswered": both(close_unanswered, close_missed_list),
-         "missing": both(missing, cleared), "live": both(live, both(starting, renamed)), "elsewhere": elsewhere, "two-managers": two_managers, "gone-folder": gone_folder,
+         "reboot": reboot, "state-lost": state_lost, "resuming": resuming, "idle-manager": idle_manager, "unnamed": unnamed, "missing": cleared,
+         "live": both(live, both(starting, renamed)), "bare": both(bare, other_pane), "start": both(start, start_elsewhere),
+         "close-unsure": close_unsure, "elsewhere": elsewhere, "two-managers": two_managers, "gone-folder": gone_folder,
          "heartbeat": both(heartbeat, both(heartbeat_alone, heartbeat_wakes)), "unanswered": unanswered}
 
 

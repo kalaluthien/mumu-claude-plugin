@@ -59,6 +59,12 @@ def tabs(workspace):
     return (shell.run_json("herdr", "tab", "list", "--workspace", workspace) or {}).get("result", {}).get("tabs", [])
 
 
+def panes():
+    """Every pane, with an agent or not; None when herdr gave no list."""
+    out = shell.run_json("herdr", "pane", "list")
+    return None if out is None else out.get("result", {}).get("panes", [])
+
+
 def herdr(*argv):
     out = shell.run_json("herdr", *argv)
     if out is None:
@@ -124,17 +130,15 @@ def find(name):
 def close(session):
     """Closes the pane that ran SESSION, found in one fresh `pane list` by its terminal id, which a move keeps and a restarted herdr gives anew, while it numbers
     panes from 1 again and may restore a label: only that pane while another shares its tab, else its tab, or its workspace when that tab is its last;
-    which it closed, "" when no pane is that one any more, or None when herdr gave no list."""
-    if (out := shell.run_json("herdr", "pane", "list")) is None:
+    which it closed, "" when no pane is that one any more, or None when herdr did not answer."""
+    if (listed := panes()) is None:
         return None
-    panes = out.get("result", {}).get("panes", [])
-    target = next((pane for pane in panes if pane.get("terminal_id") and pane["terminal_id"] == session.get("terminal_id")), None)
+    target = next((pane for pane in listed if pane.get("terminal_id") and pane["terminal_id"] == session.get("terminal_id")), None)
     if target is None:
         return ""
-    others = [pane for pane in panes if pane.get("workspace_id") == target["workspace_id"] and pane.get("pane_id") != target["pane_id"]]
+    others = [pane for pane in listed if pane.get("workspace_id") == target["workspace_id"] and pane.get("pane_id") != target["pane_id"]]
     kind = "pane" if any(pane.get("tab_id") == target["tab_id"] for pane in others) else "tab" if others else "workspace"
-    shell.run_json("herdr", kind, "close", target[f"{kind}_id"])
-    return kind
+    return None if shell.run_json("herdr", kind, "close", target[f"{kind}_id"]) is None else kind
 
 
 def own():

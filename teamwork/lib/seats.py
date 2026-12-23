@@ -7,6 +7,7 @@ import time
 import agent
 import model
 import rules
+import session
 
 
 
@@ -117,6 +118,11 @@ class Team:
                   + ("" if any(shown(row) == each.session for row, _ in rows) else ", in no pane herdr lists") for each in runs]
         return dataclasses.replace(seat, signs=(*signs, *([past(seat)] if last and not seat.lives else [])))
 
+    def live(self, name):
+        """herdr's row of NAME when it is live beyond doubt, else None."""
+        seat = self.alone(name)
+        return seat.row if seat.state == "back" else None
+
     def look(self, tasks, names=()):
         """The seats of the team, managers first, and those of NAMES: each holder of TASKS, each live session, their managers, and, not `wanted`, every other manager that was kept,
         however long ago it ended, since nothing on disk tells one that was closed from one that went down with herdr."""
@@ -161,7 +167,7 @@ def limits(name):
 def described(seat):
     """One line on SEAT: its state, lost limits first, then what to do about it."""
     name, holds = seat.name, f" and holds {' '.join(f'#{number}' for number in seat.tasks)}" if seat.tasks else ""
-    act, anew = f"`use-session.py restore {name}` prints how", "route its work anew" if role(name) == model.Role.WORKER else "start it anew by `use-session.py start`"
+    act, anew = f"run `use-session.py restore {name}`", "route its work anew" if role(name) == model.Role.WORKER else "start it anew by `use-session.py start`"
     bare = f"it runs without {limits(name)}, its model and its settings, so it can do more than its role allows; " if seat.bare else ""
     ended = past(seat)
     return f"{'bare' if seat.bare else seat.state} {name}: {bare}" + {
@@ -171,3 +177,11 @@ def described(seat):
         "missing": f"{ended}{holds}{'' if seat.wanted else ', and no task or live session expects it'}; {act}",
         "ended": f"{ended}{holds}, and cannot be resumed, since {seat.last and unresumable(name, seat.last)}; {anew}",
         "awaited": f"{ended}{', before it was given this work' if seat.last else ''}{holds}; {anew}"}[seat.state]
+
+
+def empty_pane(seat, workspace):
+    """The pane herdr kept for SEAT with nothing in it but a shell in its folder, in WORKSPACE when one is given; None when there is none."""
+    if (panes := session.panes()) is None:
+        raise RuntimeError("herdr gave no list of panes")
+    return next((pane for pane in panes if pane.get("label") == seat.name and not pane.get("agent") and workspace in (None, pane.get("workspace_id"))
+                 and pathlib.Path(pane.get("cwd") or "/").resolve() == pathlib.Path(seat.last.folder).resolve()), None)
