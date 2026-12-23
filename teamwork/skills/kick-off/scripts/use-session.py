@@ -4,7 +4,7 @@
 # ///
 """Do one session operation in herdr: start, close, restore, list, answer, rename or tell a session, and print how busy each worker is, the steering lines, the pane call, Remote Control or a hand-off's history.
 
-usage: use-session.py start <name> <cwd> <kick-off arguments> --model <model> --effort <effort> [--allow <tool>]... [--steer <key>]... [--fresh]
+usage: use-session.py start <name> <cwd> <kick-off arguments> [--model <model>] --effort <effort> [--allow <tool>]... [--steer <key>]... [--fresh]
 usage: use-session.py close <name> [--force] [--remove-worktree]
 usage: use-session.py restore [<name> | --all]
 usage: use-session.py list
@@ -22,7 +22,8 @@ usage: use-session.py history <hand-off> [--grep <regex>] [--last <n>]
 `<p>-next` (`succeed <p>`) in p's unless another project's manager shares it, any other manager in a workspace of its own, and sends its kick-off; a successor's
 kick-off ends `hand-off: <file>`, the file `succession/<p>-next.md` of the repository's `.git/teamwork/` it writes first from herdr's session id of p and the board: a summary of the open
 tasks, p's live team and the open questions, then p's transcript and those p succeeded from, newest first, refusing to start with a field it cannot fill; a worker
-starts only on `worker <name> manager <manager> <task url>`, in its own worktree `.claude/worktrees/<name>`, a manager always at {MANAGER}; `--allow` turns on a tool its role has off, unless a settings deny rule keeps it off. `close` waits while the
+starts only on `worker <name> manager <manager> <task url>`, in its own worktree `.claude/worktrees/<name>`,
+on the model of the tier `use-board.py decide --tier` recorded on that task, refused where none is recorded or `--model` names another, a manager always at {MANAGER}; `--allow` turns on a tool its role has off, unless a settings deny rule keeps it off. `close` waits while the
 session works, exits it only once its prompt box reads empty, answers the dialogs that raises, closes its tab and, once it is gone, drops its name from each open task's holders, refusing while a task it holds has an open
 question or the board cannot be read, unless `--force`; closing itself it runs
 detached, appending to `.git/teamwork/close-session/closed.log`, and `--remove-worktree` then runs `use-landing.py remove <name>`. `restore` works out
@@ -148,6 +149,22 @@ def start(options):
                 return refuse(f"{options.cwd} {what}, not the one of {name}: start {name} in {made}.")
             return refuse(f"{options.cwd} {what}: run `use-landing.py --repository {shlex.quote(str(root))} add {shlex.quote(name)} <base>` "
                           f"and start {name} in the folder it prints.")
+        number = int(re.search(r"(\d+)(?:#comment-\d+)?$", args)[1])
+        try:
+            task = board.fresh(number)
+        except LookupError as e:
+            return refuse(f"the board cannot be read, so the tier of #{number} is unknown: {e}")
+        if task is None:
+            return refuse(f"this board holds no task #{number}: copy the url from the board of the repository {name} works in.")
+        said = model.tier(task)
+        record = f"`use-board.py decide {number} --decision \"{name} holds this\" --holders {name} --tier \"<tier>: <reason>\"`"
+        if not said:
+            return refuse(f"#{number} has no tier on its record. The test: {agent.tier_test()} Record the answer by {record}, then start {name}.")
+        tier = said.partition(":")[0]
+        if options.model not in (None, policy.TIERS[tier]):
+            return refuse(f"#{number} is recorded as {said!r}, which runs on {policy.TIERS[tier]}, not {options.model}: leave `--model` out, or record another answer by {record}.")
+        options.model = policy.TIERS[tier]
+    options.model = options.model or policy.MANAGER[0]
     if options.model in policy.TIERS:  # a tier word reaches claude as a model name, which it refuses
         return refuse(f"--model {options.model}: a tier, not a model; pass {policy.TIERS[options.model]}.")
     if stray := sorted(set(options.allow) - set(off)):
@@ -598,7 +615,7 @@ def remote(_options):
           "inactive: Remote Control is off in this session; send no push, and keep the step in your tab.")
 
 
-shell.command(__doc__, {"start": (start, "<name> <cwd> <kick-off-arguments> --model=! --effort=! --allow=* --steer=* --fresh"),
+shell.command(__doc__, {"start": (start, "<name> <cwd> <kick-off-arguments> --model= --effort=! --allow=* --steer=* --fresh"),
                         "close": (close, "<name> --force --remove-worktree"), "restore": (restore, "<name>? --all"), "list": (list_sessions, ""), "hours": (hours, "<n>?"), "answer": (answer, "<name> <choice>"),
                         "rename": (rename, "<name>"), "tell": (tell, "<name> <text-file>"), "steer": (steer, "<key>..."), "policy": (show_policy, ""), "pane": (pane, ""), "remote": (remote, ""),
                         "history": (history, "<hand-off> --grep= --last=")}, types={"last": positive, "n": positive})

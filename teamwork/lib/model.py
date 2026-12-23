@@ -339,6 +339,11 @@ def live_runs(task):
     return next((held["live_runs"] for _, held, _ in reversed(records(task)) if "live_runs" in held), None)
 
 
+def tier(task):
+    """`<tier>: <reason>` as TASK's newest record that sets one says it, None for none."""
+    return next((held["tier"] for _, held, _ in reversed(records(task)) if "tier" in held), None)
+
+
 class Wait(enum.Enum):
     """What an open task waits on, first match in this order; each value is the state the pane marks it by."""
     OWNER = "owner"  # an open question to the owner

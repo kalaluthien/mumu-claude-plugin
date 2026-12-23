@@ -9,6 +9,7 @@ standing, and may pass on unread, as `COMPACT_WINDOW` does to claude."""
 # --- models
 
 TIERS = {"open": "fable", "deep": "opus", "mid": "sonnet", "light": "haiku"}  # each tier's model, the hardest work first
+CLEAR_TIERS = ("mid", "light")  # those a worker runs at only when its task names each file and the check
 MANAGER = ("opus", "low")  # the model and effort every manager runs at
 COMPACT_WINDOW = 250000  # tokens at which a worker compacts where the owner chose no other
 

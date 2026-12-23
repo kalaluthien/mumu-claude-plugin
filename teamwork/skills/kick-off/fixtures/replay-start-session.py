@@ -36,25 +36,26 @@ def settings_ok(words):
 
 def check(box):
     problems = []
+    box.route_task("light")
     for word, model in policy.TIERS.items():
         for name, kickoff in (("b-manager", "route the work"), ("b-manager-next", "succeed b-manager")):
             tier = box.run([ROOT / "skills/kick-off/scripts/use-session.py", "start", name, box.repository, kickoff, "--model", word, "--effort", "low"])
             if tier.returncode != 2 or f"pass {model}" not in tier.stderr:
                 problems.append(f"the tier word {word} as --model of {name} exited {tier.returncode} and said {tier.stderr.strip()[:200]!r}")
     board = "git+file:///repository/.git/refs/teamwork-blackboard/teamwork"
-    for name, url in (("a-worker", f"{board}/undefined"), ("a-worker", f"{board}/"), ("a-worker", f"{board}/12#x"), ("a-worker", f"{board}/undefined and 12"),
+    for name, url in (("a-worker", f"{board}/undefined"), ("a-worker", f"{board}/"), ("a-worker", f"{board}/1#x"), ("a-worker", f"{board}/undefined and 12"),
                       ("a-worker", board.removesuffix("/teamwork"))):
         done, words = run(box, name, f"{name[2:]} {name} manager teamwork-manager {url}")
         if done.returncode != 2 or words or "starts on its task" not in done.stderr:
             problems.append(f"{name} given {url} exited {done.returncode}, said {done.stderr.strip()[:200]!r} and ran {words}")
-    for name, kickoff in (("a-worker", f"worker a-worker manager teamwork-manager {board}/12"), ("a-worker", f"worker a-worker manager teamwork-manager {board}/12#comment-1"),
-                          ("a-worker", "worker a-worker manager teamwork-manager git+file:///repository/.git/refs/teamwork-blackboard/12"),
-                          ("a-worker", "worker a-worker manager teamwork-manager git+file:///repository/.git/refs/teamwork-blackboard/paperwork/12"),
+    for name, kickoff in (("a-worker", f"worker a-worker manager teamwork-manager {board}/1"), ("a-worker", f"worker a-worker manager teamwork-manager {board}/1#comment-1"),
+                          ("a-worker", "worker a-worker manager teamwork-manager git+file:///repository/.git/refs/teamwork-blackboard/1"),
+                          ("a-worker", "worker a-worker manager teamwork-manager git+file:///repository/.git/refs/teamwork-blackboard/paperwork/1"),
                           ("new-manager", f"new look at the {board}")):
         done, words = run(box, name, kickoff)
         if done.returncode:
             problems.append(f"{kickoff!r} exited {done.returncode} and said {done.stderr.strip()[:200]!r}")
-    for kickoff in ("worker a-worker manager teamwork-manager fix the export", "worker a-worker manager teamwork-manager", f"worker a-worker manager teamwork-manager {board}/12 and the export",
+    for kickoff in ("worker a-worker manager teamwork-manager fix the export", "worker a-worker manager teamwork-manager", f"worker a-worker manager teamwork-manager {board}/1 and the export",
                     "worker a-worker manager teamwork-manager https://github.com/owner/repo/issues/12", "worker a-worker manager teamwork-manager git+file:///repository/12",
                     "worker a-worker manager teamwork-manager https://example.com/.git/refs/teamwork-blackboard/teamwork/12"):
         done, words = run(box, "a-worker", kickoff)
@@ -73,40 +74,40 @@ def check(box):
     box.init(own := box.worktree("a-worker").parent / "own")
     box.git("worktree", "add", "-q", "--detach", str(nested := box.worktree("a-worker") / "nested"))
     for cwd in (box.repository, leftover, inside, box.work, own, nested):
-        done, words = run(box, "c-worker", f"worker c-worker manager teamwork-manager {board}/12", cwd=cwd)
+        done, words = run(box, "c-worker", f"worker c-worker manager teamwork-manager {board}/1", cwd=cwd)
         if done.returncode != 2 or words or box.herdr_calls() or f"use-landing.py --repository {box.repository.resolve()} add c-worker" not in done.stderr:
             problems.append(f"a worker at {cwd} exited {done.returncode}, said {done.stderr.strip()[:200]!r} and called herdr {box.herdr_calls()}")
     shutil.copytree(box.worktree("a-worker"), copied := box.worktree("a-worker").parent / "copied-worker", ignore=shutil.ignore_patterns("own", "nested", "inside"))
-    done, words = run(box, copied.name, f"worker {copied.name} manager teamwork-manager {board}/12", cwd=copied)  # named like the folder, so its name alone refuses nothing
+    done, words = run(box, copied.name, f"worker {copied.name} manager teamwork-manager {board}/1", cwd=copied)  # named like the folder, so its name alone refuses nothing
     if done.returncode != 2 or words or "is no worktree under" not in done.stderr:
         problems.append(f"a worker at a copied worktree, which `git worktree list` does not name, exited {done.returncode} and said {done.stderr.strip()[:200]!r}")
     (left := box.worktree("a-worker").parent / "left-worker").mkdir()
     for cwd in (box.repository, left):
-        done, words = run(box, "left-worker", f"worker left-worker manager teamwork-manager {board}/12", cwd=cwd)
+        done, words = run(box, "left-worker", f"worker left-worker manager teamwork-manager {board}/1", cwd=cwd)
         if done.returncode != 2 or words or " add left-worker " not in done.stderr:
             problems.append(f"a worker with a plain folder in its worktree's place, started at {cwd}, was sent or let there: {done.stderr.strip()[:300]!r}")
     made = box.worktree("made-worker")
-    done, words = run(box, "made-worker", f"worker made-worker manager teamwork-manager {board}/12", cwd=box.repository)
+    done, words = run(box, "made-worker", f"worker made-worker manager teamwork-manager {board}/1", cwd=box.repository)
     if done.returncode != 2 or words or str(made.resolve()) not in done.stderr or " add " in done.stderr:
         problems.append(f"a worker whose worktree exists, started at the root, was not sent to that worktree: {done.stderr.strip()[:300]!r}")
-    done, words = run(box, "a b-worker", f"worker a-worker manager teamwork-manager {board}/12", cwd=box.repository)
+    done, words = run(box, "a b-worker", f"worker a-worker manager teamwork-manager {board}/1", cwd=box.repository)
     if done.returncode != 2 or words or " add 'a b-worker' " not in done.stderr:
         problems.append(f"a name with a space went unquoted into the printed command: {done.stderr.strip()[:300]!r}")
     for name, own in (("made-worker", True), ("new-worker", False), ("extra-a-worker", False)):
-        done, words = run(box, name, f"worker {name} manager teamwork-manager {board}/12", cwd=box.worktree("a-worker"))
+        done, words = run(box, name, f"worker {name} manager teamwork-manager {board}/1", cwd=box.worktree("a-worker"))
         where = f"start {name} in {made.resolve()}" if own else f" add {name} "
         if done.returncode != 2 or box.herdr_calls() or "is the worktree of another worker, a-worker" not in done.stderr or where not in done.stderr:
             problems.append(f"{name}, started in the worktree of another worker, exited {done.returncode} and said {done.stderr.strip()[:300]!r}")
-    done, words = run(box, "a-worker", f"worker a-worker manager teamwork-manager {board}/12", cwd=box.worktree("extra-a-worker"))
+    done, words = run(box, "a-worker", f"worker a-worker manager teamwork-manager {board}/1", cwd=box.worktree("extra-a-worker"))
     if done.returncode != 2 or box.herdr_calls() or "is the worktree of another worker, extra-a-worker" not in done.stderr:
         problems.append(f"a-worker, started in the worktree of extra-a-worker, exited {done.returncode} and said {done.stderr.strip()[:300]!r}")
     (link := box.work / "link").symlink_to(box.worktree("a-worker"))
-    done, words = run(box, "a-worker", f"worker a-worker manager teamwork-manager {board}/12", cwd=link)
+    done, words = run(box, "a-worker", f"worker a-worker manager teamwork-manager {board}/1", cwd=link)
     if done.returncode:
         problems.append(f"a worker at a link to a worktree exited {done.returncode} and said {done.stderr.strip()[:200]!r}")
     box.herdr([replay_probe.agent("teamwork-manager", 2)])
     box.calls.unlink(missing_ok=True)
-    done = box.run([ROOT / "skills/kick-off/scripts/use-session.py", "start", "a-worker", box.worktree("a-worker"), f"worker a-worker manager teamwork-manager {board}/12", "--model", "haiku", "--effort", "low"], cwd=box.work)
+    done = box.run([ROOT / "skills/kick-off/scripts/use-session.py", "start", "a-worker", box.worktree("a-worker"), f"worker a-worker manager teamwork-manager {board}/1", "--model", "haiku", "--effort", "low"], cwd=box.work)
     if done.returncode != 2 or box.herdr_calls() or "pass `--repository <checkout>`" not in done.stderr:
         problems.append(f"a worker started from no repository exited {done.returncode} and said {done.stderr.strip()[:200]!r}")
     for name, kickoff in (("new-manager", "new"), ("b-manager-next", "succeed b-manager")):
@@ -115,7 +116,7 @@ def check(box):
         if "no worktree" in done.stderr:
             problems.append(f"{name} at the checkout's root was refused: {done.stderr.strip()[:200]!r}")
     spaced = box.init(box.work / "a repo")
-    done = box.run([ROOT / "skills/kick-off/scripts/use-session.py", "start", "a-worker", spaced, f"worker a-worker manager teamwork-manager {board}/12", "--model", "haiku", "--effort", "low"], cwd=spaced)
+    done = box.run([ROOT / "skills/kick-off/scripts/use-session.py", "start", "a-worker", spaced, f"worker a-worker manager teamwork-manager {board}/1", "--model", "haiku", "--effort", "low"], cwd=spaced)
     if f"--repository '{spaced.resolve()}' add" not in done.stderr:
         problems.append(f"a checkout path with a space is not quoted in {done.stderr.strip()[:200]!r}")
     unnamed = box.run([ROOT / "skills/kick-off/scripts/use-session.py", "start", "b-worker", box.repository, "worker b-worker manager teamwork-manager git+file:///repository/.git/refs/teamwork-blackboard/teamwork/1", "--model", "opus"])

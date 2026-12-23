@@ -15,7 +15,8 @@ as each worker, and print `ok <case>` or `fail <case>: <what it saw>` per case, 
 - `unheard`: with no heartbeat running, a write names each live holder it concerns, for a decision those below and the one it takes the task from, never the writer, though
   another process of that session runs; a call with a missing task among several, one holder or one superseded record for several, `--every-root` by a worker, or no task posts
   nothing (`refused`); a task named twice gets one record (`twice`), and a closed one names nobody (`closed`). `above` runs both `parent` and `again`, `several` both `heard` and `unheard`;
-- `uneven`: with the shares measured on 2026-12-23 a manager's heartbeat prints one `rebalance` line, naming the worker that mostly worked, its tasks with no start and the freest worker;
+- `uneven`: with the shares measured on 2026-12-23 a manager's heartbeat prints one `rebalance` line, naming the worker that mostly worked, its tasks with no start, each with its
+  recorded tier, and the freest worker;
   a task begun by its holder's report or question or by a change, one sharing a file with a begun one, a waiting one, one its manager asks about and one with an open part are not
   named (`uneven-tasks`), one on which another worker reported is,
   nor a worker with a task of its own to begin or live for minutes; other shares, and another worker freer than the last, print nothing more, and a task begun
@@ -301,6 +302,7 @@ def uneven_case(work, cases):
     team.use("flow-worker", "comment", first, "--reported", "task filed")
     team.use("test-worker", "comment", second, "--reported", "a finding for whoever builds it")
     team.use("w-manager", "decide", asked, "--decision", "the first way", "--answers", team.use("flow-worker", "comment", asked, "--blocked", "which way?"))
+    team.use("w-manager", "decide", second, "--decision", "a worker takes this", "--tier", "mid: lib/probe.py and its runner are named, nothing is left")
     team.use("w-manager", "comment", asks, "--blocked", "which way?")
     team.use("w-manager", "depend", waits, "--depends", begun)
     tree = work / "tree"
@@ -317,9 +319,9 @@ def uneven_case(work, cases):
         again = uneven_lines(live, 2)
     line = shown[0] if shown else ""
     cases.step("uneven", len(shown) == 1 and line.startswith("rebalance flow-worker worked 74% of the last 2 hours") and "while cleanup-worker worked 19%" in line
-               and f"no start on #{first}, #{second}, while" in line and "nothing it could begin now" in line, shown or live.text())
+               and f"no start on #{first}, #{second} at mid, while" in line and "nothing it could begin now" in line, shown or live.text())
     cases.step("uneven-tasks", filed.returncode == 0 and line and not any(f"no start on #{number}" in line or f", #{number}" in line for number in (begun, sharing, asked, changed, waits, asks, whole, own)), f"{filed}; {line}")
-    cases.step("uneven-again", same == shown and len(again) == 2 and f"no start on #{second}, while cleanup-worker worked 25%" in again[1], again)
+    cases.step("uneven-again", same == shown and len(again) == 2 and f"no start on #{second} at mid, while cleanup-worker worked 25%" in again[1], again)
     even = {}
     team.worked({name: 45 for name in names})
     with team.heartbeat("even") as live:

@@ -187,9 +187,10 @@ def follows_case(cases, swap):
     words = [word for call in swap.box.herdr_calls() if call[:2] == ["agent", "start"] for word in call]
     cases.step("follows-manager", "--model model-m --effort max" in " ".join(words), [words, started.stderr])
     swap.box.calls.unlink(missing_ok=True)
-    swap.use("use-session.py", "start", "a-worker", swap.box.worktree("a-worker"), f"worker a-worker manager x-manager {fits.stdout.strip()}", "--model", "other", "--effort", "low", TEAMWORK_START_SESSION_TIMEOUT="3")
+    swap.box.python(swap.plugin / SKILL / "scripts/use-board.py", "decide", first, "--decision", "a worker takes this one", "--tier", "deep: its design is not settled at all yet", pane="w1:p1")
+    swap.use("use-session.py", "start", "a-worker", swap.box.worktree("a-worker"), f"worker a-worker manager x-manager {fits.stdout.strip()}", "--effort", "low", TEAMWORK_START_SESSION_TIMEOUT="3")
     words = " ".join(word for call in swap.box.herdr_calls() if call[:2] == ["agent", "start"] for word in call)
-    cases.step("follows-window", '"autoCompactWindow": 123456' in words, words)
+    cases.step("follows-window", '"autoCompactWindow": 123456' in words and "--model model-d" in words, words)
     return tree, change
 
 

@@ -6,7 +6,7 @@
 
 usage: use-board.py read <task> [--as worker|judge] [--full] [--body | --since <k>]
 usage: use-board.py comment <task>... (--blocked [<question>] | --reported [<line>]) [--text <file>] [--asks owner --option <answer>...] [--again <url>]
-usage: use-board.py decide (<task>... | --every-root) --decision <sentence> [--text <file>] [--by owner --owner-said <file>] [--judge-note <file>] [--supersedes <url>] [--answers <url>] [--holders <names>] [--live-runs <n>]
+usage: use-board.py decide (<task>... | --every-root) --decision <sentence> [--text <file>] [--by owner --owner-said <file>] [--judge-note <file>] [--supersedes <url>] [--answers <url>] [--holders <names>] [--tier "<tier>: <reason>"] [--live-runs <n>]
 usage: use-board.py hold <task> --holders <names>
 usage: use-board.py depend <task> --depends <numbers>
 usage: use-board.py file --title <title> --body <file> [--scope <folder> | --parent <task>] [--depends <numbers>]
@@ -24,6 +24,7 @@ usage: use-board.py estimate <task>... [--restarts <n>] [--wait <name>=<hours>].
 url; `<names>` and `<numbers>` split by spaces, `""` for none. The script writes each keyword line, so `--text` holds only what follows it; a bare `--blocked`
 or `--reported` takes its line from the first line of `--text`. A write prints its url; a refused one posts nothing, exits 2 and names the fix, the grammar
 being references/task-grammar.md. `read --since <k>` prints only the records after `comment-<k>`, `<k>` a number or that record's url.
+`--tier` records the tier a worker of the task runs at, which `use-session.py start` then uses, with the reason that answers the test of references/policy.md; it goes up one tier at a time.
 A `comment` or `decide` on several tasks, or on `--every-root`, the open roots of the manager's folder, posts on all or none. The heartbeat of each holder prints the record,
 a decision also to the holders of the parts below; a `tell <name>` line names a holder with no heartbeat, the only one to message.
 `status` prints the open tasks, a manager's project's alone in its session, as a tree: a task waiting on no open task is a root, and each other sits under
@@ -216,7 +217,7 @@ def decide(options):
     options.task = list(dict.fromkeys(options.task or open_roots()))
     if not options.task:
         raise model.Refused("no root is open, so nothing was posted")
-    one_task("decide", options, "supersedes", "answers", "holders", "live_runs")
+    one_task("decide", options, "supersedes", "answers", "holders", "live_runs", "tier")
     said = composed("decide", model.ANSWER, options.decision, "--decision", options.text)
     if options.owner_said:  # the owner's words as `>` lines after the keyword line
         head, _, rest = said.partition("\n")
@@ -224,10 +225,15 @@ def decide(options):
     by = options.by or board.writer().name
     found = board.defects("decide", said) + ([] if not options.owner_said or options.by else ["`--owner-said` quotes the owner, so it goes only with `--by owner`"])
     found += [] if by else ["no session name tells who decides: decide from a team session, started or renamed as its name"]
+    if options.tier:
+        if (task := board.fresh(options.task[0])) is None:
+            raise LookupError(f"no task #{options.task[0]} on this board")
+        found += rules.tier_refusals(options.tier, model.tier(task), agent.tier_test())
     refuse("decide", found)
     fields = {"decision": options.decision.strip(), "by": by, **({"supersedes": options.supersedes} if options.supersedes else {}), **({"answers": [options.answers]} if options.answers else {}),
               **({"judge_note": pathlib.Path(options.judge_note).read_text().strip()} if options.judge_note else {}),
-              **({"holders": options.holders.split()} if options.holders is not None else {}), **({"live_runs": options.live_runs} if options.live_runs is not None else {})}
+              **({"holders": options.holders.split()} if options.holders is not None else {}), **({"live_runs": options.live_runs} if options.live_runs is not None else {}),
+              **({"tier": options.tier.strip()} if options.tier else {})}
     before = holders_of(options.task, below=True)  # one this decision takes the task from hears of it too
     # inside the board's swap, so a write raced past them is checked again on the board it lands on
     print("\n".join(board.atomic(lambda: [board.comment(number, said, fields, lambda: refuse("decide", ([] if options.holders is None else park_refusals(number, options.holders, by))
@@ -489,7 +495,7 @@ TASK = "<task> "
 TEXT = " --text="
 VERBS = {"read": (read, TASK + "--as=worker|judge --full --body --since="),
          "comment": (comment, "<task>+ --blocked=? --reported=? --asks=owner --option=* --again=" + TEXT),
-         "decide": (decide, "<task>... --every-root --decision=! --by= --owner-said= --judge-note= --supersedes= --answers= --holders= --live-runs=" + TEXT),
+         "decide": (decide, "<task>... --every-root --decision=! --by= --owner-said= --judge-note= --supersedes= --answers= --holders= --tier= --live-runs=" + TEXT),
          "hold": (hold, TASK + "--holders=!"),
          "depend": (depend, TASK + "--depends=!"),
          "file": (file, "--title=! --body=! --scope= --parent= --depends="),

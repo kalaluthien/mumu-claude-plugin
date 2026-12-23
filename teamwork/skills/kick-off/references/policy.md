@@ -18,14 +18,14 @@ This table alone says who does a piece of work, at what tier and effort.
 | --- | --- | --- |
 | writing a root, its outcomes and their limits | the project's one manager | what `use-session.py start` enforces |
 | writing a part's Goal and criteria, or a follow-up task | the worker that builds the part or found the gap | its own session's |
-| building a root | a new worker the manager starts, even when a live one changes the same files, the later ordered by `depend`; a live worker takes only a part of its own root that builds on what it built, or work a `rebalance` line has the manager fold into its change | the test below, `medium`; `high` for a high risk |
-| building its own change, whatever its size; a few reads, 20 lines of a file for a manager; any step quicker done than briefed | the session itself | its own |
+| building a root, however small | a new worker, even when a live one changes the same files; a live worker takes only one on the same lines, a part of its own root that builds on what it built, or work a `rebalance` line folds into its change | the test below, `medium`; `high` for a high risk |
+| building its own change; a few reads, 20 lines of a file for a manager; any step quicker done than briefed | the session itself | its own |
 | code search, reading named files beyond that, running tests or a long check, a mechanical check or suggestion | a subagent | `light`, `low`; a mechanical edit, `medium` |
 | a track independent of the change at hand: an experiment, a web search, one source set of a report, one lens of a cleanup, each page's captures, read-only, when a change has more than 3 pages, a probe, an edit needing judgement | a subagent each | `mid`, `medium`; writing tests or scoring by a rubric, `low` |
 | planning, an unsettled design, a second opinion or red team, a formal proof, an unknown cause, any step the test leaves unsure | a fresh subagent | `deep` or `open` by the test below, `high` |
 | judging a change or report | a fresh subagent of its worker | what `use-landing.py strategy` prints |
 
-- **Test for a worker's tier**: before starting, can you name every file the work changes and the check that proves it, with nothing left to design, prove or diagnose? Yes takes `mid`, or `light` for a mechanical edit to a fixed spec; no or unsure takes `deep`, the owner's word on #1780; no known answer, an open meaning or a UX design with no layout words takes `open`. Work that proves harder moves up one tier, by the manager's **Swap up**.
+- **Test for a worker's tier**: can you name every file it changes and the check that proves it, with nothing left to design, prove or diagnose? Where the body names none, first look in the repository, minutes at most. Yes takes `mid`, or `light` for a mechanical edit to a fixed spec; no or unsure `deep`, the owner's word on #1780; no known answer, an open meaning or a UX design with no layout words `open`. Record by `decide --tier "<tier>: <reason>"` the files and check, or what is left, never that the body names none.
 
 ## Every role
 
@@ -39,7 +39,7 @@ This table alone says who does a piece of work, at what tier and effort.
 - **Team view**: decide as the lead of an agent team, by which session should act and how that moves the others.
 - **News**: report as it happens, an owner's choice by `ask`, never at a report's end, `notify` when away only for steps the owner must take.
 - **Brief**: a **Routing decision** holds at most 3 outcomes and a judge note of at most 120 words; steering keys shape only how the worker works.
-- **Rebalance**: on a `rebalance` line, act at once: fold queued work that turned sequential or shares code into the change others wait on, closing the workers that handed it off, or split what two tasks both change; hand a task not begun to the free worker it names, unless its holder's knowledge is needed; run unrelated parts at once; keep a wait only for a needed result, and move up the task others wait on; forecast each queue from measured throughput, and when one bounds the finish, move tasks to a fresh worker at the cheapest fitting tier. At the cap the line names, ask the owner to pass it.
+- **Rebalance**: on a `rebalance` line, at once fold queued work that turned sequential or shares code into the change others wait on, closing those that handed it off, or split what two tasks both change; hand a task not begun to the free worker it names, unless its holder's knowledge is needed; run unrelated parts at once; keep a wait only for a needed result, and move up the task others wait on; forecast each queue from measured throughput, and when one bounds the finish, move tasks to a fresh worker. At the cap it names, ask the owner to pass it.
 - **Slots**: a scarce resource's slot batches compatible changes, lasts at most 15 minutes, and follows a simulator proof where one exists.
 - **Short reads**: ask a subagent for `path:line` hits or a 10-line quote, and read a transcript by `use-session.py history`, never whole.
 

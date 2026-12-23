@@ -33,6 +33,7 @@
         "again": { "type": "string", "pattern": "^\\d+#comment-\\d+$", "description": "on a question, the ref of the question it repeats, which it joins and closes with" },
         "options": { "type": "array", "items": { "type": "string", "pattern": "\\S" }, "description": "on a question, the answers it offers, which a reader numbers from 1 in this order" },
         "live_runs": { "type": "integer", "minimum": 0, "description": "how many live sessions the checks run in one worktree may start in all, replacing every earlier value" },
+        "tier": { "type": "string", "pattern": "^[a-z]+: *\\S", "description": "on a decision, `<tier>: <reason>`, the tier a worker of the task runs at and the answer to the tier test, replacing every earlier value" },
         "decision": { "type": "string", "pattern": "\\S", "description": "one binding sentence" },
         "by": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$", "description": "who decided: owner, else the deciding session's name" },
         "supersedes": { "type": "string", "pattern": "^\\d+#comment-\\d+$", "description": "the ref of the decision it replaces, anywhere in the same root's tree" },

@@ -300,6 +300,16 @@ class Sandbox:
         """The plugin script SCRIPT run with ARGV as `run` runs it."""
         return self.run([sys.executable, script, *argv], **options)
 
+    def route_task(self, tier, title="Probe a routed task"):
+        """The number of a new task whose record gives TIER, so a worker may start on it."""
+        use, claude = PLUGIN / "skills" / "kick-off" / "scripts" / "use-board.py", ["--name", "probe-manager"]
+        filed = self.python(use, "file", "--title", title, "--body", write_text(self.work, "routed.md", BODY), claude=claude)
+        number = filed.stdout.strip().rsplit("/", 1)[-1].removesuffix(".json")
+        decided = self.python(use, "decide", number, "--decision", "a worker takes this", "--tier", f"{tier}: probe.py and its check are named here", claude=claude)
+        if decided.returncode:
+            raise RuntimeError(f"no routed task: {filed.stderr}{decided.stderr}")
+        return number
+
     def evaluate(self, code, *argv, cwd=None):
         """The JSON value the last line of CODE prints, CODE run by `run` with the plugin's lib importable and ARGV as its arguments."""
         done = self.run([sys.executable, "-c", code, *argv], cwd=cwd, PYTHONPATH=PLUGIN / "lib")

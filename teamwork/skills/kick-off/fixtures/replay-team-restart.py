@@ -570,6 +570,7 @@ def begin(box, name, *flags, words=None):
 
 def start(box):
     """Each start says why it is refused, or starts one session."""
+    box.route_task("deep")
     team(box)
     manager, results = row(box, "b-manager", 1), []
 
@@ -603,6 +604,7 @@ def start(box):
 
 def start_elsewhere(box):
     """A session of another repository is no manager to start a worker beside, bars its name here, and is shut by no close, with this repository's own of that name on disk or not."""
+    box.route_task("deep")
     results = []
     for mine in (False, True):
         if mine:

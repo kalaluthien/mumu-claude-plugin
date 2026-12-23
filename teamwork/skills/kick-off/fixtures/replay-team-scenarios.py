@@ -164,6 +164,7 @@ def two_managers(box):
 def worker_placement(box):
     """A worker started from a pane in another workspace lands in its manager's; one naming a manager not live
     is refused with nothing opened, and no placement flag is taken."""
+    box.route_task("light")
     box.herdr([*TEAM, agent("other-task-worker", 1, "idle", "w2")])
     before = workspaces(box)
     outs = [start(box, "w2:p1", "place-task-worker", "worker place-task-worker manager teamwork-manager git+file:///tmp/board/.git/refs/teamwork-blackboard/teamwork/1")]
@@ -191,6 +192,7 @@ def worker_workspace(box):
 def role_names(box):
     """A session starts only under a name ending in a role suffix, however long its stem; any other name is refused with the allowed forms
     named and nothing opened, since the heartbeat lists a session by that suffix."""
+    box.route_task("light")
     box.herdr([agent("teamwork-manager", 1, "idle", **recorded(box, "teamwork-manager")), *TEAM[1:]])
     long_stem = "x" * 40
     allowed = [start(box, "w1:p1", f"{long_stem}-worker", f"worker {long_stem}-worker manager teamwork-manager git+file:///tmp/board/.git/refs/teamwork-blackboard/teamwork/1"),
@@ -435,6 +437,7 @@ def heartbeat_start(box):
     """A worker a heartbeat event set working before herdr read it ready, its pane showing no kick-off, is typed its kick-off once and called started; one whose pane already shows it is typed nothing; one read neither ready nor working, or blocked, is
     called not ready; one that stays idle, or shows no status, after its kick-off is reported as typed, one already showing it that never starts as showing it; a working one that refuses it is not called started, and one that
     leaves it in its box is sent Enter."""
+    box.route_task("light")
     box.herdr(TEAM)
     code, out = run(box, [SCRIPTS / "use-session.py", "start", "heartbeat-worker", box.worktree("heartbeat-worker"), "worker heartbeat-worker manager teamwork-manager git+file:///tmp/board/.git/refs/teamwork-blackboard/teamwork/1",
                           "--model", "haiku", "--effort", "low"], "w1:p1", seconds=60, TEAMWORK_START_SESSION_TIMEOUT="10")

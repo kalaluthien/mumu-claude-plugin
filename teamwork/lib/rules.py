@@ -282,6 +282,19 @@ def rebalance_lines(team, found, open_tasks, blockers):
     return lines
 
 
+def tier_refusals(said, last, test):
+    """Why SAID, `<tier>: <reason>`, cannot be a task's tier after LAST, the one recorded before or None; TEST is the question the reason answers."""
+    tier, _, reason = said.partition(":")
+    tiers = list(policy.TIERS)
+    if tier not in tiers or len(reason.split()) < policy.SENTENCE_MIN_WORDS:
+        return [f"`--tier` is `<tier>: <reason>`, the tier one of {', '.join(tiers)} and the reason at least {policy.SENTENCE_MIN_WORDS} words that answer the test: {test}"]
+    if tier in policy.CLEAR_TIERS and not re.search(r"[\w-]{2}\.\w|\w/\w", reason):
+        return [f"`--tier {tier}` is for a task whose files and check you can name, so its reason names them; when you cannot, the test gives a harder tier: {test}"]
+    if last and tiers.index(last.partition(":")[0]) - tiers.index(tier) > 1:
+        return [f"the task's tier is {last.partition(':')[0]}, and work that proves harder moves up one tier at a time"]
+    return []
+
+
 def share(spent):
     """What percent of the seconds SPENT, `{state: seconds}`, each state took."""
     return {state: round(100 * part / (sum(spent.values()) or 1)) for state, part in spent.items()}
@@ -317,7 +330,8 @@ def uneven_line(team, found, open_tasks, blockers, changed, hours, named):
     if (names := (full, free, *movable[full])) == last:
         return []
     named["last"] = names
-    return [f"rebalance {full} worked {worked[full]}% of the last {policy.UNEVEN['hours']} hours and shows no start on {', '.join(f'#{number}' for number in movable[full])}, while {free} worked {worked[free]}% and holds nothing "
+    tier = lambda number: (model.tier(open_tasks[number]) or "").partition(":")[0]
+    return [f"rebalance {full} worked {worked[full]}% of the last {policy.UNEVEN['hours']} hours and shows no start on {', '.join(f'#{number}' + f' at {tier(number)}' * bool(tier(number)) for number in movable[full])}, while {free} worked {worked[free]}% and holds nothing "
             f"it could begin now; ask {full} which it has not begun, and decide what moves to {free}, as policy.md's Rebalance says"]
 
 

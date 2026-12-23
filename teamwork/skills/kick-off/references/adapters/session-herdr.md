@@ -4,7 +4,7 @@ Each session is a herdr agent in a pane, shown by a tab, a team's tabs sharing o
 
 | operation | how |
 | --- | --- |
-| `start` | `use-session.py start <name> <cwd> "<kick-off arguments>" --model <m> --effort <e> [--allow <tool>] [--steer <key>] [--fresh]`, the model by tier, `--fresh` only where a refusal names it and the ended session is of no use; a start it cannot finish names the read that shows it (`herdr pane read <pane>`), so start no second one while it is live |
+| `start` | `use-session.py start <name> <cwd> "<kick-off arguments>" --effort <e> [--allow <tool>] [--steer <key>] [--fresh]`, on the tier its task records, so no `--model`, `--fresh` only where a refusal names it and the ended session is of no use; a start it cannot finish names the read that shows it (`herdr pane read <pane>`), so start no second one while it is live |
 | `close` | `use-session.py close <name>` |
 | `restore` | `use-session.py restore` names each session the team should have and its act; `restore --all` or `restore <name>` does it; one it names `bare` runs without its role's limits, so restart that by its name once it is idle; a tool `--allow` turned on is off again after it, and a restarted session's background agent ends, as does a command of system programs alone, such as a `sleep` loop, which `ps` ties to no session |
 | `rename` | `use-session.py rename <name>`; a manager also `herdr workspace rename <workspace> <project>` |

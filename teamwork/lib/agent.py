@@ -491,5 +491,12 @@ def steering(keys):
     return rules.steering(STEERING.read_text(), keys)
 
 
+def tier_test():
+    """The question that settles a worker's tier, as references/policy.md asks it, or where to read it."""
+    prose = (STEERING.parents[1] / "references" / "policy.md").read_text()
+    found = re.search(r"^- \*\*Test for a worker's tier\*\*: (.*?)(?: Record by .*)?$", prose, re.M)
+    return found[1] if found else "answer the test for a worker's tier in references/policy.md."
+
+
 def steering_rows():
     return rules.steering_rows(STEERING.read_text())

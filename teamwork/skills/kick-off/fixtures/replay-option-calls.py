@@ -172,6 +172,7 @@ def replay_named(root):
         answers = [(path, words, expected, word, sandbox.python(root / PLUGIN / path, *words, timeout=30)) for expected, calls in ((2, NAMED), (1, ENDED)) for path, words, word in calls]
         taken = [(path, words, sandbox.python(root / PLUGIN / path, *words, timeout=30)) for path, words in TAKEN]
         read = [(path, words, word, sandbox.python(root / PLUGIN / path, *words, timeout=30)) for path, words, word in READ]
+        sandbox.python(root / PLUGIN / "skills/kick-off/scripts/use-board.py", "decide", "1", "--decision", "a worker takes this", "--tier", "mid: probe.py and its check are named here", claude=["--name", "a-manager"], timeout=30)
         for name, args, model, effort, *launched in STARTS:
             before = len(sandbox.herdr_calls())
             started = sandbox.python(root / PLUGIN / "skills/kick-off/scripts/use-session.py", "start", name, sandbox.worktree(name) if args.startswith("worker ") else ".", args, "--model", model, "--effort", effort, timeout=30)
