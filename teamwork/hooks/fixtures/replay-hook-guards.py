@@ -15,6 +15,8 @@ usage: replay-hook-guards.py
 - github: each spelling of a `gh` issue write, with `gh` quoted, escaped or by its path, or a bundled `-fbody=x` or `-iXPOST`, is denied; reads, a quoted `gh` that is only an
   argument, an empty word, and a write to a pull request pass, with no error on stderr
 - cd: a worker's `cd` into the live checkout outside its worktrees, by an absolute or relative path, after `&&`, in a subshell or behind a variable, is denied, and one into a worktree, inside quotes, a heredoc or a comment passes
+- cd-named: a worker's `cd $NAME` passes when one plain `NAME=<absolute path>` statement of its command names a folder elsewhere or a worktree git lists, and is denied when it
+  leads into the live checkout, by a link or a `..` too, or into an unlisted folder among the worktrees, or when the variable is unset, relative, set twice or for one command, or set from a variable or a substitution
 - quotes: a call with no command, a null one or a command of 30000 quotes, and a command with an escaped quote inside quotes, or any of fifty generated from quotes, escapes, heredocs and joiners, ends 0 with nothing on stderr, never raises or hangs
 - order: a session whose name ends in no role gets no answer and no `ps` run, by the hook or by `use-session.py list --me`, while the worker's own run does call `ps`
 - claims: a worker and a manager are told to check a claim as a peer's message, a subagent's report or a person's prompt arrives and as a foreground subagent's result comes back,
@@ -98,6 +100,30 @@ def change_directory(sandbox, work):
     cases = [(f"cd {work}", True), ("cd ../../.. && ls", True), (f"(cd {work}/sub && ls)", True), ('cd "$W"', True), ("cd ../t-other", False),
              (f"echo 'cd {work}'", False), (f"cat <<EOF\ncd {work}\nEOF", False), (f"ls # cd {work}", False), ("cd sub", False)]
     return first(lambda entry: verdict(sandbox, *entry, tree, mention="live checkout" if entry[1] else None), cases)
+
+
+def named(sandbox, work):
+    """A worker's cd to a variable its command set to a folder elsewhere passes, and is denied for any other."""
+    live, elsewhere = work / "named-live", work / "named-elsewhere"
+    trees = live / ".claude" / "worktrees"
+    elsewhere.mkdir()
+    for argv in (["init", "-q", str(live)], ["-C", str(live), "-c", "user.name=p", "-c", "user.email=p@localhost", "commit", "-q", "--allow-empty", "-m", "p"],
+                 *(["-C", str(live), "worktree", "add", "-q", "--detach", str(trees / name)] for name in ("t-worker", "t-worker-two"))):
+        subprocess.run(["git", *argv], check=True, capture_output=True)
+    (trees / "unlisted").mkdir()
+    (live / "out").symlink_to(elsewhere)
+    (work / "named-link").symlink_to(live)
+    (work / "named-unlisted").symlink_to(trees / "unlisted")
+    (work / "named-tree").symlink_to(trees / "t-worker-two")
+    go, to = "cd $M", f"M={elsewhere}"
+    passes = [f"{to}; {go} && python3 - <<'E'\nM=1\nfor M in x: read M\nE", f"{to}; echo \"M=$M\"; {go}", f"{to}; git log --grep 'M=1'; {go}", f"{to}  # M is there\n{go}", f"{to}; echo $M=1 -M=1; {go}", f"{to}; {go}", f"{to}\n{go} && ls", f"{to} && {go}", f'M="{elsewhere}"; (cd "$M" && ls)', f"M='{elsewhere}'; cd ${{M}}/sub", f"set -euo pipefail; {to}; A=$M/x; {go}; ls $M", f"ls | wc -l; {to}; {go}",
+              f"{to}; for f in a; do :; {go}; done", f"{to}; read X; export Y=1; {go} 2>&1 | tail -1", f"{to}; {go} && ls -M && git commit -m 'fix M' && bash run.sh", f"{to}; echo $(cd $M && pwd)", f"cat <<EOF > note\ntext\nEOF\n{to}\n{go}",
+              f"M={trees / 't-worker-two'}; {go}", f"M={work / 'named-tree'}; {go}", f"M={work / 'nowhere'}; {go}"]
+    denied = [f"M={work / 'named-unlisted'}; {go}", f"{to}; M+=/../named-live; {go}", f"{to}; for M in {live}; do :; {go}; done", f"{to}; unset M; {go}", f"M={live}; {go}", f"M={live}/sub; {go}", f"M={work / 'named-link'}; {go}", f"M={trees / 'unlisted'}; {go}", f"M={trees}; {go}", f"M={trees / 't-worker-two'}; cd $M/../../..", f"{to}; cd $M/../named-live",
+              f"M={live / 'out'}; cd $M/..", f"M={trees / 't-worker-two'}; {go}; cd ../../..", f"{to}; {go}; cd {live}", f"{to}; {go}; cd $X", "M=../../..; cd $M", go, f"{to}; M={live}; {go}", f"for M in {elsewhere} {live}; do :; {go}; done", f"{to}; read -r M; {go}",
+              f"if ls; then {to}; else M={live}; fi; {go}", f"{to} ls; {go}", f"A={live}; M=$A; {go}", f"M=$(pwd); {go}", f"{to}; cd $M$X", f"{to}; cd ${{M%/*}}"]
+    cases = [*((command, False) for command in passes), *((command, True) for command in denied)]
+    return first(lambda entry: verdict(sandbox, *entry, trees / "t-worker", mention="live checkout" if entry[1] else None), cases)
 
 
 def github(sandbox, work):
@@ -384,7 +410,7 @@ def main(args):
     cases = replay_probe.Cases("hook guards")
     with replay_probe.scratch("hook-guards-") as work:
         sandbox = setup(work)
-        for name, case in (("cd", change_directory), ("github", github), ("quotes", quotes), ("order", order), ("claims", claims), ("settled", settled), ("install", install), ("orphan", orphan), ("uv-free", uv_free), ("zsh-loop", zsh_loop)):
+        for name, case in (("cd", change_directory), ("cd-named", named), ("github", github), ("quotes", quotes), ("order", order), ("claims", claims), ("settled", settled), ("install", install), ("orphan", orphan), ("uv-free", uv_free), ("zsh-loop", zsh_loop)):
             problem = case(sandbox, work)
             cases.step(name, not problem, problem)
     return cases.finish()

@@ -64,6 +64,7 @@ SUBSTITUTED = r"(?:\$\((?:[^()]|\([^()]*\))*\)|`(?:\\.|[^`\\])*`)"
 # what the shell reads as one word or as nothing: an escape, a single-quoted string, a double-quoted string with its substitutions, a bare substitution, a comment
 SPANS = re.compile(rf"\\.|'[^']*'|\"(?:\\.|{SUBSTITUTED}|\$(?!\()|[^\"\\$`])*\"|{SUBSTITUTED}|(?<![^\s;&|(])#[^\n]*")
 PUNCTUATION = set(";&|()<>\n")
+FOLDER_NAMED = re.compile(r"\$(?:(\w+)|\{(\w+)\})((?:/[\w.@%+,-]+)*/?)", re.A)  # a cd's target that is one variable and at most a plain path after it
 WAIT_LOOP = re.compile(r"\b(?:until|while)\b.*\bsleep\b", re.S)
 # the interpreter uv ran this hook on, outside uv's cache, since a `uv run` beside the loop holds the cache lock
 BARE_PYTHON = getattr(sys, "_base_executable", None) or sys.executable
@@ -168,8 +169,33 @@ def writes_github_issue(rows):
     return False
 
 
-def live_change_directory(rows, cwd):
-    """The live checkout's folder a `cd` or `pushd` of ROWS enters from the worktree CWD, else None; a variable or substitution may be it, so it counts."""
+def named_folder(target, text):
+    """The absolute path the cd TARGET of the command TEXT holds: a variable TEXT sets once, by a plain `NAME=<path>` statement; None for any other."""
+    found = FOLDER_NAMED.fullmatch(target)
+    name = found and (found[1] or found[2])
+    # a heredoc's body and a quoted word set nothing, but for the quoted value of an assignment
+    text = re.sub(r"=?(?:'[^']*'|\"[^\"]*\")", lambda word: word[0] if word[0][0] == "=" else "_", HEREDOC.sub(lambda body: body[0].partition("\n")[0], text))
+    if not name or len(re.findall(rf"(?<![\w$-]){name}\+?=|\bfor\s+{name}\s+in\b|\b(?:read|unset)\b[^;&|\n]*\s{name}(?!\w)", text, re.A)) != 1:
+        return None
+    set_to = re.search(rf"(?:^|[\s;&(]){name}=(['\"]?)(/[\w./@%+,-]*)\1(?:[ \t]*(?:[;\n]|&&)|[ \t]+#)", text, re.A)
+    return set_to and set_to[2] + found[3]
+
+
+def outside(path, root):
+    """Whether PATH lies outside the live checkout ROOT, or in a worktree git lists under its worktrees folder, links resolved."""
+    real, home = os.path.realpath(path) + "/", os.path.realpath(root)
+    if not real.startswith(home + "/"):
+        return True
+    try:
+        listed = shell.run(["git", "-C", root, "worktree", "list", "--porcelain"], capture_output=True, text=True).stdout
+    except shell.NoAnswer:  # an error would let the call through
+        return False
+    return any(real.startswith(tree + "/") for tree in re.findall(r"^worktree (.+)$", listed, re.M) if tree.startswith(home + WORKTREES))
+
+
+def live_change_directory(rows, cwd, text):
+    """The live checkout's folder a `cd` or `pushd` of ROWS, the simple commands of TEXT, enters from the worktree CWD, else None; a variable or substitution may be
+    it, so it counts, but for a variable `named_folder` reads as a folder elsewhere. It stops a mistake, not a command written to get past it."""
     root, inside, _ = (cwd or "").partition(WORKTREES)
     here = cwd
     for words in rows if inside else ():
@@ -179,7 +205,10 @@ def live_change_directory(rows, cwd):
         if target is None:
             continue
         if "$" in target or "`" in target:
-            return target
+            folder = named_folder(target, text)
+            if not folder or not outside(folder, root):
+                return target
+            target = folder
         here = os.path.normpath(os.path.join(here, os.path.expanduser(target)))
         for found in (here, os.path.realpath(here)):  # a `..` reads differently before and after a symlink resolves
             if (found + "/").startswith(root + "/") and not (found + "/").startswith(root + WORKTREES):
@@ -230,7 +259,7 @@ def route(kind, event, role, me, listed, rows):
     if kind in ("UserPromptSubmit", "PostToolUse"):
         return {"hookSpecificOutput": {"hookEventName": kind, "additionalContext": policy.CLAIMS}}
     # it only denies, so every other call keeps the person's prompt and the classifier
-    entered = role == "worker" and live_change_directory(rows, event.get("cwd"))
+    entered = role == "worker" and live_change_directory(rows, event.get("cwd"), (event.get("tool_input") or {}).get("command") or "")
     reason = (f"This cd enters {entered}, which is or may be in the live checkout every session loads, so an edit there lands outside your worktree; nothing in this command ran; "
               "run it again without that cd: a plugin script takes `--repository <folder>` to act on another checkout, git takes `git -C <folder>`, and a file is read by its path." if entered else
               f"Team work (a task, finding, hand-over, question or answer) lives on the git-refs board, never in a GitHub issue; nothing in this command ran. Write it with "
@@ -264,7 +293,7 @@ def hook():
         agent.keep_started(event.get("session_id"), event.get("source"))
     if kind == "SessionStart" and (missing := next(filter(None, map(shell.missing, session.NEEDS)), None)):
         print(json.dumps({"systemMessage": missing}))
-    elif kind in ("SessionStart", "Stop") or claim or writes_github_issue(rows) or live_change_directory(rows, event.get("cwd")):  # other Bash calls pass fast
+    elif kind in ("SessionStart", "Stop") or claim or writes_github_issue(rows) or live_change_directory(rows, event.get("cwd"), (event.get("tool_input") or {}).get("command") or ""):  # other Bash calls pass fast
         try:
             listed, me = session.sessions(event.get("session_id"))
         except shell.NoAnswer:
