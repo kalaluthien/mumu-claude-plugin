@@ -6,7 +6,7 @@ Brief a subagent or a peer, and take back what it reports, so that neither side 
 
 - **Numbers by script**: name the script that prints each number and its target, since a report is a claim. A checker you hand out runs every script check the final gate runs.
 - **Say what stays**: name the checks that must still pass when you cut the time, each tool that is forbidden rather than its class, and, when only one flaw was named, what must not change.
-- **Edges of a track**: a track of parallel research lists its siblings and fetches only its own sources; a file two tasks need has one owner before either runs.
+- **Edges of a track**: a track of parallel research lists its siblings, writes only in a scratch folder of its own its brief names, and fetches only its own sources; a file two tasks need has one owner before either runs.
 - **Every item**: a scorer of pictures or texts samples unless the brief says that a run counts only when each was read.
 - **Cheap reviewer**: ask for each fault with its full replacement, list with an example what is no fault, and rule on each against the source, since many of its faults are not real.
 - **Money, not runs**: cap paid runs by their cost and say what a rerun may be for, since a voided run uses up a count and almost none of the money.

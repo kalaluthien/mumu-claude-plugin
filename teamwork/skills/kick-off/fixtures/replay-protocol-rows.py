@@ -7,11 +7,11 @@
 
 usage: replay-protocol-rows.py
 
-It reads `references/protocol.md`'s Operations table, each adapter `references/adapters.md` names for a port, and the verbs of
+It reads the ports and their operations in `references/adapters.md`, each adapter `references/adapters.md` names for a port, and the verbs of
 `use-board.py` and `use-landing.py`, and lists each operation no playbook and no rule of the protocol's `## Rules` names, each operation no adapter of its
 port has a row for, each adapter row that is no operation of its port, each command verb, of a usage line or of its `VERBS`, that no row of its
 adapter and no playbook calls, and each adapter file a script of the plugin names that is not there. On this
-skill it must list none; on a copy that adds an operation no playbook names, two named only in the Domain or another row's text (`rules-only`), a row outside its port and a verb with no row, it must
+skill it must list none; on a copy that adds an operation no playbook names, two named only in the Domain or the list itself (`rules-only`), a row outside its port and a verb with no row, it must
 list those alone, with a verb added to `VERBS` only and a script naming a missing adapter. Standard library only, Python 3.14."""
 
 import pathlib
@@ -24,7 +24,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "lib"))
 import replay_probe  # noqa: E402
 
 SKILL = pathlib.Path(__file__).resolve().parents[1]
-ROW = re.compile(r"^\| (\w+) \| `([a-z]+)` \|", re.M)
+PORT = re.compile(r"^- \*\*(\w+)\*\*: (.*)$", re.M)
 ADAPTER = re.compile(r"^\| (\w+) \| \[[^]]+\]\(([^)]+)\) \|", re.M)
 OPERATION_ROW = re.compile(r"^\| `([a-z]+)` \|", re.M)
 SCRIPTS = {port: (f"scripts/use-{port}.py", re.compile(rf"^usage: use-{port}\.py ([a-z]+)", re.M), f"use-{port}.py {{}}") for port in ("board", "landing")}
@@ -46,9 +46,9 @@ def operation_rows(path):
 def mismatches(skill):
     references = skill / "references"
     protocol = (references / "protocol.md").read_text()
-    operations = set(ROW.findall(protocol))
+    operations = {(port, name) for port, line in PORT.findall((references / "adapters.md").read_text()) for name in re.findall(r"`([a-z]+)`", line)}
     playbooks = protocol.partition("\n## Rules\n")[2] + "".join(path.read_text() for path in references.rglob("*.md")
-                                                if path.name != "protocol.md" and "adapters" not in path.relative_to(references).parts)
+                                                if path.name not in ("protocol.md", "adapters.md") and "adapters" not in path.relative_to(references).parts)
     adapters = [(port, references / link) for port, link in ADAPTER.findall((references / "adapters.md").read_text())]
     found = ["{} `{}`: no playbook names it".format(port, name) for port, name in sorted(operations)
              if not re.search("`{}[` ]".format(name), playbooks)]
@@ -84,9 +84,9 @@ def plant(skill):
         text = (skill / path).read_text()
         assert after in text, (path, after)
         (skill / path).write_text(text.replace(after, after + line, 1))
-    add("references/protocol.md", "| --- | --- | --- |\n", "| board | `ghost` | haunts a task |\n")
-    # named only where no step is: the protocol's Domain and another row's own text
-    add("references/protocol.md", "| --- | --- | --- |\n", "| board | `mute` | told by `phantom` |\n| board | `phantom` | told by the Domain |\n")
+    add("references/adapters.md", "- **board**: ", "`ghost`, ")
+    # named only where no step is: the protocol's Domain and the list of ports
+    add("references/adapters.md", "- **board**: ", "`mute`, `phantom`, ")
     add("references/protocol.md", "## Domain\n\n", "A `mute` task.\n\n")
     for name in ("mute", "phantom"):
         add("references/adapters/board-git.md", "| operation | how |\n| --- | --- |\n", f"| `{name}` | nowhere |\n")

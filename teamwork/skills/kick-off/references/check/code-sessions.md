@@ -1,10 +1,10 @@
 # Code sessions
 
-Start, probe or read a Claude Code session by script, or build the hook, monitor, mod, workflow or eval that lives in one. Each flag, variable and field here ages: read `claude --help`, or one real record, before you build on it.
+Start, probe or read a Claude Code session by script, or build the hook, monitor, mod, workflow or eval that lives in one. Each flag, variable and field here ages: read `claude --help`, or one real record, before you build on it, or, where no record shows a form, what the command does with a made one.
 
 ## Start by script
 
-- **Where**: never `claude -p` with its cwd in a worker's worktree, since the start hook makes it that worker. Use a scratch folder with `--tools Read`; `--allowedTools` only approves beforehand, and `Read` there reads any path.
+- **Where**: never `claude -p` with its cwd in a worker's worktree, since the start hook makes it that worker, but a scratch folder with `--tools Read`; `--allowedTools` only approves beforehand, and `Read` there reads any path.
 - **Clean run**: `--setting-sources "" --strict-mcp-config` with `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1 CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`; several turns go by `--input-format stream-json`, each after the `result` event of the last.
 - **Before a batch**: run `claude auth status`, since every run ends at once when logged out; its `loginExpiresAt`, in UTC, is the only word on when the sign-in ends.
 - **Live words**: a bare run carries out the commands a prompt names, so probe such a prompt by a replay of recorded output. A child that must meet a guard never runs in `bypassPermissions`.
@@ -28,5 +28,6 @@ Start, probe or read a Claude Code session by script, or build the hook, monitor
 ## Transcripts
 
 - **Messages**: one that arrives while the agent works is an `attachment` of type `queued_command`, its `prompt` a string or a list, its sender in `origin.kind`, where `human` also covers text another session typed into the pane.
+- **Kinds**: code that sorts a session's time or state counts every record kind real transcripts hold, with a case for each before the first judge; a result alike for every live session is a fault.
 - **Turn's end**: the `system` record `stop_hook_summary`, never the next `user` record, since a compaction's summary is one.
 - **Cost**: a finished session's dollars, subagents included, are in its last `cost-state` record; a live one has none, and a subagent's tokens are under `<session id>/subagents/`.

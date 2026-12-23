@@ -274,11 +274,11 @@ def rebalance_lines(team, found, open_tasks, blockers):
         queue = [number for number, task in open_tasks.items() if holds(task, name) and waits.get(number)]
         if len(queue) >= policy.QUEUE:
             room = f"{len(workers)} of {policy.LIVE_WORKERS} live workers" if len(workers) < policy.LIVE_WORKERS else f"the team is at the cap of {policy.LIVE_WORKERS} live workers"
-            lines.append(f"rebalance {name} holds {' '.join(f'#{number}' for number in queue)}, each waiting on a task; {room}: act as policy.md's Rebalance says")
+            lines.append(f"rebalance {name} holds {' '.join(f'#{number}' for number in queue)}, each waiting on a task; {room}: act as rebalancing.md says")
     for number, held in waits.items():
         for blocker in (blocker for blocker in held if blocker in open_tasks and not re.search(rf"#{blocker}\b", open_tasks[number]["body"])):
             if shared := covered_files(open_tasks[number]) & covered_files(open_tasks[blocker]):
-                lines.append(f"rebalance #{number} waits on #{blocker} only for {', '.join(sorted(shared))}, which both change: act as policy.md's Rebalance says")
+                lines.append(f"rebalance #{number} waits on #{blocker} only for {', '.join(sorted(shared))}, which both change: act as rebalancing.md says")
     return lines
 
 
@@ -336,7 +336,7 @@ def uneven_line(team, found, open_tasks, blockers, changed, hours, named):
     named["last"] = names
     tier = lambda number: (model.tier(open_tasks[number]) or "").partition(":")[0]
     return [f"rebalance {full} worked {worked[full]}% of the last {policy.UNEVEN['hours']} hours and shows no start on {', '.join(f'#{number}' + f' at {tier(number)}' * bool(tier(number)) for number in movable[full])}, while {free} worked {worked[free]}% and holds nothing "
-            f"it could begin now; ask {full} which it has not begun, and decide what moves to {free}, as policy.md's Rebalance says"]
+            f"it could begin now; ask {full} which it has not begun, and decide what moves to {free}, as rebalancing.md says"]
 
 
 def order_lines(team, found, open_tasks, blockers, ordered):
@@ -731,7 +731,7 @@ FIX = {
     "malformed part": "write a part as `N. [task] #n <title>`",
     "no criterion": "write a criterion or a `N. [task] #n <title>` part under `## Definition of done`",
     "no Definition of done": "put the criteria under a `## Definition of done` heading, the only one read",
-    "no path in the Goal": "add to the Goal one line `Path: caller: <caller>; before: <step before>; after: <step after>; meets: <who sees the result>`, as protocol.md's **Scope the path** says",
+    "no path in the Goal": "add to the Goal one line `Path: caller: <caller>; before: <step before>; after: <step after>; meets: <who sees the result>`, as **scope the path** of task-grammar.md says",
     "path names no flow": "write the `Path:` line as `label: party` items split by `;`, at least one of `caller:`, `before:`, `after:` or `meets:` naming a party, never `none` or a blank",
     "no kind": "open the criterion with `[check]` or `[score]`",
     "no name": "put a bold name after the kind: `[check] **<name>**: <details>`",

@@ -16,7 +16,8 @@ Tidy a project so it does the same with fewer, more consistent parts; the task's
 
 ## Rules
 
-- **Rare is not unused**: a count of 0 uses clears a convenience, never a branch that refuses, hides or keeps something: run its harmful case with and without it. For the rest, switch the branch off in a copy and compare the output over saved real inputs, since a fixture plants the very case, each variant under a time limit of its own.
+- **Rare is not unused**: a count of 0 uses clears a convenience, never a branch that refuses, hides or keeps something: run its harmful case with and without it. For the rest, switch the branch off in a copy and compare the output over saved real inputs, since a fixture plants the very case, each variant under a time limit of its own. Two parts that both refuse or hide something stay apart, as **Guards stay apart** of [code.md](check/code.md) says.
+- **The owner's rules**: before you drop a written rule, find its first commit by `git log -S'<its name>'` and read its task; one the owner asked for goes only by their word, however hard it is to test.
 - **Asked to cut**: drop a minor feature, or replace a flow by a simpler path, before you polish either.
 - **Same behaviour, fewest parts**: a removal changes nothing its users meet, shown by a scenario.
 - **One form**: do one thing one way across the project; fix the odd one out, or the rule when the odd one is right.

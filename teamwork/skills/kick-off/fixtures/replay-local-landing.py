@@ -420,7 +420,7 @@ def case_pull_request(work):
     code = script(sandbox, LANDING, "verdict", "--since", approved, "--change", "9", cwd=tree)
     unknown = script(sandbox, LANDING, "verdict", "--since", approved, "--change", "8", cwd=tree)
     said = [(done.returncode, done.stdout.split("\n", 1)[0]) for done in (document, gaps, code, unknown)]
-    if said != [(0, "merge"), (0, "approve"), (0, "judge again"), (1, "")] or sandbox.change(1):
+    if said != [(0, "merge"), (0, "approve"), (0, "judge again"), (1, "")] or sandbox.change(1) or "as policy-worker.md's Filing bar says" not in code.stdout:
         return replay_probe.fail(f"the verdicts on pull request 9 and on no change 8 were {said}: {[done.stderr for done in (document, gaps, code, unknown)]}")
     return 0
 

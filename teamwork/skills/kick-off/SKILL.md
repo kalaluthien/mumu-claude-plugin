@@ -12,10 +12,10 @@ Arguments: $ARGUMENTS
 
 ## Route
 
-`Read` [references/protocol.md](references/protocol.md) and [references/policy.md](references/policy.md), then the first row's playbook that fits.
+`Read` [references/protocol.md](references/protocol.md), then the first row's playbook that fits and the policy it names.
 
 | arguments | role | playbook |
 | --- | --- | --- |
 | `worker <name> manager <manager>`, then its task url | worker | [references/worker.md](references/worker.md) |
-| `succeed <name>` | manager, from its **Succession** step | [references/manager.md](references/manager.md) |
+| `succeed <name>` | manager | [references/succession.md](references/succession.md), then [references/manager.md](references/manager.md) from its **Reconcile** |
 | anything else | manager | [references/manager.md](references/manager.md) |

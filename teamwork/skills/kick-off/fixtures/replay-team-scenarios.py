@@ -459,7 +459,7 @@ def startup_context(box):
     followed = [*(context(pane, source) for pane in ("w1:p2",) for source in ("resume", "compact", "clear", None)), context("w1:p1", "startup", cwd=box.work)]
     hold = "run the teamwork:kick-off skill with the arguments of your kick-off prompt, and act on no heartbeat line before that prompt arrives."
     return all(re.fullmatch(rf"You are \S+, a teamwork worker: {re.escape(hold)}", (out.splitlines() or [""])[0]) for out in held) \
-        and all(re.match(r"You are \S+, a teamwork (worker|manager): follow \S+/\1\.md and \S+/policy\.md\.", out) for out in followed), "\n".join([*held, *followed])
+        and all(re.match(r"You are \S+, a teamwork (worker|manager): follow \S+/\1\.md and the files its first paragraph names\.", out) for out in followed), "\n".join([*held, *followed])
 
 
 def resumed_without_name(box):

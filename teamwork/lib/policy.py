@@ -1,5 +1,5 @@
 """The team's work policy as values: what a new model, price or way of working would change, each in this one place. references/policy.md holds the same policy as
-prose and repeats no value of this file; `use-session.py policy` prints them all. Only values, no logic: a swap of this file changes no other.
+prose and repeats no value of this file; `use-session.py policy` prints them all. To change policy, edit or replace this file, that one or a module it names, and nothing else. Only values, no logic: a swap of this file changes no other.
 A broken or missing file stops none of the hook's denials or blocks, and a file that lacks a value stops each command before it acts,
 but for the verbs of `route-event.py`, which go on.
 Nothing checks a value's sense: each number is whole and 1 or more, `LIVE_RUNS` alone also 0. A cap or a limit of 0 is reached at once, so its rule asks, refuses, times

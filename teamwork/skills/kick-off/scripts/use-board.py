@@ -24,11 +24,16 @@ usage: use-board.py estimate <task>... [--restarts <n>] [--wait <name>=<hours>].
 url; `<names>` and `<numbers>` split by spaces, `""` for none. A write prints its url; a refused one posts nothing, exits 2 and names the fix, the grammar
 being references/task-grammar.md. The script writes each keyword line, so `--text` holds only what follows it; a bare `--blocked`
 or `--reported` takes its line from the first line of `--text`. `read --since <k>` prints only the records after `comment-<k>`, `<k>` a number or that record's url.
-`--tier` records the tier a worker of the task runs at, which `use-session.py start` then uses, with the reason that answers the test of references/policy.md; it goes up one tier at a time.
+`--tier` records the tier a worker of the task runs at, which `use-session.py start` then uses, with the reason that answers the test of references/policy-manager.md; it goes up one tier at a time.
 `--typed-in` names the session, by its name or id, of the manager or worker where the owner typed or picked the words when that is not this one; its transcript is held to the same test, and the record keeps its id.
 A `comment` or `decide` on several tasks, or on `--every-root`, the open roots of the manager's folder, posts on all or none. The heartbeat of each holder prints the record,
 a decision also to the holders of the parts below; a `tell <name>` line names a holder with no heartbeat, the only one to message.
 `resolve --not-planned` names each open task that waits on what it stopped, with the call that frees it.
+`file` puts a task in `--scope`, in the parent's folder with `--parent`, else in the manager's project folder or the root; numbers are unique across the repository, and a url
+without `teamwork/store.git/` opens its task too.
+A clone, fetch or push of the repository leaves the board behind: copy it by pushing `refs/teamwork-blackboard` of `<git common dir>/teamwork/store.git` to a
+remote's `refs/boards/teamwork`, and fetching that back into a bare `store.git` there. Never remove a `teamwork-blackboard.lock`: it keeps sessions on older code from
+writing to the board's old place; such a session runs the live checkout's script instead.
 `status` prints the open tasks, a manager's project's alone in its session, as a tree: a task waiting on no open task is a root, and each other sits under
 the last task it waits on; then the live workers.
 `recall` prints the 10 earlier tasks most related to the words and to each path's history, best first, with their first records. `additions` prints

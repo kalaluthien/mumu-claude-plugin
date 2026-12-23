@@ -32,7 +32,9 @@ holds a commit no branch has, one on another disk, another worker's, any of a re
 `change` files a branch, or gives the open change on it a new title and body: its number, earlier text and verdicts stay, no earlier approval
 lands it, and a `verdict` on it names the text `read` numbers by `--text <k>`. `change` runs, as `merge` does, only from a worker owning the branch or a session in no team, never a
 manager, though a worker holding a task the change cites merges it too, as on a handoff. `merge` takes a sha whose newest kept verdict is `approve`,
-and refuses while a task the change cites has an open question to the owner or is paused, with no holder named since; merges started
+and refuses while a task the change cites has an open question to the owner or is paused, with no holder named since; where the merge commit tracks them it runs `.github/check-merge.py
+<base sha> <merge sha>` when the base moved since the judge's first read, also when the head took that move in, and `.github/plan-release.py <base sha> <merge sha> <folder>`, whose files it commits and whose
+printed tags it pushes, a non-zero exit of either refusing it; a plugin's `version` both sides moved is settled there when nothing else conflicts and the change alters more of that plugin; merges started
 together land one after another, and `queue` prints them in the order they land, then each turn at a resource.
 Whether a merge onto a base that moved needs the repository's check first is the repository's to say: `.github/check-merge.py --when <base the first judge read>
 <base> <merge>` prints `behind` where it may land at once, and any other answer has it checked first. After such a landing `merge` names `check`, for its worker to start in the background: it
@@ -167,7 +169,7 @@ def verdict(options):
     files = landing.fix_files(sha, landing.base_of(number) if number else "main")
     if files:
         print(f"judge again\nThe fix changes what no judge read: {', '.join(files)}. Brief the judge with `Last judged: {sha}`;"
-              f" or, for a gap the approval listed, merge {sha} as approved, each such fix going as policy.md's Filing bar says.")
+              f" or, for a gap the approval listed, merge {sha} as approved, each such fix going as policy-worker.md's Filing bar says.")
     else:
         print(f"merge\nThe fix changes only documents, fixtures and the version, so the approval holds.{kept(number, 'approve', 'HEAD', since=sha)}")
     return 0

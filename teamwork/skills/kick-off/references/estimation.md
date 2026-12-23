@@ -1,6 +1,6 @@
 # Estimation
 
-Estimate how long a task or a team's queue takes, every number from a script.
+Say how long a task or queue takes, every number by script.
 
 ## Steps
 

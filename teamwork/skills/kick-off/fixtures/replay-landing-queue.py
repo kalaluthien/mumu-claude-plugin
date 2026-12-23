@@ -204,7 +204,7 @@ class Team:
             started, ended, most = started + line.startswith("start"), ended + line.startswith("end"), max(most, now)
         return started, most, ended
 
-    def until(self, done, seconds=20):
+    def until(self, done, seconds=60):  # a whole check beside it slows each merge several times over
         end = time.time() + seconds
         while time.time() < end and not done():
             time.sleep(0.05)
