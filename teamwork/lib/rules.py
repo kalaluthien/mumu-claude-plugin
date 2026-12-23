@@ -543,6 +543,17 @@ def flat(text):
     return " ".join(text.split())
 
 
+def quotes(text):
+    """The owner's words TEXT quotes, each run of `>` lines outside a code block one quote, so a quote repeated or taken from two prompts or answers is still the owner's."""
+    prose = re.sub(r"^(`{3,}|~{3,}).*?^\1", "", text, flags=re.M | re.S)
+    return [quote for run in re.findall(r"(?:^>.*(?:\n|$))+", prose, re.M) if (quote := flat("\n".join(QUOTE.findall(run))))]
+
+
+def all_typed(said, typed):
+    """Whether each quote of SAID stands in one of the prompts and answers TYPED."""
+    return all(any(quote in flat(prompt) for prompt in typed) for quote in said)
+
+
 def write_refusals(verb, number, fields, writer):
     """Why WRITER, a `model.Writer`, may not do VERB (a board write verb, or `abandon`, `accept`, `change` or `merge`) on task or change NUMBER, whose record FIELDS holds
     (for a comment its `text` and fields, for an accept the owner's words as `text`, for a landing verb the change, with `held`, the open tasks WRITER holds, for a merge); empty when it may."""
@@ -556,14 +567,15 @@ def write_refusals(verb, number, fields, writer):
         found.append(f"{writer.name or 'this session'} ({role or 'in no team'}) may not write {'an' if what[0] in 'aeiou' else 'a'} {what} on {place}: only {allowed} may")
     if what == "decision" and fields["by"] != writer.name:
         found.append(f"a decision is its writer's own, by {writer.name}, never by {fields['by']}")
+    if "typed_in" in fields and what != "owner decision":
+        found.append(f"only a decision by the owner names the session their words were typed in, never {'an' if what[0] in 'aeiou' else 'a'} {what}")
     if what in ("owner decision", "accept"):
-        prose = re.sub(r"^(`{3,}|~{3,}).*?^\1", "", fields.get("text", ""), flags=re.M | re.S)
-        # each run of `>` lines is one quote, so a quote repeated or taken from two prompts or answers is still the owner's
-        said = [quote for run in re.findall(r"(?:^>.*(?:\n|$))+", prose, re.M) if (quote := flat("\n".join(QUOTE.findall(run))))]
+        said = quotes(fields.get("text", ""))
         if not said:
             found.append(f"{'an acceptance' if what == 'accept' else 'a decision by the owner'} quotes the owner's words as its `>` lines: pass them by `--owner-said <file>`")
-        elif not all(any(quote in flat(prompt) for prompt in writer.typed) for quote in said):
-            found.append("the `>` lines are no words the owner typed or picked in this session; quote the owner's prompt as they typed it, or the answer they picked; "
+        elif not all_typed(said, writer.typed):
+            found.append(f"the `>` lines are no words the owner typed or picked in {'the session ' + fields['typed_in'] + ', where only a manager or a worker counts' if 'typed_in' in fields else 'this session'}; quote the owner's prompt as they typed it, "
+                         f"or the answer they picked{'' if 'typed_in' in fields or what == 'accept' else ', and name the session they typed it in by `--typed-in <its name or id>` when that is another'}; "
                          "a row marked as sent by another session, a subagent, a hook, a notification, a coordinator or a channel never counts, nor does a kick-off prompt")
     return found
 

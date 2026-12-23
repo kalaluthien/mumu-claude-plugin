@@ -18,6 +18,7 @@ Build and judge a change to a script, module, fixture, hook, monitor, live pane,
 
 - **Numbers and findings**: a number, a bound or a comparison you report holds to the rules of [research.md](research.md#rules), and a finding recorded earlier is checked against today's files before you act on it.
 - **One owner**: only the module that holds a state changes it, and input, output and policy come from outside, so a part goes by deleting its files and one line.
+- **Recorded, not inferred**: a guard tests a fact a record already holds, or has one kept as the thing happens, before it works the fact out from traces such as a log, since each way to work it out fails in cases of its own.
 - **A move is one rename**: refuse a move that needs a copy and a delete, since a delete that stops half-way leaves an undo that removes the original.
 - **Usage says when**: a usage line names who calls each form and when, since an agent runs whatever the line seems to offer.
 - **Refusal on real records**: before a new refusal goes to its judge, run it read-only over the records it will meet, and look at each one it refuses.

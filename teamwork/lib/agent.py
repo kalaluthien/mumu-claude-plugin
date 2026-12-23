@@ -106,8 +106,9 @@ def named(name, transcript):
     return bool(name) and (started_name() == name or (titles(transcript) or [None])[-1] == name)
 
 
-def typed(transcript):
-    """The prompts TRANSCRIPT marks as typed by a person, a kick-off aside, and each answer a person picked or typed in an AskUserQuestion dialog."""
+def typed(transcript, terminal=False):
+    """The prompts TRANSCRIPT marks as typed by a person, a kick-off aside, and each answer a person picked or typed in an AskUserQuestion dialog; with TERMINAL only by rows a session in a
+    terminal wrote, since a script types the prompts and picks of a `claude -p`, one that resumed such a session too."""
     found, asked = [], []
     try:
         lines = pathlib.Path(transcript or "").read_text(errors="replace").split("\n")  # never `splitlines`, which cuts a row at a U+2028 its text holds
@@ -117,6 +118,8 @@ def typed(transcript):
         try:
             row = json.loads(line)
         except ValueError:
+            continue
+        if terminal and (not isinstance(row, dict) or row.get("entrypoint") != "cli"):
             continue
         content = (row.get("message") or {}).get("content")
         blocks = [block for block in content if isinstance(block, dict)] if isinstance(content, list) else []
@@ -460,6 +463,19 @@ def writer():
     session_id = own_id()
     name = started_name() or (kept(names_folder() / f"{session_id}.json").get("name") if session_id else None)
     return model.Writer(name, model.strict_role(name), tuple(typed(own_transcript())) if interactive() else ())
+
+
+def typed_elsewhere(session_id):
+    """What a person typed or picked in the team session SESSION_ID, whoever asks; nothing for a word that is no session's id, such as a path to a subagent's transcript, nor for a session kept under no
+    team name, since any agent may start one with words of its own."""
+    known = re.fullmatch(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", session_id) and model.strict_role(kept_name(session_id))
+    return tuple(typed(transcript_of(session_id), terminal=True)) if known else ()
+
+
+def sessions_called(called):
+    """The ids of the sessions kept under the name CALLED, the one that wrote last first, or CALLED alone when no name is kept so, as for an id."""
+    found = [(transcript.stat().st_mtime, path.stem) for path in names_folder().glob("*.json") if kept(path).get("name") == called and (transcript := transcript_of(path.stem))]
+    return [session_id for _, session_id in sorted(found, reverse=True)] or [called]
 
 
 def record_name(name):

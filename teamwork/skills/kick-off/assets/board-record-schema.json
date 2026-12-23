@@ -36,6 +36,7 @@
         "tier": { "type": "string", "pattern": "^[a-z]+: *\\S", "description": "on a decision, `<tier>: <reason>`, the tier a worker of the task runs at and the answer to the tier test, replacing every earlier value" },
         "decision": { "type": "string", "pattern": "\\S", "description": "one binding sentence" },
         "by": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$", "description": "who decided: owner, else the deciding session's name" },
+        "typed_in": { "type": "string", "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$", "description": "on a decision by the owner, the id of the other session they typed the quoted words in" },
         "supersedes": { "type": "string", "pattern": "^\\d+#comment-\\d+$", "description": "the ref of the decision it replaces, anywhere in the same root's tree" },
         "answers": { "type": "array", "items": { "type": "string", "pattern": "^\\d+#comment-\\d+$" }, "description": "the refs of the questions it settles, on the same task; an event holding it is an old one, which no verb writes now" },
         "judge_note": { "type": "string", "pattern": "\\S", "description": "on a decision, the cases a judge tries against the task's criteria, which a worker's read leaves out" }

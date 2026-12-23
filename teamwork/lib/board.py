@@ -3,6 +3,7 @@
 Each write is one commit, swapped in only while the ref still names the commit it read, else run again, so concurrent writers never lose a record,
 and every write passes the gate `rules.write_refusals`, signed by the writing session's name. A record read here has `number`, `title`, `body`, `url`,
 `scope`, `labels`, `state`, `parent`, `depends`, `createdAt`, `closedAt` and `comments`, each as `model.Comment.view` gives it."""
+import dataclasses
 import functools
 import hashlib
 import json
@@ -314,6 +315,8 @@ def writer():
 def gate(verb, number, fields=None):
     """Raises model.Refused naming each rule VERB on NUMBER breaks, else signs the board's commits with the writer's name."""
     me = writer()
+    if "typed_in" in (fields or {}):  # another session's words pass by its transcript, read here, never by what the caller says of it
+        me = dataclasses.replace(me, typed=agent.typed_elsewhere(fields["typed_in"]))
     if refusals := rules.write_refusals(verb, number, fields or {}, me):
         raise model.Refused("nothing posted: " + "; ".join(refusals))
     STORE.author = me.name or None

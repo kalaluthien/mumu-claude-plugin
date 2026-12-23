@@ -26,4 +26,6 @@ Brief a subagent or a peer, and take back what it reports, so that neither side 
 
 - **Url first**: send a peer the url of a record only once its write printed it, never in the same batch of calls, since a write may be refused.
 - **A fault in another project**: comment it on the open task there it belongs to and tell that task's worker and its project's manager, filing none of your own and asking nobody first.
+- **Over for both**: tell another project's manager in one line when what it asked of you is done, or what it made room for has ended, also where a queue frees it by itself, since your records never reach its heartbeat.
+- **The owner's words from a peer**: record as the decision only what they say, by `--typed-in <the session they typed them in>`, and which thing they mean, when you worked that out, as your own guess in the text.
 - **Interrupting a peer**: before you point an idle worker at a task, read what the owner last typed there and ask them first, since they may have waived it, unless you answer its own question.
