@@ -43,12 +43,12 @@ def main(args):
         for name in ("HOMEWORK_WRAP_UP", "HOMEWORK_DATA"):
             environment.pop(name, None)
 
-        def start(session, calls, hook=HOOK, cwd=repository, active=False, entrypoint="cli", **extra):
+        def start(session, calls, hook=HOOK, cwd=repository, active=False, entrypoint="cli", line="", **extra):
             path = root / f"{session}.jsonl"
             blocks = [{"type": "tool_use", "id": f"t{number}", "name": "Read", "input": {}} for number in range(calls)]
             entries = [{"entrypoint": entrypoint}, {"type": "assistant", "message": {"content": blocks}}, {"type": "api-request-blob", "message": {"content": blocks}},
                        {"type": "api-request-blob", "message": {"content": [{"type": "tool_use", "id": "other"}]}}]
-            path.write_text("".join(json.dumps(entry) + "\n" for entry in entries))
+            path.write_text("".join(json.dumps(entry) + "\n" for entry in entries) + line + "\n")
             run = subprocess.Popen([sys.executable, str(hook)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env={**environment, **extra})
             run.stdin.write(json.dumps({"session_id": session, "transcript_path": str(path), "cwd": str(cwd), "stop_hook_active": active}))
             run.stdin.close()
@@ -92,7 +92,14 @@ def main(args):
         (data / "due.json").write_text('{"retro": 3}')
         case("a broken part starts again", "retro due" in said("s4", 25))
         (data / "due.json").write_text('{"retro": {"s4": "30"}, "dream": {"since": 5}}')
-        case("a value of the wrong type starts only its own part again", said("s4", 25) == "" and kept()["retro"] == {} and kept()["dream"]["since"] == 5 and "retro due" in said("s4", 25))
+        case("a value of the wrong type starts only its own part again", "retro due" in said("s4", 25) and kept()["retro"] == {"s4": 25} and kept()["dream"]["since"] == 5)
+        (data / "due.json").write_text('{"retro": {"other": 60}}')
+        run = start("s7", 25, line="3")
+        case("a transcript line that is no entry is passed over", "retro due" in run.stdout.read() and run.wait(timeout=30) == 0 and kept()["retro"] == {"other": 60, "s7": 25}, kept())
+        run.stdout.close()
+        run = start("s8", 25, line='{"type": "user", "message": 3}')
+        case("a stop a source fails on loses no other session's count", run.stdout.read() == "" and run.wait(timeout=30) == 0 and kept()["retro"] == {"other": 60, "s7": 25}, kept())
+        run.stdout.close()
         (data / "due.json").write_text(json.dumps({"retro": {f"old-{number}": 25 for number in range(200)}}))
         said("s6", 25)
         case("only the newest 200 sessions are kept", len(kept()["retro"]) == 200 and "s6" in kept()["retro"] and "old-0" not in kept()["retro"])

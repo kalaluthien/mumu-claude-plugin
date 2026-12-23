@@ -7,13 +7,12 @@
 usage: list-places.py [<folder>...]      the project at each folder, the current one by default
        list-places.py --tactic <name>    how to edit one kind of place, by the name the list gives
 
-A place is a file this session's transcript (CLAUDE_CODE_SESSION_ID) records as loaded at its start, an auto-memory
-folder of the first project, or the prose a project tracks, folded by folder. One line each:
+A place is a file this session's transcript (CLAUDE_CODE_SESSION_ID) records as loaded at its start, a folder
+`memory_home.folders` gives, or the prose a project tracks, folded by folder. One line each:
 `place <path>: <when it loads>, <n> files, <w> words; change it <way>`, and one `code <folder>: change it <way>` per project.
 The way is `in place`, `by its repository`, or `never: <reason>` for a read-only file, a folder in no repository or ignored by
-one, such as an installed plugin's copy, and a repository whose origin is not the account's `gh` is signed in to.
-It ends with the call that prints each tactic of references/tactics/ and its `Use when` line, since a step that names them can be skipped and this
-output cannot, and a path can be mistaken where a call cannot.
+one, and a repository whose origin is not the account's `gh` is signed in to.
+It ends with the call that prints each tactic of references/tactics/ and its `Use when` line.
 """
 import functools
 import os
@@ -108,9 +107,10 @@ def main(args):
     loaded = [path for path in map(pathlib.Path, transcript.loaded(entries or [])) if path.is_file()]
     for path in loaded:
         show(path, "loads at start", [path], way(path, own=True))
-    for folder in memory_home.folders(folders[0]):
+    for i, folder in enumerate(memory_home.folders(folders[0])):
         files = [path for path in prose(folder) if path not in loaded]
-        show(folder, "read on demand", files, way(folder, own=True) if folder.is_dir() else "in place, making it")
+        how = way(folder, own=True) if folder.is_dir() else "in place, making it"
+        show(folder, "read on demand", files, f"{how}, only when you may not change the project or the lesson is this person's alone" if i else how)
     for folder in folders:
         top = memory_home.git(folder, "rev-parse", "--show-toplevel")
         how = way(folder)

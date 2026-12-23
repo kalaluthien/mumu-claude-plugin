@@ -67,8 +67,10 @@ def main(args):
 
         (config / "settings.json").write_text(json.dumps({"autoMemoryDirectory": str(home)}))
         text = listed(environment, cwd=plain)
-        step("the memory folder counts the files its index does not load", f"place {home}: read on demand, 1 files, 2 words; change it in place" in text, text)
-        step("the memory folder of this repository is named before it exists", f"place {home}/plain: read on demand, 0 files, 0 words; change it in place, making it" in text, text)
+        step("the memory folder counts the files its index does not load", f"place {home}: read on demand, 1 files, 2 words; change it in place\n" in text, text)
+        step("the memory folder of this repository is named before it exists", f"place {home}/plain: read on demand, 0 files, 0 words; change it in place, making it, only when you may not change the project or the lesson is this person's alone\n" in text, text)
+        (home / "plain").mkdir()
+        step("it says when to use it once it exists too", f"place {home}/plain: read on demand, 0 files, 0 words; change it in place, only when you may not change the project or the lesson is this person's alone\n" in listed(environment, cwd=plain))
         step("its index changes in place", f"place {home}/MEMORY.md: loads at start, 1 files, 2 words; change it in place" in text, text)
 
         rich = project(root, "rich", ["README.md", "docs/a/b/deep.md", "docs/a/two.md", "wiki/Home.md", ".claude/skills/ship/SKILL.md", "handbook/rule.adoc"], "git@github.com:Me/rich.git")

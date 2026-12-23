@@ -2,11 +2,11 @@
 # /// script
 # requires-python = ">=3.14"
 # ///
-"""Print, as a session starts, that lessons go to the auto-memory home by default and the index of this repository's rare folder when it holds an entry.
+"""Print, as a session starts, where a lesson goes, and the index of this repository's memory folder when it holds an entry.
 
 usage: print-repository-memory.py   a SessionStart hook; reads the event's JSON on stdin
 
-With no global `autoMemoryDirectory` it prints nothing, since the retro and dream scripts fail on their own when they need it.
+With no global `autoMemoryDirectory` it prints nothing.
 It always exits 0, since a failure here must never stop a session from starting."""
 import json
 import pathlib
@@ -16,7 +16,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "lib"))
 import memory  # noqa: E402
 import memory_home  # noqa: E402
 
-SENTENCE = "Memory: a lesson goes in {root}/; only one wrong or harmful outside {repository} goes in {folder}/, with its own MEMORY.md."
+SENTENCE = "Memory: a project's lesson goes in the project; one you may not put there, or a private one, in {folder}/ with its own MEMORY.md; any other in {root}/."
 
 
 def main(args):
@@ -35,7 +35,7 @@ def main(args):
     if not repository:
         return 0
     folder = root / repository
-    print(SENTENCE.format(repository=repository, folder=folder, root=root))
+    print(SENTENCE.format(folder=folder, root=root))
     index = folder / "MEMORY.md"
     try:
         text = index.read_text(encoding="utf-8", errors="replace").rstrip()

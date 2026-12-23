@@ -10,4 +10,4 @@ Use when the part at fault steers or serves an agent, ahead of the code and docu
 
 ## Rules
 
-- **Never loosen**: a change here may narrow what an agent can do, never widen it: register or delegate one that would, its reason and `Reproduce:` written in it.
+- **Never loosen**: a change here may narrow what an agent can do, never widen it: register one that would, its reason and `Reproduce:` written in it.

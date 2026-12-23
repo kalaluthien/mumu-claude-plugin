@@ -129,13 +129,13 @@ You call none of these.
 
 | part | when it runs | what it does |
 | --- | --- | --- |
-| [`print-repository-memory.py`](homework/hooks/print-repository-memory.py) hook | a session starts | tells the session where lessons go, and shows the index of lessons true only in this repository |
+| [`print-repository-memory.py`](homework/hooks/print-repository-memory.py) hook | a session starts | tells the session where lessons go, and shows the index of lessons kept for this repository |
 | [`signal-wrap-up.py`](homework/hooks/signal-wrap-up.py) hook | a session in a git repository stops | asks for a retro at the session's 25th tool call and after each further 100, and for a dream when one is due |
 
 ### What gets written where
 
 - **A lesson true in every project**: the shared memory folder.
-- **A lesson wrong or harmful outside one repository**: `<memory folder>/<repo>/`, where `<repo>` is the origin's name, else the checkout's folder name.
+- **A lesson of one repository you may not change, or this person's alone**: `<memory folder>/<repo>/`, where `<repo>` is the origin's name, else the checkout's folder name.
 - **A lesson one project's document should hold**: that document, such as `AGENTS.md`, `docs/`, a wiki or a skill, whatever the project has and you may change.
 - **A fix to code, a hook, a skill or a document**: the project's own repository, landed the way that project takes changes. For a repository that is not yours, it works around the fault in what you manage, else leaves a patch in the plugin's data folder.
 - **History of every retro and dream**: `~/.claude/memory.git`, a bare git directory beside the folder. `git --git-dir ~/.claude/memory.git log -p` shows each change. The command on a line marked `asleep:` in an index prints that file. It keeps a credential once written, so delete it to purge one.

@@ -46,9 +46,11 @@ def entries_of(path):
     entries = []
     for line in lines:
         try:
-            entries.append(json.loads(line))
+            entry = json.loads(line)
         except json.JSONDecodeError:
-            pass
+            continue
+        if isinstance(entry, dict):
+            entries.append(entry)
     return entries
 
 

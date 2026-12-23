@@ -32,7 +32,6 @@ GIT_SECONDS = 10
 
 @dataclasses.dataclass
 class Stop:
-    """What a source may read of one stop: `cwd` is the folder the session works in, `data` the plugin's data folder."""
     session: str
     cwd: str
     entries: list
@@ -41,7 +40,6 @@ class Stop:
 
 
 def in_repository(folder):
-    """Whether folder is in a git repository, no when git does not answer."""
     try:
         run = subprocess.run(["git", "-C", folder or ".", "rev-parse", "--git-common-dir"], capture_output=True, timeout=GIT_SECONDS)
     except (OSError, subprocess.TimeoutExpired):
@@ -51,7 +49,6 @@ def in_repository(folder):
 
 @contextlib.contextmanager
 def state(data):
-    """Each source's kept part, saved at the end, with no other run between the load and the save."""
     os.makedirs(data, exist_ok=True)
     path = os.path.join(data, "due.json")
     with open(path + ".lock", "ab") as held:
@@ -65,17 +62,19 @@ def state(data):
         yield kept
         with open(path + ".new", "w", encoding="utf-8") as handle:
             json.dump(kept, handle)
-        os.replace(path + ".new", path)  # so a reader, which takes no lock, never meets half a file
+        os.replace(path + ".new", path)
 
 
 def reason(source, stop, kept):
-    """Why a source is due, None when it is not or when it fails, which starts its part again and keeps no other source from asking."""
-    try:
-        return importlib.import_module(f"due.{source}").due(stop, kept.setdefault(source, {}))
-    except Exception as error:
-        print(f"signal-wrap-up: {source} failed, its count starts again: {error!r}", file=sys.stderr)
-        kept[source] = {}
-        return None
+    for part in (kept.get(source, {}), {}):
+        try:
+            why = importlib.import_module(f"due.{source}").due(stop, part)
+        except Exception as error:
+            print(f"signal-wrap-up: {source} failed: {error!r}", file=sys.stderr)
+            continue
+        kept[source] = part
+        return why
+    return None
 
 
 def hook(data):

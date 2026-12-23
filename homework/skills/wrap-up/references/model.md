@@ -4,7 +4,7 @@ The terms homework learns with. None but the two defaults below names a kind of 
 
 ## Domain
 
-- **Finding**: what a later agent should do otherwise, or keep doing: "when <situation>, <action>, because <cause>", with its evidence, a transcript line, a fresh read or a url, and what it cost when known. The situation is told in plain words, with the literal sign the next agent will see when there is one, such as an error text, a command or a file.
+- **Finding**: what a later agent should do otherwise, or keep doing: "when <situation>, <action>, because <cause>", with its evidence, a transcript line, a fresh read or a url, and what it cost when known. The situation is told in plain words, with the literal sign the next agent will see, such as an error text or a command.
 - **Place**: anything in reach that shapes what a later agent does and that you may change, prose and code alike. Four facts, each read from the place, never assumed:
   - its readers: who meets it, one project's agents or every project's;
   - its moment: loaded at every start, or read when something points there;
@@ -17,5 +17,5 @@ The terms homework learns with. None but the two defaults below names a kind of 
 
 ## Rules
 
-- **Three layers**: this file and the `lib/` modules several parts share are the model, `SKILL.md` and the Stop hook the control, and each policy, with the scripts, modules and other hooks only it uses, such as its module in `lib/due/`, the policies. A new kind of memory or a new policy changes only policies.
-- **Defaults**: a project with no place for a finding gets it in its `AGENTS.md`, and a finding of no one project goes in the auto-memory.
+- **Three layers**: this file and the `lib/` modules several parts share are the model, `SKILL.md`, its `list-places.py` and the Stop hook the control, and each policy, with the scripts, modules and other hooks only it uses, the policies. A new kind of memory or a new policy changes only policies.
+- **Defaults**: a finding of one project goes in that project, in its `AGENTS.md` when nothing there fits better, and in the auto-memory only when you may not change the project or it is this person's alone; one of no one project goes in the auto-memory.
