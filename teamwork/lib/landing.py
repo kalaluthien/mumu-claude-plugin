@@ -651,8 +651,9 @@ def clash_lines(name=None, number=None):
     lines = []
     for change, (ticket, clash) in newest.items():
         if clash and not ticket["turn"] and name in (None, ticket["by"]):
-            lines.append(f"rebase #{change}: its merge waits and conflicts with {told_clash(clash)}, so it is refused at its turn. "
-                         f"Settle the conflict now on a throwaway branch that holds {' and '.join(f'change {other}' for other, _ in clash)}; once change {clash[-1][0]} landed, rebase onto the base, have the tip judged and merge it again. The old place is lost")
+            lines.append(f"rebase #{change}: its merge waits and conflicts with {told_clash(clash)}, so its turn refuses it when what it conflicts with has landed. "
+                         f"Settle the conflict now on a throwaway branch that holds {' and '.join(f'change {other}' for other, _ in clash)}; once change {clash[-1][0]} landed, rebase onto the base, have the tip judged and merge it again. The old place is lost. "
+                         "Where this change merges into that branch cleanly, the conflict is with the version a release writes, so only that rebase is left")
     return lines
 
 

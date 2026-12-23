@@ -36,10 +36,10 @@ usage: replay-landing-queue.py [--case <name>]...   (no argument: every one in t
 - apart-unlogged: with no branch log left, a change over a head another was filed at does not merge, also when it took that by a fast-forward cherry-pick and that one was amended since; one whose commits
   are its own, reverted, reworded, with a fixup, and beside a pull of the base, does
 - early-word: of three merges that wait behind one, the one that conflicts with it is told so at once, with the file, by its worker's monitor, its own output and `queue`, and the others are
-  not; rebased and judged once that one landed, it lands
+  not; one the base alone refuses once it moved is told so by `queue`; rebased and judged once that one landed, it lands
 - early-order: of two that conflict ahead its worker waits for the last; one that conflicts itself, or whose branch is gone, counts for no other; none passes one ahead that conflicts with
   it, though that one can share no check
-- early-hidden: a conflict by a rename, by a folder named as a file ahead or beside the version line the release writes is told as well, by the file's own name, and so are two ahead that conflict only together
+- early-hidden: a conflict by a rename, by a folder named as a file ahead, a file named as a folder ahead or beside the version line the release writes is told as well, by the file's own name, and so are two ahead that conflict only together
 - early-mend: a mend named after a waiting merge counts as ahead of it, and that merge's own output says so
 - turns: four merges started at once, on a base that moved, all land, no two checks at once, so none is lost to another landing
 - order: while one merges and two wait, `use-landing.py queue` prints the three changes in the order they land, and none once all have landed, and each that waits says after which
@@ -1182,13 +1182,13 @@ def apart_unlogged(team, cases):
 
 
 def early_word(team, cases):
-    front, clashing, plain = [team.ready(files) for files in ({"a.txt": "front\n"}, {"a.txt": "clashing\n"}, {"c.txt": "plain\n"})]
+    front, clashing, plain, stale = [team.ready(files) for files in ({"a.txt": "front\n"}, {"a.txt": "clashing\n"}, {"c.txt": "plain\n"}, {"s.txt": "stale\n"})]
     team.move()
     hold = team.work / "hold"
     hold.touch()
     runs = {front: team.merge(front, claude=["--name", f"part{front}-worker"])}
     team.until(lambda: team.checks()[0] == 1)
-    for number in clashing, plain:
+    for number in clashing, plain, stale:
         runs[number] = team.merge(number, claude=["--name", f"part{number}-worker"])
         team.until(lambda: f"change {number} by" in team.use("queue"))
     agents = [replay_probe.agent("lead-manager", 1)] + [replay_probe.agent(f"part{number}-worker", int(number) + 1) for number in runs]
@@ -1196,8 +1196,10 @@ def early_word(team, cases):
     heard = {number: team.sandbox.python(LANDING.parents[3] / "monitors" / "print-team-gaps.py", "--polls", 1, pane=f"w1:p{int(number) + 1}", TEAMWORK_MONITOR_POLL="0.1").stdout
              for number in (clashing, plain)}
     shown = team.use("queue")
+    team.move({"s.txt": "main\n"})
+    moved = team.use("queue")
     hold.unlink()
-    first, old, other = ends(runs.values())
+    first, old, other, late = ends(runs.values())
     tree = team.trees[clashing]
     replay_probe.sh("git", "rebase", "-q", "main", cwd=tree, environment=team.sandbox.environment, check=False)
     replay_probe.write_text(tree, "a.txt", "front and clashing\n")
@@ -1209,9 +1211,10 @@ def early_word(team, cases):
     wrong = [name for name, right in {
         "its monitor tells it": word in heard[clashing] and "conflicts" not in heard[plain],
         "its merge and the queue tell it": word in old[0] and "conflicts" not in other[0] and shown.count(f"conflicts with change {front} in a.txt") == 1,
+        "one the base alone now refuses is told": "conflicts with" not in shown.split(f"change {stale} by")[1] and "\n  conflicts with the base\n" in moved.split(f"change {stale} by")[1] + "\n" and late[1] == 1,
         "rebased then, it lands": first[1] == other[1] == last[1] == 0 and set(team.landed()) == {front, clashing, plain}
         and (team.repository / "a.txt").read_text() == "front and clashing\n"}.items() if not right]
-    cases.step("early-word", not wrong, f"{wrong}: {heard} {shown} {first} {old} {other} {last} {team.landed()}")
+    cases.step("early-word", not wrong, f"{wrong}: {heard} {shown} {moved} {first} {old} {other} {late} {last} {team.landed()}")
 
 
 def early_order(team, cases):
@@ -1249,9 +1252,9 @@ def early_hidden(team, cases):
     manifest = '{\n  "name": "one",\n  "version": "1.0.0",\n  "license": "A"\n}\n'
     team.commit(team.repository, {"lib.txt": lines, plugin: manifest, ".github/plan-release.py": RELEASE, "d/a.txt": "a file\n", "d/b.txt": "another file\n"}, "more base")
     team.sandbox.git("push", "-q", "origin", "main")
-    front = team.ready({"lib.txt": lines.replace("line5", "front"), "name": "a file\n", "one/x.txt": "x\n", "d/a.txt": None, "e/a.txt": "a file\n"})
+    front = team.ready({"lib.txt": lines.replace("line5", "front"), "name": "a file\n", "box/x.txt": "in a folder\n", "one/x.txt": "x\n", "d/a.txt": None, "e/a.txt": "a file\n"})
     mate = team.ready({"d/b.txt": None, "e/b.txt": "another file\n"})  # which leaves no file in the folder the one ahead began to rename
-    behind = [team.ready(files) for files in ({"lib.txt": None, "util.txt": lines.replace("line5", "behind")}, {"name/x.txt": "in a folder\n"}, {plugin: manifest.replace('"A"', '"B"')})]
+    behind = [team.ready(files) for files in ({"lib.txt": None, "util.txt": lines.replace("line5", "behind")}, {"name/x.txt": "in a folder\n"}, {"box": "a file\n"}, {plugin: manifest.replace('"A"', '"B"')})]
     joint, plain = team.ready({"d/new.txt": "new\n"}), team.ready({"plain.txt": "plain\n"})
     team.move()
     hold = team.work / "hold"
@@ -1266,7 +1269,7 @@ def early_hidden(team, cases):
     said = dict(zip(runs, ends(runs.values())))
     wrong = [name for name, right in {
         "a rename, a folder and a released line are told": all(
-            f"conflicts with change {front} in {file}, which" in shown[one] and f"conflicts with change {front} in {file}, " in said[one][0] and said[one][1] == 1 for one, file in zip(behind, ("util.txt", "name", plugin))),
+            f"conflicts with change {front} in {file}, which" in shown[one] and f"conflicts with change {front} in {file}, " in said[one][0] and said[one][1] == 1 for one, file in zip(behind, ("util.txt", "name", "box", plugin))),
         "two that only together conflict are both named": f"conflicts with change {front} and change {mate}, which" in shown[joint] and said[joint][1] == 1,
         "one with no conflict is not": "conflicts" not in shown[plain] + said[plain][0] and said[plain][1] == said[front][1] == said[mate][1] == 0}.items() if not right]
     cases.step("early-hidden", not wrong, f"{wrong}: {shown} {said}")
