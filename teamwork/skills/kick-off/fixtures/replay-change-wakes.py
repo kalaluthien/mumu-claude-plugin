@@ -28,7 +28,7 @@ import replay_probe  # noqa: E402
 
 USE_BOARD = ROOT / "skills" / "kick-off" / "scripts" / "use-board.py"
 POLLS = 2000  # far more than the cases take, so the monitor still polls when a case ends
-BATCH = 4  # seconds of the batch window, several polls long and longer than two writes take
+BATCH = 4  # seconds of the batch window, several polls long; `main` widens it where writes are slow, as under load
 
 
 def main(args):
@@ -62,13 +62,15 @@ def main(args):
             return [record(url) for url in re.findall(r"^--- (\S+#comment-\d+)", text, re.M)]
 
         number = file("Carry a change to its worker")
+        began = time.monotonic()
         use("w1:p1", "decide", number, "--decision", "w-worker holds this.", "--holders", "w-worker")
-        with sandbox.monitor("w1:p2", POLLS, work / "monitor.log", TEAMWORK_BATCH_SECONDS=BATCH) as live:
+        batch = max(BATCH, 6 * (time.monotonic() - began))  # so two writes still fall in one window
+        with sandbox.monitor("w1:p2", POLLS, work / "monitor.log", TEAMWORK_BATCH_SECONDS=batch) as live:
             live.until(lambda: live.lists() >= 4)
             decided = record(use("w1:p1", "decide", number, "--decision", "use the narrow interface."))
             began = time.monotonic()
             named = live.until(lambda: changes()) and changes()
-            soon = time.monotonic() - began < BATCH
+            soon = time.monotonic() - began < batch
             cases.step("names", named and len(named) == 1 and soon and f"(comment-{decided})" in named[0] and "decision by" in named[0] and "w-manager" in named[0]
                        and "use the narrow interface." in named[0] and f"--since {decided - 1}`" in named[0], f"after {time.monotonic() - began:.1f}s: {live.text()!r}")
 
@@ -79,16 +81,16 @@ def main(args):
             named = live.until(lambda: len(changes()) > 1) and changes()[1:]
             cases.step("own", not quiet and len(named) == 1 and f"(comment-{second})" in named[0] and f"--since {own}`" in named[0], f"after its own report: {quiet}; after the decision: {named}")
 
-            time.sleep(BATCH)  # a window opened by a poll with no record would have ended by now, so the reports would wake at once
+            time.sleep(batch)  # a window opened by a poll with no record would have ended by now, so the reports would wake at once
+            began = time.monotonic()  # before the first write, since a poll may open the window as soon as that one stands
             urls = [use("w1:p1", "comment", number, "--reported", text) for text in ("first finding", "second finding")]
             reports = [record(url) for url in urls]
-            posted = time.monotonic()
-            early = live.until(lambda: len(changes()) > 2 or time.monotonic() - posted > BATCH / 2) and changes()[2:]
-            batched = live.until(lambda: len(changes()) > 2) and changes()[2:]
+            live.until(lambda: len(changes()) > 2)
+            waited = time.monotonic() - began
             live.polls(5)
             after = changes()[2:]
-            cases.step("batch", not early and batched and len(after) == 1 and all(f"comment-{k}" in after[0] for k in reports) and f"--since {second}`" in after[0],
-                       f"before half the window: {early}; after it: {after}")
+            cases.step("batch", waited >= batch and len(after) == 1 and all(f"comment-{k}" in after[0] for k in reports) and f"--since {second}`" in after[0],
+                       f"the wake came {waited:.1f}s after the first write began, its window {batch:.1f}s: {after}")
 
             handed = record(use("w1:p1", "hold", number, "--holders", "w-manager"))
             gone = live.until(lambda: len(changes()) > 3) and changes()[3:]
