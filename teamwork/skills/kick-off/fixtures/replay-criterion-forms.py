@@ -31,6 +31,8 @@
   `fail <case>` line before its `PASS`, each exit 0, are `fail` rows;
 - `status`: a scenario that prints `PASS` alone but exits 1 is a `fail` row, and one that prints nothing and exits 0 is a `fail` row with no traceback;
 - `unclear-line`: a scenario printing a line that opens `UNCLEAR:` is an `unclear` row at the head, the run exiting 0, on the base, and on a sample;
+- `joined-errors`: a sample replaces a first stage that holds `2>&1 before the pipe`, or `2>/dev/null`, a live one too, while one holding `&`, `&&`, `||`, `>file`,
+  another redirection, a compound command or no pipe is refused, as is a missing sample, each row naming its one reason, and a quoted `2>&1` hides nothing;
 - `slot`: a scenario whose `slot:` command fails, or whose `slot:` names no command in a code span, is an `unclear` row and never runs, while one whose `slot:` command passes runs and passes.
 
 usage: replay-criterion-forms.py"""
@@ -189,6 +191,24 @@ def replay(box):
     held = box.python(RUNNER, "sample", f"1={replay_probe.write_text(box.work, 'held.txt', 'PASS\\n')}", path, cwd=box.repository)
     step("unclear-line", unclear.returncode == 0 and "| unclear |" in unclear.stdout and base.returncode == 0 and "| unclear |" in base.stdout
          and "| unclear |" in held.stdout, (unclear.returncode, unclear.stdout, base.stdout, held.stdout))
+
+    def sampled(command, given="1", text="PASS\n"):
+        path = replay_probe.write_text(box.work, "joined.md", GOAL + criterion(command) + criterion("true").replace("1. ", "2. ", 1))
+        done = box.python(RUNNER, "sample", f"{given}={replay_probe.write_text(box.work, 'joined.txt', text)}", path, cwd=box.repository)
+        return next(line for line in done.stdout.splitlines() if line.startswith("| 1 |")).split("** |")[-1]
+
+    split = [sampled(f"false{form} tail -1") for form in (" 2>&1 |", " 2>&1|", " 2>/dev/null |", " '2>&1' |", " 2>&1 x 2>/dev/null |", "\t2>&1\t|", " 2>&1<probe.py |")] + [sampled("2>&1 false | tail -1")]
+    wrong = sampled("echo PASS 2>&1 | tail -1", text="no\n")
+    refused = {command: sampled(command) for command in ("false & true | tail -1", "false && true | tail -1", "false || true | tail -1", "false >file | tail -1",
+                                                         "false 2>file | tail -1", "false 2>&1>file | tail -1", "false 2>&12 | tail -1", "false x2>&1 | tail -1", "false 2>/dev/nullx | tail -1",
+                                                         "false 1>/dev/null | tail -1", "false >&2 | tail -1", "false 2>&2 | tail -1", "false 1>&1 | tail -1",
+                                                         "false 2>&1 & true | tail -1", "false 2>&1; true | tail -1", "false 2>/dev/null&& true | tail -1", 'echo "$(true)" | tail -1', "echo `true` | tail -1", "if true | tail -1; then true; fi", "echo PASS 2>&1")}
+    reasons = ["`&` in", "`&&` in", "`\\|\\|` in", *["`>` in"] * 10, "`&` in", "`;` in", "`&&` in", "`$(` in", "a backtick in" , "`if` opens a compound", "has no pipe"]
+    missing = sampled("false & true | tail -1", given="2")
+    live = box.evaluate("import json, sys, rules; print(json.dumps(rules.live_stage(sys.argv[1])))", "`claude -p hi 2>&1 | grep -c hi` prints `PASS`; on base `FAIL`; watches: probe.py")
+    step("joined-errors", all("pass ok" in row for row in split) and "wrong pass" in wrong
+         and all("| unclear | not run: " + reason in row or "not run: the check " + reason in row for row, reason in zip(refused.values(), reasons, strict=True))
+         and "not run: no sample given" in missing and live == ["claude -p hi 2>&1", " grep -c hi"], (split, wrong, refused, missing, live))
 
     def gated(gate):
         path = replay_probe.write_text(box.work, "slot.md", GOAL + criterion("touch ran.txt; echo PASS").replace("; covers:", f"; slot: {gate}; covers:"))

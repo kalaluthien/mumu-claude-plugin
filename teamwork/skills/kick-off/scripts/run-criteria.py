@@ -39,7 +39,7 @@ and a live check at most up to the cap; a revert only such a check could judge p
 parts its `covers:` names, a path, a folder or `<path>#<section>`, a section being a Markdown heading's anchor; a criterion naming none is judged again,
 and when every one names some, each changed line none covers prints `<file>:<line>: covered by no criterion`.
 `sample` runs criterion n at the head with its first pipe stage replaced by `cat <sample-file>`: `pass ok` when it passes, `wrong pass` when it does
-not, `unclear` with no sample, a first stage it cannot split surely, or as `run` says; exit 1 on any `wrong pass`."""
+not, `unclear` with no sample, a first stage it cannot split surely, the row naming which and the character, or as `run` says; exit 1 on any `wrong pass`."""
 import concurrent.futures
 import contextlib
 import hashlib
@@ -529,9 +529,9 @@ def sample(options):
     rows = []
     for label, kind, name, detail in found:
         command = rules.command_of(detail) if kind == "check" else None
-        rest = rules.after_first_pipe(command) if command else None
+        rest, why = rules.after_first_pipe(command) if command else (None, "no `[check]` in the scenario form")
         if rest is None or int(label) not in given:
-            rows.append((label, name, "unclear", "not run: no sample, or no first stage to replace"))
+            rows.append((label, name, "unclear", cell(f"not run: {why if int(label) in given else 'no sample given'}")))
             continue
         status, out = run(f"cat {shlex.quote(given[int(label)])} |{rest}", root)
         verdict = rules.check_verdict(status, out)

@@ -627,26 +627,34 @@ def check_verdict(status, out):
     return "pass" if status == 0 and lines and lines[-1] == "PASS" and not failed else "fail"
 
 
+def hides(text):
+    return f"{'a backtick' if text == '`' else f'`{text}`'} in the first stage could hide a pipe"
+
+
 def after_first_pipe(command):
-    """COMMAND without its first pipe stage, or None when the split is not certain: no pipe, a compound command, or before the pipe a character
-    that could hide one, outside quotes anything but words, blanks and `. / = : , + @ % ~ < -`, inside double quotes a `$(`, `${`, backtick or backslash."""
-    if command.split()[:1] and command.split()[0] in {"if", "while", "until", "for", "case", "select", "time", "function", "coproc"}:
-        return None
+    """(COMMAND without its first pipe stage, None), or (None, why) when the split is not certain: no pipe, a compound command, or before the pipe a
+    character that could hide one, outside quotes anything but words, blanks, `. / = : , + @ % ~ < -` and the words `2>&1` and `2>/dev/null`, inside
+    double quotes a `$(`, `${`, backtick or backslash."""
+    if (first := next(iter(command.split()), "")) in {"if", "while", "until", "for", "case", "select", "time", "function", "coproc"}:
+        return None, f"`{first}` opens a compound command"
     quote, i = None, 0
     while i < len(command):
         char = command[i]
         if char == "\\" or quote == '"' and (char == "`" or command[i:i + 2] in ("$(", "${")):
-            return None
+            return None, hides(command[i:i + 2] if char == "$" else char)
         if quote:
             quote = None if char == quote else quote
         elif char in "'\"":
             quote = char
         elif char == "|" and command[i:i + 2] != "||":
-            return command[i + 1:]
+            return command[i + 1:], None
+        elif (i == 0 or command[i - 1] in " \t") and (joined := re.match(r"2>(?:&1|/dev/null)(?=[ \t|&;<>()]|$)", command[i:])):
+            i += joined.end()
+            continue
         elif not re.match(r"[\w \t./=:,+@%~<-]|\$\w|\$(?=[\"'])", command[i:]):
-            return None
+            return None, hides(re.match(r"&&|\|\||.", command[i:], re.S)[0])
         i += 1
-    return None
+    return None, "the check has no pipe"
 
 
 def starts_session(command):
@@ -676,7 +684,7 @@ def slot(detail):
 def live_stage(detail):
     """(first stage, the stages after it) of a `[check]` whose first pipe stage alone starts a session and which names what it `watches:`, else None."""
     command = command_of(detail)
-    rest = after_first_pipe(command) if command else None
+    rest = after_first_pipe(command)[0] if command else None
     if rest is None or not watched(detail) or not starts_session(command[:len(command) - len(rest) - 1]) or starts_session(rest):
         return None
     return command[:len(command) - len(rest) - 1].strip(), rest
