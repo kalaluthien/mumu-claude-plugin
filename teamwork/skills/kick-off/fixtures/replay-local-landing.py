@@ -235,7 +235,7 @@ def case_moved_base_breaks(work):
     (sandbox.repository / ".github").mkdir()
     # a stand-in whole check, slower than a tool call's limit, printing more lines than a refusal names: every name a `.calls` file calls must be one `defs.txt` defines
     replay_probe.write_text(sandbox.repository, ".github/check-merge.py",
-                            f"import pathlib, sys, time\nopen({str(log)!r}, 'a').write(sys.argv[1] + '\\n')\ntime.sleep(4)\nprint(*(f'checked part {{n}}' for n in range(12)), sep='\\n')\n"
+                            f"import pathlib, sys, time\nsys.exit(2) if sys.argv[1] == '--when' else None\nopen({str(log)!r}, 'a').write(sys.argv[1] + '\\n')\ntime.sleep(4)\nprint(*(f'checked part {{n}}' for n in range(12)), sep='\\n')\n"
                             "sys.stdout.flush()\nsys.stdout.buffer.write(b'byte \\xff\\n')\n"
                             "defined = set(pathlib.Path('defs.txt').read_text().split())\n"
                             # each tree the check runs on holds the first change's rename, so a check run in an unrebased change's own worktree fails
@@ -620,6 +620,8 @@ def case_release(work):
 
 # each process it starts leaves a file named by its pid; `true` ends unread, so it is no process the landing ends
 HANGING = """import os, pathlib, signal, subprocess, sys, time
+if sys.argv[1:2] == ["--when"]:
+    sys.exit(2)
 folder, role = pathlib.Path({folder!r}), sys.argv[1]
 def start(*_):
     (folder / str(subprocess.Popen(["sleep", "600"]).pid)).touch()

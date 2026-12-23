@@ -41,8 +41,15 @@ usage: replay-landing-queue.py [--case <name>]   (no argument: every one in turn
 - frozen: a merge stopped by a signal past the limit is passed by the next one, and once it goes on it lands nothing over what landed
 - merged-base: a head that merged the moved base in, with an approval for the merge, still has the whole check run on it, and a failing check refuses it
 - crash-line: a case that crashes gets a `fail <case>` line with its error, which a refused merge then prints, and one that says its own `fail` line keeps that alone
+- repository-decides: on a moved base a merge lands with no check and no turn at the machine once the repository's file answers `behind`, and names `check` to its worker; `first` and a file that
+  knows no such question have it checked, as does a `behind` with a failing exit, and a repository that never answered `behind` is told of no check behind;
+  one with no such file lands with none, and one that drops it is told of no check behind either
+- crossed: a change that left its base at two commits is checked even at `behind`, since no one base says what landed since its judge
+- checked-behind: one check on the base covers all that landed with none, a second call ends at once beside it, one inside a turn is refused, and it gives way to a merge that waits for its own check, whose pass covers them, and to another repository's, unless that one is frozen;
+  a failure that shows again is in `queue` as a fault of the base with the changes it may come from, until a mend lands, also one no runner names, and one that passes when tried again is none
 - older-code: a push to `origin` and the base by code that knows no queue, while a merge has the turn, refuses that merge, which lands when merged again, and loses no commit"""
 import contextlib
+import fcntl
 import json
 import os
 import pathlib
@@ -57,6 +64,11 @@ import replay_probe  # noqa: E402
 LANDING = pathlib.Path(__file__).resolve().parents[1] / "scripts" / "use-landing.py"
 BOARD = LANDING.with_name("use-board.py")
 CHECK = """import os, pathlib, sys, time
+if sys.argv[1] == "--when":
+    answer = pathlib.Path({log!r}).with_name("answer")
+    if answer.exists():
+        print(answer.read_text().rstrip("!"))
+    sys.exit(0 if answer.exists() and not answer.read_text().endswith("!") else 2)
 log = open({log!r}, "a", buffering=1)
 log.write("start %d %s\\n" % (os.getpid(), sys.argv[2]))
 time.sleep(60 if pathlib.Path("hang.txt").exists() else 1.5)
@@ -67,6 +79,9 @@ def broken(name):
 if sys.argv[3:] and pathlib.Path("strict.txt").exists():
     sys.exit(int(pathlib.Path("strict.txt").read_text()))
 failed = [name for name in ("sick", "own") if broken(name) and (not sys.argv[3:] or name + ".py" in sys.argv[3:])]
+if pathlib.Path("flaky.txt").exists() and not sys.argv[3:]:
+    print("fixture flaky.py: exit 1, FAIL")
+    failed.append("crash")
 if "sick" in failed and pathlib.Path("crash.txt").exists():
     print("fixture sick.py: exit 1, RuntimeError: boom")
     if "late" in pathlib.Path("crash.txt").read_text():
@@ -317,6 +332,133 @@ def merged_base(team, cases):
     passed = ends([team.merge(good)])
     cases.step("merged-base", refused[0][1] == 1 and "bad beside moved" in refused[0][0] and passed[0][1] == 0 and team.landed() == [good] and team.checks() == (2, 1, 2),
                f"{refused} | {passed} {team.landed()} {team.checks()}")
+
+
+def repository_decides(team, cases):
+    numbers = [team.ready({f"{name}.txt": f"{name}\n"}) for name in "bcdef"]
+    team.move()
+    told, answer = "use-landing.py check", team.work / "answer"
+    said = ends([team.merge(numbers[0])])
+    answer.write_text("first")
+    said += ends([team.merge(numbers[1])])
+    unmoved = team.ready({"g.txt": "g\n"})
+    told_unmoved = ends([team.merge(unmoved)])[0]
+    answer.write_text("behind!")
+    said += ends([team.merge(numbers[4])])
+    checks = team.checks()[0]
+    answer.write_text("behind")
+    argv = [LANDING, "turn", "machine", "--", "sleep", "60"]
+    holder = replay_probe.Group(argv, cwd=team.repository, env=team.sandbox.environment, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        team.until(lambda: "turn at machine" in team.use("queue"))
+        said += ends([team.merge(numbers[2])], 20)
+    finally:
+        holder.kill()
+        holder.wait()
+    behind = team.checks()[0]
+    (team.repository / ".github" / "check-merge.py").unlink()
+    team.move()
+    said += ends([team.merge(numbers[3])])
+    wrong = [name for name, right in {
+        "all land": [code for _, code in said] == [0] * 5 and team.landed() == [*numbers[:2], unmoved, numbers[4], *numbers[2:4]],
+        "no answer, `first` and a failing `behind` are checked": checks == 3,
+        "`behind` and no file are not": behind == 3 and team.checks()[0] == 3,
+        "only `behind` names the check, while there is one": [told in one for one, _ in said] == [False, False, False, True, False] and told not in told_unmoved[0] and f"covers change {numbers[2]} yet" in said[3][0]
+        and "covers all" in team.use("check")}.items() if not right]
+    cases.step("repository-decides", not wrong, f"{wrong}: {said} {team.landed()} {team.checks()}")
+
+
+def crossed(team, cases):
+    # a branch and its base that each took in the other's older commit
+    tree = pathlib.Path(team.use("add", "crossed-worker", "main").strip())
+    team.commit(tree, {"b.txt": "b\n"}, "work")
+    early = team.sandbox.git("rev-parse", "HEAD", cwd=tree).strip()
+    team.move()
+    team.sandbox.git("merge", "-q", "--no-edit", "main", cwd=tree)
+    team.sandbox.git("merge", "-q", "--no-ff", "--no-edit", early)
+    team.sandbox.git("push", "-q", "origin", "main")
+    team.commit(tree, {"c.txt": "c\n"}, "more work")
+    team.trees["1"] = tree
+    team.use("change", "crossed-worker", "Probe 1", replay_probe.write_text(team.work, "body.md", "Probe change. Closes #1.\n"), cwd=tree)
+    team.approve("1")
+    (team.work / "answer").write_text("behind")
+    said = ends([team.merge("1")])
+    cases.step("crossed", said[0][1] == 0 and team.landed() == ["1"] and team.checks()[0] == 1, f"{said} {team.landed()} {team.checks()}")
+
+
+def checked_behind(team, cases):
+    def behind():
+        return replay_probe.Group([LANDING, "check"], cwd=team.repository, env=team.sandbox.environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    answer, hold = team.work / "answer", team.work / "hold"
+    one, two, three, shy, flaky, sick, after, last, mend, loose = [team.ready({f"{name}.txt": f"{name}\n"}) for name in ("b", "c", "d", "e", "flaky", "sick", "f", "g", "mend", "loose")]
+    team.move()
+    answer.write_text("behind")
+    ends([team.merge(one)])
+    ends([team.merge(two)])
+    hold.touch()
+    first = behind()
+    team.until(lambda: team.checks()[0] == 1)
+    second = ends([behind()], 20)[0]
+    hold.unlink()
+    passed = ends([first])[0]
+    shared = team.checks()
+    ends([team.merge(three)])
+    hold.touch()
+    yields = behind()
+    team.until(lambda: team.checks()[0] == 2)
+    answer.write_text("first")
+    waits = team.merge(shy)
+    team.until(lambda: team.checks()[0] == 3)
+    stopped = team.checks()[2]  # it never came to its end
+    hold.unlink()
+    gave = ends([waits, yields])
+    covered = team.checks()
+    answer.write_text("behind")
+    ends([team.merge(flaky)])
+    retried = ends([behind()])[0]
+    ends([team.merge(sick)])
+    ends([team.merge(after)])
+    fault = ends([behind()])[0]
+    answer.write_text("first")
+    ends([team.merge(last)])  # refused by the same fault, whose landings `queue` still names
+    answer.write_text("behind")
+    shown = team.use("queue")
+    session = team.mend(mend, "sick.py")
+    mended = ends([team.merge(mend)])[0]
+    session.kill()
+    session.wait()
+    # a frozen merge of another repository: alive, its turn past its limit
+    line = team.sandbox.config / "teamwork" / "turns" / "machine"
+    with (line / "0.json").open("w") as frozen:
+        fcntl.flock(frozen, fcntl.LOCK_EX)
+        json.dump({"by": "elsewhere", "command": "check-merge.py", "at": "2026-01-01T00:00:00Z", "turn": 1, "limit": 1, "alone": False}, frozen)
+        frozen.flush()
+        clean = ends([behind()], 30)[0]
+    inside = ends([replay_probe.Group([LANDING, "turn", "machine", "--", LANDING, "check"], cwd=team.repository, env=team.sandbox.environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)])[0]
+    ends([team.merge(loose)])
+    before = team.checks()[0]
+    hold.touch()
+    unnamed = behind()
+    team.until(lambda: team.checks()[0] == before + 1)
+    # another repository's merge, by the name of what it runs in the machine's turn
+    elsewhere = replay_probe.write_text(team.work, "check-merge.py", f"#!/bin/sh\ntouch '{team.work}/other'\n")
+    elsewhere.chmod(0o755)
+    other = ends([replay_probe.Group([LANDING, "turn", "machine", "--", elsewhere], cwd=team.repository, env=team.sandbox.environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)], 20)[0]
+    hold.unlink()
+    unnamed = ends([unnamed])[0]
+    again, told_loose = team.checks()[0], team.use("queue")
+    wrong = [name for name, right in {
+        "one check for both": passed[1] == 0 and f"with change {one}, {two}" in passed[0] and shared[::2] == (1, 1),
+        "a second call ends at once": second[1] == 0 and "another call checks" in second[0],
+        "it gives way": stopped == 1 and [code for _, code in gave] == [0, 0] and covered[::2] == (3, 2) and "covers all" in gave[1][0],
+        "a fault that shows at times is none": retried[1] == 0 and "flaky.py failed once and passed" in retried[0],
+        "a fault names where it may come from": fault[1] == 1 and "main fails sick.py" in fault[0] and f"change {sick}, {after}" in fault[0]
+        and f"the base fails sick.py, as the check behind change {sick}, {after} found" in shown and "flaky" not in shown,
+        "the mend ends it": mended[1] == 0 and clean[1] == 0 and "the base fails sick.py" not in told_loose,
+        "a turn holds none": inside[1] == 2 and "takes the machine's turn itself" in inside[0],
+        "it gives way to another repository": other[1] == 0 and (team.work / "other").exists() and again == before + 3,  # the one stopped, the one after it, and its second try of flaky.py
+        "a failure no runner names is a fault": unnamed[1] == 1 and "unreached loose.txt" in unnamed[0] and "the base fails .github/check-merge.py, as the check behind" in told_loose}.items() if not right]
+    cases.step("checked-behind", not wrong, f"{wrong}: {passed} {second} {shared} {stopped} {gave} {covered} {retried} {fault} {shown} {mended} {clean} {inside} {other} {before} {again} {unnamed} {told_loose}")
 
 
 def older_code(team, cases):
@@ -794,7 +936,7 @@ def early_mend(team, cases):
     cases.step("early-mend", "conflicts" not in shown[mend] and f"conflicts with change {mend} in a.txt" in shown[plain] and told(), f"{shown} {heard}")
 
 
-CASES = {"crash-line": crash_line, "early-word": early_word, "early-hidden": early_hidden, "early-order": early_order, "early-mend": early_mend, "base-fault": base_fault, "fault-owner": fault_owner, "fault-gone": fault_gone, "mend-first": mend_first, "mend-late": mend_late, "newer": newer, "untagged": untagged, "left-out": left_out, "unmoved": unmoved, "mended": mended, "shared": shared, "shared-failure": shared_failure, "shared-push": shared_push, "withdrawn": withdrawn, "asked": asked, "together": together, "turns": turns, "order": order, "conflict": conflict, "killed": killed, "stalled": stalled, "frozen": frozen, "merged-base": merged_base, "older-code": older_code}
+CASES = {"crash-line": crash_line, "early-word": early_word, "early-hidden": early_hidden, "early-order": early_order, "early-mend": early_mend, "base-fault": base_fault, "fault-owner": fault_owner, "fault-gone": fault_gone, "mend-first": mend_first, "mend-late": mend_late, "newer": newer, "untagged": untagged, "left-out": left_out, "unmoved": unmoved, "mended": mended, "shared": shared, "shared-failure": shared_failure, "shared-push": shared_push, "withdrawn": withdrawn, "asked": asked, "together": together, "turns": turns, "order": order, "conflict": conflict, "killed": killed, "stalled": stalled, "frozen": frozen, "merged-base": merged_base, "older-code": older_code, "repository-decides": repository_decides, "checked-behind": checked_behind, "crossed": crossed}
 
 
 def main(args):

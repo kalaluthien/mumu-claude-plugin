@@ -30,6 +30,8 @@ CHECK_SECONDS = float(os.environ.get("TEAMWORK_CHECK_SECONDS") or 3600)  # a rep
 RELEASE_SECONDS = 280
 QUEUE = "landing-queue"
 FAULTS = "landing-faults"  # the runners the queue found failing on the base itself, and the change that mends them
+UNCHECKED = "landing-unchecked"  # by base, the commit a whole check last covered, kept once CHECK_HOOK let a merge land with its check behind it
+BEHIND = "behind"  # CHECK_HOOK's one answer that lets a merge land first
 FAILED = re.compile(r"fixture (.+?): (?:exit [0-9]+, )?")  # how CHECK_HOOK names a runner that failed, its failed cases there or indented beneath
 CASE = re.compile(r"(?:fail|FAIL|option) ([^\s:][^:]*)")
 MERGE_LINE = "Teamwork-Merge:"  # the last line of a merge's commit, `<change> <head squashed> <sha asked for>` after it
@@ -671,7 +673,8 @@ def blamed(number, base, refused, machine):
     if own or more or unsure or refused.loose:
         said.append(mended)
     if shared:
-        keep_faults(lambda kept: {**kept, "runners": {**kept["runners"], **{runner: {"base": base, "change": number, "at": shell.stamp()} for runner in shared}}})
+        keep_faults(lambda kept: {**kept, "runners": {**kept["runners"], **{runner: {"base": base, "change": number, "at": shell.stamp()} for runner in shared
+                                                                                if not (seen := kept["runners"].get(runner, {})).get("landed") or seen.get("passed")}}})  # else the check behind already said which landing may have broken it
         said.append(f"The base fails {', '.join(shared)} too{', and that' if not (more or unsure) else '; what the base fails'} is no fault of this change. Tell your manager; whoever mends it files the mend and names it by "
                     f"`use-landing.py mend <change> {shlex.join(shared)}`, and it lands first. Then merge this one again.")
     return LookupError("\n".join(said))
@@ -743,9 +746,24 @@ def with_files(ref, files):
 
 
 def due(base, entry, commit):
-    """Whether CHECK_HOOK runs before COMMIT lands on BASE: where BASE moved since a judge first read ENTRY's change, also when the head took the move in, since
-    two changes that each passed can break together."""
-    return entry["verdicts"][0].get("forks") != [base] and bool(hook(commit))
+    """Whether CHECK_HOOK runs before COMMIT lands on BASE, which COMMIT's own CHECK_HOOK says when BASE moved since a judge first read ENTRY's change, also when the head took the move in:
+    not when it answers BEHIND to `--when <the base that judge read> <base> <commit>`, and before it for every other answer, as of one that knows no such question."""
+    forks = entry["verdicts"][0].get("forks") or []
+    if forks == [base] or not hook(commit):
+        return False
+    if len(forks) != 1:
+        return True
+    with tempfile.TemporaryDirectory() as scratch:
+        script = pathlib.Path(scratch, "check-merge.py")
+        script.write_text(git("show", f"{commit}:{CHECK_HOOK}").stdout)
+        try:
+            said = shell.run([sys.executable, str(script), "--when", forks[0], base, commit], RELEASE_SECONDS, whole=True, capture_output=True, text=True, errors="replace")
+        except shell.NoAnswer:
+            return True
+    if said.returncode or said.stdout.strip() != BEHIND:
+        return True
+    keep_checked(entry["base"], base, first=True)
+    return False
 
 
 def hook(commit):
@@ -754,17 +772,20 @@ def hook(commit):
     return "" if found.returncode else found.stdout.strip()
 
 
-def run_hook(number, base, commit, machine, *runners):
-    """CHECK_HOOK's run as `check-merge.py <base sha> <merge sha> [<runner>...]` in a scratch worktree of COMMIT for change NUMBER, inside the turn MACHINE."""
+def run_hook(number, base, commit, machine, *runners, started=None):
+    """CHECK_HOOK's run as `check-merge.py <base sha> <merge sha> [<runner>...]` in a scratch worktree of COMMIT for change NUMBER, None for the base itself, inside the turn MACHINE; STARTED runs it in place of `shell.run`."""
+    whose, left = (f"change {number}", "nothing was merged") if number else ("the check behind the landings", "they stay unchecked")
     with tempfile.TemporaryDirectory() as scratch:
         tree = pathlib.Path(scratch, "merged")
         if (added := git("worktree", "add", "-q", "--detach", str(tree), commit)).returncode:
-            raise LookupError(f"change {number}: no worktree of the merged tree for {CHECK_HOOK}, so nothing was merged: {added.stderr.strip()}")
+            raise LookupError(f"{whose}: no worktree of the merged tree for {CHECK_HOOK}, so {left}: {added.stderr.strip()}")
         try:
-            return machine.run([sys.executable, CHECK_HOOK, base, commit, *runners], lambda argv, environment: shell.run(
+            return machine.run([sys.executable, CHECK_HOOK, base, commit, *runners], lambda argv, environment: (started or shell.run)(
                 argv, CHECK_SECONDS, whole=True, cwd=tree, env=environment, close_fds=False, capture_output=True, text=True, errors="replace"))
+        except GaveWay:
+            raise
         except shell.NoAnswer as e:
-            raise LookupError(f"change {number}: {CHECK_HOOK} gave no answer, so nothing was merged: {e}") from e
+            raise LookupError(f"{whose}: {CHECK_HOOK} gave no answer, so {left}: {e}") from e
         finally:
             git("worktree", "remove", "--force", str(tree))
 
@@ -782,6 +803,109 @@ def check(number, base, commit, machine):
         failed = CheckFailed(f"change {number}: the base moved since a judge first read it, and the merged tree fails {CHECK_HOOK} (exit {done.returncode}), so nothing was merged:\n{said}")
         failed.runners, failed.loose = failures(done.stdout)
         raise failed
+
+
+# --- the one check behind the landings CHECK_HOOK let go first
+
+
+class GaveWay(shell.NoAnswer):
+    """The check behind was stopped, since a merge waits for its own."""
+
+
+def checked():
+    """{base name: the commit a whole check last covered}, a base only once CHECK_HOOK answered BEHIND for a merge onto it."""
+    try:
+        return json.loads((store.data_folder(UNCHECKED) / "checked.json").read_text())
+    except FileNotFoundError:
+        return {}
+
+
+def keep_checked(name, commit, first=False):
+    """Notes COMMIT as covered where `checked` knows the base NAME, and, with FIRST, only where it does not."""
+    folder = store.data_folder(UNCHECKED)
+    with store.alone(folder):
+        kept = checked()
+        if (name in kept) == first or kept.get(name) and holds(commit, kept[name]):
+            return
+        draft = folder / "checked.new"
+        draft.write_text(json.dumps({**kept, name: commit}))
+        draft.rename(folder / "checked.json")
+
+
+def unchecked():
+    """[(base name, commit last covered, tip, changes landed since)] of each base whose tip no whole check covers, though it tracks CHECK_HOOK."""
+    found = []
+    for name, commit in checked().items():
+        at = tip(f"refs/heads/{name}")
+        if at and at != commit and hook(at):
+            bodies = git("log", "--reverse", "-z", "--format=%B", f"{commit}..{at}", errors="replace").stdout.split("\0")
+            lines = [body.strip().split("\n")[-1].split() for body in bodies if body.strip()]
+            found.append((name, commit, at, [words[1] for words in lines if words[:1] == [MERGE_LINE] and len(words) == 4]))
+    return found
+
+
+def wanted():
+    """Whether a merge waits for its check or runs it: one of this repository, which covers what landed before it too, or another's, in the machine's line by the name of its CHECK_HOOK."""
+    line = turns.tickets(turns.folder_of(policy.WHOLE_MACHINE))
+    return any(one.get("checks") and not passed(one) for one in tickets()) or any(one["command"] == pathlib.Path(CHECK_HOOK).name and not turns.outlasted(one) for one in line)
+
+
+def yielding(argv, seconds, **options):
+    """`shell.run` of ARGV as `run_hook` calls it, ended by a GaveWay once a merge is `wanted`."""
+    for name in ("whole", "capture_output", "text", "errors"):
+        options.pop(name)
+    end = time.monotonic() + seconds
+    with tempfile.TemporaryFile("w+", errors="replace") as out, tempfile.TemporaryFile("w+", errors="replace") as err, \
+         subprocess.Popen(argv, stdout=out, stderr=err, **options) as process:
+        while process.poll() is None:
+            if (late := time.monotonic() > end) or wanted():
+                shell.stop_all(process)
+                raise shell.NoAnswer(f"no answer within {seconds:g}s") if late else GaveWay("a merge waits for its check")
+            time.sleep(0.5)
+        out.seek(0)
+        err.seek(0)
+        return subprocess.CompletedProcess(argv, process.returncode, out.read(), err.read())
+
+
+def check_behind(writer):
+    """Runs CHECK_HOOK on the tip of each base that landings moved with no check, for all of them at once, again while more land, and gives way to a merge that waits for its own check; what it found, in words.
+    A LookupError names a fault of the base, kept in `faults`, with the changes it may come from. It ends at once beside another."""
+    if os.environ.get(turns.HELD):
+        raise model.Refused("the check behind takes the machine's turn itself, so start it outside `use-landing.py turn`")
+    folder, said = store.data_folder(UNCHECKED), []
+    with turns.ticket(folder / "runs", {"by": writer.name}) as (_, path):
+        if any(one["path"] < path for one in turns.tickets(folder / "runs")):
+            return "another call checks what landed, and takes up what lands meanwhile"
+        while left := unchecked():
+            if wanted():
+                time.sleep(0.5)
+                continue
+            with turns.hold(policy.WHOLE_MACHINE, writer.name, ["use-landing.py", "check"], CHECK_SECONDS + turns.GRACE) as machine:  # under its own name, since `wanted` knows a merge's by CHECK_HOOK's
+                if wanted() or not (left := unchecked()):  # as it waited for the machine
+                    continue
+                with contextlib.suppress(GaveWay):
+                    said.append(checked_behind(*left[0], machine))
+    return "\n".join(said) or "a whole check covers all that landed"
+
+
+def checked_behind(name, before, at, changes, machine):
+    """The words for a pass of CHECK_HOOK on AT, the tip of the base NAME, over BEFORE, the commit last covered, for the CHANGES since; a failed runner is tried again, alone and under load."""
+    whose = f"change {', '.join(changes)}" if changes else "a commit no change landed"
+    done, words = run_hook(None, before, at, machine, started=yielding), ""
+    if done.returncode:
+        runners, loose = failures(done.stdout)
+        again = run_hook(None, at, at, machine, *runners, started=yielding) if runners else None
+        found = {runner: {} for runner in (failures(again.stdout)[0] or runners if again.returncode else ())} if again else {}
+        if loose or not runners:  # what no runner names is the check's own, by its name
+            found[CHECK_HOOK] = {"said": "; ".join(loose[:3]) or (done.stderr.strip().splitlines() or [f"exit {done.returncode}"])[-1]}
+        if found:
+            keep_faults(lambda kept: {**kept, "runners": {**kept["runners"], **{runner: {"base": at, "landed": changes, "at": shell.stamp(), **more} for runner, more in found.items()}}})
+            raise LookupError(f"{name} fails {', '.join(found)} at {at[:9]}" + "".join(f": {more['said']}" for more in found.values() if more) + f"\nIt comes from {whose}, all landed since the last whole check that passed. "
+                              f"Tell your manager; whoever mends it files the mend and names it by `use-landing.py mend <change> {shlex.join(found)}`, and it lands first.")
+        words = f"; {', '.join(runners)} failed once and passed when tried again, so it fails only at times"
+    keep_checked(name, at)
+    passes()
+    return f"{name} passes its whole check at {at[:9]}, with {whose}{words}"
 
 
 def release(number, base, commit):
@@ -894,9 +1018,9 @@ def merge(number, sha, writer, holds_now):
             stack = stacked(own, holds_now, not own.get("alone") and faults()["mend"] != number)
             base, last = stack[0]["base"], stack[-1]["commit"]
             others = [one["change"] for one in stack[1:]]
-            checks = due(base, stack[0]["entry"], last)
+            checks = stack[0]["due"]
             if checks and not machine:
-                start(queued=True)  # its wait for the machine is no part of its own time, and a mend named meanwhile still waits for it
+                start(queued=True, checks=True)  # its wait for the machine is no part of its own time, and a mend named meanwhile still waits for it
                 machine = holding.enter_context(turns.hold(policy.WHOLE_MACHINE, writer.name, [CHECK_HOOK], CHECK_SECONDS + turns.GRACE))
                 own = start(queued=False)
                 continue  # others may have asked, or the base moved, meanwhile
@@ -915,6 +1039,7 @@ def merge(number, sha, writer, holds_now):
                 try:
                     land(stack)
                     if checks:
+                        keep_checked(stack[0]["entry"]["base"], last)
                         passes()
                     return stack[0]["commit"]
                 except Unmoved:
@@ -947,10 +1072,11 @@ def asked(ticket, holds_now):
 
 def stacked(own, holds_now, shared):
     """The merge of the ticket OWN and, when SHARED and it needs the check, of each ticket behind it that merges cleanly over those before, first to land first, a change once: each its ticket
-    with the `entry`, `head` and `named` it was made of, its `base`, the commit before it, its `commit`, released, and its `tags`. Only OWN's failure is raised."""
+    with the `entry`, `head` and `named` it was made of, its `base`, the commit before it, its `commit`, released, and its `tags`, and the first with whether its check is `due`. Only OWN's failure is raised."""
     found = [made(own, *asked(own, holds_now))]
     first = found[0]
-    if not shared or not due(first["base"], first["entry"], first["commit"]):
+    first["due"] = due(first["base"], first["entry"], first["commit"])
+    if not shared or not first["due"]:
         return found
     holder = worktree_of(first["entry"]["base"])
     clashing = []

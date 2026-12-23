@@ -11,7 +11,7 @@ The working rules of this repository and of every plugin in it. Each rule carrie
 - **Plugin manifests**: each plugin carries `.claude-plugin/plugin.json` and is listed in the root `.claude-plugin/marketplace.json`, which is how Claude Code finds it.
 - **Moving a plugin folder**: uninstall the old plugin with `--keep-data`, since an uninstall without it deletes the plugin's data, and check each hook path after the move.
 - **Nothing unreached**: reach every file, function and import of a plugin from an entry point (the manifest, `hooks/hooks.json`, `monitors/monitors.json`, a `SKILL.md`, a file at the plugin's root) or remove it; `.github/list-unreached.py` defines reach and lists what fails it.
-- **Repository checks**: a check that serves every plugin sits in `.github/` and names no plugin; `.github/check-repository.py` runs them all with every fixture runner and is the whole check, its docstring naming what each enforces and how a passed runner is replayed.
+- **Repository checks**: a check that serves every plugin sits in `.github/` and names no plugin; `.github/check-repository.py` runs them all with every fixture runner and is the whole check, its docstring naming what each enforces and how a passed runner is replayed. A landing waits for it only when the base, since the first judge read it, changed a file the change also changes, as `.github/check-merge.py` tells; every other lands first and one check behind covers it.
 
 ## Plugin layout
 

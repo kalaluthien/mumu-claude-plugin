@@ -12,6 +12,7 @@ usage: use-landing.py read <change>
 usage: use-landing.py verdict [<class>...] [--change <n> --head <sha> --base <sha> [--text <k>]]
 usage: use-landing.py verdict --since <sha> [--change <n>]
 usage: use-landing.py merge <change> <sha>
+usage: use-landing.py check
 usage: use-landing.py queue
 usage: use-landing.py mend <change> <runner>...
 usage: use-landing.py turn <resource> [--alone] -- <command>...
@@ -33,6 +34,9 @@ lands it, and a `verdict` on it names the text `read` numbers by `--text <k>`. `
 manager, though a worker holding a task the change cites merges it too, as on a handoff. `merge` takes a sha whose newest kept verdict is `approve`,
 and refuses while a task the change cites has an open question to the owner or is paused, with no holder named since; merges started
 together land one after another, and `queue` prints them in the order they land, then each turn at a resource.
+Whether a merge onto a base that moved needs the repository's check first is the repository's to say: `.github/check-merge.py --when <base the first judge read>
+<base> <merge>` prints `behind` where it may land at once, and any other answer has it checked first. After such a landing `merge` names `check`, for its worker to start in the background: it
+runs one check on the base for all that landed since the last, gives way to a merge that waits for its own, and exits 1 on a fault, which `queue` then shows with the changes it may come from.
 A merge that needs the whole check takes in those waiting behind it that merge cleanly. Each lands as a commit of its own, and the one check runs on the last,
 whose tree the base then has: a commit between, with its tag, is not checked by itself, and of two changes to one plugin the earlier version is released and
 replaced in the same push. When that check fails or stalls, or the base refuses
@@ -184,7 +188,14 @@ def merge(options):
             if task and task["state"] == "open" and model.paused(task):  # after the wait of a pause ended too
                 raise LookupError(f"change {entry['number']} stays open: its task #{number} is paused; merge once `decide` names its holder again")
         return held_by(writer)
-    print(landing.merge(options.change, options.sha, agent.writer(), holds_now))
+    commit = landing.merge(options.change, options.sha, agent.writer(), holds_now)
+    if left := landing.unchecked():
+        print(f"no whole check covers change {', '.join(change for *_, changes in left for change in changes)} yet: run `use-landing.py check` in the background now, and act on what it ends with", file=sys.stderr, flush=True)
+    print(commit)
+
+
+def check(_options):
+    print(landing.check_behind(agent.writer()))
 
 
 def queue(_options):
@@ -196,7 +207,8 @@ def queue(_options):
     for runner, seen in kept["runners"].items():
         if seen.get("passed") and runner not in kept["of"]:
             continue  # it may have been a fault that shows only at times, so a mend can still name it
-        print(f"the base fails {runner}, as the merge of change {seen['change']} found at {seen['at']}: "
+        found_by = f"the merge of change {seen['change']} found at {seen['at']}" if "change" in seen else f"the check behind change {', '.join(seen['landed'])} found at {seen['at']}, one of which broke it"
+        print(f"the base fails {runner}, as {found_by}: "
               + (f"change {kept['mend']} mends it and lands before the merges not begun, which " + (f"no longer hold for it: {over}" if over else "hold until it lands or is abandoned") if runner in kept["of"] else "no change is named its mend"))
     if not found:
         print("no merge is under way")
@@ -295,6 +307,6 @@ def gap(text):
 
 
 shell.command(__doc__, {"add": (add, "<name> <base> <branch>?"), "remove": (remove, "<name>+"), "restore": (restore, "<held>?"), "change": (change, "<branch> <title> <body-file> <base>?"),
-                        "read": (read, "<change>"), "verdict": (verdict, "<class>... --change= --head= --base= --since= --text="), "merge": (merge, "<change> <sha>"), "queue": (queue, ""), "mend": (mend, "<change> <runner>+"), "turn": (turn, "<resource> --alone <command>+"), "abandon": (abandon, "<change> <reason>"), "accept": (accept, "<change> --owner-said=!"), "find": (find, "<task>+"),
+                        "read": (read, "<change>"), "verdict": (verdict, "<class>... --change= --head= --base= --since= --text="), "merge": (merge, "<change> <sha>"), "check": (check, ""), "queue": (queue, ""), "mend": (mend, "<change> <runner>+"), "turn": (turn, "<resource> --alone <command>+"), "abandon": (abandon, "<change> <reason>"), "accept": (accept, "<change> --owner-said=!"), "find": (find, "<task>+"),
                         "overlaps": (overlaps, "--ref= <file>..."), "strategy": (strategy, "--ref= --refactor <file>...")},
               types={"change": landing.number_of, "task": number, "text": number, "class": gap})
