@@ -6,7 +6,7 @@ and a `blocked` agent with a `screen` the exit dialog of background work; each c
 A prompt to a `blocked` agent is refused `agent_blocked`, an `unblock` agent refuses its first prompt so, and an `unseen` agent
 takes a prompt but never shows it, a `late` agent's start is refused `timeout` and it comes up unnamed in its pane two lists later, a `never` agent's start is refused `timeout` and nothing comes up, and a `refuse` agent refuses every prompt `agent_pane_closed`; `agent wait` ends a working
 agent's turn at once and times out on a blocked one, an agent with `flip` swaps idle and working at each list, or at every `period`th (`"flip": "blocked"` swaps blocked and working), and an agent with `move`, or one started with `moving` in its
-name, moves to that pane after the `move_after`th list that shows it (default the first). `pane list` lists each agent's pane and each empty shell of `shells`, which an agent that exits leaves, and a pane, tab or workspace close shuts
+name, moves to that pane after the `move_after`th list that shows it (default the first). `pane list` lists each agent's pane and each empty shell of `shells`, which an agent that exits, or whose screen was read `leave_after` times, leaves, and a pane, tab or workspace close shuts
 every one in it. An agent with `exit_state` replaces the whole state by it on `/exit`, as a herdr restarted meanwhile does, and a state with `down` refuses every call, one fewer each;
 one with `silent`, such as ["agent", "list", 3], refuses the third such call alone. A target no agent has is refused
 `agent_not_found`; with TEAMWORK_FAKE_HERDR_CONFIG set to a Claude config folder, a `/rename <name>` prompt is recorded in that folder's transcript, as
@@ -97,7 +97,7 @@ head = argv[:2]
 if head == ["agent", "list"]:
     for agent in state["agents"]:
         agent["hidden"] = max(agent.get("hidden", 0) - 1, 0)
-    ok({"agents": [{k: value for k, value in agent.items() if k not in ("ticks", "screen", "move", "move_after", "lists", "hidden", "exit_state")} for agent in state["agents"] if not agent["hidden"]]})
+    ok({"agents": [{k: value for k, value in agent.items() if k not in ("ticks", "screen", "move", "move_after", "lists", "hidden", "exit_state", "leave_after")} for agent in state["agents"] if not agent["hidden"]]})
     for agent in state["agents"]:  # a pane herdr moved, as from w9:p1 to w4:pF
         agent["lists"] = agent.get("lists", 0) + 1
         if agent.get("move") and agent["lists"] >= agent.get("move_after", 1):
@@ -147,6 +147,10 @@ elif head == ["agent", "start"]:
         ok()
 elif head == ["agent", "read"] and by_pane(argv[2]) or head == ["pane", "read"]:  # a pane reads even with no agent in it, as use-session.py start tells a reader
     print(by_pane(argv[2]).get("screen") or f"{'─' * 40}\n❯ \n{'─' * 40}")  # no screen given: an empty prompt box
+    if by_pane(argv[2]).get("leave_after"):
+        by_pane(argv[2])["leave_after"] -= 1
+        if not by_pane(argv[2])["leave_after"]:
+            leave(by_pane(argv[2]))
 elif head[0] in ("agent", "pane") and head[1] in ("prompt", "send-keys", "read", "rename", "send-text") and not (by_pane(argv[2]) and not by_pane(argv[2]).get("hidden")):
     print(json.dumps({"error": {"code": "agent_not_found", "message": f"no agent {argv[2]}"}}))
     code = 1

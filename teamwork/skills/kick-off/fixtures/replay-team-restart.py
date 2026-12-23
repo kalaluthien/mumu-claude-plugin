@@ -16,7 +16,6 @@ import concurrent.futures
 import json
 import pathlib
 import sys
-import threading
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]  # the plugin
 sys.path.insert(0, str(ROOT / "lib"))
@@ -32,9 +31,10 @@ def state(*agents, **more):
     return {"n": 20, "agents": list(agents), "tabs": [], **more}
 
 
-def close(box, *agents, wait="2", **more):
+def close(box, *agents, limit="60", **more):
+    """Closes a-worker beside AGENTS. What ends the close is a call herdr answers, never a clock a loaded machine outruns, so LIMIT is short only where the wait itself must run out."""
     box.state.write_text(json.dumps(state(*agents, **more)))
-    done = box.run([SCRIPTS / "use-session.py", "close", "a-worker"], TEAMWORK_CLOSE_SESSION_TIMEOUT="4", TEAMWORK_RENAME_SESSION_DRAFT_WAIT=wait)
+    done = box.run([SCRIPTS / "use-session.py", "close", "a-worker"], TEAMWORK_CLOSE_SESSION_TIMEOUT=limit, TEAMWORK_RENAME_SESSION_DRAFT_WAIT="60")
     left = box.herdr_state()
     return done, sorted(each.get("name") or each.get("label") for each in [*left["agents"], *left.get("shells", [])]), (done.returncode, done.stdout, done.stderr)
 
@@ -74,7 +74,7 @@ def close_missed_list(box):
     def missed(own, call):
         kind, verb, at = call
         worker = {"working": agent("a-worker", 2, "working"), "dialog": agent("a-worker", 2, exit_screen=dialog), "idle": agent("a-worker", 2)}[kind]
-        done, left, seen = close(own, manager, worker, silent=["agent", verb, at])
+        done, left, seen = close(own, manager, worker, limit="60" if kind == "idle" else "4", silent=["agent", verb, at])
         typed = [prompt for prompt in own.herdr_calls() if prompt[:2] == ["agent", "prompt"]]
         live = any(each["name"] == "a-worker" for each in own.herdr_state()["agents"])
         kept = done.returncode == 1 and live and left == ["a-worker", "b-manager"]
@@ -93,12 +93,8 @@ def close_moved(box):
 
 
 def close_leaving(box):
-    """A session that leaves by itself while the close waits for its prompt box."""
-    manager, worker = agent("b-manager", 1), agent("a-worker", 2, screen="starting up")
-    leaving = threading.Timer(1.5, lambda: box.state.write_text(json.dumps(state(manager, shells=[{**worker, "label": "a-worker"}]))))
-    leaving.start()
-    done, left, seen = close(box, manager, worker, wait="20")
-    leaving.join()
+    """A session that leaves by itself while the close waits for its prompt box, at the second look, so that a close which looks once is caught."""
+    done, left, seen = close(box, agent("b-manager", 1), agent("a-worker", 2, screen="starting up", leave_after=2))
     return done.returncode == 0 and left == ["b-manager"], (left, seen)
 
 
