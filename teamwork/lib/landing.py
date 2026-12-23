@@ -892,7 +892,7 @@ def merge(number, sha, writer, holds_now):
             if not others:  # else it may be another's fault, which this one's worker need not hear of
                 start()  # the base's run has a time of its own
                 raise blamed(number, base, refused, machine) if isinstance(refused, CheckFailed) else refused
-            print(f"change {number}: the changes checked together do not land together, so each is checked alone now", file=sys.stderr, flush=True)
+            print(f"change {number}: the changes checked together do not land together, by the fault of any of them, so each is checked alone now: {refused}", file=sys.stderr, flush=True)
             for one in stack[1:]:
                 mark_alone(one["path"])
             own["alone"] = True

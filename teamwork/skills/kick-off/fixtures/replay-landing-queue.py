@@ -11,7 +11,8 @@ usage: replay-landing-queue.py [--case <name>]   (no argument: every one in turn
 - asked: a merge that waits is refused at its turn when its task meanwhile asked the owner a question, naming it
 - shared: of four merges that wait while another checks, three of two plugins land as a commit each, in the order asked, with their own versions and tags, after one check of the very commit
   the base then moves to, at once; the one that conflicts with the first of them waits its own turn, and `queue` shows who shares
-- shared-failure: when that check fails, each is checked alone, and the one at fault alone is refused, with its cause; a merge killed while it checks others lands nothing, and they land after it
+- shared-failure: when that check fails, each is checked alone, and the one at fault alone is refused, with its cause, which the merge that ran the check prints too; a merge killed while it checks others lands nothing, and they land after it
+- shared-push: when `origin` refuses the push of changes checked together, the merge that pushed says why before each is checked alone
 - withdrawn: of four merges in one check, one is killed and one sent back by a judge meanwhile; neither lands, and the other two land after a check without them
 - mended: a change that passes the check only with a later one of the same check lands with it; when that later one is withdrawn meanwhile, the first is checked anew and refused
 - left-out: a change that asks twice lands once, one whose file the base's checkout holds untracked shares no check, one whose file appears there during the check is refused by itself, and
@@ -426,11 +427,25 @@ def shared_failure(team, cases):
     late = ends([runs[0], runs[2]])
     again = ends([team.merge(lead)])
     wrong = [name for name, right in {
-        "the one at fault alone is refused": [code for _, code in said] == [0, 0, 1, 0, 0] and first[1:] == [good, last, joined] and "bad beside moved" in said[2][0] and "bad beside" not in said[1][0],
+        "the one at fault alone is refused": [code for _, code in said] == [0, 0, 1, 0, 0] and first[1:] == [good, last, joined] and "bad beside moved" in said[2][0],
+        "the shared refusal says why": "bad beside moved" in said[1][0].partition("do not land together")[2],
         "each is checked alone after the failure": checks == (6, 1, 6),
         "a killed merge lands nothing": before == after and before[-1] != lead,
         "those it checked land": late[1][1] == 0 and team.landed() == [*before, next_one, lead] and again[0][1] == 0}.items() if not right]
     cases.step("shared-failure", not wrong, f"{wrong}: {said} {first} {checks} | {before} {after} {late} {again} {team.landed()}")
+
+
+def shared_push(team, cases):
+    head, one, two = [team.ready({f"{name}.txt": f"{name}\n"}) for name in ("head", "one", "two")]
+    team.move()
+    runs = team.behind([head, one, two])
+    hook = team.origin / "hooks" / "pre-receive"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text('#!/bin/sh\nrm "$0"\necho "no room today" >&2\nexit 1\n')  # it refuses one push
+    hook.chmod(0o755)
+    (team.work / "hold").unlink()
+    said = ends(runs)
+    cases.step("shared-push", [code for _, code in said] == [0, 0, 0] and "no room today" in said[1][0].partition("do not land together")[2] and team.landed() == [head, one, two], f"{said} {team.landed()}")
 
 
 def withdrawn(team, cases):
@@ -461,10 +476,11 @@ def left_out(team, cases):
     runs = team.behind([front, bad, unhook])
     hold.unlink()
     last = ends(runs)
+    own = [line for one, _ in said[1:3] for line in one.splitlines() if "do not land together" not in line]  # that line names whichever change failed
     wrong = [name for name, right in {
         "a change lands once, with its own commit": first == [head, lead, twin] and said[2][0].splitlines()[-1] == said[3][0].splitlines()[-1] == entry["mergeOid"],
         "a file a person holds keeps out its change alone": f"shares one check with change {twin}, {late}\n" in said[1][0] and [code for _, code in said] == [0, 0, 0, 0, 1, 1],
-        "each hears of its own file": "dirty.txt" in said[4][0] and "late.txt" in said[5][0] and ".txt" not in said[1][0] + said[2][0],
+        "each hears of its own file": "dirty.txt" in said[4][0] and "late.txt" in said[5][0] and not any(".txt" in line for line in own),
         "no change removes another's check": [code for _, code in last] == [0, 1, 0] and "bad beside moved" in last[1][0] and team.landed() == [*first, front, unhook]}.items() if not right]
     cases.step("left-out", not wrong, f"{wrong}: {said} {first} {entry} | {last} {team.landed()} {team.checks()}")
 
@@ -778,7 +794,7 @@ def early_mend(team, cases):
     cases.step("early-mend", "conflicts" not in shown[mend] and f"conflicts with change {mend} in a.txt" in shown[plain] and told(), f"{shown} {heard}")
 
 
-CASES = {"crash-line": crash_line, "early-word": early_word, "early-hidden": early_hidden, "early-order": early_order, "early-mend": early_mend, "base-fault": base_fault, "fault-owner": fault_owner, "fault-gone": fault_gone, "mend-first": mend_first, "mend-late": mend_late, "newer": newer, "untagged": untagged, "left-out": left_out, "unmoved": unmoved, "mended": mended, "shared": shared, "shared-failure": shared_failure, "withdrawn": withdrawn, "asked": asked, "together": together, "turns": turns, "order": order, "conflict": conflict, "killed": killed, "stalled": stalled, "frozen": frozen, "merged-base": merged_base, "older-code": older_code}
+CASES = {"crash-line": crash_line, "early-word": early_word, "early-hidden": early_hidden, "early-order": early_order, "early-mend": early_mend, "base-fault": base_fault, "fault-owner": fault_owner, "fault-gone": fault_gone, "mend-first": mend_first, "mend-late": mend_late, "newer": newer, "untagged": untagged, "left-out": left_out, "unmoved": unmoved, "mended": mended, "shared": shared, "shared-failure": shared_failure, "shared-push": shared_push, "withdrawn": withdrawn, "asked": asked, "together": together, "turns": turns, "order": order, "conflict": conflict, "killed": killed, "stalled": stalled, "frozen": frozen, "merged-base": merged_base, "older-code": older_code}
 
 
 def main(args):

@@ -20,5 +20,6 @@ Build and judge a change to a script, module, fixture, hook, monitor, live pane,
 - **One owner**: only the module that holds a state changes it, and input, output and policy come from outside, so a part goes by deleting its files and one line.
 - **A move is one rename**: refuse a move that needs a copy and a delete, since a delete that stops half-way leaves an undo that removes the original.
 - **Usage says when**: a usage line names who calls each form and when, since an agent runs whatever the line seems to offer.
+- **Refusal on real records**: before a new refusal goes to its judge, run it read-only over the records it will meet, and look at each one it refuses.
 - **Shared install last**: remove what lies outside the repository only once the change that stops loading it has landed and sessions have reloaded.
 - **Judge tier**: `mid`, `high`; under 10 changed lines, `mid`, `medium`.
