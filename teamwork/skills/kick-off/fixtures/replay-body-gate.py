@@ -16,7 +16,9 @@
 - `skipped-forms`: a filing of a body holding an indented criterion, with or without a box, an unknown heading, a body with no Goal under a wrong heading,
   or in Definition of done a `+` or `N)` item, a line continuing a criterion, a part in a box, with no title or indented, or a fence never closed exits 2 naming that line by its number, as the lint names it,
   and leaves the board ref where it was, while a filing whose summary and Definition of done show a fenced sample output, whose Goal shows an indented
-  and a fenced criterion as examples, and whose Definition of done shows in a backtick and a tilde fence a `## ` heading and a part naming a task that does not exist, is posted.
+  and a fenced criterion as examples, and whose Definition of done shows in a backtick and a tilde fence a `## ` heading and a part naming a task that does not exist, is posted;
+- `opens a judge note <n>`, `mentions a judge note <n>`: a `decide` whose `--text` opens a note, by its words first in a line or in a sentence with a colon, exits 2 saying
+  that a sentence may mention one, and leaves the board ref where it was, while one whose sentences only mention a note is stored.
 
 usage: replay-body-gate.py"""
 import pathlib
@@ -144,6 +146,16 @@ def replay(box):
     step("skipped-forms", not missed, missed)
     step("other", no_goal.returncode == 0 and decided.returncode == 0 and reworded.returncode == 2 and "no path in the Goal" in reworded.stderr,
          [(done.returncode, done.stderr) for done in (no_goal, decided, reworded)])
+    for case, texts, opens in (("opens a judge note", ("Judge note: check the empty body.", "Do it.\n\n## Judge note\n\nCheck the empty body.", "- **Judge-notes**: check the empty body.",
+                                                       "Do it. The judge note (round 2): check the empty body.", "Judge note - check the empty body.", "## Judge note for round 2\nCheck it.", "Judge note (round 2) - watch.", "Judge note. Watch the base.",
+                                                       "[Judge note] x", "`Judge note`: x", "<judge-note>x</judge-note>", "Do it\nJudge note for the judge\n- try x", "Do it\njudge note: try x", "1. _Judge note_ x", "Do it\n- judge note x", "Do it. Judge note\uff1ax", "judge note for the round\n- try x"), True),
+                               ("mentions a judge note", ("Say it in the judge note, never here.", "Pass judge notes by `--judge-note <file>` of `decide`.", "A judge note holds at most 120 words.",
+                                                          "Workers do not see the judge note: it is kept apart.", "The worker never reads the\njudge note\nof a round.", "As the worker, not the judge,\njudge notes stay unread.", "Judge noteworthy changes first."), False)):
+        for n, text in enumerate(texts, 1):
+            before = ref()
+            done = use("decide", task, "--decision", "Ship the probe today.", "--text", body("note", text), claude=["--name", "probe-manager"])
+            step(f"{case} {n}", done.returncode == 2 and "a sentence may mention" in done.stderr and ref() == before if opens else done.returncode == 0 and ref() != before,
+                 f"exit {done.returncode}, board moved {ref() != before}, {done.stderr}")
     return cases.finish()
 
 

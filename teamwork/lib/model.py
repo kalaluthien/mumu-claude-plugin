@@ -36,7 +36,10 @@ FENCE_OPTIONS = {"teamwork": "`hold <task> --holders <names>`, `depend <task> --
 VERB_KEYWORDS = {"comment": (ASK, INFORM), "decide": (ANSWER,), "resolve": (INFORM,)}
 TASK_NUMBER = re.compile(r"#\d+\b")
 BREAK = re.compile(r"[,;:](?=\s)")
-JUDGE_NOTE = re.compile(r"judge[\s_-]*notes?\b", re.I)
+# a note opened in a text: the words first in a line, after any markup, but for a sentence wrapped before them, or first in a sentence with a colon after them
+JUDGE_WORDS = r"judge[\s_-]*notes?(?![^\W_])"
+JUDGE_NOTE = re.compile(rf"^(?:(?<![\w,]\n)|(?=[^\w\n]|_|\d+[.)]|(?-i:J)))(?:[^\w\n]|_|\d+[.)])*{JUDGE_WORDS}"
+                        rf"|(?:^|[.!?][\s*_]+)(?:[^\w\n]|_)*(?:(?:the|an?|this)\s+)?{JUDGE_WORDS}[\s*_`]*(?:\([^)\n]*\)[\s*_`]*)?[:：]", re.I | re.M)
 CONTROL = re.compile(r"[\x00-\x1f\x7f]")  # what a terminal or a prompt reads as a command or a line break
 STAMP = "%Y-%m-%dT%H:%M:%SZ"
 
@@ -530,7 +533,8 @@ def _defects(kind, text, after_cd):
     elif kind == "decide":
         found += plain("decision", next((line.strip() for line in re.sub(r"^\s*[A-Z]+:", "", text.strip()).splitlines() if line.strip()), ""))
         if JUDGE_NOTE.search(text):
-            found.append(("judge note", "the text names a judge note, which a worker would read; pass it by `--judge-note <file>`"))
+            found.append(("judge note", "the text opens a judge note, which a worker would read; pass the note by `--judge-note <file>`; only these words first in a line, or first in a sentence "
+                                        "with a colon after them, are refused, so a sentence may mention a judge note further on"))
     return found
 
 

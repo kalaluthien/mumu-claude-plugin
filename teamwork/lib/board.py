@@ -46,6 +46,25 @@ def body_sha(text):
 # teamwork wrote names the git common dir alone
 
 
+RECORD_URL = re.compile(rf"{re.escape(model.SCHEME)}://([!-~]*?)/{REF}/(?:[\w.%-]+/)*(\d+)#comment-(\d+)", re.A)
+
+
+def missing_records(text):
+    """Each record url in TEXT whose board, on this machine, holds no such record; a board that cannot be read counts as holding it."""
+    found, held = [], {}
+    for named in RECORD_URL.finditer(text):
+        folder = pathlib.Path(urllib.parse.unquote(named[1]))
+        folder = folder if folder.name == store.GIT else folder / store.NAME / store.GIT
+        if "\0" in str(folder):  # no path holds one
+            continue
+        if folder not in held:
+            listed = store.git(folder, "ls-tree", "-r", "--name-only", REF, check=False)
+            held[folder] = None if listed.returncode else set(re.findall(r"(\d+)/comments/0*(\d+)\.json$", listed.stdout.decode(errors="replace"), re.M))
+        if held[folder] is not None and (named[2], named[3]) not in held[folder]:
+            found.append(named[0])
+    return found
+
+
 class ForeignRef(ValueError):
     """Why a text names no task of this board, a clause following the text."""
 

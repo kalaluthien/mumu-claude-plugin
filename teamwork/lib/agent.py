@@ -103,7 +103,7 @@ def typed(transcript):
     """The prompts TRANSCRIPT marks as typed by a person, a kick-off aside, and each answer a person picked or typed in an AskUserQuestion dialog."""
     found, asked = [], []
     try:
-        lines = pathlib.Path(transcript or "").read_text(errors="replace").splitlines()
+        lines = pathlib.Path(transcript or "").read_text(errors="replace").split("\n")  # never `splitlines`, which cuts a row at a U+2028 its text holds
     except OSError:
         return found
     for line in lines:
@@ -114,12 +114,13 @@ def typed(transcript):
         content = (row.get("message") or {}).get("content")
         blocks = [block for block in content if isinstance(block, dict)] if isinstance(content, list) else []
         asked += [block["id"] for block in blocks if block.get("name") == "AskUserQuestion" and isinstance(block.get("id"), str)]
-        # a prompt typed while a turn runs is kept as a queued command, not as a user row; one a connector passed on does not show who wrote it
+        # a prompt typed while a turn runs is kept as a queued command, not as a user row
         queued = row.get("attachment") if isinstance(row.get("attachment"), dict) else {}
-        if queued.get("type") == "queued_command" and (queued.get("origin") or {}).get("kind") == "human" and not queued.get("fromConnector"):
+        if queued.get("type") == "queued_command" and queued.get("humanTurn") is True:
             row, content = queued, queued.get("prompt")
         if (row.get("origin") or {}).get("kind") == "human":
-            text = content if isinstance(content, str) else "".join(block.get("text", "") for block in content or [] if isinstance(block, dict))
+            blocks = [block for block in content if isinstance(block, dict)] if isinstance(content, list) else []
+            text = content if isinstance(content, str) else "".join(block["text"] for block in blocks if isinstance(block.get("text"), str))
             found += [] if text.startswith(kickoff("")) else [text]
         if any(block.get("tool_use_id") in asked for block in blocks):
             answers = (row.get("toolUseResult") or {}).get("answers") if isinstance(row.get("toolUseResult"), dict) else None

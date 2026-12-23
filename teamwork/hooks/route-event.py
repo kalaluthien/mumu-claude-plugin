@@ -253,6 +253,12 @@ def hook():
     kind, tool_input = event.get("hook_event_name"), event.get("tool_input") or {}
     claim = brings_claim(kind, event)
     shell.ceiling = 3 if claim else 10  # hooks.json gives this hook 30 s, so a hung call must end well inside it, and sooner where a person waits on their prompt
+    if kind == "PreToolUse" and event.get("tool_name") == "SendMessage":
+        if missing := board.missing_records(tool_input.get("message") or ""):
+            reason = (f"The message was not sent: its board holds no {' and no '.join(missing)}. Write the record first, read the url the write prints, and send that url in a later call, "
+                      "since a call sent beside the write may name a record the board refused.")
+            print(json.dumps({"hookSpecificOutput": {"hookEventName": kind, "permissionDecision": "deny", "permissionDecisionReason": reason}}))
+        return 0
     rows = commands(tool_input.get("command") or "") if kind == "PreToolUse" else []
     if kind == "SessionStart":  # a host that restores the session resumes it without `--name`
         agent.keep_started(event.get("session_id"), event.get("source"))
