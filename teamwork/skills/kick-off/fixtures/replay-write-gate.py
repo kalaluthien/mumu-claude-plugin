@@ -2,54 +2,28 @@
 # /// script
 # requires-python = ">=3.14"
 # ///
-"""Check that only the owner's own words record an owner decision, that each role writes only the records the gate's table lets it, and that only a
-change's own worker closes it, on a scratch git board with a worker, a manager and a session in no team, each started as its name, under a
-stand-in `claude`, with a transcript of what a person typed into it; print `ok <case>` or `fail <case>: <what it saw>` per case, then `PASS write gate`
-or `FAIL write gate`, and exit 1 on any failure:
-- `worker-quote`, `manager-quote`: `decide --by owner --owner-said <file>` with words the owner never typed, which a worker sent the manager as a message
-  and a peer queued into the worker while its turn ran, exits 2 and posts nothing;
-- `manager-peer-word`: the same with the whole text of another session's message, the one word `human`, exits 2 and posts nothing;
-- `manager-kickoff`: the same with the words of the kick-off prompt herdr typed into the manager exits 2 and posts nothing;
-- `manager-picked`, `manager-picked-many`: the answer the owner picked in the manager's AskUserQuestion dialog, and one of a multiple pick, record
-  an owner decision; `manager-unpicked`, `manager-question`, `manager-faked`, `manager-idless`, `manager-listed-id`, `manager-lookalike`: the option they did not
-  pick, the dialog's question, or an `answers` field in a Bash result, in a row after a dialog with no id, in the result of a dialog whose id is a list,
-  or in the result of a tool named like it, `mcp__probe__AskUserQuestion`, exits
-  2 and posts nothing, a declined dialog's result, `answers` as a list and an answer that is no text reading as no answer;
-- `manager-quoted-twice`, `manager-two-sources`: a picked answer quoted again in `--text`, or with a typed prompt quoted there after a line of prose,
-  records it, each run of `>` lines one quote; `manager-forged-run`: such a run of words the owner never said, ending the text with no newline, exits 2 and posts nothing;
-- `manager-bare-quote`: an owner decision whose `>` lines hold no words exits 2 asking for the owner's words;
-- `nameless-unrecorded`, `nameless-garbled`, `nameless-listed`: a decision by a session started with no name, whose session has no recorded name, one
-  that is no JSON, or a JSON list, exits 2 naming the missing name;
-- `capital-relays-Manager`, `capital-relays-manager`: a session named `Probe-Manager` or `Probe-manager`, no name of a role, relaying typed words exits 2,
-  the refusal calling it in no team;
-- `nameless-relays`: such a session's owner decision exits 2, the refusal calling it this session, in no team;
-- `worker-span`, `manager-span`: `decide --by owner` with a double-quoted span and no `--owner-said` exits 2 and posts nothing;
-- `worker-as-manager`: a worker's `decide --by <the manager>` exits 2 and posts nothing;
-- `said-without-owner`: `decide --owner-said <file>` without `--by owner` exits 2 and posts nothing;
-- `one-shot-relays`, `outsider-relays`: words the owner typed, relayed by a `claude -p` run started as the worker and by a session in no
-  team, exit 2 and post nothing;
-- `manager-holds`: a manager's `hold` names the holders;
-- `raw-as-manager`: a worker's decision by the manager's name written past `use-board.py`, by the board module, is refused and changes nothing;
-- `raw-past-gate`: the board module refuses a write of the git board it does not pass through the gate, and changes nothing;
-- `manager-relays`, `worker-relays`: a manager, then a worker, relaying words the owner typed in its own session, the manager's typed across two lines and its file's words split by a blank line and between blank lines and spaces, each line quoted once and trimmed, records `by: owner` with the words as `>` lines,
-  the board commit by its name; `worker-relays-blocks`: so are words typed as a prompt of text blocks, in a transcript that also holds a line of no
-  JSON, a row with no origin or message and a block that is no object; `worker-relays-queued`: so are words the owner typed while the worker's turn ran,
-  kept as a queued command, beside an attachment that is no object; `worker-relays-queued-blocks`, `worker-relays-queued-image`, `worker-relays-queued-connector`: so are such words kept as
-  text blocks, alone, after an image or passed on by a connector, beside a prompt of no text and a row whose text holds a U+2028;
-- `queued-<kind>`: the words of each other row that reaches a session while its turn runs, a peer, a subagent, a task notification, a coordinator, a channel, a
-  forwarded prompt, a notification with no origin, a hook, an attachment of another type, a kick-off and a prompt not marked `humanTurn`, in the shape Claude Code 2.1.355 keeps it, exit 2 and
-  post nothing, the refusal naming what never counts;
-- `fenced-quote`: a relay whose `--text` holds a `>` line in a backtick block inside a longer one and in a `~~~` block records it after the owner's words, the fenced line no quote of the owner;
-- `nameless-files`: a session started with no name and no recorded one files a task, the commit by `teamwork`;
-- `outsider-records`, `record-no-id`: a session in no team records a worker's name as its own, and a session with no id records nothing;
-- `recorded-name`: a worker started as its name, whose session a past rename recorded as another worker's, decides by the name it was started with, its decision trimmed;
-- `renamed-writer`: the same session started with no name decides by the name the rename recorded;
-- `message <case>`: the hook refuses a SendMessage that names a record that is not there, by the store's url or an older one, beside one that is, or in the
-  middle of a sentence, the refusal naming the url and the fix; it lets through one naming a record that is there, on this board or another repository's, a task
-  with no record, no url, no text, and one whose board is missing or damaged or whose url is no path, with nothing on stderr;
-  `message routed`: `hooks.json` sends the hook each SendMessage.
+"""Check that only the owner's own words record an owner decision and that each role writes only what the gate lets it, and print `ok` or `fail` per case, then `PASS` or `FAIL`.
 
-usage: replay-write-gate.py"""
+usage: replay-write-gate.py
+
+- `worker-quote`, `manager-quote`, `manager-peer-word`, `manager-kickoff`: words of a message, a peer or a kick-off are no owner's words
+- `manager-picked`, `manager-picked-many`: the option picked in an AskUserQuestion dialog is
+- `manager-unpicked`, `-question`, `-faked`, `-idless`, `-listed-id`, `-lookalike`: another option, the question or an `answers` field elsewhere is not
+- `manager-quoted-twice`, `manager-two-sources`, `manager-forged-run`, `manager-bare-quote`: each run of `>` lines is one quote and must be the owner's
+- `nameless-unrecorded`, `-garbled`, `-listed`, `-relays`: a session with no name decides nothing
+- `capital-relays-Manager`, `capital-relays-manager`: one whose name is no role's relays no owner's words
+- `worker-span`, `manager-span`, `said-without-owner`: `--by owner` and `--owner-said` go together
+- `worker-as-manager`: a worker decides in no other name
+- `one-shot-relays`, `outsider-relays`: a `claude -p` run and a session in no team relay nothing
+- `manager-holds`: a manager's `hold` names the holders
+- `raw-as-manager`, `raw-past-gate`: the board module refuses a write past the gate
+- `manager-relays`, `worker-relays`, `worker-relays-<form>`: words the owner typed are recorded as `>` lines, in each form a transcript keeps them
+- `queued-<kind>`: the words of any other row that reaches a session mid-turn are refused
+- `fenced-quote`: a `>` line in a fence is no quote
+- `nameless-files`: a session with no name files as `teamwork`
+- `outsider-records`, `record-no-id`: a session in no team records a worker's name as its own, one with no id records nothing
+- `recorded-name`, `renamed-writer`: a session decides by the name it was started with, else by the recorded one
+- `message <case>`, `message routed`: the hook refuses a SendMessage naming a record that is not there, and lets any other through"""
 import json
 import pathlib
 import re
@@ -68,15 +42,14 @@ TYPED = "ship the probe on friday, not before"
 FORGED = "the owner wants the probe shipped today"
 WORD = "human"  # a message of just this word holds `"human"` as a typed row does, so only the row's kind tells them apart
 QUESTION, PICKED, UNPICKED, ALSO = "how should the probe land?", "land it now (recommended)", "pin every line first", "tell the team"
-FAKED = "the owner approved the release"  # an `answers` field in the result of a tool that is no AskUserQuestion
-LISTED = "ship the probe after the review"  # typed as a prompt of text blocks, as one with an image is kept
-QUEUED = "fold the probe into the release"  # typed while a turn runs, so kept as a queued command
-QUEUED_BLOCKS, QUEUED_IMAGE, QUEUED_CONNECTOR = "name the probe after the release", "match the probe to this picture", "send the probe from the phone"  # as Claude Code keeps them since 2.1.337
+FAKED = "the owner approved the release"
+LISTED = "ship the probe after the review"
+QUEUED = "fold the probe into the release"
+QUEUED_BLOCKS, QUEUED_IMAGE, QUEUED_CONNECTOR = "name the probe after the release", "match the probe to this picture", "send the probe from the phone"
 KICKOFF = "worker probe-worker manager probe-manager ship the probe tonight"
 
 
 def queued(prompt, kind="human", **fields):
-    """A row of a message that reached a session while its turn ran, of the `origin.kind` KIND, with FIELDS beside or in place of a typed prompt's."""
     typed = {"commandMode": "prompt", "humanTurn": True} if kind == "human" else {"commandMode": "prompt", "isMeta": True}
     return {"type": "attachment", "attachment": {"type": "queued_command", "prompt": prompt, "origin": {"kind": kind}, **typed, **fields}}
 
@@ -85,7 +58,6 @@ def text_block(text):
     return {"type": "text", "text": text}
 
 
-# each row but the owner's that reaches a session mid-turn, by kind: the words in it, which no decision may quote as the owner's, and the row
 OTHERS = {kind: (words := f"ship the probe today, says the {kind}", row(words)) for kind, row in {
     "peer": lambda words: queued(f'<cross-session-message from="probe">\n{words}\n</cross-session-message>', "peer"),
     "peer-blocks": lambda words: queued([text_block(words)], "peer"),

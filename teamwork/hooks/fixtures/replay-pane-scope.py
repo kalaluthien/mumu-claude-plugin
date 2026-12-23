@@ -2,11 +2,12 @@
 # /// script
 # requires-python = ">=3.14"
 # ///
-"""Run `route-event.py rows <project> --json --pane` on a sandbox board with a held task at the repository root and one in `sub/`: the root
-project's pane lists and counts both, each with its worker; the `sub` project's pane lists and counts its own task alone.
-Prints `ok <case>` or `fail <case>: <what it saw>` per case, then `PASS pane scope` or `FAIL pane scope`; exit 1 on any failure.
+"""Check which tasks the pane of a root project and of a sub-folder's project lists and counts.
 
-usage: replay-pane-scope.py"""
+usage: replay-pane-scope.py
+
+- root-lists-all: the root's pane shows both tasks
+- folder-keeps-view: the folder's pane shows its own alone"""
 import json
 import pathlib
 import sys

@@ -2,25 +2,20 @@
 # /// script
 # requires-python = ">=3.14"
 # ///
-"""Run `run-criteria.py sweep` on a temporary git repository whose change touches two text files, a file of two hunks and a Markdown document.
-Print `ok <case>` or `fail <case>: <detail>` per case, then `PASS` or `FAIL`, and exit 1 on any failure:
-- `one-needed`: a check that needs only `a.txt` names each hunk of `b.txt` unneeded and exits 1, the Markdown hunk not named;
-- `both-needed`: a check that needs every file and both hunks of `two.txt` names none and exits 0;
-- `hunk-alone`: a check that reads only the start of `two.txt`, so needs its first hunk only, names its second hunk alone, as reverted alone after the whole file's revert was needed;
-- `since`: `--since` the commit before the last, which changed `b.txt` alone, sweeps only its hunk;
-- `paid`: a check saying `paid: 1`, spent by its run at the head, leaves each revert to be named `not swept by 1`, exit 0;
-- `fails-at-head`: a check that fails at the head prints `1: fails at the head, not swept`;
-- `unclear-revert`: a check whose `slot:` command passes at the head but fails once `b.txt` is reverted names that hunk `not swept by 1`, never unneeded;
-- `table-same`: `run` prints the criteria table alone, its five columns and no hunk line;
-- `killed`: a sweep sent SIGTERM while a revert's check sleeps exits 143 within 30 s, its check killed, and leaves no `run-criteria-*` folder in its
-  temporary folder, one a dead run left there removed at its start;
-- `base-last-fail`: `base` of a check printing a note line, then `FAIL` on the base, reads `base ok`;
-- `cargo-target`: a sweep with `CARGO_TARGET_DIR` set runs each check in its clone with it unset, so a check needing it unset names `b.txt`'s hunk unneeded;
-- `moved-checkout`: `run` called in a worktree with `--repository` naming the main checkout says on stderr that its checks run in the main checkout;
-- `mise-trust`: with `mise` installed, a repository whose `mise.toml` mise must trust makes a check running `mise` sweep `b.txt`'s hunk as unneeded, an
-  existing `MISE_TRUSTED_CONFIG_PATHS` entry kept, and `base` read `base ok`, else it prints a `skip` line.
+"""Run `run-criteria.py sweep`, `run` and `base` on a temporary repository, and print `ok` or `fail` per case, then `PASS` or `FAIL`.
 
-usage: replay-hunk-revert.py"""
+usage: replay-hunk-revert.py
+
+- `one-needed`, `both-needed`, `hunk-alone`: a sweep names each hunk no check needs, a Markdown one never
+- `since`: `--since` sweeps only later hunks
+- `paid`, `unclear-revert`: a hunk whose check may not run or lost its slot reads `not swept`, never unneeded
+- `fails-at-head`: a check that fails at the head is not swept
+- `table-same`: `run` prints the criteria table alone
+- `killed`: SIGTERM ends a sweep, its check and its folders
+- `base-last-fail`: `base` reads the last line of a check
+- `cargo-target`: a sweep's check gets no `CARGO_TARGET_DIR`
+- `moved-checkout`: `run` says when its checks run in another checkout
+- `mise-trust`: a check can run `mise` in its clone"""
 import os
 import pathlib
 import shutil
@@ -129,7 +124,7 @@ def killed(cases, sandbox, folder):
     while not (marker.exists() and marker.read_text().strip()) and time.monotonic() < end:
         time.sleep(0.05)
     held = [path.name for path in temporary.iterdir()]
-    for name in held:  # the run itself, named in its folder, since the stand-in `claude` above it would not pass the signal on
+    for name in held:  # the run itself, since the stand-in `claude` above it would not pass the signal on
         os.kill(int(name.split("-")[3]), signal.SIGTERM)
     try:
         code = process.wait(timeout=30)

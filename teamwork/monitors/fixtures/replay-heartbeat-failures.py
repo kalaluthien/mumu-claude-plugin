@@ -2,25 +2,20 @@
 # /// script
 # requires-python = ">=3.14"
 # ///
-"""Run the heartbeat `print-team-gaps.py` and the SessionStart hook on a sandbox repository with a git board and the fake herdr, through stand-in `herdr` and `git`
-commands that fail while a flag file exists, and print `ok <case>` or `fail <case>: <what it saw>` per case, then `PASS heartbeat failures` or `FAIL heartbeat failures`; exit 1 on any failure:
-- `host-fail`: while `herdr agent list` fails for several polls, a manager's heartbeat prints nothing and asks herdr at most once a poll period, and its route line and a `done` worker's idle line, shown before, are not printed again after;
-- `one-fail`: after each of several single failed `herdr agent list` calls, whose next call works, the lines shown before are kept, not printed again;
-- `error`: while git fails to read the board's tree, the heartbeat prints one `error heartbeat:` line however many polls fail, then routes a task filed after git works again;
-- `session-error`: while `herdr agent list` gives agents that are no objects, so reading the sessions raises, the heartbeat prints one `error heartbeat:` line however many
-  polls fail and keeps running, then routes a task filed after the list is whole again;
-- `no-repository`: a manager's heartbeat run outside a repository prints nothing;
-- `start-role`: SessionStart prints a manager's role line and its gaps, the role line and one `error gaps:` line when the gap read fails, and the role line alone outside a repository;
-- `manager-gone`: a worker's heartbeat prints one `manager gone` line each time no manager lives in its workspace, none while only the successor `-manager-next` and a nameless pane live, a manager in another workspace not counting,
-  and a session with no team role prints none; no heartbeat prints an `error` line, and the worker, which holds nothing, gets one `holds nothing` line;
-- `sub-folder question`: the heartbeat of a manager at the repository root prints one `answer`, `feed` and `route` line each for tasks filed in a sub-folder, owner question included, and no `superseded twice` line, as `decide` refuses a second supersede,
-  though the folder's own manager watches a worker, and no `route` line for a sub-folder task held by that manager's worker or by a tab of its workspace, but one for a root task its worker holds; the folder's manager prints its own tasks' lines, a `route` line for one held outside its workspace included, and none of the root's, its idle worker holding a root task;
-- `folder rebalance`: of two tasks that each wait on another only for a file both change, one pair at the root and one in a sub-folder, the sub-folder's manager prints a `rebalance` line for its own alone, the root's manager for both, and a worker's queue of waiting tasks names the sub-folder's alone to that manager;
-- `session-killed`: a heartbeat whose `claude` is killed ends by itself, and one that may not signal its living `claude` polls on (`session-unsignalled`);
+"""Run the heartbeat and the SessionStart hook on a sandbox team, first while `herdr` or `git` fails, and print `ok` or `fail` per case, then `PASS` or `FAIL`.
 
-Each group of cases runs at once in a sandbox of its own, a process each, so the longest group alone sets the wall time; then it prints `PASS` or `FAIL`, each failing group's last lines and `FAIL <group>` before it.
+usage: replay-heartbeat-failures.py [--case <group>]   (a group: host, start-role, manager-gone, sub-folder, session-killed)
 
-usage: replay-heartbeat-failures.py [--case <group>]   (a group: host, start-role, manager-gone, sub-folder, session-killed)"""
+- `host-fail`: a herdr that fails for several polls is asked once a period, and no line shown before comes again
+- `one-fail`: single failed lists bring no line again
+- `error`: a board git cannot read prints one `error heartbeat:` line, then the heartbeat goes on
+- `session-error`: so does a session list of no objects
+- `no-repository`: a heartbeat outside a repository prints nothing
+- `start-role`: SessionStart prints the role line whatever the gap read does
+- `manager-gone`: a worker hears once each time no manager lives in its workspace
+- `sub-folder question`: a root's manager and a sub-folder's manager each get only the lines that are theirs
+- `folder rebalance`: a sub-folder's manager gets its own `rebalance` lines alone, the root's manager those of both
+- `session-killed`, `session-unsignalled`: a heartbeat ends with its killed `claude`, and polls on beside a living one it may not signal"""
 import json
 import os
 import pathlib
@@ -37,15 +32,13 @@ import replay_probe  # noqa: E402
 import shell  # noqa: E402
 
 USE_BOARD = ROOT / "skills" / "kick-off" / "scripts" / "use-board.py"
-POLLS = 2000  # far more than the cases take, also on a loaded machine where one ran past 400, so the monitor still polls when a case ends
-FAILED_POLLS = 8  # polls the host or git fails for, each of which would print a line a failure wrongly makes
-ONE_OFF_FAILURES = 6  # single failed lists, each landing on whichever list the monitor makes next
+POLLS = 2000  # one case ran past 400 on a loaded machine
+FAILED_POLLS = 8
+ONE_OFF_FAILURES = 6
 
 
 def stand_ins(sandbox, work):
-    """(the herdr flag, the alternate flag, the one-off flag, the git flag, the garbled flag, the misnamed flag): files whose presence makes `herdr agent list`, or two in
-    a row of every five, or the next one alone, or git's tree reads, fail as a host or repository fault does, or `herdr agent list` print agents that are no objects, or add
-    an agent whose name is no string to the manager's workspace."""
+    """The flag files that make `herdr agent list` fail (always, two in five, once), git's tree reads fail, the list hold no objects, or an agent's name be no string."""
     herdr_flag, alternate_flag, once_flag, git_flag = work / "herdr-off", work / "herdr-alternate", work / "herdr-once", work / "git-off"
     garbled_flag, misnamed_flag = work / "herdr-garbled", work / "herdr-misnamed"
     replay_probe.write_text(sandbox.bin, "herdr", f'''#!/bin/sh
@@ -64,8 +57,7 @@ exec "{replay_probe.FAKE_HERDR / "herdr"}" "$@"
 
 
 def wait(live, polls, seen):
-    """Whether the monitor still runs once SEEN came true and then the wall time of POLLS polls at its period passed, since a failed list leaves no call in the
-    fake herdr's log to count, and a monitor slow to start under load would otherwise meet no fault at all."""
+    # SEEN first, since a slow monitor would meet no fault; then a sleep, since a failed list leaves no call to count
     shown = live.until(seen)
     time.sleep(polls * 0.1 + 0.5)
     return shown and live.process.poll() is None
@@ -79,14 +71,11 @@ MANAGER, WORKER = replay_probe.agent("x-manager", 1, "working"), replay_probe.ag
 
 
 class Team:
-    """A sandbox in WORK whose workspace holds a working manager of project x, a working worker and a `done` one, its fault flags as `stand_ins` names them,
-    a task body, and one task `first` filed for that manager, whose `route` line, beside the done worker's `idle` line, its heartbeat prints."""
-
     def __init__(self, work):
         self.sandbox = replay_probe.Sandbox(work, [MANAGER, WORKER, replay_probe.agent("d-worker", 6, "done")])
         self.flags = stand_ins(self.sandbox, work)
         self.body = replay_probe.write_text(work, "body.md", "Probe the heartbeat.\n")
-        (self.sandbox.repository / "x").mkdir()  # the scope of a task filed for the manager of project x
+        (self.sandbox.repository / "x").mkdir()
         self.first = self.file("Probe an unrouted task")
         self.route, self.idle = f"route #{self.first} ", "idle d-worker: holds nothing open"
 
@@ -108,7 +97,6 @@ def host(cases):
             calls, spent = herdr_flag.read_text().count("x"), time.monotonic() - began
             herdr_flag.unlink()
             after = live.polls(3) and live.text()
-            # a poll whose list failed still waits its period, so a failing host is not asked again at once
             cases.step("host-fail", shown and during == before and after and after.count(route) == 1 and after.count(idle) == 1 and after == before and calls <= spent / 0.1 + 2,
                        f"route and idle shown: {shown}; while herdr failed it printed {(during or "")[len(before):]!r} in {calls} lists over {spent:.1f} s;"
                        f" after: {(after or '')[len(before):]!r}")
@@ -179,7 +167,7 @@ def manager_gone(cases):
                                   and all(monitor.polls(3) for monitor in live.values()))
 
             calm = gone_lines(all(monitor.polls(3) for monitor in live.values()))
-            nameless = {**replay_probe.agent("shell", 7), "name": None}  # herdr lists a pane no session named with no name
+            nameless = {**replay_probe.agent("shell", 7), "name": None}
             sandbox.herdr([nameless, replay_probe.agent("x-manager-next", 1, "working"), worker, plain, elsewhere])
             successor = gone_lines(all(monitor.polls(3) for monitor in live.values()))
             first = left(1)
@@ -235,14 +223,13 @@ def sub_folder(cases):
         def decide(*more):
             return sandbox.python(USE_BOARD, "decide", busy, "--decision", "probe", *more, pane="w3:p9", **sandbox.decider("probe-manager")[0]).stdout.strip()
 
-        sandbox.herdr([replay_probe.agent("probe-manager", 9, "working", workspace="w3")])  # a decision is written only by a named session
+        sandbox.herdr([replay_probe.agent("probe-manager", 9, "working", workspace="w3")])
         target = decide()
         twice = [decide("--supersedes", target) for _ in range(2)]
         keys = (f"answer #{asked}:", f"question #{owned} ", f"feed #{asked} ", f"route #{loose} ", "superseded twice ", f"route #{rooted} ", f"route #{busy} ", "error ", f"route #{asked} ", f"route #{far} ", f"route #{starting} ", f"idle i-worker: holds #{far};",
                 f"rebalance #{outside} ", f"rebalance #{inside} ", f"rebalance t-worker holds {' '.join(f'#{number}' for number in queued[::-1])}, ")
 
         def heard(pane, log):
-            """The count of each of KEYS in PANE's lines."""
             with sandbox.monitor(pane, POLLS, work / log) as live:
                 live.polls(2)
                 sandbox.python(USE_BOARD, "comment", asked, "--reported", f"probe {log}", pane="w3:p9")
@@ -252,7 +239,7 @@ def sub_folder(cases):
 
         sandbox.herdr([boss, helper, folder, crew, resting])
         state = sandbox.herdr_state()
-        state["tabs"].append({"tab_id": "w4:t13", "workspace_id": "w4", "label": "u-worker"})  # a started worker's tab, before its agent is live
+        state["tabs"].append({"tab_id": "w4:t13", "workspace_id": "w4", "label": "u-worker"})
         sandbox.state.write_text(json.dumps(state))
         with replay_probe.ClaudeProcess(sandbox, "starting", "--name", "u-worker"):
             above, below = heard("w3:p8", "root.log"), heard("w4:p10", "folder.log")
@@ -262,12 +249,11 @@ def sub_folder(cases):
 
 
 def session_killed(cases):
-    """The monitor in a process group of its own, as Claude Code starts it, outlives a kill of its `claude` alone unless it looks for it."""
     with replay_probe.scratch("heartbeat-killed-") as work:
         sandbox, pid = replay_probe.Sandbox(work, [MANAGER, WORKER]), work / "pid"
         own_group = "import os, sys; os.setpgid(0, 0); os.execv(sys.argv[1], sys.argv[1:])"
         monitor = shlex.join([sys.executable, "-c", own_group, sys.executable, str(replay_probe.MONITOR), "--polls", str(POLLS)])
-        claude = sandbox.start(["/bin/sh", "-c", "exit"], work / "stand-in.log")  # makes the stand-in
+        claude = sandbox.start(["/bin/sh", "-c", "exit"], work / "stand-in.log")
         claude.wait()
         claude = replay_probe.Group([str(work / "stand-in" / "claude"), "-c", f"{monitor} & echo $! > {pid}; wait"], cwd=sandbox.repository,
                                     env={**sandbox.environment, "HERDR_PANE_ID": "w1:p1", "TEAMWORK_MONITOR_POLL": "0.1"}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

@@ -2,20 +2,13 @@
 # /// script
 # requires-python = ">=3.14"
 # ///
-"""File a root and a task, make the task the root's part by a body edit and the root wait on it by `depend`, set holders, ask by BLOCKED, answer by DECIDED, edit the
-body and resolve the task, which closes the root and then refuses a `hold` naming a holder, then retitle and reopen the root, add a follow-up part to it and resolve that, which closes the root again, file one more task and stop it,
-writing only through use-board.py, and print after each step a `step <name>` line, the head of `use-board.py read` for each task it filed and the board `route-event.py rows` draws, numbers and urls replaced
-by names, then each task's stored `state`, one of open, completed and stopped, so a change that moves the protocol shows in the text.
-The board is a scratch repository whose holder is a live session of the fake herdr.
-Then it runs the parked cases on a board of their own, printing `ok <case>` or `fail <case>: <what it saw>` per case, then `PASS` or `FAIL`; exit 1 on any fail.
-- parked-task-owner: a task the owner parked, by `decide --by owner --holders owner`, reads as held by the owner and waiting on their word, in `use-board.py read`
-  and the pane's rows, counted as parked and as no other; the owner's word to start leaves it with no holder. `hold` and a `decide` by another
-  refuse to unpark it or to name `owner` beside a worker. While a question to the owner is open it reads as that question; the answer that keeps it parked
-  prints no `start` line for its closed asker, one that frees it does, a live asker gets none
-- parked-task-orange: the pane draws that row's mark and number, and the count of parked tasks, in orange, which it draws on no other task's text
+"""Take a root and its parts through every write of `use-board.py`, and print after each step the head of `read` and the pane's rows, numbers and urls replaced by names.
 
 usage: replay-board-scenario.py [parked-task-owner | parked-task-orange]
-With a case name, only that case runs."""
+
+Then the parked cases print `ok` or `fail` each, then `PASS` or `FAIL`; with a case name only that one runs.
+- parked-task-owner: a task the owner parked waits on their word alone, and only that word unparks it
+- parked-task-orange: the pane draws that row's mark, number and count in orange, and no other text"""
 import json
 import pathlib
 import re
@@ -27,7 +20,7 @@ LIST = HERE.parents[2] / "hooks" / "route-event.py"
 sys.path.insert(0, str(HERE.parents[2] / "lib"))
 import replay_probe  # noqa: E402
 
-names = {}  # the number each task got, by the name the output uses
+names = {}
 
 
 def use(*argv, **options):
@@ -38,7 +31,6 @@ def use(*argv, **options):
 
 
 def wrote(verb, name, *argv):
-    """Runs a write verb on task NAME and exits when it does not print that task's url, as every write does."""
     out = use(verb, number(name), *argv)
     if not out.endswith(f"/{number(name)}"):
         sys.exit(f"replay-board-scenario: use-board.py {verb} printed {out!r}, not the url of #{number(name)}")
@@ -57,7 +49,6 @@ def number(name):
 
 
 def plain(out):
-    """OUT with each url one word and each task number its name."""
     return re.sub(r"(#|parent: )(\d+)", lambda match: match.group(1) + names.get(int(match.group(2)), match.group(2)), re.sub(r"(?:https|(?:git\+)?file)://\S+", "<url>", out))
 
 
@@ -77,7 +68,6 @@ def body_of(name):
 
 
 def link(name, added, why):
-    """Appends ADDED to NAME's body through `use-board.py edit`, the one way a part is linked."""
     use("edit", number(name), "--body", text(f"{name}-link.md", body_of(name).rstrip("\n") + "\n" + added), "--reason", why, "--base", sha_of(name))
 
 

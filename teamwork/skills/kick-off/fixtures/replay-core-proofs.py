@@ -2,19 +2,14 @@
 # /// script
 # requires-python = ">=3.14"
 # ///
-"""Check the Lean 4 model of teamwork's core in `core-proofs/`: it builds with no `sorry` or `axiom`, its ledger gives every row a status,
-and every trace replays alike through the Lean `replay` and through the Python core; prints `ok <case>` or `fail <case>: <detail>` per case,
-then `PASS` or `FAIL`, and exits 1 on a failure.
+"""Check the Lean 4 model of teamwork's core in `core-proofs/` against the Python core, and print `ok` or `fail` per case, then `PASS` or `FAIL`.
 
 usage: replay-core-proofs.py [build] [ledger] [replay]
-- build: `lake build` of core-proofs succeeds, its build kept in core-proofs/.lake, and no `.lean` source holds `sorry` or `axiom`
-- ledger: every row of core-proofs/ledger.md ends with `proved:`, `case:`, `violated:` or `out of scope:`, and each theorem a `proved:` or
-  `violated:` names in backticks is a theorem of the sources
-- replay: each trace in core-proofs/traces/, past events picked so that each kind and refusal shows as it first did, with cascade.jsonl a past tree cut short, then the board and the change records of the checkout this runs in, read from the two refs of
-  its `.git/teamwork/store.git` as model events, replays through the Lean `replay` and through model.py and rules.py; the `final` and `breaks`
-  lines and the refusals both compute must agree, and a disagreement prints the trace and both results
-With no case it runs all three. It needs `lake` from elan on PATH, and finds elan's home from that `lake` when HOME is not the owner's.
-Standard library only, Python 3.14."""
+
+- build: the model builds, with no `sorry` or `axiom`
+- ledger: every row of `ledger.md` has a status, and each theorem it names exists
+- replay: each trace in `traces/`, then this checkout's own board and changes, gets the same states, breaks and refusals from Lean and from Python
+With no case it runs all three. It needs `lake` from elan on PATH."""
 
 import collections
 import datetime
@@ -42,9 +37,6 @@ NAMED = re.compile(r"(proved|violated):([^;|]*)")
 THEOREM = re.compile(r"^\s*theorem\s+([A-Za-z_][\w'.]*)", re.M)
 FORBIDDEN = re.compile(r"\b(sorry|axiom)\b")
 WRITER_KINDS = ("resolve", "reopen", "comment", "change", "verdict", "merge", "abandon", "start", "close", "merge_call")  # the events whose refusals the Python core also computes
-
-
-# ---------------------------------------------------------------- build
 
 
 def lake():
@@ -76,15 +68,11 @@ def check_build():
     return None
 
 
-# ---------------------------------------------------------------- ledger
-
-
 def theorems():
     return {name for path in PACKAGE.rglob("*.lean") if ".lake" not in path.parts for name in THEOREM.findall(path.read_text())}
 
 
 def ledger_rows():
-    """Each table row and each numbered finding of the ledger, as (its id, its text)."""
     rows = []
     for line in LEDGER.read_text().splitlines():
         cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
@@ -109,8 +97,6 @@ def check_ledger():
                     faults.append(f"{row} names `{name}`, which is no theorem")
     return "; ".join(faults[:8]) + (f" and {len(faults) - 8} more" if len(faults) > 8 else "") if faults else None
 
-
-# ---------------------------------------------------------------- the live board and changes, as extract-traces.py reads them
 
 REF, CHANGES = "refs/teamwork-blackboard", "refs/teamwork-changes"
 KEYWORD = re.compile(r"^(BLOCKED|DECIDED|REPORTED):")
@@ -253,7 +239,6 @@ def comment_event(text, path):
 
 
 def board_trace(common):
-    """extract-traces.py's board events: filed, comment, state, depends, body and migrated_state, each with its commit's seq and author."""
     commits = git(common, "rev-list", "--reverse", REF).decode().split()
     meta = {}
     for line in git(common, "log", "--format=%H%x00%an%x00%aI", REF).decode().splitlines():
@@ -335,7 +320,6 @@ def cited(entry):
 
 
 def change_trace(common, store):
-    """extract-traces.py's change events: filed, verdict, merged or abandoned, the `Teamwork-Merge:` commit that landed it, and the record's state."""
     merges, entries = collections.defaultdict(list), []
     kept = subprocess.run(["git", f"--git-dir={store}", "ls-tree", "--format=%(objectname)", CHANGES], capture_output=True, text=True).stdout.split()
     for text in blobs(store, kept).values() if kept else ():
@@ -383,9 +367,6 @@ def live_events():
     return normalize(board_trace(store), change_trace(common, store), []), None
 
 
-# ---------------------------------------------------------------- raw traces as model events, every name, branch and sha made a token
-
-
 class Tokens:
     """Stand-ins that keep what the model reads of a name: its form and role, `owns` between a name and a branch, and sha equality."""
 
@@ -415,7 +396,7 @@ class Tokens:
             mark = f"w{len(self.branches) + 1}"
             owner = next((name for name in self.names if last == name or last.startswith(name + "-")), None)
             before = next((name for name in self.names if last.endswith("-" + name)), None)
-            self.namer[text] = self.name(owner or before or "")  # the session a branch names filed and merged its change
+            self.namer[text] = self.name(owner or before or "")
             if owner:
                 self.branches[text] = head + self.name(owner) + ("" if last == owner else f"-{mark}")
             elif before:
@@ -440,8 +421,7 @@ def depth(number, parent):
 
 
 def board_events(raw, tokens):
-    """The board's raw events as (time, model event), a commit's state events ordered as its cascade runs: a part before the parent it completes,
-    and the commits' times never running back, so the board keeps its commit order."""
+    """The board's raw events as (time, model event): a part before the parent it completes, as a commit's cascade runs, and times never running back."""
     out, parts, by_seq, clock = [], {}, collections.defaultdict(list), ""
     for event in raw:
         by_seq[event["seq"]].append(event)
@@ -491,7 +471,6 @@ def board_events(raw, tokens):
 
 
 def change_events(raw, tokens):
-    """The change records' raw events as (time, model event), each change's times never running back."""
     out, named, clock, branches, cites = [], {}, {}, {}, {}
     for event in raw:
         if event["event"] == "merge_commit":
@@ -519,7 +498,6 @@ def change_events(raw, tokens):
 
 
 def session_events(raw, tokens):
-    """Each named session's first sight, and the starts, closes and merges its calls made that exited 0, outside a scratch repository."""
     out, seen, clock = [], set(), {}
     for event in raw:
         name = event.get("name")
@@ -551,8 +529,7 @@ def moment(text):
 
 
 def normalize(board, changes, sessions):
-    """BOARD, CHANGES and SESSIONS, raw events as extract-traces.py writes them, as one ordered stream of model events: each source keeps its own
-    order, and the sources interleave by time, a board commit first at a tie."""
+    """BOARD, CHANGES and SESSIONS as one stream by time, each source in its own order, a board commit first at a tie."""
     names = {event.get(key) for event in board for key in ("committer", "author", "by")}
     names |= {name for event in board for name in event.get("holders") or [] if isinstance(name, str)}
     names |= {event.get("name") for event in sessions} | {call.get(key) for event in sessions for call in event.get("calls", []) for key in ("name", "manager")}
@@ -561,19 +538,12 @@ def normalize(board, changes, sessions):
              for k, (at, event) in enumerate(pairs)]
     cites = {event["change"]: event["cites"] for _, _, _, event in timed if event["e"] == "change"}
     for _, _, _, event in timed:
-        if event["e"] == "merge_call":  # the tasks the change cites, whose holder may merge it too
+        if event["e"] == "merge_call":
             event["cites"] = cites.get(event["change"], [])
     return [event for _, _, _, event in sorted(timed, key=lambda item: item[:3])]
 
 
-# ---------------------------------------------------------------- the Python core's replay
-
-
 class Mirror:
-    """The same model events through model.py and rules.py: a comment's refusals by `rules.write_refusals`, `model.decision_refusals` and the park
-    rule over `model.status`, a merge's by `rules.approved` and `rules.sent_back_after`, an abandon's by `rules.write_refusals`, a task's final
-    state by `model.status` and `model.open_questions`; a task's state follows the board's records as written."""
-
     def __init__(self):
         self.tasks, self.changes, self.sessions, self.lines = {}, {}, {}, []
         self.seq, self.moved, self.refs = None, set(), {}  # refs: each trace comment's ref to the model's, which a close's hold comments shift
@@ -583,7 +553,6 @@ class Mirror:
         return {"number": number, "state": task["state"], "body": None, "comments": task["comments"], "parent": (parents or {}).get(number)}
 
     def views(self):
-        """Every task as `model.decision_refusals` reads a tree, each with the first task whose body names it as its parent."""
         parents = {}
         for owner, task in sorted(self.tasks.items(), reverse=True):
             parents.update({part: owner for part in task["parts"]})
@@ -635,8 +604,7 @@ class Mirror:
         entry.update(state="MERGED", landed=head)
 
     def move(self, label, event):
-        """A resolve or reopen: refused on a closed task, or completing one with a part not closed as completed by `model.completed`, unless an
-        earlier write of its commit already moved it there."""
+        """A resolve or reopen; a resolve the rules refuse passes when an earlier write of its commit already moved the task there."""
         number, target = event["task"], event.get("to", "open")
         task = self.tasks.get(number)
         if task is None:
@@ -712,7 +680,7 @@ class Mirror:
             if event["by"] != name and not event["force"] and any(model.open_questions(self.view(number)) for number in held) or event.get("live"):
                 return self.lines.append(f"refuse {label}")  # `live`: the session outlasted the wait, so nothing closed
             self.sessions[name] = "closed"
-            for number in held:  # the close drops its name from each open task it holds, by a hold comment
+            for number in held:
                 comments = self.tasks[number]["comments"]
                 names = [one for one in model.holder_values(self.view(number))[-1] if one != name]
                 comments.append({"kind": "event", "fields": {"holders": names}, "author": event["by"], "created": "", "ref": f"{number}#comment-{len(comments) + 1}",
@@ -746,7 +714,6 @@ def python_lines(events):
 
 
 def comparable(lines):
-    """The lines both sides compute: each `final`, each `breaks` label and rule, and each refusal of an event the Python core also gates."""
     kept = collections.Counter()
     for line in lines:
         if line.startswith("final "):
@@ -766,7 +733,6 @@ def lean_lines(events):
 
 
 def replay_one(name, events):
-    """(a summary, the disagreement) of one trace."""
     lean, python = lean_lines(events), python_lines(events)
     left, right = comparable(lean), comparable(python)
     refused = collections.Counter(line.split()[2] for line in lean if line.startswith("refuse "))

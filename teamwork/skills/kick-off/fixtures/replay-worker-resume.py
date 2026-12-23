@@ -2,23 +2,17 @@
 # /// script
 # requires-python = ">=3.14"
 # ///
-"""Replay a worker's long wait on the owner, on a scratch repository with a git board and the fake herdr, the real heartbeat run as the worker and as
-its manager, and print `ok <case>` or `fail <case>: <what it saw>` per case, then `PASS worker resume` or `FAIL worker resume`; exit 1 on any failure:
-- `none`: a worker holding nothing gets no `close` line and no `error` line once TEAMWORK_CLOSE_WAIT_SECONDS is a second;
-- `default`: a worker whose one held task holds its question to the owner, asked a moment ago, gets no `close` line under the default wait of an hour;
-- `close`: the same worker, its task holding a second question to the owner asked later, gets one `close` line naming that task and the time of the first
-  question once TEAMWORK_CLOSE_WAIT_SECONDS is shorter than the wait;
-- `busy`: the same worker also holding an open task with no question gets none;
-- `manager`: the same worker also holding a task whose open question asks the manager gets none, and no `error` line;
-- `held`: the manager's heartbeat, which watches while another worker lives, prints no `route` line for the task while the owner's answer is due, though no
-  live worker holds it;
-- `start`: the owner's answer, recorded once the worker has closed, prints a `start` line naming the task and its asker, and a `read --as worker` of the
-  task shows that answer and the worker's last report;
-- `unlisted`: the same answer recorded while herdr gives no list, as outside herdr, prints no `start` line and exits 0;
-- `empty`: the same answer recorded while herdr lists no session, the asker among them, prints the `start` line;
-- `live`: the same answer to a question whose asker is still live prints no `start` line.
+"""Replay a worker's long wait on the owner through the real heartbeat, and print `ok` or `fail` per case, then `PASS` or `FAIL`.
 
-usage: replay-worker-resume.py"""
+usage: replay-worker-resume.py
+
+- `none`: a worker holding nothing gets no `close` line
+- `default`: nor does one whose question was asked a moment ago
+- `close`: one whose question waits past the limit gets one, by its first question
+- `busy`, `manager`: not while it holds a task with no question, or a question to its manager
+- `held`: its manager gets no `route` line for the task while the answer is due
+- `start`: the answer to a closed worker prints `start`, and its task shows the answer and its last report
+- `unlisted`, `empty`, `live`: with no list from herdr there is no `start` line, with an empty one there is, with a live asker there is none"""
 import sys
 import time
 
@@ -30,8 +24,8 @@ import model  # noqa: E402
 import replay_probe  # noqa: E402
 
 USE_BOARD = ROOT / "skills" / "kick-off" / "scripts" / "use-board.py"
-POLLS = 2000  # far more than the cases take, so the monitor still polls when a case ends
-WAIT = 1  # seconds of the close wait, shorter than the polls a case watches
+POLLS = 2000
+WAIT = 1  # shorter than the polls a case watches, or `busy` and `manager` pass with nothing tried
 
 
 def main(args):
@@ -45,7 +39,7 @@ def main(args):
     with replay_probe.scratch("worker-resume-") as work:
         manager, worker = replay_probe.agent("r-manager", 1, "working"), replay_probe.agent("r-worker", 2, "working")
         sandbox = replay_probe.Sandbox(work, [manager, worker])
-        (sandbox.repository / "r").mkdir()  # the project folder of r-manager, which each filed task names as its scope
+        (sandbox.repository / "r").mkdir()
 
         def run(pane, *argv, **options):
             return sandbox.python(USE_BOARD, *argv, pane=pane, **options)
@@ -69,7 +63,6 @@ def main(args):
             return [line for line in live.text().splitlines() if line.startswith(verb)]
 
         def watch(log, polls):
-            """The close and error lines of the worker's heartbeat over POLLS polls with a close wait of WAIT."""
             with sandbox.monitor("w1:p2", POLLS, work / log, TEAMWORK_CLOSE_WAIT_SECONDS=WAIT) as live:
                 live.until(lambda: live.lists() >= polls)
                 return lines(live, "close ") + lines(live, "error ")

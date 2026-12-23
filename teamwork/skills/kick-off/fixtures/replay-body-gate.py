@@ -2,25 +2,18 @@
 # /// script
 # requires-python = ">=3.14"
 # ///
-"""Check that `use-board.py file` and `edit` refuse a body `run-criteria.py lint` refuses, on a scratch git board, and print `ok <case>` or `fail <case>: <what it saw>` per case, then `PASS` or `FAIL`, and exit 1 on any failure:
-- `file <row>`, `edit <row>`: for each row of BAD, a filing of the bad body, and an edit of a filed task to it, exits 2 naming the row's message
-  and leaves the board ref where it was;
-- `warned`: a filing of a body whose criterion names no `covers:`, and an edit of a filed task to it, exits 0, stores it and prints the `no covers` advice on
-  stderr, while the same body with a label for a criterion name is refused and stored nowhere; the lint exits 0 on the first and 1 on the second,
-  whose only other defect is a `write:` line;
-- `caps`: `use-board.py --help` and a call it cannot read state the Plain words caps by the numbers the write path refuses by, and a filing whose
-  title is one character past that cap exits 2 and posts nothing;
-- `shared`: the Goal fix a refused filing prints is the one the lint prints for the same body, and no script holds a second copy of the rule;
-- `held <row>`: an edit of another line of a body written straight to the board with the row's defect, as a body filed before the rule was, is stored;
-- `other`: a body with no Goal is filed, a decision on a task whose Goal lacks a path is stored, and an edit of a task to a Goal with no path is refused;
-- `skipped-forms`: a filing of a body holding an indented criterion, with or without a box, an unknown heading, a body with no Goal under a wrong heading,
-  or in Definition of done a `+` or `N)` item, a line continuing a criterion, a part in a box, with no title or indented, or a fence never closed exits 2 naming that line by its number, as the lint names it,
-  and leaves the board ref where it was, while a filing whose summary and Definition of done show a fenced sample output, whose Goal shows an indented
-  and a fenced criterion as examples, and whose Definition of done shows in a backtick and a tilde fence a `## ` heading and a part naming a task that does not exist, is posted;
-- `opens a judge note <n>`, `mentions a judge note <n>`: a `decide` whose `--text` opens a note, by its words first in a line or in a sentence with a colon, exits 2 saying
-  that a sentence may mention one, and leaves the board ref where it was, while one whose sentences only mention a note is stored.
+"""Check that `use-board.py file` and `edit` refuse a body `run-criteria.py lint` refuses, and print `ok` or `fail` per case, then `PASS` or `FAIL`.
 
-usage: replay-body-gate.py"""
+usage: replay-body-gate.py
+
+- `file <row>`, `edit <row>`: each row of BAD is refused with its message and changes nothing
+- `warned`: a criterion with no `covers:` is stored with advice, one named by a label is refused
+- `caps`: the help and a misread call state the caps the write refuses by
+- `shared`: a refused filing and the lint print one fix from one copy of the rule
+- `held <row>`: a body filed before a rule was can still be edited in another line
+- `other`: a body with no Goal is filed, and an edit to a Goal with no path is refused
+- `skipped-forms`: a heading, list form or open fence the grammar skips is refused by its line number, a fenced or indented example is not
+- `opens a judge note <n>`, `mentions a judge note <n>`: a decision's text that opens a note is refused, one that mentions it is stored"""
 import pathlib
 import re
 import sys
@@ -38,7 +31,6 @@ GOOD = replay_probe.BODY
 NAME = "The probe prints PASS when it runs"
 UNCOVERED = GOOD.replace("; covers: `probe.py`", "")
 PATHLESS = GOOD.replace("Path: caller: the probe run; meets: the owner\n\n", "")
-# each row: its name, a body the lint refuses, the words its refusal holds
 BAD = (("criteria", GOOD + "".join(f"{n}. [check] **The probe prints PASS {n}**: `basename PASS` prints `PASS`; on base `FAIL`.\n" for n in range(2, 7)), "too many criteria"),
        ("label", GOOD.replace(NAME, "Four closed"), "at least 5 words"),
        ("goal", PATHLESS, "no path in the Goal"))

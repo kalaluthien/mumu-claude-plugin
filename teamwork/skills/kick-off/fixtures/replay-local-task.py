@@ -2,18 +2,17 @@
 # /// script
 # requires-python = ">=3.14"
 # ///
-"""Run a team's whole path on the git board in a scratch repository whose `origin` is a bare repository beside it, with the `gh` stand-in, which logs each call and fails,
-and print `PASS` as the last line when the case holds, else `FAIL: <what differed>` and exit 1.
+"""Run a team's whole path on the git board with a bare `origin`, and print `PASS` or `FAIL: <what differed>`.
 
 usage: replay-local-task.py [--case <name>]   (no argument: every one in turn)
-- whole: file a part and a root that names it, route the part by `hold`, branch, change, judge-approved merge and push of a worker's change, `resolve` the part so the root closes,
-  the task pane and the heartbeat's one poll, writing and reading the real hooks and scripts, and require an empty gh log.
-- layout: `file --scope probe` puts a task at `probe/<n>/` of the one ref `refs/teamwork-blackboard` and a filing with no scope puts it at `<n>/`, each url names its folder, a `--scope` that names no folder of the repository is refused with no commit, `read` finds a task by number alone, and the pane of `probe` reads its folder only while the pane of a project with no folder reads every folder's
-- old-setting: a leftover `TEAMWORK_BOARD` or `TEAMWORK_LANDING` in the environment and in the project's settings changes nothing, and the whole path still calls no gh
-- base-required: `use-board.py edit` with no `--base` exits 2 and adds no commit, and with the board's `body sha` it adds one
-- cloud-refused: a comment whose teamwork fence holds a `cloud:` line is refused and adds no commit, 
-- atomic: `use-board.py edit`, `board.edit` that reopens a closed root, `resolve` of a part whose parent then closes and `resolve --not-planned` of a task with an open part each add exactly one commit to the board's ref, and a diff handed over as the new body, or an edit whose `--base` names an older body, adds none
-- advised-log: with a tag of the branch's name, the `git log` command `use-landing.py add` advises on refusing the branch lists the branch's unlanded commit and none of the base's"""
+
+- whole: file, hold, branch, change, judge, merge, push and resolve, with no call of `gh`
+- layout: a task sits in its scope's folder, and a pane reads its own folder and below
+- old-setting: a leftover TEAMWORK_BOARD or TEAMWORK_LANDING changes nothing
+- base-required: an edit needs `--base`
+- cloud-refused: a comment holding a `teamwork` fence is refused
+- atomic: each write is one commit, whatever it cascades to, and a refused one none
+- advised-log: the `git log` that `add` advises lists only the branch's unlanded commit"""
 import json
 import pathlib
 import re
@@ -35,7 +34,6 @@ TEAM = (replay_probe.agent("probe-manager", 1, "working"), replay_probe.agent("p
 
 
 def setup(work):
-    """A sandbox whose repository holds `a.txt` and `probe/a.txt`, pushed to a bare `origin` at `sandbox.origin`."""
     sandbox = replay_probe.Sandbox(work, TEAM, commit=False)
     sandbox.origin = work / "origin.git"
     replay_probe.write_text(sandbox.repository, "a.txt", "base\n")
@@ -59,7 +57,6 @@ def commits(sandbox):
 
 
 def state(sandbox, number):
-    """The `state:` line `read` prints for NUMBER, without its wait."""
     return [line.split(",")[0] for line in use(sandbox, "use-board.py", "read", number, check=False).stdout.splitlines()[1:2]]
 
 
@@ -106,7 +103,7 @@ def case_whole(sandbox):
     if sandbox.git("rev-parse", "refs/heads/main", cwd=sandbox.origin).strip() != merged:
         return replay_probe.fail("the merge did not reach origin's main")
     sandbox.git("worktree", "remove", str(tree))
-    other = "other-sonnet-worker"  # a branch at a head that a change of another name landed
+    other = "other-sonnet-worker"
     sandbox.git("branch", other, head)
     taken = sandbox.repository / ".claude" / "worktrees" / other
     taken.mkdir(parents=True)
@@ -131,7 +128,7 @@ def case_whole(sandbox):
     sandbox.git("add", "-A", cwd=tree)
     sandbox.git("commit", "-q", "-m", "dropped", cwd=tree)
     use(sandbox, "use-landing.py", "change", "probe-worker", "Probe dropped change", replay_probe.write_text(sandbox.work, "dropped.md", "Probe dropped change. Closes #1.\n"), cwd=tree)
-    sandbox.put_change(2, {**sandbox.change(2), "state": "CLOSED"})  # closed unmerged, as `abandon` leaves it
+    sandbox.put_change(2, {**sandbox.change(2), "state": "CLOSED"})
     sandbox.git("worktree", "remove", str(tree))
     dropped = use(sandbox, "use-landing.py", "add", "probe-worker", "main", check=False)
     if dropped.returncode != 1 or "holds commits" not in dropped.stderr:
@@ -140,7 +137,7 @@ def case_whole(sandbox):
         return replay_probe.fail(f"gh was called: {sandbox.gh_calls()[:300]}")
     pulled = sandbox.git("commit-tree", "main^{tree}", "-p", "main", "-m", "pulled").strip()
     sandbox.git("branch", "pulled-worker", pulled)
-    # a pull request merged so long ago that only the search by its branch lists it
+    # merged so long ago that only the search by its branch lists it
     found = json.dumps([{"number": 9, "headRefName": "pulled-worker", "headRefOid": pulled, "mergedAt": "2026-01-01T00:00:00Z", "updatedAt": "2026-01-01T00:00:00Z"}])
     replay_probe.write_text(sandbox.bin, "gh", f"#!/bin/sh\ncase \"$*\" in *'--head pulled-worker'*) echo '{found}';; *) echo '[]';; esac\n").chmod(0o755)
     sandbox.environment["GH_REPO"] = "probe/probe"
@@ -168,7 +165,6 @@ def case_whole(sandbox):
 
 
 def case_old_setting(sandbox):
-    """A leftover TEAMWORK_BOARD or TEAMWORK_LANDING, in the environment and in the project's settings, changes nothing: the whole path still calls no gh."""
     (sandbox.repository / ".claude").mkdir(exist_ok=True)
     (sandbox.repository / ".claude" / "settings.local.json").write_text(json.dumps({"env": {"TEAMWORK_BOARD": "github", "TEAMWORK_LANDING": "github"}}))
     sandbox.environment.update({"TEAMWORK_BOARD": "files", "TEAMWORK_LANDING": "github"})
@@ -249,7 +245,6 @@ def case_atomic(sandbox):
         return use(sandbox, "use-board.py", "edit", "2", "--body", sandbox.work / "edit.md", "--reason", "probe the edit", "--base", "0" * 12, check=False)
 
     def reopening_edit():
-        # a closed root whose new body gains an open part reopens in the same write
         return replay_probe.sh(sys.executable, "-c", "import sys; sys.path.insert(0, sys.argv[1]); import board; board.edit(2, board.body(2) + '\\n2. [task] #5 Probe the new part\\n')",
                   HERE.parents[2] / "lib", cwd=sandbox.repository, environment=sandbox.environment, check=False)
 

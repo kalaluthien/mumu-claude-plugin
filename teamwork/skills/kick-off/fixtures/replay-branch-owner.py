@@ -2,17 +2,14 @@
 # /// script
 # requires-python = ">=3.14"
 # ///
-"""Close a change through use-landing.py in a scratch repository, as a worker named by the session that runs the close, and print `PASS` as the last line when every case holds, else `FAIL: <what differed>` per case and exit 1.
+"""Check which worker may file, close and merge a change on which branch, and print `PASS` or `FAIL: <what differed>`.
 
 usage: replay-branch-owner.py
-- plain: `fixes-worker` closes a change on its branch `fixes-worker`, unmerged, so the change is closed
-- suffix-other: `fixes-worker` tries to close a change on `replay-fixes-worker`, a branch of another worker whose name ends in its name, so the change is refused and stays open
-- unrelated: `fixes-worker` tries to close a change on `refactor-lead-worker`'s branch, so the change is refused and stays open
-In each case a second change on the branch is refused while the first is open, a merge by a worker not owning the branch is refused before its verdict is read,
-and `add` refuses a branch its name does not own, `w1-fixes-worker` for `fixes-worker`.
-- handoff: a change citing `(task 1)` on `fixes-worker`'s branch passes the merge gate for `heir-worker`, which holds #1, and reaches the approval check,
-  while `other-worker`, `stray-worker`, which holds only #2, which the change does not cite, and `teamwork-manager` are refused by the gate, and `teamwork-manager` files no change
-"""
+
+- plain: a worker closes a change on its own branch
+- suffix-other: not one on a branch whose name only ends in its name
+- unrelated: nor one on another worker's branch
+- handoff: a worker holding the task a change cites may merge it, no other worker and no manager"""
 import pathlib
 import sys
 
@@ -22,7 +19,6 @@ import replay_probe  # noqa: E402
 SCRIPTS = pathlib.Path(__file__).resolve().parents[1] / "scripts"
 LANDING = SCRIPTS / "use-landing.py"
 
-# case name: (branch, the worker that closes, whether the close is allowed)
 CASES = {
     "plain": ("fixes-worker", "fixes-worker", True),
     "suffix-other": ("replay-fixes-worker", "fixes-worker", False),

@@ -2,20 +2,18 @@
 # /// script
 # requires-python = ">=3.14"
 # ///
-"""Land two workers' changes in a scratch repository with no remote, through use-landing.py, a git board and the fake herdr, and print `ok <step>` or
-`fail <step>: <what differed>` for each step, then `PASS` or `FAIL`; exit 1 on any fail.
+"""Land two workers' changes in a scratch repository with no remote, and print `ok` or `fail` per step, then `PASS` or `FAIL`.
 
 usage: replay-landing-scenario.py [--verbose]
+
 `--verbose` also prints each command's output.
-- change: two branches filed as changes 1 and 2, listed open at their tips; change-race, at the end: of six filed at once on one branch, one gets a number
-- refuse-moved-head: change 1 merged at a sha other than its tip, or at its branch name, exits 1 and leaves the base as it was
-- refuse-dirty-checkout: change 1 merged over an uncommitted file in the base's checkout exits 1 and leaves the file and the base as they were
-- merge: change 1 merged at its tip after the base moved: one commit whose one parent is the old base, the merged tree, a message citing its task,
-  and the base's checkout showing it
-- signal: the merge touched the signal file, and the landing's change check is true since before it
-- heartbeat-merged, heartbeat-rebase: the manager's heartbeat, `print-team-gaps.py --polls`, running across the merge, names change 1 merged by its worker; the worker of
-  change 2, which conflicts, is told to rebase
-- remove: `use-landing.py remove`, once the merged worker's session has closed, removes its worktree and branch, and says nothing of a pull it cannot make"""
+- change, change-race: two branches are filed; of six filings at once on one branch one gets a number
+- refuse-moved-head: a merge at another sha or a branch name changes nothing
+- refuse-dirty-checkout: nor does one over an uncommitted file in the base's checkout
+- merge: a merge after the base moved is one commit on it, shown in the base's checkout
+- signal: the merge touches the signal file
+- heartbeat-merged, heartbeat-rebase: the manager hears of the merge, the worker whose change now conflicts is told to rebase
+- remove: the closed worker's worktree and branch go"""
 import pathlib
 import subprocess
 import sys
@@ -29,7 +27,7 @@ PLUGIN = pathlib.Path(__file__).resolve().parents[3]
 LANDING = PLUGIN / "skills" / "kick-off" / "scripts" / "use-landing.py"
 MONITOR = PLUGIN / "monitors" / "print-team-gaps.py"
 TEAM = (replay_probe.agent("teamwork-manager", 1, "working"), replay_probe.agent("landing-probe-worker", 2), replay_probe.agent("clash-probe-worker", 3, "working"))
-POLLS, POLL = 400, 0.25  # the heartbeat outlasts its first read, the second the records carry and the merge, and is ended once it prints the merge
+POLLS, POLL = 400, 0.25
 VERBOSE = False
 
 
@@ -42,7 +40,6 @@ def run(sandbox, argv, cwd=None):
 
 
 def library(sandbox, expression, cwd=None):
-    """The JSON value of the lib EXPRESSION, such as `landing.record(1)`, read in CWD under the sandbox's environment."""
     module = expression.split(".", 1)[0]
     return sandbox.evaluate(f"import json, shell, {module}; print(json.dumps({expression}))", cwd=cwd)
 
@@ -61,7 +58,6 @@ def worker_tree(sandbox, name, text):
 
 
 def printed(log, text, seconds=20):
-    """Whether the running heartbeat's LOG shows TEXT within SECONDS."""
     end = time.time() + seconds
     while time.time() < end and text not in log.read_text():
         time.sleep(0.2)
@@ -85,7 +81,7 @@ def scenario(sandbox, cases):
     run(sandbox, [LANDING, "verdict", "--change", "1", "--head", probe, "--base", git("rev-parse", "main").strip()])
     base = git("rev-parse", "main").strip()
     code, out = run(sandbox, [LANDING, "merge", "1", base])
-    named, _ = run(sandbox, [LANDING, "merge", "1", "landing-probe-worker"])  # a branch name follows the tip, so it never stands for an approved head
+    named, _ = run(sandbox, [LANDING, "merge", "1", "landing-probe-worker"])
     cases.step("refuse-moved-head", code == named == 1 and git("rev-parse", "main").strip() == base and state() == "OPEN", f"exit {code}: {out}")
 
     (repository / "a.txt").write_text("dirty\n")
@@ -94,7 +90,7 @@ def scenario(sandbox, cases):
                f"exit {code}: {out}")
     git("checkout", "--", "a.txt")
 
-    # the manager's heartbeat runs before the merge, so only its change check, not its first read, can bring the merged line
+    # started before the merge, so only its change check, not its first read, can bring the merged line
     log = work / "heartbeat.log"
     live = sandbox.start([sys.executable, MONITOR, "--polls", POLLS], log, pane="w1:p1", TEAMWORK_MONITOR_POLL=POLL)
     first = printed(log, "idle landing-probe-worker")
