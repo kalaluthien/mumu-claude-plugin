@@ -15,7 +15,8 @@ usage: replay-conflict-facts.py [--case <name>]   (no argument: every one in tur
   while a commit after its landing names that commit's files alone, also once it took the base in, and a
   later edit of a file this branch renamed still conflicts
 - base: `overlaps` names the files in which this branch conflicts with its base, and once rebased no longer does; `--ref` names another base, for `strategy` too; it
-  names them again once a landed branch edits its file anew with no rebase, as the merge would, and says no more of a file not committed in the base's checkout
+  names them again once a landed branch edits its file anew with no rebase, as the merge would, and says no more of a file not committed in the base's checkout;
+  a manifest whose version line alone conflicts, which the merge settles, is not among them
 - before-work: `overlaps <file>` and `strategy <file>`, in a worktree with no change yet, name the open branch that changes that file, and `strategy` still prints its playbook; a branch
   whose worktree is gone but whose change is open is named too, for a file given by its absolute path, and one that adds
   a file to a folder this branch moved conflicts with it though they share no file"""
@@ -147,11 +148,18 @@ def base(team, cases):
     replay_probe.write_text(team.sandbox.repository, "shared.txt", "not committed\n")
     again = naming(team.use("overlaps", cwd=one), "main:")
     [line] = naming(moved, "main") or [""]
+    manifest, version = "plugin/.claude-plugin/plugin.json", '{"version": "0.1.%s"}\n'
+    team.commit(team.sandbox.repository, {".github/plan-release.py": "", manifest: version % 0}, "a plugin")
+    team.sandbox.git("reset", "-q", "--hard", "main", cwd=one)
+    team.commit(one, {"shared.txt": "one more\n", manifest: version % 5}, "a line and a version")
+    team.commit(team.sandbox.repository, {"shared.txt": "main more\n", manifest: version % 1}, "main moves both")
+    settled = naming(team.use("overlaps", cwd=one), "main:")
     wrong = [name for name, right in {
         "moved": "conflict" in line and " shared.txt" in line, "subfolder": below == moved, "clean": "conflict" not in before + rebased,
         "ref": not naming(other, "main: this branch") and naming(planned, "main: also"),
-        "again": len(again) == 1 and "conflict" in again[0] and " shared.txt" in again[0]}.items() if not right]
-    cases.step("base", not wrong, f"{wrong}: {before} | {moved} | {below} | {other} | {rebased} | {planned} | {again}")
+        "again": len(again) == 1 and "conflict" in again[0] and " shared.txt" in again[0],
+        "version": len(settled) == 1 and " shared.txt" in settled[0] and "plugin.json" not in settled[0]}.items() if not right]
+    cases.step("base", not wrong, f"{wrong}: {before} | {moved} | {below} | {other} | {rebased} | {planned} | {again} | {settled}")
 
 
 def before_work(team, cases):

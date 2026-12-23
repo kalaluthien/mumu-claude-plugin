@@ -340,8 +340,8 @@ def uneven_line(team, found, open_tasks, blockers, changed, hours, named):
 
 
 def order_lines(team, found, open_tasks, blockers, ordered):
-    """An `order` line per task of the manager's FOUND that others wait on and that can run, while the worker of TEAM who holds it is on one that fewer wait on, or, when
-    nobody holds it, while some worker is; a task that waits on both counts for neither. A part takes its parents' holder and the tasks that wait on them. ORDERED keeps the waiting tasks each line
+    """An `order` line per task of the manager's FOUND that others wait on and that can run, while the worker of TEAM who holds it is on one that only some of
+    them wait on, or, when nobody holds it, while some worker is; a task that waits on both counts for neither. A part takes its parents' holder and the tasks that wait on them. ORDERED keeps the waiting tasks each line
     named, so only one more prints again; the manager decides."""
     waiters = {}
     for number, task in open_tasks.items():
@@ -353,14 +353,15 @@ def order_lines(team, found, open_tasks, blockers, ordered):
 
     def behind(number):
         return set().union(*(waiters.get(one, ()) for one in model.chain(number, open_tasks)))
-    ready = [number for number, task in open_tasks.items() if not any(part in open_tasks for part in model.parts(task["body"])) and not waiting(task, open_tasks, blockers)
+    leaves = [number for number, task in open_tasks.items() if not any(part in open_tasks for part in model.parts(task["body"]))]
+    ready = [number for number in leaves if not waiting(task := open_tasks[number], open_tasks, blockers)
              and not (status := model.status(task)).asking and status.owner_since is None
              and not any(blockers.get(one) or model.status(open_tasks[one]).parked for one in model.chain(number, open_tasks)[1:])]
-    on = {}  # the task each worker last worked on, by its records
+    on = {}  # the task each worker last worked on, by its records; one it asks about or that waits leaves it on none, not on the one before
     for name in team:
-        written = [(record["created"], number) for number in ready if name in holders(number) for record in open_tasks[number]["comments"]
+        written = [(record["created"], number) for number in leaves if name in holders(number) for record in open_tasks[number]["comments"]
                    if record["author"] == name and is_work(record)]
-        if written:
+        if written and max(written)[1] in ready:
             on[name] = max(written)[1]
     lines = []
     for number in sorted({task["number"] for task in found} & set(ready)):

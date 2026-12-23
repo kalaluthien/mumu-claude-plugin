@@ -26,10 +26,10 @@ as each worker, and print `ok <case>` or `fail <case>: <what it saw>` per case, 
   tool runs leave a pause a pause, a first reply that takes minutes counts from its message, a record stamped before the last counts
   nothing twice, and a last line cut inside a character is passed over; without <n> it takes 4 hours, and 0 is refused;
 - `base`: once `main` moves, a worker whose branch conflicts with it prints one `rebase` line, by its branch before it filed a change and by the change after; a worker whose
-  branch merges cleanly but for a plugin's `version`, which a merge settles, and one whose work landed by a squash, kept here or on GitHub alone, print none; from their own worktrees the first
+  branch merges cleanly but for a plugin's `version`, which a merge settles, and one whose work landed by a squash, kept here or on GitHub alone, print none; a branch that changes a version alone, which the merge refuses, names that manifest; from their own worktrees the first
   prints the same line, and the landed one prints one once new work on it conflicts (`base-inside`);
 - `order`: the manager prints one `order` line for a task others wait on whose worker is on a task they do not wait on, or that nobody holds, again only when one more
-  waits, and none for a task that waits on both, for a follow-up the worker files meanwhile, once the worker is on it, or for a parked one.
+  waits, and none for a task that waits on both, for a follow-up the worker files meanwhile, while the worker asks about the task it was on last, once the worker is on it, or for a parked one.
 
 usage: replay-team-signals.py [--case <name>]"""
 import contextlib
@@ -383,13 +383,15 @@ def base_case(team, cases):
     for file in ("shared", "landed", "pulled", "filed", ".github/plan-release.py"):
         write("main", file, "first\n")
     write("main", "plugin/.claude-plugin/plugin.json", '{"version": "0.1.0"}\n')
-    for name in (*WORKERS, "b-worker-pulled"):
+    for name in (*WORKERS, "b-worker-pulled", "b-worker-version"):
         trees[name] = team.work / f"tree-{name}"
         git("worktree", "add", "-q", "-b", name, str(trees[name]), "main")
     write("a-worker", "shared", "by a\n")
+    write("a-worker", "plugin/.claude-plugin/plugin.json", '{"version": "0.1.7"}\n')  # settled by the merge, so no line names it
     write("b-worker", "plugin/alone", "by b\n")
     write("b-worker", "plugin/.claude-plugin/plugin.json", '{"version": "0.1.5"}\n')
     write("b-worker-pulled", "pulled", "by b\n")
+    write("b-worker-version", "plugin/.claude-plugin/plugin.json", '{"version": "0.1.6"}\n')
     write("deep-worker", "landed", "by deep\n")
     write("far-worker", "filed", "by far\n")
 
@@ -415,14 +417,14 @@ def base_case(team, cases):
         now = team.sandbox.evaluate("import json, shell; print(json.dumps(shell.stamp()))")
         team.sandbox.put_change(landed, {**team.sandbox.change(landed), "state": "CLOSED", "headRefOid": head, "mergeOid": merged, "mergedAt": now, "updatedAt": now})
         team.use("w-manager", "comment", team.root, "--reported", "the deep part landed")  # signals the read, as a merge does
-        after = settled(live, lambda seen: seen["a-worker"] and seen["far-worker"], kind="rebase ")
+        after = settled(live, lambda seen: seen["a-worker"] and seen["b-worker"] and seen["far-worker"], kind="rebase ")
     write("deep-worker", "landed", "by deep again\n")
     with contextlib.ExitStack() as stack:  # each from its worker's own worktree, as a session there runs it
         inside = {name: stack.enter_context(team.sandbox.monitor(team.panes[name], POLLS, team.work / f"inside-{name}.log", CLAUDE_CODE_SESSION_ID=f"{team.work.name}-{name}", cwd=trees[name]))
                   for name in ("a-worker", "deep-worker")}
         again = settled(inside, lambda seen: all(seen.values()), kind="rebase ")
     cases.step("base", not any(before.values()) and len(after["a-worker"]) == 1 and after["a-worker"][0].endswith("rebase a-worker: it conflicts with main in shared")
-               and after["far-worker"] == [f"rebase #{waiting}: it conflicts with its base"] and not after["b-worker"] and not after["deep-worker"], f"{before}; {after}")
+               and after["far-worker"] == [f"rebase #{waiting}: it conflicts with its base"] and [line[line.index("rebase"):] for line in after["b-worker"]] == ["rebase b-worker-version: it conflicts with main in plugin/.claude-plugin/plugin.json"] and not after["deep-worker"], f"{before}; {after}")
     cases.step("base-inside", again == {"a-worker": after["a-worker"], "deep-worker": ["rebase deep-worker: it conflicts with main in landed"]}, again)
 
 
@@ -442,12 +444,19 @@ def order_case(team, cases):
         last = team.file("Report over both parts")
         team.use("w-manager", "depend", last, "--depends", f"{team.first} {second}")
         both = lines("one waits on both", 0)
+        asks = team.file("Ask which way")
+        team.use("w-manager", "hold", asks, "--holders", "a-worker")
+        time.sleep(1)  # a stamp counts whole seconds, and the task worked on last is the one a worker is on
+        team.use("a-worker", "comment", asks, "--blocked", "which way?")
         one = team.file("Use the second part")
         team.use("w-manager", "depend", one, "--depends", second)
+        asking = lines("the worker asks about its last task", 0)
+        time.sleep(1)
+        team.use("a-worker", "comment", team.first, "--reported", "on with the first part")
         first = lines("one more waits", 1)
         team.use("w-manager", "comment", one, "--reported", "a note that changes no count")
         team.use("w-manager", "depend", team.file("Report over both again"), "--depends", f"{team.first} {second}")
-        time.sleep(1)  # a stamp counts whole seconds, and the task worked on last is the one a worker is on
+        time.sleep(1)
         follow = team.file("Follow up on the first part")
         team.use("a-worker", "hold", follow, "--holders", "a-worker")
         team.use("a-worker", "comment", follow, "--reported", "task filed")
@@ -475,7 +484,7 @@ def order_case(team, cases):
     with team.sandbox.monitor(team.panes["w-manager"], POLLS, team.work / "parked.log", CLAUDE_CODE_SESSION_ID=f"{team.work.name}-w-manager") as monitor:
         monitor.until(lambda: monitor.lists() >= 4)
         parked = settled({"w-manager": monitor}, kind="order ")["w-manager"]
-    cases.step("order", not quiet and not both and len(first) == 1 and first[0].startswith(f"order #{second}: 1 open task waits on it (#{one}),") and f"a-worker is on #{team.first}," in first[0]
+    cases.step("order", not quiet and not both and not asking and len(first) == 1 and first[0].startswith(f"order #{second}: 1 open task waits on it (#{one}),") and f"a-worker is on #{team.first}," in first[0]
                and shared == first and len(same) == 3 and same[1].startswith(f"order #{team.first}: 2 open tasks wait on it (") and same[2].startswith(f"order #{second}: 3 open tasks wait on it (")
                and len(more) == 4 and more[3].startswith(f"order #{second}: 2 open tasks wait on it (#{one} ")
                and len(unheld) == 5 and unheld[4].startswith(f"order #{free}: 3 open tasks wait on it (") and "nobody holds it, while deep-worker is on" in unheld[4] and busy == more

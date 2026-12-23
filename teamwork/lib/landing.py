@@ -184,6 +184,13 @@ def merged(one, other, root, *options):
     return (tree, set(files) - {""}) if made.returncode in (0, 1) else (None, set())
 
 
+def unsettled(base, head, root):
+    """The files, named from ROOT, that keep HEAD out of BASE, without a manifest whose version line alone conflicts, which `merged_tree` settles."""
+    sides, _ = one_version(base, head)
+    left = merged(base, sides[1], root, f"--merge-base={sides[0]}")[1] if sides else set()
+    return left or merged(base, head, root)[1]
+
+
 def left_base(base, ref, landings):
     """The commit whose diff to REF is REF's work not landed yet: the newest head in LANDINGS, `(head, merge commit)` each, whose merge REF has not taken in
     from BASE, else where REF left BASE; None for a REF that shares no commit with it."""
@@ -207,7 +214,7 @@ def unfiled_conflicts(owned):
         into, ref = f"refs/heads/{base}", f"refs/heads/{branch}"
         # a squash leaves the commits it landed in conflict with the base; asked last, since it may read GitHub
         if merged_tree(into, ref) is None and not any(holds(ref, head) for head in merged_heads([branch])):
-            found.append((branch, base, sorted(merged(into, ref, main)[1])))
+            found.append((branch, base, sorted(unsettled(into, ref, main))))
     return found
 
 
@@ -238,7 +245,7 @@ def overlaps(base, named=()):
     start = left_base(base, "HEAD", landed.get(own, ()))
     mine = changed_files(start, "HEAD", root) | {os.path.relpath(os.path.realpath(file), os.path.realpath(root)) for file in named}
     work, clash = merged(base, "HEAD", root)
-    lines = [f"{base}: this branch conflicts with it in {', '.join(sorted(clash))}; rebase onto it"] if clash and not merged_tree(base, tip("HEAD")) else []
+    lines = [f"{base}: this branch conflicts with it in {', '.join(sorted(unsettled(base, 'HEAD', root)))}; rebase onto it"] if clash and not merged_tree(base, tip("HEAD")) else []
     for branch in sorted(set(trees) - {own, base}):
         ref = f"refs/heads/{branch}"
         if not tip(ref) or not (start := left_base(base, ref, landed.get(branch, ()))):
@@ -686,22 +693,27 @@ def merged_tree(base, head):
     made = merged_trees(base, head)
     if not made.returncode:
         return made.stdout.split()[0]
+    sides, clashing = one_version(base, head)
+    if not sides:
+        return None
+    made = merged_trees(base, sides[1], f"--merge-base={sides[0]}")
+    tree = made.stdout.split()[0] if not made.returncode else None
+    # a plugin left as BASE has it gets no release, so the version its author set would vanish unsaid
+    return None if tree and any(git("rev-parse", f"{tree}:{folder}").stdout == git("rev-parse", f"{base}:{folder}").stdout for folder in clashing) else tree
+
+
+def one_version(base, head):
+    """([the tree of the fork, that of HEAD], the plugins), each plugin whose version line both sides moved holding BASE's version in both; ([], ()) when none did."""
     left = forks(base, head)
     if len(left) != 1 or git("cat-file", "-e", f"{base}:{RELEASE_HOOK}").returncode:
-        return None
+        return [], ()
     fork, clashing = left[0], {}
     for folder in git("ls-tree", "-d", "-z", "--name-only", "--full-tree", base, errors="surrogateescape").stdout.rstrip("\0").split("\0"):
         texts = [shell.run(["git", "show", f"{ref}:{folder}/{PLUGIN_FILE}"], capture_output=True).stdout for ref in (base, fork, head)]  # bytes, to keep each line end
         versions = [version_in(text) for text in texts]
         if None not in versions and len(set(versions)) == 3:
             clashing[folder] = [VERSION.sub(lambda found: found[1] + versions[0] + found[2], text, count=1) for text in texts[1:]]
-    if not clashing:
-        return None
-    sides = [with_files(ref, {f"{folder}/{PLUGIN_FILE}": texts[k] for folder, texts in clashing.items()}) for k, ref in enumerate((fork, head))]
-    made = merged_trees(base, sides[1], f"--merge-base={sides[0]}")
-    tree = made.stdout.split()[0] if not made.returncode else None
-    # a plugin left as BASE has it gets no release, so the version its author set would vanish unsaid
-    return None if tree and any(git("rev-parse", f"{tree}:{folder}").stdout == git("rev-parse", f"{base}:{folder}").stdout for folder in clashing) else tree
+    return [with_files(ref, {f"{folder}/{PLUGIN_FILE}": texts[k] for folder, texts in clashing.items()}) for k, ref in enumerate((fork, head)) if clashing], clashing
 
 
 def merged_trees(base, head, *options):
