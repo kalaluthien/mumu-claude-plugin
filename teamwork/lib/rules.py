@@ -478,7 +478,7 @@ def write_refusals(verb, number, fields, writer):
     return found
 
 
-# --- the approval carry of a change, a record of the landing with its `verdicts`, each {sha, verdict, forks}
+# --- the approval carry of a change, a record of the landing with its `verdicts`, each {sha, verdict, forks, text}
 
 # a task number holds at most 18 digits, since `int` refuses a very long one
 CITES = re.compile(r"\((?:#|task )(\d{1,18})\)")
@@ -490,10 +490,15 @@ def cited(entry):
     return {int(number) for number in CITES.findall(entry["title"]) or TASK_URL.findall(entry["body"])[:1]}
 
 
+def text_number(entry):
+    """The number of ENTRY's text now, 1 for the one it was filed with."""
+    return len(entry.get("texts", [])) + 1
+
+
 def approved(entry, sha):
-    """Whether the newest verdict ENTRY keeps at SHA is `approve`."""
-    said = [kept["verdict"] for kept in entry.get("verdicts", []) if kept["sha"] == sha]
-    return said[-1:] == [model.Verdict.APPROVE]
+    """Whether the newest verdict ENTRY keeps at SHA is `approve`, given on the text ENTRY has now, since the merge writes that text into its commit."""
+    said = [(kept["verdict"], kept.get("text", 1)) for kept in entry.get("verdicts", []) if kept["sha"] == sha]
+    return said[-1:] == [(model.Verdict.APPROVE, text_number(entry))]
 
 
 def sent_back_after(entry, sha):

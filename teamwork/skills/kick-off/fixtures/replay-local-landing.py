@@ -34,10 +34,15 @@ usage: replay-local-landing.py [--case <name>]   (no argument: every one in turn
   approved head, named by a short sha, lands without the fix; a document fix it calls `merge` carries the approval to the tip, a rewritten tip is refused,
   and the rebased tip lands; with its branch deleted, a verdict and a merge exit 1 naming why; a verdict on a merged change exits 1 printing
   nothing; a tip whose hunk is the approved one at other lines is refused
+- new-text: `change` on a filed branch gives its change a new title and body, twice, and the number, the verdicts and each earlier text with its writer stay for `read`; the same text,
+  another base, another worker, a merge under way or about to take its ticket, a landed change whose record says open, and a merged one are refused; its branch is filed into another base, and an abandoned one's branch is filed anew
+- text-approval: a head approved before its text changed neither merges nor carries its approval, whatever the fix changed, a verdict lands on the newest text alone, by its number, and one
+  kept before texts were numbered counts for the first
 - draft: an approved change is refused while the second of two tasks its title cites, or the one its body cites, has an open question to the owner, naming it, after a manager's answer too, and lands once the owner's decision answers it, a question to the manager still open
 - pull-request: on a repository landing by GitHub, `verdict --since <sha> --change <n>`, `<n>` a pull request the `gh` stand-in knows, prints `merge` after a document fix
   and `judge again` after a code fix, and `verdict <class> --change <n> --head <sha> --base <sha>` prints its verdict, keeping no record, while a number neither names exits 1"""
 import concurrent.futures
+import fcntl
 import json
 import os
 import pathlib
@@ -819,7 +824,129 @@ def case_version_trees(work):
     return replay_probe.fail("; ".join(wrong)) if wrong else 0
 
 
-CASES = {"version-line": case_version_line, "version-trees": case_version_trees, "draft": case_draft, "release": case_release, "hook-timeout": case_hook_timeout, "finder": case_finder, "fix-count": case_fix_count, "pushes": case_pushes, "push-refused": case_push_refused, "no-gh": case_no_gh, "no-origin": case_no_origin, "swap-retired": case_swap_retired, "rebased": case_rebased, "merged-base": case_merged_base,
+def retell(sandbox, tree, title, body, *base, name="probe-worker"):
+    """The run of `change` on the filed branch by the worker NAME with the text TITLE and BODY."""
+    replay_probe.write_text(sandbox.work, "new.md", body)
+    return script(sandbox, LANDING, "change", "probe-worker", title, sandbox.work / "new.md", *base, cwd=tree, claude=["--name", name])
+
+
+def case_new_text(work):
+    """A worker corrects its text on the open change alone, and the number, the verdicts and the earlier text stay."""
+    sandbox = setup(work)
+    tree, head = worker(sandbox)
+    first = sandbox.change(1)
+    for argv, name, why in ((("Probe change", "Probe change. Closes #1.\n"), "probe-worker", "holds one open change"), (("New", "New.\n"), "other-worker", "may not write a change"),
+                            (("New", "New.\n", "other"), "probe-worker", "into main, not other")):
+        refused = retell(sandbox, tree, *argv, name=name)
+        if refused.returncode != 1 or why not in refused.stderr or sandbox.change(1) != first:
+            return replay_probe.fail(f"{name}'s new text {argv} exited {refused.returncode}: {refused.stdout}{refused.stderr}; the change is {sandbox.change(1)}")
+    queue = sandbox.repository / ".git/teamwork/landing-queue"
+    queue.mkdir(exist_ok=True)
+    with (queue / "000000001.json").open("w") as ticket:  # a merge of the change under way
+        fcntl.flock(ticket, fcntl.LOCK_EX)
+        ticket.write(json.dumps({"change": 1, "by": "probe-worker", "at": "", "turn": None}))
+        ticket.flush()
+        landing_now = retell(sandbox, tree, "New", "New.\n")
+    if landing_now.returncode != 1 or "its merge is under way" not in landing_now.stderr or sandbox.change(1) != first:
+        return replay_probe.fail(f"a new text while its merge is under way exited {landing_now.returncode}: {landing_now.stderr}")
+    folder = os.open(queue, os.O_RDONLY)
+    with concurrent.futures.ThreadPoolExecutor(1) as pool, (queue / "000000002.json").open("w") as ticket:  # a merge about to write its ticket
+        fcntl.flock(folder, fcntl.LOCK_EX)
+        early = pool.submit(retell, sandbox, tree, "New", "New.\n")
+        concurrent.futures.wait([early], 3)
+        fcntl.flock(ticket, fcntl.LOCK_EX)
+        ticket.write(json.dumps({"change": 1, "by": "probe-worker", "at": "", "turn": None}))
+        ticket.flush()
+        os.close(folder)
+        early = early.result()
+    if early.returncode != 1 or "its merge is under way" not in early.stderr or sandbox.change(1) != first:
+        return replay_probe.fail(f"a new text while a merge takes its ticket exited {early.returncode}: {early.stderr}")
+    retell(sandbox, tree, "Middle title", "Middle claim.\n")
+    told = retell(sandbox, tree, "True title", "True claim. Closes #1.\n")
+    entry = sandbox.change(1)
+    if told.returncode or not told.stdout.strip().endswith("/1") or entry["title"] != "True title" or entry["verdicts"] != first["verdicts"] or sandbox.change(2):
+        return replay_probe.fail(f"a worker corrects its text: exited {told.returncode}: {told.stdout}{told.stderr}; the change is {entry}")
+    shown = script(sandbox, LANDING, "read", "1", cwd=tree).stdout
+    if not all(part in shown for part in ("change 1: True title", "True claim.", "text: 3, changed at", "by probe-worker; a judge", "earlier text 2, until", ": Middle title\n\nMiddle claim.", f"approve at {head}", "on text 1", "earlier text 1, until", ": Probe change\n\nProbe change. Closes #1.")):
+        return replay_probe.fail(f"`read` after a new text printed {shown}")
+    judge(sandbox, tree, "1", "--text", "3")
+    before = sandbox.change(1)
+    if (run := merged(sandbox, tree, head)).returncode:
+        return replay_probe.fail(f"the merge after a judge read the new text exited {run.returncode}: {run.stderr}")
+    said = sandbox.git("log", "-1", "--format=%B", "main")
+    if "True title (change 1)" not in said or "True claim." not in said or "Probe change" in said:
+        return replay_probe.fail(f"the merge's commit says {said}")
+    late = sandbox.change(1)
+    sandbox.put_change(1, before)  # as a merge killed before it wrote the record leaves it
+    killed = retell(sandbox, tree, "Later", "Later.\n")
+    if killed.returncode != 1 or "main already holds it" not in killed.stderr or sandbox.change(1)["title"] != "True title":
+        return replay_probe.fail(f"a new text on a landed change whose record is open exited {killed.returncode}: {killed.stderr}")
+    sandbox.put_change(1, late)
+    after = retell(sandbox, tree, "Later", "Later.\n")
+    if sandbox.change(1) != late or after.returncode != 1 or "a merged change keeps its text" not in after.stderr or sandbox.change(2):
+        return replay_probe.fail(f"a new text once merged exited {after.returncode}: {after.stdout}{after.stderr}; the merged change is {sandbox.change(1)}")
+    sandbox.git("branch", "release", "main~1")
+    second = retell(sandbox, tree, "Backport", "Backport.\n", "release")  # the same work into another base
+    if second.returncode or not second.stdout.strip().endswith("/2"):
+        return replay_probe.fail(f"a merged branch filed into another base exited {second.returncode}: {second.stdout}{second.stderr}")
+    script(sandbox, LANDING, "abandon", "2", "tried", cwd=tree, claude=["--name", "probe-worker"], check=True)
+    commit_in(sandbox, tree, "c.txt", "more\n", "more")
+    retell(sandbox, tree, "Second", "Second.\n")
+    script(sandbox, LANDING, "abandon", "3", "filed anew", cwd=tree, claude=["--name", "probe-worker"], check=True)
+    anew = retell(sandbox, tree, "Third", "Third.\n")
+    if anew.returncode or not anew.stdout.strip().endswith("/4") or sandbox.change(3)["title"] != "Second":
+        return replay_probe.fail(f"filing an abandoned change's branch anew exited {anew.returncode}: {anew.stdout}{anew.stderr}")
+    sandbox.git("branch", "other-worker", late["headRefOid"])  # another branch at the tip change 1 merged
+    other = script(sandbox, LANDING, "change", "other-worker", "Other", sandbox.work / "new.md", cwd=tree, claude=["--name", "other-worker"])
+    if other.returncode or not other.stdout.strip().endswith("/5"):
+        return replay_probe.fail(f"another branch at a merged tip exited {other.returncode}: {other.stdout}{other.stderr}")
+    return 0
+
+
+def case_text_approval(work):
+    """A head approved before its text changed does not land, nor carry its approval, and a judge who read the earlier text keeps no verdict."""
+    sandbox = setup(work)
+    tree, head = worker(sandbox)
+    first = sandbox.change(1)
+    del first["verdicts"][0]["text"]  # as a verdict was kept before texts were numbered
+    sandbox.put_change(1, first)
+    commit_in(sandbox, tree, "a.md", "note\n", "a document")
+    if (carried := script(sandbox, LANDING, "verdict", "--since", head, "--change", "1", cwd=tree)).returncode or not carried.stdout.startswith("merge"):
+        return replay_probe.fail(f"an approval with no text number did not carry: {carried.stdout}{carried.stderr}")
+    head = rev(sandbox, tree, "HEAD")
+    if (told := retell(sandbox, tree, "True title", "True claim.\n")).returncode:
+        return replay_probe.fail(f"a new text exited {told.returncode}: {told.stderr}")
+    before = bases(sandbox)
+    kept = sandbox.change(1)
+    calls = {"the merge": ("merge", "1", head), "the carry": ("verdict", "--since", head, "--change", "1"),
+             "a verdict on the earlier text": ("verdict", "--change", "1", "--head", head, "--base", noted(sandbox, 1)),
+             "a verdict on no text": ("verdict", "--change", "1", "--head", head, "--base", noted(sandbox, 1), "--text", "3")}
+    for what, argv in calls.items():
+        run = script(sandbox, LANDING, *argv, cwd=tree)
+        why = "approved before its text changed" if what in ("the merge", "the carry") else "its newest text is 2"
+        if run.returncode != 1 or why not in run.stderr or bases(sandbox) != before or sandbox.change(1) != kept:
+            return replay_probe.fail(f"{what} exited {run.returncode}: {run.stdout}{run.stderr}; the change is {sandbox.change(1)}")
+    changed = kept["texts"][0]["until"]
+    commit_in(sandbox, tree, "tool.py", "code\n", "code")
+    fixed = script(sandbox, LANDING, "verdict", "--since", head, "--change", "1", cwd=tree)
+    if fixed.returncode != 1 or f"approved before its text changed at {changed}" not in fixed.stderr or fixed.stdout:
+        return replay_probe.fail(f"the carry over a code fix after a new text exited {fixed.returncode}: {fixed.stdout}{fixed.stderr}")
+    head = rev(sandbox, tree, "HEAD")
+    if "verdict --since <this head> --change 1`" not in (told := judge(sandbox, tree, "1", "form", "--text", "2")).stdout:
+        return replay_probe.fail(f"an approve with a gap named no change to carry it on: {told.stdout}")
+    if "verdict --since <this head>`" not in (bare := script(sandbox, LANDING, "verdict", "form", cwd=tree)).stdout:
+        return replay_probe.fail(f"an approve with a gap on no change printed {bare.stdout}{bare.stderr}")
+    if (wrong := script(sandbox, LANDING, "verdict", "--since", head, "--change", "1", "--text", "2", cwd=tree)).returncode != 2:
+        return replay_probe.fail(f"`--since` with `--text` exited {wrong.returncode}: {wrong.stdout}{wrong.stderr}")
+    commit_in(sandbox, tree, "note.md", "note\n", "note")
+    carried = script(sandbox, LANDING, "verdict", "--since", head, "--change", "1", cwd=tree)
+    run = merged(sandbox, tree, rev(sandbox, tree, "HEAD"))
+    if carried.returncode or not carried.stdout.startswith("merge") or run.returncode:
+        return replay_probe.fail(f"after the new text's approval the carry printed {carried.stdout}{carried.stderr} and the merge exited {run.returncode}: {run.stderr}")
+    return 0
+
+
+CASES = {"new-text": case_new_text, "text-approval": case_text_approval, "version-line": case_version_line, "version-trees": case_version_trees, "draft": case_draft, "release": case_release, "hook-timeout": case_hook_timeout, "finder": case_finder, "fix-count": case_fix_count, "pushes": case_pushes, "push-refused": case_push_refused, "no-gh": case_no_gh, "no-origin": case_no_origin, "swap-retired": case_swap_retired, "rebased": case_rebased, "merged-base": case_merged_base,
          "dirty-base": case_dirty_base, "owned-branches": case_owned_branches,
          "moved-base-breaks": case_moved_base_breaks, "closed": case_closed, "strategy": case_strategy, "approved": case_approved, "pull-request": case_pull_request, "old-record": case_old_record}
 

@@ -52,7 +52,7 @@ def mayLand (w : Writer) (branch : Name) : Bool :=
 def openOn (cs : Changes) (branch : Name) : Bool := cs.toList.any fun kc => kc.2.branch == branch && kc.2.state == .open
 
 /-- `landing.change`: a new record under a free number, taken under the folder's lock, on a branch that exists and that no open change
-holds (D6). -/
+holds (D6). A new text for an open change is not modelled: it only withdraws approvals, which `rules.approved` counts on the newest text. -/
 def fileChange (cs : Changes) (n : Nat) (branch base : Name) (branchExists : Bool) : Except String Changes :=
   if (cs[n]?).isSome then .error "the number is taken"
   else if !branchExists then .error "no such branch"

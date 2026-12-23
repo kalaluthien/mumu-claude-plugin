@@ -9,7 +9,7 @@ usage: use-landing.py remove <name>...
 usage: use-landing.py restore [<held>]
 usage: use-landing.py change <branch> <title> <body-file> [<base>]
 usage: use-landing.py read <change>
-usage: use-landing.py verdict [<class>...] [--change <n> --head <sha> --base <sha>]
+usage: use-landing.py verdict [<class>...] [--change <n> --head <sha> --base <sha> [--text <k>]]
 usage: use-landing.py verdict --since <sha> [--change <n>]
 usage: use-landing.py merge <change> <sha>
 usage: use-landing.py queue
@@ -28,7 +28,8 @@ them back whole for {HELD_DAYS} days, until a later `remove` deletes what nobody
 edits `skip-worktree` or `assume-unchanged` hides, and commits only a worktree's own log or refs name; `restore` alone prints what is held and the room it takes. Landed is a commit the default branch or a merged change's head holds, so a squash
 by hand no change records does not count. It leaves in place and names what is not landed, and a worktree plain `git worktree remove` refuses, as one that is unclean, locked or has a submodule, one whose unfinished merge or rebase
 holds a commit no branch has, one on another disk, another worker's, any of a repository whose refs git keeps as `reftable`, or stood in by a live session; with no list from herdr, from inside one, or while its session lives, one that runs though herdr lists it nowhere too, unless Claude Code has kept no record of it yet, it removes nothing, exit 2.
-`change` takes a branch no open change holds, and with `merge` only from a worker owning the branch or a session in no team, never a
+`change` files a branch, or gives the open change on it a new title and body: its number, earlier text and verdicts stay, no earlier approval
+lands it, and a verdict on it names the text `read` numbers by `--text <k>`. `change` runs, as `merge` does, only from a worker owning the branch or a session in no team, never a
 manager, though a worker holding a task the change cites merges it too, as on a handoff. `merge` takes a sha whose newest kept verdict is `approve`,
 and refuses while a task the change cites has an open question to the owner; merges started
 together land one after another, and `queue` prints them in the order they land, then each turn at a resource.
@@ -47,7 +48,7 @@ A stop of `turn` ends COMMAND and all below it, but for a signal the caller igno
 COMMAND has ended too, or its limit is past, with every child that kept the file handles it was given; one that closed them, as those of a Python script are, or that a finished
 COMMAND left behind, holds no turn, so end it yourself. At COMMAND's end a line of `<Claude config>/teamwork/turns/.log.jsonl` keeps the resource, the repository, the command's name alone, the seconds it
 waited, ran and used of the CPU, the machine's load as it began, and whether the limit stopped it.
-`read` prints a change's record: its branch, base, verdicts and body. `<change>` is a number or the url `change` printed.
+`read` prints a change's record: its branch, base, verdicts and body, then each earlier text. `<change>` is a number or the url `change` printed.
 `accept` keeps the owner's words that a merge with no `approve` verdict stands, so the heartbeat stops naming it; only a manager runs it, with words the owner typed
 or picked in its session.
 `verdict` prints `fix` for a gap of class `code-fault`, `failed-scenario` or `not-run`, else `approve` (`fixture-gap`, `document`, `form`, `scope`, `release`,
@@ -126,32 +127,38 @@ def change(options):
 
 def read(options):
     entry = landing.record(options.change)
-    said = [f"{kept['verdict']} at {kept['sha']} ({kept['at']})" for kept in entry["verdicts"]]
+    old = entry.get("texts", [])
+    said = [f"{kept['verdict']} at {kept['sha']} ({kept['at']}{', on text ' + str(kept.get('text', 1)) if old else ''})" for kept in entry["verdicts"]]
     print("\n".join([f"change {entry['number']}: {entry['title']}", f"state: {entry['state']}" + (f", merged as {entry['mergeOid']}" if entry.get("mergeOid") else ""),
                      f"branch: {entry['headRefName']}, tip {landing.tip('refs/heads/' + entry['headRefName']) or 'gone'}", f"base: {entry['base']}",
-                     f"verdicts: {'; '.join(said) or 'none'}", "", entry["body"].rstrip()]))
+                     f"verdicts: {'; '.join(said) or 'none'}",
+                     *([f"text: {len(old) + 1}, changed at {old[-1]['until']} by {old[-1]['by'] or 'a session in no team'}; a judge who read it adds `--text {len(old) + 1}` to `verdict`"] if old else []),
+                     "", entry["body"].rstrip(),
+                     *(f"\n--- earlier text {k}, until {one['until']}: {one['title']}\n\n{one['body'].rstrip()}" for k, one in enumerate(old, 1))]))
 
 
-def kept(change, said, head, base=None, since=None):
+def kept(change, said, head, base=None, since=None, text=1):
     """The line saying SAID was kept on CHANGE, with each `BLOCKED due` line a `fix` brings; empty with no change, or for a pull request, which GitHub keeps."""
     if not change or landing.base_of(change) and not landing.is_record(change):
         return ""
-    line = f"\nKept on change {change} at {landing.verdict(change, said, head, base, since)}."
+    line = f"\nKept on change {change} at {landing.verdict(change, said, head, base, since, text)}."
     due = landing.sent_back(change) if said == "fix" else {}
     return line + "".join(f"\nBLOCKED due: a judge returned fix {count} times on #{task}; name what removes their cause; ask your manager by BLOCKED:" for task, count in due.items() if count >= policy.FIX_VERDICTS)
 
 
 def verdict(options):
     sha, number, gaps = options.since, options.change, vars(options)["class"]
-    if sha is None and number is not None and (options.head is None or options.base is None) or sha is not None and (gaps or options.head or options.base):
-        shell.refuse(__doc__, "use-landing.py: verdict: `--change` with classes takes `--head <sha> --base <sha>`, and `--since` takes no class, `--head` or `--base`")
+    if sha is None and number is not None and (options.head is None or options.base is None) or sha is not None and (gaps or options.head or options.base or options.text):
+        shell.refuse(__doc__, "use-landing.py: verdict: `--change` with classes takes `--head <sha> --base <sha>`, and `--since` takes no class, `--head`, `--base` or `--text`")
     if sha is None:
         blocking = sorted({name for name in gaps if name in BLOCKING})
-        line = kept(number, "fix" if blocking else "approve", options.head, options.base)
+        line = kept(number, "fix" if blocking else "approve", options.head, options.base, text=options.text or 1)
         print(f"fix\nA gap of class {', '.join(blocking)} sends the change back.{line}" if blocking else
-              f"approve\nList the {len(gaps)} gaps under `Fix before merging:`; the worker fixes them and runs `use-landing.py verdict --since <this head>` before it merges.{line}"
+              f"approve\nList the {len(gaps)} gaps under `Fix before merging:`; the worker fixes them and runs `use-landing.py verdict --since <this head>{f' --change {number}' if number else ''}` before it merges.{line}"
               if gaps else f"approve{line}")
         return 0
+    if number and landing.is_record(number):
+        landing.check_approved(number, sha)
     files = landing.fix_files(sha, landing.base_of(number) if number else "main")
     if files:
         print(f"judge again\nThe fix changes what no judge read: {', '.join(files)}. Brief the judge with `Last judged: {sha}`;"
@@ -278,6 +285,6 @@ def gap(text):
 
 
 shell.command(__doc__, {"add": (add, "<name> <base> <branch>?"), "remove": (remove, "<name>+"), "restore": (restore, "<held>?"), "change": (change, "<branch> <title> <body-file> <base>?"),
-                        "read": (read, "<change>"), "verdict": (verdict, "<class>... --change= --head= --base= --since="), "merge": (merge, "<change> <sha>"), "queue": (queue, ""), "mend": (mend, "<change> <runner>+"), "turn": (turn, "<resource> --alone <command>+"), "abandon": (abandon, "<change> <reason>"), "accept": (accept, "<change> --owner-said=!"), "find": (find, "<task>+"),
+                        "read": (read, "<change>"), "verdict": (verdict, "<class>... --change= --head= --base= --since= --text="), "merge": (merge, "<change> <sha>"), "queue": (queue, ""), "mend": (mend, "<change> <runner>+"), "turn": (turn, "<resource> --alone <command>+"), "abandon": (abandon, "<change> <reason>"), "accept": (accept, "<change> --owner-said=!"), "find": (find, "<task>+"),
                         "overlaps": (overlaps, "--ref= <file>..."), "strategy": (strategy, "--ref= --refactor <file>...")},
-              types={"change": landing.number_of, "task": number, "class": gap})
+              types={"change": landing.number_of, "task": number, "text": number, "class": gap})

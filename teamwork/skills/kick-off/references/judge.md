@@ -5,7 +5,7 @@ Review what your caller hands you, which you did not write, in the terms of [pro
 - **Own folder**: write only under the judge folder your brief names; make it first, and put every mutant, copy and checkout there.
 - **Test session**: see a real session behave only through [try-session.py](../scripts/try-session.py) `open [--plugin <folder>] [--minutes <n>]`, then `run <scratch> -- <command>` and last `end <scratch>`, and put this line in a probe's brief; no model answers there, and a test that needs an answer has no walled way yet: it reads the owner's login in place, points its tools and every write at a copy, and saves no default.
 - **Strategy**: open only the playbook your brief's `Strategy:` names, do its `Judge:` steps, and hold to what [policy.md](policy.md#judge) asks of a judge.
-- **Light round**: with `Last judged: <sha>`, run [run-criteria.py](../scripts/run-criteria.py) `since <sha> <task>` first and judge again only the criteria, parts and lines it names and the gaps the last verdict listed; the rest keep their verdicts. With `Last round.`, a gap **Rounds** of policy.md does not name is `other`.
+- **Light round**: with `Last judged: <sha>`, run [run-criteria.py](../scripts/run-criteria.py) `since <sha> <task>` first and judge again only the criteria, parts and lines it names, the gaps the last verdict listed, and the change's text when `read` says it changed, whose number `verdict` then takes; the rest keep their verdicts. With `Last round.`, a gap **Rounds** of policy.md does not name is `other`.
 
 ## Steps
 

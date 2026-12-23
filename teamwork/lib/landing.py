@@ -231,21 +231,42 @@ def overlaps(base, named=()):
 
 
 def change(branch, title, body, writer, base=None):
-    """Files BRANCH as a change into BASE, by default the main checkout's branch, when `rules.write_refusals` lets WRITER and no open change holds BRANCH; its url."""
+    """Files BRANCH as a change into BASE, by default the main checkout's branch, or gives the open change on BRANCH a new TITLE and BODY, its earlier text and
+    verdicts kept, when `rules.write_refusals` lets WRITER; its url."""
     if shell.common_folder() is None:
         raise LookupError("run it inside the repository")
     if refusals := rules.write_refusals("change", None, {"headRefName": branch}, writer):
         raise LookupError("no change filed: " + "; ".join(refusals))
+    if held := [entry["number"] for entry in records() if entry["state"] == "OPEN" and entry["headRefName"] == branch]:
+        with store.alone(store.data_folder(QUEUE)):  # no merge takes its ticket between the look at the queue and the write
+            return url(save(held[0], lambda now: retold(opened(held[0], now), title, body, writer, base)))
     base = base or git("symbolic-ref", "--short", "HEAD", cwd=shell.main_checkout()).stdout.strip()
     for name in (branch, base):
         if not tip(f"refs/heads/{name}"):
             raise LookupError(f"no branch {name} in this repository")
+    if done := [entry["number"] for entry in records() if entry.get("mergeOid") and (entry["headRefName"], entry["base"]) == (branch, base) and entry["headRefOid"] == tip(f"refs/heads/{branch}")]:
+        raise LookupError(f"change {done[-1]} merged all of {branch} into {base}, and a merged change keeps its text; commit before you file another")
 
     def filed(_):
         if held := [entry["number"] for entry in records() if entry["state"] == "OPEN" and entry["headRefName"] == branch]:
-            raise LookupError(f"change {held[0]} is open on {branch}, and a branch holds one open change: push to it, or merge or abandon it first")
+            raise LookupError(f"change {held[0]} was filed on {branch} meanwhile, and a branch holds one open change")
         return {"title": title, "body": body, "headRefName": branch, "base": base, "state": "OPEN", "verdicts": [], "createdAt": shell.stamp()}
     return url(save(None, filed))
+
+
+def retold(entry, title, body, writer, base):
+    """The open change ENTRY with TITLE and BODY as its text, the earlier one kept in `texts`; LookupError when that is no change of text or its merge has begun."""
+    number, branch = entry["number"], entry["headRefName"]
+    if (title, body) == (entry["title"], entry["body"]):
+        raise LookupError(f"change {number} is open on {branch} with this text, and a branch holds one open change: push to it, or merge or abandon it first")
+    if base and base != entry["base"]:
+        raise LookupError(f"change {number} is open on {branch} into {entry['base']}, not {base}; abandon it to file one into {base}")
+    if number in [ticket["change"] for ticket in tickets()]:  # the merge may have written the old text into its commit already
+        raise LookupError(f"change {number} keeps its text, since its merge is under way; stop that merge first")
+    if earlier := earlier_landing(number, entry):  # a merge killed before it wrote the record
+        raise LookupError(f"change {number} keeps its text, since {entry['base']} already holds it as {earlier[0][:9]}; merge it again to record that")
+    old = {"title": entry["title"], "body": entry["body"], "until": shell.stamp(), "by": writer.name}
+    return {**entry, "title": title, "body": body, "texts": [*entry.get("texts", []), old]}
 
 
 def opened(number, entry=None):
@@ -294,10 +315,11 @@ def check_held(number, entry, sha):
         raise LookupError(f"change {number}: {entry['base']} was moved back or rewritten since the verdict at {sha[:9]}, no longer holding {lost[:9]}; judge the tip")
 
 
-def verdict(number, said, read_at, base=None, since=None):
-    """Keeps SAID on change NUMBER at READ_AT, which must be its branch tip, read against BASE, the sha the base was at; or with SINCE, an approved head,
-    the approval carried to the tip. The tip's sha; LookupError, nothing kept, naming why not."""
+def verdict(number, said, read_at, base=None, since=None, text=1):
+    """Keeps SAID on change NUMBER at READ_AT, which must be its branch tip, read against BASE, the sha the base was at, with TEXT, the number of the text read;
+    or with SINCE, an approved head, the approval carried to the tip. The tip's sha; LookupError, nothing kept, naming why not."""
     said, entry = model.Verdict(said), opened(number)
+    text = rules.text_number(entry) if since else text
     head, base_tip = tip(f"refs/heads/{entry['headRefName']}"), tip(f"refs/heads/{entry['base']}")
     if not head or not base_tip:
         raise LookupError(f"change {number}: no branch {entry['headRefName'] if not head else entry['base']} in this repository")
@@ -311,16 +333,38 @@ def verdict(number, said, read_at, base=None, since=None):
         if noted != base_tip and (lost := dropped(entry, left)):
             raise LookupError(f"change {number}: {entry['base']} was moved back or rewritten while the head was judged, no longer holding {lost[:9]}; judge the tip again")
     else:
-        approved = tip(since)
-        if not approved or not rules.approved(entry, approved):
-            raise LookupError(f"change {number}: no judge approved {since}, so no approval carries to the tip")
+        approved = check_approved(number, since)
         for kept in (approved, head):
             check_held(number, entry, kept)
         if rejected := rules.sent_back_after(entry, approved):
             raise LookupError(f"change {number}: a judge returned fix at {rejected} after approving {since}; judge the tip")
-    kept = {"sha": head, "verdict": said, "at": shell.stamp(), "forks": left or forks(f"refs/heads/{entry['base']}", head)}
-    save(number, lambda now: {**opened(number, now), "verdicts": [*now["verdicts"], kept]})
+    kept = {"sha": head, "verdict": said, "at": shell.stamp(), "forks": left or forks(f"refs/heads/{entry['base']}", head), "text": text}
+
+    def judged(now):
+        if text != (now_at := rules.text_number(opened(number, now))):
+            raise LookupError(f"change {number}: its newest text is {now_at}, changed at {now['texts'][-1]['until']}, and the verdict is on text {text};"
+                              f" read it by `use-landing.py read {number}`, then keep the verdict with `--text {now_at}`" if now_at > 1 else
+                              f"change {number}: it has one text, so there is no text {text}")
+        return {**now, "verdicts": [*now["verdicts"], kept]}
+    save(number, judged)
     return head
+
+
+def check_approved(number, since):
+    """The commit SINCE names, whose approval on the open change NUMBER can carry; LookupError naming why none can."""
+    entry, approved = opened(number), tip(since)
+    if not approved or not rules.approved(entry, approved):
+        raise LookupError(f"change {number}: {unapproved(entry, approved or since)}, so no approval carries to the tip")
+    return approved
+
+
+def unapproved(entry, sha):
+    """Why SHA has no approval on ENTRY, in words that follow `change <n>:`."""
+    newest = [kept for kept in entry["verdicts"] if kept["sha"] == sha][-1:]
+    if newest and newest[0]["verdict"] == model.Verdict.APPROVE:
+        changed = entry["texts"][newest[0].get("text", 1) - 1]["until"]
+        return f"{sha} was approved before its text changed at {changed}; have a judge read the new text in a light round"
+    return f"no judge approved {sha}"
 
 
 def sent_back(number):
@@ -682,7 +726,7 @@ def push(number, base_name, commit, tags):
 def landed_head(number, entry, base, sha, head):
     """The commit a merge of the approved SHA squashes: HEAD, the tip, when it is SHA's change rebased, else SHA when the tip's later commits follow it."""
     if not rules.approved(entry, sha):
-        raise LookupError(f"change {number}: no judge approved {sha}, and a worker merges only a head a judge approved;"
+        raise LookupError(f"change {number}: {unapproved(entry, sha)}, and a worker merges only a head and a text a judge approved;"
                           " the judge keeps its verdict by `use-landing.py verdict <class>... --change <n> --head <head> --base <base>`")
     check_held(number, entry, sha)
     made = replay(base, sha, head)
