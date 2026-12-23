@@ -21,6 +21,9 @@ usage: replay-data-folder.py [--case <name>]   (no argument: every one in turn)
 - in-flight: a merge by the older code that pushed its commit while another call moved the records fails to write its own, and the next `merge` of that change by this code
   records it as merged with that commit, adding no second one
 - stray: a board, its ref packed too, or a record an older session starts after the old places went stops the next call by name
+- own-store: a call on the store, a draft or a copy of it, by `--repository` or from a folder inside it, is refused by exit 2, reads and writes alike, naming the
+  repository of a store in its place, and writes nothing; the board still takes writes, in a plain and a bare repository, an older board of a repository with no
+  branch still moves over, and one process settles a repository once
 - foreign-url: another repository's change url is refused, and this repository's reads its change
 - race: ten first calls at once, on an older layout and on a repository teamwork never wrote, keep every task under its own number
 - history: a change filed, its verdict and its merge each add one commit, signed by its writer, to the store's `refs/teamwork-changes`"""
@@ -425,6 +428,49 @@ def case_stray(work):
     expect(all(run.returncode == 1 and "an older teamwork wrote" in run.stderr for run in (board, packed, record)), "a second board:", board.stderr, packed.stderr, record.stderr)
 
 
+def case_own_store(work):
+    sandbox = setup(work)
+    judged(sandbox)
+    bare = sandbox.work / "bare.git"
+    sandbox.git("clone", "-q", "--bare", sandbox.repository, bare)
+
+    def state(folder):
+        return {str(path.relative_to(folder)): path.read_bytes() if path.is_file() else None for path in folder.rglob("*")}
+
+    verbs = ((BOARD, "read", "1"), (BOARD, "comment", "1", "--reported", "Probe the store"), (LANDING, "add", "probe-worker-two", "main"),
+             (LANDING, "remove", "probe-worker"), (SESSION, "close", "probe-worker", "--force"))
+    for repository, folder in ((sandbox.repository, common(sandbox)), (bare, bare)):
+        file(sandbox, cwd=repository)
+        held, draft, copied = folder / "teamwork" / "store.git", folder / "teamwork" / "store.git.7", sandbox.work / f"copy-{repository.name}"
+        mirror = sandbox.work / "mirror"
+        shutil.copytree(held, copied)  # the first holds a change, the second a board alone, as a new project's
+        sandbox.git("init", "-q", "--bare", "--template=", draft)
+        if not mirror.exists():
+            sandbox.git("clone", "-q", "--mirror", held, mirror)  # of the first, which holds a change
+        for place, named in ((held, f"name the repository, {repository}\n"), (draft, f"name the repository, {repository}\n"), (copied, "a copy of a teamwork store"),
+                             (mirror, "a copy of a teamwork store")):
+            before = state(folder), state(copied), state(mirror)
+            for script, *argv in verbs:
+                for flag, cwd in ((("--repository", place), repository), ((), place / "refs")):
+                    done = use(sandbox, script, *argv, *flag, cwd=cwd, check=False)
+                    expect(done.returncode == 2 and named in done.stderr, place, argv, flag, "answered", done.returncode, done.stdout, done.stderr)
+                    expect((state(folder), state(copied), state(mirror)) == before, place, argv, flag, "wrote")
+            settled = sandbox.run([sys.executable, "-c", "import store; store.home()"], cwd=place, PYTHONPATH=HERE.parents[2] / "lib")
+            expect(settled.returncode and named in settled.stderr and (state(folder), state(copied), state(mirror)) == before, place, "was settled by a hook's call:", settled.stderr)
+        shutil.rmtree(draft)
+        file(sandbox, "Probe the store again", cwd=repository)
+    empty, plain = work / "teamwork" / "store.git", work / "plain.git"  # a repository that only bears the name, with no branch, and one made with no template
+    sandbox.git("init", "-q", "--bare", empty)
+    sandbox.git("clone", "-q", "--bare", "--template=", sandbox.repository, plain)
+    for older in (empty, plain):
+        use(sandbox, BOARD, "status", cwd=older)
+        sandbox.git("--git-dir", older, "fetch", "-q", bare / "teamwork" / "store.git", f"{REF}:{REF}")
+        expect(len(records(sandbox, older)[0]) == 2, "an older board did not move over in", older)
+    spawned = sandbox.evaluate("import sys, store; store.home(); calls = []; sys.addaudithook(lambda event, args: event == 'subprocess.Popen' and calls.append(1)); "
+                               "[store.home() for _ in range(5)]; print(len(calls))")
+    expect(spawned == 0, "each later look at the folder starts git again:", spawned)
+
+
 def case_foreign_url(work):
     sandbox = setup(work)
     judged(sandbox)
@@ -460,7 +506,7 @@ def case_history(work):
     expect([(len(entry["verdicts"]), entry["state"]) for entry in states] == [(0, "OPEN"), (1, "OPEN"), (1, "CLOSED")], "the records are", states)
 
 
-CASES = {"one-folder": case_one_folder, "carry-over": case_carry_over, "unequal": case_unequal, "cleared": case_cleared, "broken-off": case_broken_off, "frozen": case_frozen, "bare": case_bare, "in-flight": case_in_flight, "stray": case_stray, "foreign-url": case_foreign_url, "race": case_race, "history": case_history}
+CASES = {"one-folder": case_one_folder, "carry-over": case_carry_over, "unequal": case_unequal, "cleared": case_cleared, "broken-off": case_broken_off, "frozen": case_frozen, "bare": case_bare, "in-flight": case_in_flight, "stray": case_stray, "own-store": case_own_store, "foreign-url": case_foreign_url, "race": case_race, "history": case_history}
 
 
 def main(args):

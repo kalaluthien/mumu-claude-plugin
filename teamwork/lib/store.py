@@ -17,7 +17,7 @@ import time
 import model
 import shell
 
-NAME, GIT = "teamwork", "store.git"
+NAME, GIT = shell.STORE
 BOARD, CHANGES = model.REF, "refs/teamwork-changes"
 TRIES = 100  # 40 writers racing gc on one task needed at most 34 in the probes
 WRITER = {"GIT_AUTHOR_EMAIL": "teamwork@localhost", "GIT_COMMITTER_NAME": "teamwork", "GIT_COMMITTER_EMAIL": "teamwork@localhost"}
@@ -203,7 +203,8 @@ def contents(folder, commit):
 @functools.cache  # once per process and repository, before it takes any lock of its own
 def settle(common):
     """Moves an older layout of the repository at COMMON into its folder, or, GRACE after a move, removes the old places; LookupError when an older teamwork
-    wrote one again after that."""
+    wrote one again after that, or when COMMON is itself a store, whose live board a move would lock and copy into itself."""
+    shell.refuse_store(common)
     folder = common / NAME
     if not (folder / GIT).is_dir():
         if old_folder(common, "changes").is_dir() or old_refs(common):

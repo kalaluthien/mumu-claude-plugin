@@ -20,6 +20,7 @@ import policy
 FLAG = "--repository"
 WORKTREE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*")
 WORKTREES = pathlib.PurePath(".claude") / "worktrees"
+STORE = ("teamwork", "store.git")  # lib/store.py keeps every record in `<git common dir>/<first>/<second>`
 INSTALL = {"herdr": "https://herdr.dev"}
 entered = None  # the folder `--repository` moved into, so a missing relative file can say where it was looked for
 ceiling = None  # seconds no tool call outlasts, set by a caller whose host kills it sooner than the tool's own limit
@@ -72,7 +73,7 @@ def command(doc, verbs, args=None, types=None):
     VERBS maps each verb, or None for a command with no verb, to `(function, spec)`; a spec word is `<name>` one word, `<name>?` one or none,
     `<name>...` any, `<name>+` one or more, `--flag` a switch, `--flag=` one value, `--flag=!` one required, `--flag=*` any count, `--flag=a|b` one of these (`--flag=a` the one),
     `--flag=?` a value or none. TYPES maps a name to the parser of its value, whose ValueError or LookupError refuses the call naming the word.
-    `--repository <folder>` is read first as `enter` says. A call it cannot read prints the reason and DOC on stderr, exit 2; a verb another
+    `--repository <folder>` is read first as `enter` says, and a call on teamwork's own store is refused before any verb runs. A call it cannot read prints the reason and DOC on stderr, exit 2; a verb another
     command offers names that command; a `model.Refused` exits 2 and an OSError or LookupError 1, each in one line."""
     args = sys.argv[1:] if args is None else args
     if {"-h", "--help"} & set(args):
@@ -120,6 +121,8 @@ def command(doc, verbs, args=None, types=None):
                 given.add_argument(word, required=form == "=!", choices=choices, **keywords)
     options = made.parse_args(args)
     try:
+        if (common := common_folder()) is not None:
+            refuse_store(common)
         sys.exit(options.function(options))
     except model.Refused as e:
         print(f"{prog}: {e}", file=sys.stderr)
@@ -305,6 +308,21 @@ def broken_repository():
         return " ".join(run(["git", "rev-parse", "--git-common-dir"], capture_output=True, text=True).stderr.split()) or "git cannot read the repository here"
     except (OSError, NoAnswer) as e:  # no permission to look, or no git to ask
         return str(e)
+
+
+def refuse_store(common):
+    """Refuses the git folder COMMON when it is teamwork's store, a draft or a copy of it, which git takes for a repository. Not told apart: a mirror clone of a
+    store that holds a board and no change yet, which looks like an older repository with a board, so a call still moves the board inside that copy."""
+    name, git = STORE
+    if common.name == ".git":
+        return
+    owner = common.parent.parent
+    if common.parent.name == name and common.name.startswith(git) and (owner / "HEAD").is_file():  # its place tells it before its first ref too
+        raise model.Refused(f"{common} is where teamwork keeps its records, not a repository: name the repository, {owner.parent if owner.name == '.git' else owner}")
+    refs = run(["git", f"--git-dir={common}", "for-each-ref", "--format=%(refname)"], capture_output=True, text=True).stdout.split()
+    alone = refs and all(ref.startswith(f"refs/{name}-") for ref in refs) and not (common / "description").exists()  # a store is made with no template of git's
+    if alone or f"refs/{name}-changes" in refs:  # no older layout has that ref
+        raise model.Refused(f"{common} is a copy of a teamwork store, not a repository: name the repository whose records you want")
 
 
 def main_checkout():
