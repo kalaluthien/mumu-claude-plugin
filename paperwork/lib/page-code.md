@@ -8,6 +8,8 @@ Traps in changing a paperwork page's code or checking a page by script; each pas
 - Give each SVG its own marker id, since `url(#arrow)` resolves to the first in the document.
 - Measure a `position: fixed` box at `left: 0; top: 0` before placing it, since its shrink-to-fit width wraps against the window edge from where it last stood.
 - Add `.part[hidden] { display: none }` beside a part's `display: grid`, which beats `[hidden]`.
+- Place whatever is anchored to a record again on `scrollend`, and ignore hover until the pointer moves, since a smooth scroll moves the page under a still pointer after the overlay took its place.
+- Keep a typed draft in `sessionStorage` on a page that reloads itself.
 
 ## A part copied from KRDS
 
@@ -22,4 +24,6 @@ Traps in changing a paperwork page's code or checking a page by script; each pas
 - Click a node's text, not its shape's corner, and read the colour behind a text by `document.elementsFromPoint` filtered to shapes.
 - Ask whether a person sees an element by `checkVisibility({ opacityProperty: true, visibilityProperty: true })`, since the bare call passes a panel faded to `opacity: 0`.
 - Read a `::after` colour only after waiting for it to equal its host's, since under reduced motion it trails the host by a transition.
+- Measure a layout from what was drawn, its strokes and pixels, never from positions the check computes again, and an overlay's box against its anchor's with the pointer parked on the page, since "it is shown" passes while it covers its anchor.
+- Hold time by Playwright's `clock.pauseAt`, since `clock.install()` alone runs on at real speed; a click that waits for "visible, enabled and stable" without end may mean too many open pages.
 - Prove each check by planting one defect per fact, walking every view at every width and testing visibility before reading text, since a hidden view has an empty `innerText`.
