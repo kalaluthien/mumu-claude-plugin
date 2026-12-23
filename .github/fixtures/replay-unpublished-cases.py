@@ -6,9 +6,8 @@
 
 usage: replay-unpublished-cases.py
 
-Each case runs `.github/list-unpublished.py` on the repository and requires its exit status and lines; the last case matches the tag pattern of `.github/workflows/publish-release.yml` against a plugin tag and an older repository-wide tag."""
+Each case runs `.github/list-unpublished.py` on the repository and requires its exit status and lines; the last case runs the step of `.github/workflows/publish-release.yml` on five plugin tags with no release, one with a release and an older repository-wide tag."""
 
-import fnmatch
 import os
 import pathlib
 import re
@@ -16,6 +15,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import textwrap
 
 REPOSITORY = pathlib.Path(__file__).resolve().parents[2]
 LISTER = REPOSITORY / ".github" / "list-unpublished.py"
@@ -65,6 +65,27 @@ def run_case(tags, releases, gh_works=True, origin=True, gh_present=True, own_co
         return result.returncode, result.stdout.splitlines()
 
 
+def run_workflow(tags, releases, refused):
+    """(the tags the workflow's step asks a release of, in order, on a repository holding TAGS where RELEASES exist and `gh` refuses the one of REFUSED, its exit status,
+    whether a push of `main` and nothing of a tag starts it with every tag at hand)."""
+    text = WORKFLOW.read_text()
+    step = textwrap.dedent(re.search(r"- run: \|\n(.*?)\n        env:", text, re.S).group(1))
+    with tempfile.TemporaryDirectory() as work:
+        root = pathlib.Path(work, "repo")
+        root.mkdir()
+        git(root, "init", "-q")
+        for count, tag in enumerate(tags):
+            git(root, "commit", "-q", "--allow-empty", "-m", f"change {count}", date=f"2020-01-01T00:00:0{count}")
+            git(root, "tag", tag)
+        stand_in = pathlib.Path(work, "gh")
+        stand_in.write_text(f"#!/bin/sh\nif [ \"$2\" = create ]; then echo \"$3\" >> '{work}/made'; [ \"$3\" != {refused} ]; "
+                            f"elif [ \"$1 $2 $3 $4\" = 'release list --limit 5000' ]; then printf '%s\\n' {' '.join(releases)}; else exit 1; fi\n")
+        stand_in.chmod(0o755)
+        status = subprocess.run(["bash", "-e", "-c", step], cwd=root, env={**os.environ, "PATH": f"{work}:{os.environ['PATH']}", "RUNNER_TEMP": work}).returncode
+        made = pathlib.Path(work, "made")
+        return made.read_text().split() if made.exists() else [], status, "branches: [main]" in text and "tags: [" not in text and "fetch-depth: 0 " in text
+
+
 def main(args):
     if args:
         print(__doc__, file=sys.stderr)
@@ -109,9 +130,10 @@ def main(args):
     good = any(line.startswith("unpublished a-v1.0:") for line in lines)
     print(("ok " if good else "FAIL ") + "the repository check lists a tag without a release" + ("" if good else f": exit {got_status}, {lines}"))
     holds = holds and good
-    pattern = re.search(r'tags:\s*\["([^"]+)"\]', WORKFLOW.read_text()).group(1)
-    good = fnmatch.fnmatchcase("teamwork-v0.45.51", pattern) and not fnmatch.fnmatchcase("v0.1.0", pattern)
-    print(("ok " if good else "FAIL ") + "the workflow's tag pattern matches a plugin tag and not an older repository-wide tag")
+    # `a-v1.1` is the start of a released tag, and the release refused is the second of five
+    made, status, started = run_workflow(["a-v1.10", "b-v1.0", "v0.9.0", "a-v1.1", "a-v1.2", "a-v1.3", "a-v1.4"], ["a-v1.10"], "a-v1.1")
+    good = made == ["b-v1.0", "a-v1.1", "a-v1.2", "a-v1.3", "a-v1.4"] and status == 1 and started
+    print(("ok " if good else "FAIL ") + "a push of main releases each plugin tag that has none, more than three too" + ("" if good else f": {made}, exit {status}, started by a push of main: {started}"))
     holds = holds and good
     print("PASS" if holds else "FAIL")
     return 0 if holds else 1

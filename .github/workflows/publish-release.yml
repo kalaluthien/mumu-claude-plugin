@@ -2,18 +2,30 @@ name: publish-release
 
 on:
   push:
-    tags: ["*-v[0-9]*"]  # a plugin's tag `<plugin>-v<version>`, never the older `v<version>`
+    branches: [main]  # which every tag is pushed with; GitHub starts nothing for the tags when one push holds more than three
 
 permissions:
   contents: write  # creating a release
+
+concurrency: publish-release  # so no two runs create one release
 
 jobs:
   publish:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # every tag, so one that an earlier run missed is released too
       - run: |
-          gh release create "$GITHUB_REF_NAME" --verify-tag --latest=false --title "$GITHUB_REF_NAME" \
-            --notes "$(git log -1 --format=%B "$GITHUB_REF_NAME")"
+          set -o pipefail
+          gh release list --limit 5000 --json tagName --jq '.[].tagName' > "$RUNNER_TEMP/released"
+          # a plugin's tag `<plugin>-v<version>`, never the older `v<version>`
+          git tag --list '*-v[0-9]*' --sort=creatordate > "$RUNNER_TEMP/tags"
+          failed=0
+          while read -r tag; do
+            grep -qxF -- "$tag" "$RUNNER_TEMP/released" && continue
+            gh release create "$tag" --verify-tag --latest=false --title "$tag" --notes "$(git log -1 --format=%B "$tag")" < /dev/null || failed=1
+          done < "$RUNNER_TEMP/tags"
+          exit $failed
         env:
           GH_TOKEN: ${{ github.token }}
