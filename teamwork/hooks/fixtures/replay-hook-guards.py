@@ -36,6 +36,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 
 TIMEOUT = 20  # seconds a hook call may take, since a hook that loops must fail the runner, not hang it
@@ -327,17 +328,25 @@ def rewritten(sandbox, work, command, run_in_background=True):
 
 def ended(command, owner, seconds, change=None, cwd=None, shell="/bin/zsh"):
     """(exit status or None when still running after SECONDS, output and stderr) of COMMAND run under the session process OWNER, none when OWNER is None,
-    and SHELL, zsh by default as Claude Code's background shell on macOS, with CHANGE called after a second."""
+    and SHELL, zsh by default as Claude Code's background shell on macOS, with CHANGE called once the watcher has begun its loop, for a COMMAND the hook rewrote."""
     environment = {name: value for name, value in os.environ.items() if name != "CLAUDE_PID"} | {"SHELL": shell} | ({"CLAUDE_PID": str(owner)} if owner else {})
-    job = subprocess.Popen(["bash", "-c", command], cwd=cwd, env=environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
-    if change:
-        time.sleep(1)
-        change()
-    try:
-        return job.wait(seconds), job.stdout.read()
-    except subprocess.TimeoutExpired:
-        os.killpg(job.pid, signal.SIGKILL)
-        return None, job.communicate()[0]
+    with tempfile.TemporaryDirectory() as told:
+        begun = pathlib.Path(told, "begun")
+        if change:  # the watcher notes which folders stand and only then starts SHELL, however long a loaded machine takes to get there
+            environment["SHELL"] = str(pathlib.Path(told, "shell"))
+            replay_probe.write_text(pathlib.Path(told), "shell", f'#!/bin/sh\n: > "{begun}"\nexec {shell} "$@"\n').chmod(0o755)
+        job = subprocess.Popen(["bash", "-c", command], cwd=cwd, env=environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
+        if change:
+            end = time.monotonic() + TIMEOUT
+            while not begun.exists() and job.poll() is None and time.monotonic() < end:
+                time.sleep(0.05)
+            time.sleep(1)  # so the watcher has looked once before
+            change()
+        try:
+            return job.wait(seconds), job.stdout.read()
+        except subprocess.TimeoutExpired:
+            os.killpg(job.pid, signal.SIGKILL)
+            return None, job.communicate()[0]
 
 
 def orphan(sandbox, work):
