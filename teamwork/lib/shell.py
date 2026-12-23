@@ -2,6 +2,7 @@
 flag, an outside tool run with a time limit, the folders of a repository and of Claude's config, the signal file a team write touches, the time now,
 and the heartbeat's limits from the environment. Importing it replaces the traceback of an uncaught exception by one line naming its cause."""
 import argparse
+import contextlib
 import functools
 import json
 import keyword
@@ -58,7 +59,7 @@ def other_command(verb):
 
 
 # every value a command reads from policy, so a policy file that lacks one stops a command before it acts, not halfway
-POLICY = ("TIERS", "MANAGER", "COMPACT_WINDOW", "LIVE_WORKERS", "QUEUE", "LIMITS", "HELD_DAYS", "BATCHED", "CHECK_SECONDS", "MEND_SECONDS", "LIVE_RUNS", "WHOLE_CHECK", "CRITERIA", "SAME_FAILS", "FIX_VERDICTS",
+POLICY = ("TIERS", "MANAGER", "COMPACT_WINDOW", "LIVE_WORKERS", "QUEUE", "LIMITS", "HELD_DAYS", "BATCHED", "WHOLE_MACHINE", "TURN_NICE", "TURN_SECONDS", "CHECK_SECONDS", "MEND_SECONDS", "LIVE_RUNS", "WHOLE_CHECK", "CRITERIA", "SAME_FAILS", "FIX_VERDICTS",
           "TITLE_CHARS", "SENTENCE_WORDS", "SENTENCE_MIN_WORDS", "SENTENCE_BREAKS", "STEERING_WORDS", "EARLIER_DECISIONS", "CLAIMS", "GO_ON", "OWNER")
 
 
@@ -76,11 +77,12 @@ def command(doc, verbs, args=None, types=None):
     `--repository <folder>` is read first as `enter` says, and a call on teamwork's own store is refused before any verb runs. A call it cannot read prints the reason and DOC on stderr, exit 2; a verb another
     command offers names that command; a `model.Refused` exits 2 and an OSError or LookupError 1, each in one line."""
     args = sys.argv[1:] if args is None else args
-    if {"-h", "--help"} & set(args):
+    if {"-h", "--help"} & set(args[:args.index("--")] if "--" in args else args):
         print(doc)
         sys.exit(0)
     prog = pathlib.Path(sys.argv[0]).name
-    args = enter(args, doc)
+    cut = args.index("--") if "--" in args else len(args)  # what follows is another command's, its `--repository` and `--help` too
+    args = enter(args[:cut], doc) + args[cut:]
     if None not in verbs and args and not args[0].startswith("-") and args[0] not in verbs:
         elsewhere = other_command(args[0])
         refuse(doc, f"{prog}: {args[0]}: " + (f"a verb of {elsewhere}, not of {prog}" if elsewhere else f"no verb; one of {', '.join(verbs)}"))
@@ -206,16 +208,36 @@ def stop(process):
         process.kill()
 
 
-def stop_all(process):
-    """Ends PROCESS and all below it as `stop` ends one, with what they start while they end; how many were below it."""
-    found = [process.pid]
+@contextlib.contextmanager
+def stoppable():
+    """Inside, a signal that asks this process to stop ends all below it first, whatever line it lands on, then raises SystemExit with 128 and its number."""
+    def end(number, _frame):
+        for each in before:  # `uv run` forwards a copy of the signal, which would else cut the ending short
+            signal.signal(each, lambda *_: None)
+        stop_all()
+        sys.exit(128 + number)
+    before = {}
+    try:
+        for number in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+            if signal.getsignal(number) != signal.SIG_IGN:  # one the caller ignores, as a shell does for its background job, stays so
+                before[number] = signal.signal(number, end)
+        yield
+    finally:
+        for number, handler in before.items():
+            if signal.getsignal(number) is end:  # once stopped, this process only leaves
+                signal.signal(number, handler)
+
+
+def stop_all(process=None):
+    """Ends PROCESS and all below it as `stop` ends one, with what they start while they end; how many were below it. With no PROCESS it ends all below this one."""
+    found = [process.pid] if process else below([os.getpid()])
     try:
         pause_all(found)
         for pid in found:
             send(pid, signal.SIGTERM)
             send(pid, signal.SIGCONT)
         end = time.monotonic() + 5
-        while time.monotonic() < end and (process.poll() is None or any(send(pid, 0) for pid in found[1:])):
+        while time.monotonic() < end and any(pid in found and state[0] != "Z" for pid, _, state in processes()):
             time.sleep(0.05)
             found += below(found)  # now, since one whose parent ends first is no longer below it
         pause_all(found)
@@ -235,10 +257,15 @@ def pause_all(found):
         found += new
 
 
+def processes():
+    """Every process of this machine as its id, its parent's and its state, one opening with `Z` having ended."""
+    rows = [line.split() for line in run(["ps", "-A", "-o", "pid=,ppid=,stat="], capture_output=True, text=True, check=True, start_new_session=True).stdout.splitlines()]  # out of reach of a signal to the group
+    return [(int(pid), int(parent), state) for pid, parent, state in rows]
+
+
 def below(found):
     """The running processes that one of FOUND started, less those in FOUND."""
-    rows = [line.split() for line in run(["ps", "-A", "-o", "pid=,ppid=,stat="], capture_output=True, text=True).stdout.splitlines()]
-    return [int(pid) for pid, parent, state in rows if int(parent) in found and int(pid) not in found and state[0] != "Z"]
+    return [pid for pid, parent, state in processes() if parent in found and pid not in found and state[0] != "Z"]
 
 
 def send(pid, number):

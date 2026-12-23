@@ -282,7 +282,7 @@ def rebalance_lines(team, found, open_tasks, blockers):
     return lines
 
 
-def manager_gaps(me, listed, data, live, clock, limits, readings=None, fed=None):
+def manager_gaps(me, listed, data, live, clock, epoch, limits, readings=None, fed=None):
     """A manager's gaps between DATA and its team LISTED and LIVE; READINGS keeps each run's CPU reading (none: no run is stuck), FED the report urls fed."""
     team, found, blockers = members(me, listed), data["found"], data["blockers"]
     open_tasks = {task["number"]: task for task in [*data["everything"], *found]}
@@ -331,6 +331,10 @@ def manager_gaps(me, listed, data, live, clock, limits, readings=None, fed=None)
             if criteria and criteria[0] >= limits["slow"]:
                 lines.append(f"slow {name}: `{criteria[1]}` has run over {limits['slow'] / 60:g} minutes; ask {name} whether its progress lines still move, "
                              f"and weigh a narrower run, such as `--since <sha>` or fewer criteria")
+    for ticket in live["turns"]:
+        if ticket["by"] in team and ticket["turn"] and epoch - ticket["turn"] >= limits["turn"]:
+            lines.append(f"overlong {ticket['resource']}: {ticket['by']} holds the turn since {model.stamp(ticket['turn'])}, over {limits['turn'] / 60:g} minutes, with `{ticket['command']}`; "
+                         f"ask {ticket['by']} whether it still moves, and to stop it by TaskStop if not, since the others in line wait on it")
     news = {}
     for task, comment in data.get("feed", []):
         if fed is not None and comment["url"] not in fed and comment["author"] != me["name"]:  # what this manager posted itself is no news to it

@@ -42,6 +42,7 @@ Intent flows owner → manager → root task → worker → tasks → judged cha
 | landing | `change` | proposes a branch for merging, citing its task |
 | landing | `judge` | a fresh subagent by `delegate`, briefed `Read <this folder>/judge.md, then judge <url or path>. Judge folder: <scratchpad>/judge-<round>/. Strategy: <playbook>.`, plus ` Last judged: <sha>.` after the first, ` Last round.` by **Rounds** of policy.md |
 | landing | `merge` | merges a change whose approval holds, releasing it as the repository's rules ask |
+| landing | `turn` | runs a command once the scarce resource it names is free |
 | landing | `abandon` | closes a change unmerged, its reason kept |
 | landing | `accept` | keeps the owner's word that a merge with no approval stands |
 | landing | `remove` | puts a closed worker's landed branches and worktrees away, to be undone by `restore`, naming what it leaves in place; `close` runs it for a worker that holds nothing open |

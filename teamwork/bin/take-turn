@@ -1,0 +1,5 @@
+#!/bin/sh
+# The turn of use-landing.py under a name on PATH, since the instructions of another repository can hold no path of this plugin; alone, it prints who waits.
+command="$(dirname "$0")/../skills/kick-off/scripts/use-landing.py"
+[ $# -gt 0 ] || exec "$command" queue
+TEAMWORK_CALLER_VENV="$VIRTUAL_ENV" exec "$command" turn "$@"

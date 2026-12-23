@@ -14,6 +14,7 @@ usage: use-landing.py verdict --since <sha> [--change <n>]
 usage: use-landing.py merge <change> <sha>
 usage: use-landing.py queue
 usage: use-landing.py mend <change> <runner>...
+usage: use-landing.py turn <resource> [--alone] -- <command>...
 usage: use-landing.py abandon <change> <reason>
 usage: use-landing.py accept <change> --owner-said <file>
 usage: use-landing.py find <task>...
@@ -30,13 +31,22 @@ holds a commit no branch has, one on another disk, another worker's, any of a re
 `change` takes a branch no open change holds, and with `merge` only from a worker owning the branch or a session in no team, never a
 manager, though a worker holding a task the change cites merges it too, as on a handoff. `merge` takes a sha whose newest kept verdict is `approve`,
 and refuses while a task the change cites has an open question to the owner; merges started
-together land one after another, and `queue` prints them in the order they land.
+together land one after another, and `queue` prints them in the order they land, then each turn at a resource.
 A merge that needs the whole check takes in those waiting behind it that merge cleanly. Each lands as a commit of its own, and the one check runs on the last,
 whose tree the base then has: a commit between, with its tag, is not checked by itself, and of two changes to one plugin the earlier version is released and
 replaced in the same push. When that check fails or stalls, or the base refuses
 them, each is checked alone, so a stall costs its time limit twice.
 A refusal names each failed runner and whether the base fails it too, in the cases it names. `queue` shows a fault of the base until a whole check passes without it or its mend lands; a mend may be named for one that passed since. `mend` names the open change that mends such runners: it lands before the merges that wait, which hold until it
 lands or is abandoned, at most the `MEND_SECONDS` of `use-session.py policy` and while the session that named it lives.
+`turn` runs COMMAND once every session that asked before for RESOURCE ended its turn, and exits as COMMAND does; run it in the background, whose
+end wakes you. `take-turn <resource> -- <command>` is the same by the name another repository's instructions write, and `take-turn` alone prints the queue;
+a direct call knows its caller's VIRTUAL_ENV only where that leads the PATH. A plain name is a thing of the whole machine, shared by every repository; `repo:<name>` is this repository's.
+`{WHOLE_MACHINE}` is the one that whole checks and release builds of every repository share, and a merge takes it by itself for its check, so start no merge inside a turn.
+With `--alone` it waits for every turn under way on the machine, and none starts beside it. COMMAND runs at nice {TURN_NICE} and is stopped, exit 124, past {TURN_HOURS:g} hours.
+A stop of `turn` ends COMMAND and all below it, but for a signal the caller ignores, as under `nohup`. However `turn` itself ends, the next in line waits until
+COMMAND has ended too, or its limit is past, with every child that kept the file handles it was given; one that closed them, as those of a Python script are, or that a finished
+COMMAND left behind, holds no turn, so end it yourself. At COMMAND's end a line of `<Claude config>/teamwork/turns/.log.jsonl` keeps the resource, the repository, the command's name alone, the seconds it
+waited, ran and used of the CPU, the machine's load as it began, and whether the limit stopped it.
 `read` prints a change's record: its branch, base, verdicts and body. `<change>` is a number or the url `change` printed.
 `accept` keeps the owner's words that a merge with no `approve` verdict stands, so the heartbeat stops naming it; only a manager runs it, with words the owner typed
 or picked in its session.
@@ -66,9 +76,10 @@ import policy  # noqa: E402
 import rules  # noqa: E402
 import session  # noqa: E402
 import shell  # noqa: E402
+import turns  # noqa: E402
 
 shell.require_values()
-__doc__ = __doc__.format(FIX_VERDICTS=policy.FIX_VERDICTS, HELD_DAYS=policy.HELD_DAYS)
+__doc__ = __doc__.format(FIX_VERDICTS=policy.FIX_VERDICTS, HELD_DAYS=policy.HELD_DAYS, WHOLE_MACHINE=policy.WHOLE_MACHINE, TURN_NICE=policy.TURN_NICE, TURN_HOURS=policy.TURN_SECONDS / 3600)
 BLOCKING = ("code-fault", "failed-scenario", "not-run")
 LISTED = ("fixture-gap", "document", "form", "scope", "release", "other")
 ROW = re.compile(r"^\| [^|]+ \| (?P<patterns>[^|]+) \| \[[^]]+\]\((?P<playbook>[^)]+)\) \|$")
@@ -156,7 +167,10 @@ def merge(options):
 
 
 def queue(_options):
-    found, kept = landing.tickets(), landing.faults()
+    try:
+        found, kept = landing.tickets(), landing.faults()
+    except LookupError:  # outside a repository, where the machine's turns alone are to read
+        found, kept = [], {"runners": {}, "mend": None, "of": []}
     over = kept["mend"] and landing.hold_over(kept)
     for runner, seen in kept["runners"].items():
         if seen.get("passed") and runner not in kept["of"]:
@@ -166,9 +180,16 @@ def queue(_options):
     if not found:
         print("no merge is under way")
     for ticket in found:
-        state = "past its limit, so the next one passes it" if landing.passed(ticket) else f"landing since {shell.stamp(ticket['turn'])}" if ticket["turn"] else "waiting"
+        state = "past its limit, so the next one passes it" if landing.passed(ticket) else f"landing since {shell.stamp(ticket['turn'])}" if ticket["turn"] and not ticket.get("queued") else "waiting"
         state += f", one check shared with change {', '.join(map(str, ticket['with']))}" if ticket.get("with") else ""
         print(f"change {ticket['change']}{' by ' + ticket['by'] if ticket['by'] else ''}: {state}, asked {ticket['at']}")
+    for ticket in turns.under_way():
+        print(f"turn at {turns.name_of(ticket)}: {f'running since {shell.stamp(ticket['turn'])}' if ticket['turn'] else 'waiting'}{', alone' if ticket['alone'] else ''}, "
+              f"asked {ticket['at']}: {ticket['command']}")
+
+
+def turn(options):
+    return turns.run(options.resource, options.command, options.alone)
 
 
 def mend(options):
@@ -248,6 +269,6 @@ def gap(text):
 
 
 shell.command(__doc__, {"add": (add, "<name> <base> <branch>?"), "remove": (remove, "<name>+"), "restore": (restore, "<held>?"), "change": (change, "<branch> <title> <body-file> <base>?"),
-                        "read": (read, "<change>"), "verdict": (verdict, "<class>... --change= --head= --base= --since="), "merge": (merge, "<change> <sha>"), "queue": (queue, ""), "mend": (mend, "<change> <runner>+"), "abandon": (abandon, "<change> <reason>"), "accept": (accept, "<change> --owner-said=!"), "find": (find, "<task>+"),
+                        "read": (read, "<change>"), "verdict": (verdict, "<class>... --change= --head= --base= --since="), "merge": (merge, "<change> <sha>"), "queue": (queue, ""), "mend": (mend, "<change> <runner>+"), "turn": (turn, "<resource> --alone <command>+"), "abandon": (abandon, "<change> <reason>"), "accept": (accept, "<change> --owner-said=!"), "find": (find, "<task>+"),
                         "overlaps": (overlaps, "--ref= <file>..."), "strategy": (strategy, "--ref= --refactor <file>...")},
               types={"change": landing.number_of, "task": number, "class": gap})

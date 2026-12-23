@@ -3,7 +3,6 @@
 that head onto the base, pushes it to `origin` first when there is one, then moves the local base; `.github/plan-release.py` and `.github/check-merge.py`,
 when the merge commit tracks them, release and check it. Merges started together land in turn, each by a ticket in the data folder QUEUE. Merged GitHub pull requests count as merged changes for cleanup."""
 import contextlib
-import fcntl
 import fnmatch
 import json
 import os
@@ -22,6 +21,7 @@ import policy
 import rules
 import shell
 import store
+import turns
 
 RELEASE_HOOK, CHECK_HOOK = ".github/plan-release.py", ".github/check-merge.py"
 # kept TEAMWORK_CHECK_SECONDS as a seam: a replay waits seconds on a merge that outlasts its turn
@@ -377,30 +377,17 @@ def fix_files(sha, base):
 
 
 def tickets():
-    """The merges under way, first to land first, each its ticket as a dict with `path`; a dead merge's lock died with it, so its ticket is left out."""
+    """The merges under way, first to land first, each its ticket as a dict with `path`."""
     folder = store.data_folder(QUEUE)
     if folder is None:
         raise LookupError("run it inside the repository")
-    found = []
-    for path in sorted(folder.glob("*.json")):
-        with contextlib.suppress(FileNotFoundError), path.open() as handle:  # a new merge may remove a dead one's meanwhile
-            if alive(handle):
-                found.append({**json.load(handle), "path": path})
-    return found
-
-
-def alive(handle):
-    try:
-        fcntl.flock(handle, fcntl.LOCK_SH | fcntl.LOCK_NB)
-    except BlockingIOError:
-        return True
-    return False
+    return turns.tickets(folder)
 
 
 def passed(ticket):
     """Whether TICKET's turn outlasted CHECK_SECONDS, as a frozen merge's does. The next one landing beside it is safe: neither the push nor the base's
     move takes a commit whose parent is no longer the base."""
-    return bool(ticket["turn"]) and time.time() - ticket["turn"] > CHECK_SECONDS
+    return bool(ticket["turn"]) and not ticket.get("queued") and time.time() - ticket["turn"] > CHECK_SECONDS
 
 
 @contextlib.contextmanager
@@ -408,26 +395,7 @@ def turn(number, sha, name):
     """Waits until every merge that asked before this one of change NUMBER at SHA by session NAME landed, gave up, died or was passed, and holds the turn inside,
     as a function that starts its time anew, writes the fields it is given and returns the ticket."""
     folder = store.data_folder(QUEUE)
-
-    def write(ticket):  # in one call, since another session may read it now, and no shorter than what it covers
-        os.pwrite(handle.fileno(), json.dumps(ticket).ljust(1000).encode(), 0)
-
-    def start(**fields):
-        ticket = {**json.loads(path.read_text()), "turn": time.time(), **fields}  # read anew, since the merge before may have marked it `alone`
-        write(ticket)
-        return {**ticket, "path": path}
-    with store.alone(folder):  # one at a time, so no ticket appears ahead of one that already looked, and no number is taken while its old ticket goes
-        for old in list(folder.iterdir()):
-            with old.open() as handle:
-                if not alive(handle):
-                    old.unlink()
-        path = folder / f"{max((int(old.stem) for old in folder.glob('*.json')), default=0) + 1:09d}.json"
-        draft = path.with_suffix(".new")
-        handle = draft.open("w")
-        fcntl.flock(handle, fcntl.LOCK_EX)
-        write({"change": number, "sha": sha, "by": name, "at": shell.stamp(), "turn": None})
-        draft.rename(path)
-    with handle:  # closing it ends the ticket
+    with turns.ticket(folder, {"change": number, "sha": sha, "by": name}) as (start, path):
         shown = None
         while True:
             with store.alone(folder):  # so no two take the turn when a mend is named between their looks
@@ -535,15 +503,15 @@ def passes(runners=None):
         keep_faults(marked)
 
 
-def blamed(number, base, refused):
+def blamed(number, base, refused, machine):
     """The refusal REFUSED of change NUMBER with whose fault each runner is that failed: the base's own, kept in `faults`, or this change's, told apart by the cases each names.
-    It runs inside the turn, since its copies at once would load the next merge's check."""
+    It runs inside the turn MACHINE, since its copies at once would load the next merge's check."""
     mended = "Rebase onto the base, fix what broke and judge the tip again."
     if not refused.runners:
         return LookupError(f"{refused}\n{mended}")
     names = ", ".join(refused.runners)
     try:
-        done = run_hook(number, base, base, *refused.runners)
+        done = run_hook(number, base, base, machine, *refused.runners)
     except LookupError:
         done = None
     found = failures(done.stdout)[0] if done else {}
@@ -645,14 +613,15 @@ def hook(commit):
     return "" if found.returncode else found.stdout.strip()
 
 
-def run_hook(number, base, commit, *runners):
-    """CHECK_HOOK's run as `check-merge.py <base sha> <merge sha> [<runner>...]` in a scratch worktree of COMMIT for change NUMBER."""
+def run_hook(number, base, commit, machine, *runners):
+    """CHECK_HOOK's run as `check-merge.py <base sha> <merge sha> [<runner>...]` in a scratch worktree of COMMIT for change NUMBER, inside the turn MACHINE."""
     with tempfile.TemporaryDirectory() as scratch:
         tree = pathlib.Path(scratch, "merged")
         if (added := git("worktree", "add", "-q", "--detach", str(tree), commit)).returncode:
             raise LookupError(f"change {number}: no worktree of the merged tree for {CHECK_HOOK}, so nothing was merged: {added.stderr.strip()}")
         try:
-            return shell.run([sys.executable, CHECK_HOOK, base, commit, *runners], CHECK_SECONDS, whole=True, cwd=tree, capture_output=True, text=True, errors="replace")
+            return machine.run([sys.executable, CHECK_HOOK, base, commit, *runners], lambda argv, environment: shell.run(
+                argv, CHECK_SECONDS, whole=True, cwd=tree, env=environment, close_fds=False, capture_output=True, text=True, errors="replace"))
         except shell.NoAnswer as e:
             raise LookupError(f"change {number}: {CHECK_HOOK} gave no answer, so nothing was merged: {e}") from e
         finally:
@@ -664,9 +633,9 @@ class CheckFailed(LookupError):
     runners, loose = {}, []
 
 
-def check(number, base, commit):
-    """Runs CHECK_HOOK on COMMIT over BASE; CheckFailed with its last lines when it fails."""
-    done = run_hook(number, base, commit)
+def check(number, base, commit, machine):
+    """Runs CHECK_HOOK on COMMIT over BASE inside the turn MACHINE; CheckFailed with its last lines when it fails."""
+    done = run_hook(number, base, commit, machine)
     if done.returncode:
         said = "\n".join((done.stdout + done.stderr).strip().splitlines()[-10:])
         failed = CheckFailed(f"change {number}: the base moved since a judge first read it, and the merged tree fails {CHECK_HOOK} (exit {done.returncode}), so nothing was merged:\n{said}")
@@ -773,21 +742,29 @@ def merge(number, sha, writer, holds_now):
     """Squashes the approved SHA's change onto its base as one commit, released and checked as the repository asks, pushes it and moves the local base, in turn with the other merges,
     when `rules.write_refusals` lets WRITER, who holds the open tasks HOLDS_NOW lists for the record and the writer, asked again at the turn; the new commit. A merge that needs the check
     takes in those waiting behind it, so one check serves all. A change whose commit the base already holds is recorded as merged, by a LookupError that says so."""
+    if os.environ.get(turns.HELD):  # a merge ahead may wait for the very turn this one would hold while it waits
+        raise model.Refused("a merge takes the machine's turn itself, so start it outside `use-landing.py turn`")
     ready(number, sha, writer, holds_now)  # told before the wait, not after it
-    with turn(number, sha, writer.name) as start:
+    with turn(number, sha, writer.name) as start, contextlib.ExitStack() as holding:
         if (commit := record(number).get("mergeOid")) and tip(sha) in git("log", "-1", "--format=%B", commit).stdout.split()[-2:]:  # a merge before it took this one in
             return commit
-        own = start()
+        own, machine = start(), None
         while True:
             stack = stacked(own, holds_now, not own.get("alone") and faults()["mend"] != number)
             base, last = stack[0]["base"], stack[-1]["commit"]
             others = [one["change"] for one in stack[1:]]
+            checks = due(base, stack[0]["entry"], last)
+            if checks and not machine:
+                start(queued=True)  # its wait for the machine is no part of its own time, and a mend named meanwhile still waits for it
+                machine = holding.enter_context(turns.hold(policy.WHOLE_MACHINE, writer.name, [CHECK_HOOK], CHECK_SECONDS + turns.GRACE))
+                own = start(queued=False)
+                continue  # others may have asked, or the base moved, meanwhile
             if others:
                 print(f"change {number} shares one check with change {', '.join(map(str, others))}", file=sys.stderr, flush=True)
             start(**{"with": others})
             try:
-                if checked := due(base, stack[0]["entry"], last):
-                    check(number, base, last)
+                if checks:
+                    check(number, base, last, machine)
                 refused = None
             except LookupError as e:
                 refused = e
@@ -796,7 +773,7 @@ def merge(number, sha, writer, holds_now):
                     continue
                 try:
                     land(stack)
-                    if checked:
+                    if checks:
                         passes()
                     return stack[0]["commit"]
                 except Unmoved:
@@ -805,7 +782,7 @@ def merge(number, sha, writer, holds_now):
                     refused = e
             if not others:  # else it may be another's fault, which this one's worker need not hear of
                 start()  # the base's run has a time of its own
-                raise blamed(number, base, refused) if isinstance(refused, CheckFailed) else refused
+                raise blamed(number, base, refused, machine) if isinstance(refused, CheckFailed) else refused
             print(f"change {number}: the changes checked together do not land together, so each is checked alone now", file=sys.stderr, flush=True)
             for one in stack[1:]:
                 mark_alone(one["path"])
@@ -819,7 +796,7 @@ class Unmoved(LookupError):
 def mark_alone(path):
     """Notes on the waiting ticket at PATH that its merge shares no check, as it was in one that failed."""
     with contextlib.suppress(FileNotFoundError), path.open("r+") as handle:
-        os.pwrite(handle.fileno(), json.dumps({**json.load(handle), "alone": True}).ljust(1000).encode(), 0)
+        turns.write(handle, {**json.load(handle), "alone": True})
 
 
 def asked(ticket, holds_now):

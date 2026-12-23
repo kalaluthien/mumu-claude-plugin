@@ -275,7 +275,7 @@ def frozen(team, cases):
     team.until(lambda: team.checks()[0] == 1)
     os.killpg(run.pid, signal.SIGSTOP)
     try:
-        said = ends([team.merge(next_one, TEAMWORK_CHECK_SECONDS=LIMIT)], 45)
+        said = ends([team.merge(next_one, TEAMWORK_CHECK_SECONDS=LIMIT)], 90)  # the machine's turn outlasts the merge's by a grace
         alone = team.landed()
     finally:
         os.killpg(run.pid, signal.SIGCONT)

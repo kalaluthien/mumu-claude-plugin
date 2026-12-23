@@ -250,7 +250,7 @@ def route(kind, event, role, me, listed, rows):
             if role == "manager":
                 data = board.heartbeat_read(me, True)
                 live = data and {**session.team_live(me, listed, data["scoped"], data["feed"]), "lost": seats.lost(data["everything"], listed, shell.main_checkout())}
-                gaps = data and rules.manager_gaps(me, listed, data, live, time.monotonic(), shell.limits())
+                gaps = data and rules.manager_gaps(me, listed, data, live, time.monotonic(), time.time(), shell.limits())
             else:
                 gaps = [rules.goal_line(*held) for held in rules.goals(*board.goal_read(me))]
         except Exception as e:  # the role line comes whatever the gap read does

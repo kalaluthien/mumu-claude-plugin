@@ -10,6 +10,7 @@ import agent as coding_agent  # not `agent`, which `agent(name)` answers
 import model
 import rules
 import shell
+import turns
 
 LOOK = "herdr pane read {}"
 EMPTY = "herdr lists no agent; run it inside herdr."
@@ -177,7 +178,7 @@ def labels(me, listed, scoped):
 
 def team_live(me, listed, scoped, feed):
     """What the manager ME's heartbeat reads of its team now, as `rules.manager_gaps` takes it: tab labels, the screen of each blocked member, whether each
-    idle member waits on background work, each member's process trees, and, when FEED holds reports, whether Remote Control is on."""
+    idle member waits on background work, each member's process trees, the turns at shared resources, and, when FEED holds reports, whether Remote Control is on."""
     team = rules.members(me, listed)
     by_name = {session.get("name"): session for session in listed}
     session_of = {name: (by_name[name].get("agent_session") or {}).get("value") for name in team}
@@ -185,7 +186,7 @@ def team_live(me, listed, scoped, feed):
             "screens": {name: screen(by_name[name].get("pane_id")) for name in team if by_name[name].get("agent_status") == "blocked"},
             "background": {name: coding_agent.background(session_of[name]) for name in team
                            if by_name[name].get("agent_status") in ("idle", "done")},
-            "runs": coding_agent.runs(list(session_of.values())),
+            "runs": coding_agent.runs(list(session_of.values())), "turns": turns.under_way(),
             "push": bool(feed) and coding_agent.remote_control((me.get("agent_session") or {}).get("value"))}
 
 

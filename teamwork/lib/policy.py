@@ -16,12 +16,15 @@ COMPACT_WINDOW = 250000  # tokens at which a worker compacts where the owner cho
 
 LIVE_WORKERS = 6
 QUEUE = 3  # tasks one worker holds that each wait on a task, from which its queue is worth rebalancing
-LIMITS = {"stuck": 900, "slow": 3600, "close_wait": 3600, "batch": 300}  # seconds, each a default the heartbeat's environment may override
+LIMITS = {"stuck": 900, "slow": 3600, "close_wait": 3600, "batch": 300, "turn": 3600}  # seconds, each a default the heartbeat's environment may override
 HELD_DAYS = 7  # days a closed worker's landed work stays held, to be brought back, before a later close deletes it
 BATCHED = {"report", "event"}  # record kinds that wait for a batch; every other kind wakes the worker at once
 
 # --- checks and rounds
 
+WHOLE_MACHINE = "machine"  # the resource whose turn a whole check or a release build of any repository holds
+TURN_NICE = 10  # how far a turn's command gives way to the person's own work
+TURN_SECONDS = 7200  # a turn's command running longer is stopped, so the next in line gets the resource
 CHECK_SECONDS = 900  # a check running longer fails
 MEND_SECONDS = 1800  # how long the waiting merges hold for the mend of a base fault
 LIVE_RUNS = 4  # live sessions a task's checks may start

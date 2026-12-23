@@ -44,6 +44,7 @@ import pathlib
 import re
 import subprocess
 import sys
+import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "lib"))
 import policy  # noqa: E402
@@ -662,7 +663,9 @@ def hang(work, hook):
     sandbox.environment["TEAMWORK_TOOL_TIMEOUT"] = "4"
     run = sandbox.run(sandbox.command([sys.executable, "-c", SHORT, replay_probe.PLUGIN / "lib", LANDING, "merge", "1", head], claude=["--name", "probe-worker"]), cwd=tree)
     started = [path.name for path in folder.glob("[0-9]*")]
-    left = [pid for pid in started if alive(pid)]
+    end = time.monotonic() + 2  # a killed one at nice 10 takes a moment to go under load; one that was missed sleeps on for minutes
+    while (left := [pid for pid in started if alive(pid)]) and time.monotonic() < end:
+        time.sleep(0.05)
     for pid in left:
         subprocess.run(["kill", "-9", pid])
     if len(started) != 7 or left or not (folder / "cleaned").exists() or run.returncode != 1 or "it and the 6 processes below it were ended" not in run.stderr or bases(sandbox) != before:

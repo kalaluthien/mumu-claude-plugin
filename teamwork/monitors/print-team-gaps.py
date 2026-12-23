@@ -8,7 +8,8 @@ usage: print-team-gaps.py [--polls <n>]
 
 It takes the session's role from herdr and watches while a worker lives, or one that held a task is gone, for a manager, always for a worker, never for another session; it reads the board when
 a team session signals a change or 15 minutes pass, and polls every TEAMWORK_MONITOR_POLL seconds. A manager at the repository root gets every folder's lines.
-Limits, each `TEAMWORK_<NAME>_SECONDS`: a team run with no CPU for STUCK ({stuck}) prints `stuck`, a `run-criteria.py` run past SLOW ({slow}) `slow`, a worker
+Limits, each `TEAMWORK_<NAME>_SECONDS`: a team run with no CPU for STUCK ({stuck}) prints `stuck`, a `run-criteria.py` run past SLOW ({slow}) `slow`, a worker's turn at a shared
+resource past TURN ({turn}) `overlong`, a worker
 whose every task waits on the owner for CLOSE_WAIT ({close_wait}) `close`, and a report or event waits up to BATCH ({batch}) so changes inside it share one `changed` line.
 A failed host or board read prints nothing and keeps what was shown; an unexpected error prints one `error heartbeat:` line per message and polling goes on.
 The lines say what each gap is and the act that closes it; confirm a line before a costly act, since a read may lag a write."""
@@ -91,7 +92,7 @@ def main(options):
                             read_at, signal = (now, seen) if data is not None else (read_at, signal)
                     if data is not None and manager:
                         live = {**session.team_live(me, listed, data["scoped"], data["feed"]), "lost": seats.lost(data["everything"], listed, shell.main_checkout())}
-                        lines = rules.manager_gaps(me, listed, data, live, time.monotonic(), limits, readings, fed)
+                        lines = rules.manager_gaps(me, listed, data, live, time.monotonic(), time.time(), limits, readings, fed)
                     elif data is not None:
                         lines = rules.worker_gaps(me, data, time.monotonic(), time.time(), waited, read_of, above, first, limits)
                         first = False

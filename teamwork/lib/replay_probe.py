@@ -33,6 +33,8 @@ SESSION_PREFIXES = ("HERDR_", "HC_", "CLAUDE", "TEAMWORK_", "GH_", "GIT_")
 KEPT = ("GIT_ALLOW_PROTOCOL",)  # set by a caller that bars the network
 DETAIL = 1500  # characters of a fail line's detail, its head and its tail kept
 _refusal_logs, _refused = [], []
+# so a runner a `timeout` ends still ends what it started; set here, since only the main thread may and a runner opens folders in others
+signal.signal(signal.SIGTERM, lambda number, _frame: sys.exit(128 + number))
 
 
 class Cases:
@@ -361,9 +363,10 @@ class Monitor:
     def lists(self):
         return self.calls.read_text().count('["agent", "list"]') if self.calls.exists() else 0
 
-    def until(self, done):
-        """Whether DONE came true before the monitor ended."""
-        while not done() and self.process.poll() is None:
+    def until(self, done, within=120):
+        """Whether DONE came true before the monitor ended or WITHIN seconds passed, so a line that never comes fails a case instead of holding it."""
+        end = time.monotonic() + within
+        while not done() and self.process.poll() is None and time.monotonic() < end:
             time.sleep(0.05)
         return done()
 

@@ -22,6 +22,7 @@ ROOT = pathlib.Path(__file__).parent.parent
 REASONS = {  # a part only one plugin may have, with what reads it
     "monitors/": "Claude Code starts each monitor `monitors/monitors.json` names",
     "workflows/": "Claude Code offers each workflow script `workflows/<name>.js` as `<plugin>:<name>`",
+    "bin/": "Claude Code puts it on the PATH of each session the plugin serves, where another repository's instructions name its command",
     "types/": "the file the manifest key `types` names lives here",
     "plugin.json types": "Claude Code reads the types-only contract it names for the plugin's pane state",
     "hooks.json modules": "Claude Code loads each pane hook module it names",
