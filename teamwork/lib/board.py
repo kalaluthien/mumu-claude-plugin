@@ -438,6 +438,25 @@ def resolve_whole(number, summary, completed=True):
         resolve_whole(parent, f"REPORTED: every part closed as completed, the last #{number}.")
 
 
+def park_refusals(number, holders, by):
+    """Why HOLDERS cannot be set on NUMBER by BY: the holder that parks stands alone, and only the owner's word takes it away."""
+    if model.PARK_HOLDER in holders:
+        return [] if list(holders) == [model.PARK_HOLDER] else [f"`{model.PARK_HOLDER}` parks a task, so it holds it alone: `--holders {model.PARK_HOLDER}`"]
+    if by != "owner" and model.status(fresh(number)).parked:
+        return [f"#{number} is parked, and only the owner's word unparks it: `decide` their words with `--by owner --owner-said <file> --holders <names>`"]
+    return []
+
+
+def waiters(numbers):
+    """The open tasks outside NUMBERS that depend on one of them."""
+    return [task for task in tasks("open") if task["number"] not in numbers and set(task["depends"]) & numbers]
+
+
+def freeing(task, numbers):
+    """The call that lets TASK wait on none of NUMBERS, keeping what else it waits on."""
+    return f"use-board.py depend {task['number']} --depends \"{' '.join(str(one) for one in task['depends'] if one not in numbers)}\""
+
+
 def reopen(number):
     gate("reopen", number)
     return atomic(lambda: reopen_up(number))

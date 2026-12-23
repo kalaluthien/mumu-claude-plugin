@@ -28,6 +28,16 @@ class Seat:
     signs: tuple = ()
 
 
+def given_since(task, name):
+    """When TASK, which NAME holds today, was first given to it with no other worker since, in seconds; None when NAME does not hold it. So a pause and a resume keep the day a session that ended meanwhile knew."""
+    since, held = None, ()
+    for _, fields, comment in model.records(task):
+        if "holders" in fields:
+            held = fields["holders"]
+            since = (since or comment["created"]) if name in held else None if set(held) - {model.PARK_HOLDER} else since
+    return model.seconds(since) if since and name in held else None
+
+
 def role(name):
     return model.role_of((name or "").removesuffix("-next"))
 
@@ -101,7 +111,7 @@ class Team:
             if row.get("name") == name or not row.get("name") and process:
                 return dataclasses.replace(seat, state="back" if row.get("name") else "unnamed", row=row, last=ids.get(runs_now) or agent.session(runs_now) or last, bare=bool(process and agent.bare(process.words)))
         if not rows and not runs:
-            if last is None or held and all(rules.held_since(task, name) > last.wrote for task in held):  # the hold is for a session yet to start, not the one that ended before it
+            if last is None or held and all(given_since(task, name) > last.wrote for task in held):  # the hold is for a session yet to start, not the one that ended before it
                 return dataclasses.replace(seat, state="awaited")
             return dataclasses.replace(seat, state="ended" if unresumable(name, last) else "missing")
         signs = [f"herdr lists {stranger or 'it'} in pane {row.get('pane_id')} {'as ' + row['name'] if row.get('name') else 'with no name'}" for row, stranger in rows]

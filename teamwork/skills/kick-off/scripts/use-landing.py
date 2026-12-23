@@ -31,7 +31,7 @@ holds a commit no branch has, one on another disk, another worker's, any of a re
 `change` files a branch, or gives the open change on it a new title and body: its number, earlier text and verdicts stay, no earlier approval
 lands it, and a verdict on it names the text `read` numbers by `--text <k>`. `change` runs, as `merge` does, only from a worker owning the branch or a session in no team, never a
 manager, though a worker holding a task the change cites merges it too, as on a handoff. `merge` takes a sha whose newest kept verdict is `approve`,
-and refuses while a task the change cites has an open question to the owner; merges started
+and refuses while a task the change cites has an open question to the owner or is paused, with no holder named since; merges started
 together land one after another, and `queue` prints them in the order they land, then each turn at a resource.
 A merge that needs the whole check takes in those waiting behind it that merge cleanly. Each lands as a commit of its own, and the one check runs on the last,
 whose tree the base then has: a commit between, with its tag, is not checked by itself, and of two changes to one plugin the earlier version is released and
@@ -175,10 +175,14 @@ def held_by(writer):
 
 def merge(options):
     def holds_now(entry, writer):
-        """The open tasks WRITER holds; LookupError while a task the change ENTRY cites waits on the owner."""
+        """The open tasks WRITER holds; LookupError while a task the change ENTRY cites waits on the owner or is paused."""
         if waits := [question["ask"]["url"] for number in sorted(rules.cited(entry)) if (task := board.fresh(number))
                      for question in model.open_questions(task) if question["fields"].get("asks") == "owner"]:
             raise LookupError(f"change {entry['number']} stays open: its task asks the owner at {', '.join(waits)}; merge once `decide --by owner --answers <that url>` records the answer")
+        for number in sorted(rules.cited(entry)):
+            task = board.fresh(number)
+            if task and task["state"] == "open" and model.paused(task):  # after the wait of a pause ended too
+                raise LookupError(f"change {entry['number']} stays open: its task #{number} is paused; merge once `decide` names its holder again")
         return held_by(writer)
     print(landing.merge(options.change, options.sha, agent.writer(), holds_now))
 

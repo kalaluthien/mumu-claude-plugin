@@ -28,6 +28,7 @@ being references/task-grammar.md. `read --since <k>` prints only the records aft
 `--typed-in` names the session, by its name or id, of the manager or worker where the owner typed or picked the words when that is not this one; its transcript is held to the same test, and the record keeps its id.
 A `comment` or `decide` on several tasks, or on `--every-root`, the open roots of the manager's folder, posts on all or none. The heartbeat of each holder prints the record,
 a decision also to the holders of the parts below; a `tell <name>` line names a holder with no heartbeat, the only one to message.
+`resolve --not-planned` names each open task that waits on what it stopped, with the call that frees it.
 `status` prints the open tasks, a manager's project's alone in its session, as a tree: a task waiting on no open task is a root, and each other sits under
 the last task it waits on; then the live workers.
 `recall` prints the 10 earlier tasks most related to the words and to each path's history, best first, with their first records. `additions` prints
@@ -194,16 +195,6 @@ def comment(options):
     return 0
 
 
-def park_refusals(number, holders, by):
-    """The holder that parks stands alone, and only the owner's word takes it away."""
-    names = holders.split()
-    if model.PARK_HOLDER in names:
-        return [] if names == [model.PARK_HOLDER] else [f"`{model.PARK_HOLDER}` parks a task, so it holds it alone: `--holders {model.PARK_HOLDER}`"]
-    if by != "owner" and model.status(board.fresh(number)).parked:
-        return [f"#{number} is parked, and only the owner's word unparks it: `decide` their words with `--by owner --owner-said <file> --holders <names>`"]
-    return []
-
-
 def open_roots():
     """The open roots of a manager's own folder, or of every folder for a manager that has none; a parked one too, since a part below it may still be held."""
     name = (session.own_name() or "").removesuffix("-next")
@@ -243,7 +234,7 @@ def decide(options):
               **({"tier": options.tier.strip()} if options.tier else {})}
     before = holders_of(options.task, below=True)  # one this decision takes the task from hears of it too
     # inside the board's swap, so a write raced past them is checked again on the board it lands on
-    print("\n".join(board.atomic(lambda: [board.comment(number, said, fields, lambda: refuse("decide", ([] if options.holders is None else park_refusals(number, options.holders, by))
+    print("\n".join(board.atomic(lambda: [board.comment(number, said, fields, lambda: refuse("decide", ([] if options.holders is None else board.park_refusals(number, options.holders.split(), by))
                                                                                                  + model.decision_refusals(number, fields, model.read_tree(number, board.fresh))))
                                            for number in options.task])))
     tell_unheard(before | holders_of(options.task, below=True))
@@ -258,7 +249,7 @@ def decide(options):
 def hold(options):
     names = options.holders.split()
     print(board.comment(options.task, f"{model.ANSWER}: {' and '.join(names)} hold{'s' * (len(names) == 1)} this." if names else f"{model.ANSWER}: no one holds this.", {"holders": names},
-                        lambda: refuse("hold", park_refusals(options.task, options.holders, None))))
+                        lambda: refuse("hold", board.park_refusals(options.task, options.holders.split(), None))))
     return 0
 
 
@@ -347,8 +338,12 @@ def depend(options):
 def resolve(options):
     text = composed("resolve", model.INFORM, options.summary, "--summary", options.text)
     refuse("resolve", board.defects("resolve", text))
+    before = {task["number"] for task in board.tasks("open")} if options.not_planned else set()
     board.resolve(options.task, text, not options.not_planned)
     print(url_of(options.task))
+    stopped = before - {task["number"] for task in board.tasks("open")} if options.not_planned else set()
+    for task in board.waiters(stopped):  # a stopped task is never completed, so what waits on it would wait for good
+        print(f"#{task['number']} {task['title']} waits on what this stopped, for good: free it by `{board.freeing(task, stopped)}`, or stop it")
     return 0
 
 

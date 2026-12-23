@@ -335,6 +335,19 @@ def holder_values(task):
     return [held["holders"] for _, held, _ in records(task) if "holders" in held]
 
 
+PAUSED = "Pause this until the task it waits on lands"  # the decision that puts a task down until then
+
+
+def paused(task):
+    """Whether TASK was put down by a pause, the owner's or one until another task, and no holder named since; a holder that closed or let go paused nothing."""
+    for _, held, _ in reversed(records(task)):
+        if held.get("holders"):
+            return held["holders"] == [PARK_HOLDER]
+        if "holders" in held and held.get("decision") == PAUSED:
+            return True
+    return False
+
+
 def live_runs(task):
     return next((held["live_runs"] for _, held, _ in reversed(records(task)) if "live_runs" in held), None)
 

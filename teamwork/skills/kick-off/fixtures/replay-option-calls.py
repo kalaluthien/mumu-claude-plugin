@@ -34,6 +34,8 @@ CALLS = {
     "skills/kick-off/scripts/use-landing.py": [["add", "name", "main", "branch"], ["remove", "name", "other"], ["restore", "name"], ["change", "branch", "Add thing", "body", "main"],
                                                ["verdict", "document", "--change", "1", "--head", "abc", "--base", "abc"], ["verdict", "--since", "abc", "--change", "1"],
                                                ["merge", "1", "abc"], ["queue"], ["turn", "tablet", "--alone", "true"], ["abandon", "1", "reason"], ["accept", "1", "--owner-said", "said"], ["find", "1"], ["strategy", "--ref", "main", "--refactor", "file"], ["overlaps", "--ref", "main", "file"]],
+    "skills/kick-off/scripts/stop-work.py": [["pause", "1", "--until", "2", "--owner-said", "said"], ["drop", "1", "--owner-said", "said"], ["fold", "1", "--into", "2", "--owner-said", "said"],
+                                              ["hand", "1", "--to", "name", "--from", "branch", "--answers", "url", "--owner-said", "said"]],
     "skills/kick-off/scripts/use-session.py": [["start", "name", ".", "worker name", "--model", "m", "--effort", "low", "--allow", "Bash", "--steer", "key"],
                                                ["close", "name", "--force", "--remove-worktree"], ["restore", "name"], ["restore", "--all"], ["list"], ["answer", "name", "1"], ["rename", "name"],
                                                ["tell", "name", "body"], ["steer", "key"], ["pane"], ["remote"]],

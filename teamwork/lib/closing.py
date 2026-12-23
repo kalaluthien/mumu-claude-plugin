@@ -97,11 +97,15 @@ def git_refusal(path):
 
 def unfinished_alone(entry, is_landed):
     """A commit that an unfinished merge, pick or rebase in git's ENTRY of a worktree names and neither a landed change nor a branch has; None without one."""
+    return next((one for one in unfinished_commits(entry) if not is_landed(one) and not git("for-each-ref", "--count=1", "--contains", one, "refs/heads").stdout), None)
+
+
+def unfinished_commits(entry):
+    """Each commit that an unfinished merge, pick or rebase in git's ENTRY of a worktree names."""
     files = [one for one in entry.rglob("*") if one.is_file() and UNFINISHED.fullmatch(str(one.relative_to(entry)))]
     words = sorted({word for one in files for word in SHORT.findall(one.read_text(errors="replace"))})
     asked = git("cat-file", "--batch-check", stdin="".join(f"{word}\n" for word in words)).stdout.split("\n")
-    commits = sorted({line.split()[0] for line in asked if " commit " in line})
-    return next((one for one in commits if not is_landed(one) and not git("for-each-ref", "--count=1", "--contains", one, "refs/heads").stdout), None)
+    return sorted({line.split()[0] for line in asked if " commit " in line})
 
 
 def held_before(path):

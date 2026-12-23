@@ -40,8 +40,8 @@ MANIFEST = f"*/{PLUGIN_FILE}"
 VERSION = re.compile(rb'("version"\s*:\s*")[^"\\]*(")')
 
 
-def git(*argv, cwd=None, stdin=None, errors=None):
-    return shell.run(["git", *argv], cwd=cwd, input=stdin, capture_output=True, text=True, errors=errors)
+def git(*argv, cwd=None, stdin=None, errors=None, env=None):
+    return shell.run(["git", *argv], cwd=cwd, input=stdin, capture_output=True, text=True, errors=errors, env=env)
 
 
 def shown(*argv, cwd=None):
