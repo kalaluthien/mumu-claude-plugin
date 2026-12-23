@@ -4,7 +4,7 @@ Write a test so that its pass and its fail mean what they say.
 
 ## Cases
 
-- **Vary the kind**: fuzz with a fixed seed over kinds of input, not values alone: a moved file, a nested copy, CRLF, a missing key, an edit that leaves nothing else changed. Code that foretells a command's result runs beside it.
+- **Vary the kind**: fuzz with a fixed seed over kinds of input, not values alone: a moved file, a nested copy, CRLF, a missing key, an edit that leaves nothing else changed. Print how many runs reached the case you fuzz for.
 - **First sight**: a watcher that tells news by what it last saw meets an item that leaves, changes and comes back between two reads, and one that arrives already changed; `SIGSTOP` it to put both writes into one read.
 - **Every form of a setting**: change it in each form its reader accepts, optional parts left out.
 - **Stop between writes**: a step of several writes is ended before and after each one, then undone and compared, what the probe itself changes left out.
@@ -28,7 +28,7 @@ Write a test so that its pass and its fail mean what they say.
 
 ## Load and results
 
-- **No time limit as proof**: show that a call does not wait by the exact list of calls the stand-in got, since a limit of seconds fails under load; a stand-in that sleeps a second a call finds every such limit.
+- **No time limit as proof**: show that a call does not wait by the exact list of calls the stand-in got, since a limit of seconds fails under load; a stand-in that sleeps a second a call finds every such limit. Slow a command, and run the runners that time it with that sleep too.
 - **Races**: run a new case four at once before you call it clean; on a timeout, run base and head back to back, three times.
 - **Virtual clock**: test a bash script that waits on `SECONDS` with a `BASH_ENV` file that unsets it and has `sleep` add to it.
 - **Seen, then said**: post a result in a later call than its run, from each result line, never from the exit code or the notice that a job ended.

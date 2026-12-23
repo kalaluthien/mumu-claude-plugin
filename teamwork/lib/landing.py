@@ -271,7 +271,9 @@ def change(branch, title, body, writer, base=None):
         raise LookupError("no change filed: " + "; ".join(refusals))
     if held := [entry["number"] for entry in records() if entry["state"] == "OPEN" and entry["headRefName"] == branch]:
         with store.alone(store.data_folder(QUEUE)):  # no merge takes its ticket between the look at the queue and the write
-            return url(save(held[0], lambda now: retold(opened(held[0], now), title, body, writer, base)))
+            entry = save(held[0], lambda now: retold(opened(held[0], now), title, body, writer, base))
+        tell_held_back(held[0], entry["base"])
+        return url(entry)
     base = base or git("symbolic-ref", "--short", "HEAD", cwd=shell.main_checkout()).stdout.strip()
     for name in (branch, base):
         if not tip(f"refs/heads/{name}"):
@@ -282,8 +284,10 @@ def change(branch, title, body, writer, base=None):
     def filed(_):
         if held := [entry["number"] for entry in records() if entry["state"] == "OPEN" and entry["headRefName"] == branch]:
             raise LookupError(f"change {held[0]} was filed on {branch} meanwhile, and a branch holds one open change")
-        return {"title": title, "body": body, "headRefName": branch, "base": base, "state": "OPEN", "verdicts": [], "createdAt": shell.stamp()}
-    return url(save(None, filed))
+        return {"title": title, "body": body, "headRefName": branch, "base": base, "state": "OPEN", "verdicts": [], "createdAt": shell.stamp(), "filedOid": filed_head(branch)}
+    entry = save(None, filed)
+    tell_held_back(entry["number"], base)
+    return url(entry)
 
 
 def retold(entry, title, body, writer, base):
@@ -336,6 +340,44 @@ def forks(base, head):
     return git("merge-base", "--all", base, head).stdout.split()
 
 
+def heads_had(entry, kept):
+    """Each head the change ENTRY was filed or judged at, and for an open one those of an earlier change in KEPT on its branch, of which that branch still holds the commits."""
+    had = lambda one: {one.get("filedOid"), *(verdict["sha"] for verdict in one["verdicts"])} - {None}
+    branch = entry["headRefName"]
+    earlier = [one for one in kept if one["headRefName"] == branch and one["number"] < entry["number"]] if entry["state"] == "OPEN" else []
+    return had(entry) | {sha for one in earlier for sha in had(one) if holds(sha, f"refs/heads/{branch}")}
+
+
+def filed_head(branch):
+    """The tip of BRANCH, which its new change keeps as its own; None for one that is or was another open change's head, on which it is stacked with no commit of its own yet."""
+    head, kept = tip(f"refs/heads/{branch}"), records(skip=True)
+    others = [entry for entry in kept if entry["state"] == "OPEN" and entry["headRefName"] != branch]
+    return None if any(head in {tip(f"refs/heads/{entry['headRefName']}"), *heads_had(entry, kept)} for entry in others) else head
+
+
+def held_back(entry, base, head):
+    """Why `merge` refuses HEAD of the change ENTRY: it holds a head that another change, open or landed as a squash, was filed or judged at, and BASE does not; None when it holds none. Of two open
+    changes that had the same head each is refused for the other, since no record tells whose work it is; abandoning one frees the other."""
+    own = git("rev-list", "--reverse", head, "--not", base).stdout.split()
+    others, kept = {}, records(skip=True) if own else []
+    for other in kept:
+        had = heads_had(other, kept)
+        if other["number"] != entry["number"] and (other["state"] == "OPEN" or other.get("mergeOid")) and (shared := [sha for sha in own if sha in had]):
+            others[other["number"]] = shared[-1], other
+    if not others:
+        return None
+    named = " and ".join(f"{sha[:9]} of change {number}, which " + (f"landed as {other['mergeOid'][:9]}" if other.get("mergeOid") else "has not landed") for number, (sha, other) in others.items())
+    waits = " and ".join(f"change {number}" for number, (_, other) in others.items() if not other.get("mergeOid"))
+    return f"its head holds {named}; " + (f"once {waits} landed, or is abandoned as this one takes its place, " if waits else "") + f"rebase your own commits alone onto {entry['base']}"
+
+
+def tell_held_back(number, base):
+    """Says what would hold the change NUMBER back at its merge into BASE; it is filed and judged all the same, since it may stand on one it needs."""
+    entry = record(number)
+    if why := held_back(entry, tip(f"refs/heads/{base}"), tip(f"refs/heads/{entry['headRefName']}")):
+        print(f"change {number}: `merge` refuses it for now: {why}", file=sys.stderr, flush=True)
+
+
 def dropped(entry, commits):
     """The first of COMMITS the base of ENTRY no longer holds, which a base moved back or rewritten leaves inside the head unjudged."""
     return next((commit for commit in commits if not holds(commit, f"refs/heads/{entry['base']}")), None)
@@ -379,6 +421,7 @@ def verdict(number, said, read_at, base=None, since=None, text=1):
                               f"change {number}: it has one text, so there is no text {text}")
         return {**now, "verdicts": [*now["verdicts"], kept]}
     save(number, judged)
+    tell_held_back(number, entry["base"])
     return head
 
 
@@ -1061,6 +1104,8 @@ def ready(number, sha, writer, holds_now):
         save(number, lambda now: {**now, "state": "CLOSED", "headRefOid": took, "baseOid": tip(f"{commit}^"), "mergeOid": commit, "mergedAt": shell.stamp()})
         raise LookupError(f"change {number}: {entry['base']} already holds it as {commit[:9]}, so nothing was merged; the change is now closed as merged")
     head = landed_head(number, entry, base, named, head)
+    if why := held_back(entry, base, head):
+        raise LookupError(f"change {number}: {why}")
     tree = merged_tree(base, head)
     if not tree:
         raise LookupError(f"change {number} conflicts with {entry['base']}; rebase it")

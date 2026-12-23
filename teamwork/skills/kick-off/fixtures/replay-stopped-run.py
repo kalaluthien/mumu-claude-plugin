@@ -38,6 +38,7 @@ import os
 import pathlib
 import shutil
 import signal
+import subprocess
 import sys
 import time
 
@@ -135,7 +136,7 @@ class Probe:
         process.wait(timeout=120)
         begun = self.log()
         (self.state / "hold").unlink()
-        self.until(lambda: ended(int((self.state / "held").read_text())))
+        self.until(lambda: subprocess.run(["pgrep", "-f", str(self.folder)], stdout=subprocess.DEVNULL).returncode == 1)  # under load a check begun before the signal logs late
         for name in ("log", "order"):
             (self.state / name).unlink()
         return begun

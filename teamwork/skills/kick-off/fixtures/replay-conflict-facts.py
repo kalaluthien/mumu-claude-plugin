@@ -103,6 +103,7 @@ def overlaps(team, cases):
     after = seen("two-worker")
     team.commit(two, {"shared.txt": "two again\n"}, "more work of two-worker")
     again, mine = seen("two-worker"), seen("one-worker", tree=two)
+    team.sandbox.git("rebase", "-q", "--onto", "main", "two-worker~1", cwd=two)  # `merge` refuses a branch that still holds its landed head
     team.land("two-worker", "2", two)
     team.commit(two, {"third.txt": "two\n"}, "third work of two-worker")
     third = seen("two-worker", "third.txt")

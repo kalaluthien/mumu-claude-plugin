@@ -58,6 +58,8 @@ A stop of `turn` ends COMMAND and all below it, but for a signal the caller igno
 COMMAND has ended too, or its limit is past, with every child that kept the file handles it was given; one that closed them, as those of a Python script are, or that a finished
 COMMAND left behind, holds no turn, so end it yourself. At COMMAND's end a line of `<Claude config>/teamwork/turns/.log.jsonl` keeps the resource, the repository, the command's name alone, the seconds it
 waited, ran and used of the CPU, the machine's load as it began, whether the limit stopped it, `light` for one with `--light`, and the `changes` a landing check was for.
+`merge` refuses a change that holds a head another change, open or landed, was filed or judged at, until its own commits are rebased onto the base alone or that one was abandoned, and `change` and
+`verdict` say so ahead.
 `read` prints a change's record: its branch, base, verdicts and body, then each earlier text. `<change>` is a number or the url `change` printed.
 `accept` keeps the owner's words that a merge with no `approve` verdict stands, so the heartbeat stops naming it; only a manager runs it, with words the owner typed
 or picked in its session.

@@ -107,8 +107,10 @@ def worker(sandbox, name="b.txt", text="work\n"):
 
 
 def sibling(sandbox, tree, n):
-    """The branch `probe-worker-N` at TREE's head, which the worker owns, since a branch holds one open change."""
-    sandbox.git("branch", "-f", f"probe-worker-{n}", "HEAD", cwd=tree)
+    """The branch `probe-worker-N`, which the worker owns, at one commit of its own that holds the work of TREE's head, since a branch holds one open change and a commit belongs to one."""
+    alone = sandbox.git("commit-tree", "HEAD^{tree}", "-p", "main", "-m", f"{n} of {rev(sandbox, tree, 'HEAD')}", cwd=tree).strip()
+    if rev(sandbox, tree, f"probe-worker-{n}^{{tree}}") != rev(sandbox, tree, "HEAD^{tree}"):
+        sandbox.git("branch", "-f", f"probe-worker-{n}", alone, cwd=tree)
     return f"probe-worker-{n}"
 
 
@@ -185,6 +187,10 @@ def case_swap_retired(work):
     commit_in(sandbox, new, "c.txt", "more\n", "more")
     script(sandbox, LANDING, "change", "probe-opus-worker", "Successor change", work / "body.md", cwd=new, check=True)
     script(sandbox, LANDING, "verdict", "--change", "2", "--head", rev(sandbox, new, "HEAD"), "--base", noted(sandbox, "2"), cwd=new, check=True)
+    early = merged(sandbox, new, rev(sandbox, new, "HEAD"), "2")
+    if early.returncode != 1 or "once change 1 landed, or is abandoned as this one takes its place" not in early.stderr:
+        return replay_probe.fail(f"a successor's merge over the open change it takes over exited {early.returncode}: {early.stderr.strip()}")
+    script(sandbox, LANDING, "abandon", "1", "swapped", cwd=old, claude=["--name", "probe-worker"], check=True)
     run = merged(sandbox, new, rev(sandbox, new, "HEAD"), "2")
     if run.returncode:
         return replay_probe.fail(f"merge exited {run.returncode}: {run.stderr.strip()}")
@@ -569,8 +575,7 @@ def case_fix_count(work):
                                             ("2", "form"), ("2", "failed-scenario"), ("2", "form"), ("2", "code-fault"))):
         if round_ != 3:
             commit_in(sandbox, tree, "b.txt", f"work {round_}\n", f"round {round_}")
-        sibling(sandbox, tree, int(change) - 1)  # the judge reads the change's tip
-        said.append(judge(sandbox, tree, change, gap).stdout)
+        said.append(judge(sandbox, tree, change, gap, head=rev(sandbox, tree, sibling(sandbox, tree, int(change) - 1))).stdout)  # the judge reads the change's tip
         if round_ == 4:  # a closed change's verdicts still count
             script(sandbox, LANDING, "abandon", "1", "refiled", cwd=tree, claude=["--name", "probe-worker"], check=True)
     due = [[line for line in out.splitlines() if line.startswith("BLOCKED due")] for out in said]
@@ -578,8 +583,10 @@ def case_fix_count(work):
     if due != [[f"BLOCKED due: a judge returned fix {of[1]} times on #{of[0]}; name what removes their cause; ask your manager by BLOCKED:"] if of and of[1] >= policy.FIX_VERDICTS else [] for of in counts]:
         return replay_probe.fail(f"the BLOCKED due lines of each verdict were {due}")
     # a change citing two tasks counts for each, and a head one of them already counts, on another of its changes, counts once
-    script(sandbox, LANDING, "change", sibling(sandbox, tree, 3), "Joint part (task 7) (task 8)", sandbox.work / "body.md", cwd=tree, check=True)
-    joint = sorted(line for line in judge(sandbox, tree, "4", "code-fault").stdout.splitlines() if line.startswith("BLOCKED due"))
+    script(sandbox, LANDING, "abandon", "2", "refiled", cwd=tree, claude=["--name", "probe-worker"], check=True)
+    sandbox.git("branch", "-f", "probe-worker-3", "probe-worker-1", cwd=tree)
+    script(sandbox, LANDING, "change", "probe-worker-3", "Joint part (task 7) (task 8)", sandbox.work / "body.md", cwd=tree, check=True)
+    joint = sorted(line for line in judge(sandbox, tree, "4", "code-fault", head=rev(sandbox, tree, "probe-worker-3")).stdout.splitlines() if line.startswith("BLOCKED due"))
     if joint != [f"BLOCKED due: a judge returned fix {count} times on #{task}; name what removes their cause; ask your manager by BLOCKED:" for count, task in ((3, 8), (4, 7)) if count >= policy.FIX_VERDICTS]:
         return replay_probe.fail(f"the BLOCKED due lines of a change citing two tasks were {joint}")
     return 0

@@ -27,6 +27,14 @@ usage: replay-landing-queue.py [--case <name>]...   (no argument: every one in t
   them, and they go on by themselves once it lands or is abandoned
 - mend-at-times: a runner the base passes alone, as one that fails under load, is mended first too, by another change that edits it, and the refusal says so
 - mend-late: the waiting merges hold no longer than the mend's time, which naming it again does not start anew, nor once the session that named it ended, as `queue` says, and a mend merged later still lands before those not begun
+- apart: a change over another open one is filed and judged, told what holds it back, and merges only once that one landed and its own commits are rebased alone, by the same approval when nothing else
+  changed, also when that one was amended since; one filed again keeps its commits
+- apart-free: a change below another merges first; one that held another's head and took it out again takes nothing, nor does a branch used again after its change landed; a successor merges once the
+  change it takes over is abandoned
+- apart-heads: a change over two others is told each, open or landed; a head only filed or only judged at counts;
+  a change filed before its first commit waits and the one below does not; one judged at a head another open change had lands only once that one is abandoned, and not once it is filed again; a commit of the base holds nothing back; a new text is told as the filing is, and a branch that goes on where it landed is held to a rebase
+- apart-unlogged: with no branch log left, a change over a head another was filed at does not merge, also when it took that by a fast-forward cherry-pick and that one was amended since; one whose commits
+  are its own, reverted, reworded, with a fixup, and beside a pull of the base, does
 - early-word: of three merges that wait behind one, the one that conflicts with it is told so at once, with the file, by its worker's monitor, its own output and `queue`, and the others are
   not; rebased and judged once that one landed, it lands
 - early-order: of two that conflict ahead its worker waits for the last; one that conflicts itself, or whose branch is gone, counts for no other; none passes one ahead that conflicts with
@@ -58,6 +66,7 @@ import fcntl
 import json
 import os
 import pathlib
+import shutil
 import signal
 import subprocess
 import sys
@@ -176,6 +185,36 @@ class Team:
         self.use("change", name, f"Probe {number}", replay_probe.write_text(self.work, "body.md", f"Probe change. Closes {cites}.\n"), cwd=tree)
         self.approve(number)
         return number
+
+    def rev(self, name, tree=None):
+        return self.sandbox.git("rev-parse", name, cwd=tree or self.repository).strip()
+
+    def head(self, number):
+        return self.rev("HEAD", self.trees[number])
+
+    def on(self, low, files, name):
+        """A change of FILES by NAME on top of the branch of change LOW, with no verdict yet; its number and what filing it printed."""
+        self.count += 1
+        number = str(self.count)
+        self.trees[number] = tree = pathlib.Path(self.use("add", name, f"part{low}-worker").strip())
+        self.commit(tree, files, f"work of {name}")
+        return number, self.file(number, name)
+
+    def file(self, number, branch):
+        """Files BRANCH as the change NUMBER, the count going back when it is refused; what it printed."""
+        body = replay_probe.write_text(self.work, "body.md", "Probe change. Closes #1.\n")
+        done = self.sandbox.python(LANDING, "change", branch, f"Probe {number}", body, cwd=self.trees[number])
+        self.count -= bool(done.returncode)
+        return done.stdout + done.stderr
+
+    def judged(self, number, base):
+        time.sleep(1.1)  # a verdict's time is in whole seconds
+        self.heads[number] = self.head(number)
+        done = self.sandbox.python(LANDING, "verdict", "--change", number, "--head", self.heads[number], "--base", base, cwd=self.trees[number])
+        return done.returncode, done.stdout + done.stderr
+
+    def merged(self, number):
+        return ends([self.merge(number)])[0]
 
     def move(self, files=None):
         self.commit(self.repository, files or {"moved.txt": "moved\n"}, "main moves")
@@ -624,7 +663,7 @@ def together(team, cases):
     team.move()
     hold = team.work / "hold"
     hold.touch()
-    # each turn outlasts the setup below on a loaded machine; only the stalled check is to reach its limit
+    # time for the setup below on a loaded machine, though the stalled one passes the first after its own 20 seconds; only its check is to reach a limit
     killed_one = team.merge(dead, TEAMWORK_CHECK_SECONDS="120")
     team.until(lambda: team.checks()[0] == 1)
     runs = []
@@ -958,6 +997,190 @@ def mended(team, cases):
                and team.landed() == [head, front, bad, mend] and team.checks() == (5, 1, 5), f"{alone} {first} | {both} {team.landed()} {team.checks()}")
 
 
+def apart(team, cases):
+    low = team.ready({"low.txt": "low\n"})
+    up, filed = team.on(low, {"up.txt": "up\n"}, "up-worker")
+    main, old = team.rev("main"), team.head(low)
+    judged, early, first = team.judged(up, main), team.merged(up), team.merged(low)
+    stale = team.merged(up)
+    team.sandbox.git("rebase", "-q", "--onto", "main", old, cwd=team.trees[up])
+    carried = team.sandbox.python(LANDING, "verdict", "--since", team.heads[up], "--change", up, cwd=team.trees[up]).stdout
+    last = team.merged(up)
+    amended = team.ready({"amended.txt": "one\n", "gone.txt": "gone\n"})
+    old = team.head(amended)
+    over, hidden = team.on(amended, {"over.txt": "over\n"}, "over-worker")
+    team.sandbox.git("rm", "-q", "gone.txt", cwd=team.trees[amended])
+    team.sandbox.git("commit", "-q", "--amend", "-m", "rewritten", cwd=team.trees[amended])
+    main = team.rev("main")
+    team.judged(over, main)
+    kept = [team.merged(over)]
+    team.judged(amended, main)
+    kept += [team.merged(amended), team.merged(over)]
+    team.sandbox.git("rebase", "-q", "--onto", "main", old, cwd=team.trees[over])
+    again = team.sandbox.python(LANDING, "verdict", "--since", team.heads[over], "--change", over, cwd=team.trees[over]).stdout
+    team.judged(over, team.rev("main"))
+    kept.append(team.merged(over))
+    files = sorted(path.name for path in team.repository.glob("*.txt"))
+    named = team.ready({"named.txt": "named\n"})
+    taker = team.ready({"taker.txt": "taker\n"})
+    team.sandbox.git("rebase", "-q", f"part{named}-worker", cwd=team.trees[taker])  # after it was filed and approved
+    team.use("abandon", named, "filed again", cwd=team.trees[named], claude=["--name", f"part{named}-worker"])
+    team.count += 1
+    refiled = str(team.count)
+    team.trees[refiled] = team.trees[named]
+    team.commit(team.trees[named], {"mend.txt": "mend\n"}, "mend")
+    said = team.file(refiled, f"part{named}-worker")  # the taker, still open, had its commits later
+    team.judged(refiled, team.rev("main"))
+    ends_well = team.merged(refiled)
+    waits = f"of change {low}, which has not landed"
+    wrong = [name for name, right in {
+        "one over an open change is filed and judged, and told": "changes/" in filed and waits in filed and judged[0] == 0 and waits in judged[1],
+        "it lands only after that one": early[1] == 1 and waits in early[0] and first[1] == 0,
+        "and only as its own work": stale[1] == 1 and f"of change {low}, which landed as" in stale[0],
+        "its approval holds through that rebase": carried.startswith("merge") and last[1] == 0,
+        "a rewritten head is known": f"of change {amended}, which has not landed" in hidden and [code for _, code in kept] == [1, 0, 1, 0],
+        "what that one dropped stays gone": again.startswith("judge again") and files == ["a.txt", "amended.txt", "low.txt", "over.txt", "up.txt"],
+        "one filed again keeps its commits": "refuses" not in said and ends_well[1] == 0}.items() if not right]
+    cases.step("apart", not wrong, f"{wrong}: {filed} {judged} {early} {first} {stale} {carried} {last} {hidden} {kept} {again} {files} {said} {ends_well}")
+
+
+def apart_free(team, cases):
+    done, other, trial = [team.ready({f"{name}.txt": f"{name}\n"}) for name in ("done", "other", "trial")]
+    main, alone, tree = team.rev("main"), team.head(trial), team.trees[trial]
+    team.sandbox.git("merge", "-q", "--no-edit", f"part{other}-worker", cwd=tree)
+    tried = team.judged(trial, main)
+    team.sandbox.git("reset", "-q", "--hard", alone, cwd=tree)
+    team.judged(trial, main)
+    free = [team.merged(done), team.merged(trial)]
+    team.sandbox.git("reset", "-q", "--hard", f"part{other}-worker", cwd=team.trees[done])
+    over, _ = team.on(other, {"over.txt": "over\n"}, "over-worker")
+    team.judged(over, main)
+    free.append(team.merged(other))
+    gone = team.ready({"gone.txt": "gone\n"})
+    heir, told = team.on(gone, {"heir.txt": "heir\n"}, "heir-worker")
+    team.judged(heir, main)
+    early = team.merged(heir)
+    team.use("abandon", gone, "swapped", cwd=team.trees[gone], claude=["--name", f"part{gone}-worker"])
+    free.append(team.merged(heir))
+    wrong = f"of change {gone}, which has not landed"
+    cases.step("apart-free", f"of change {other}, which has not landed" in tried[1] and wrong in told and wrong in early[0] and early[1] == 1 and [code for _, code in free] == [0] * 4, f"{tried} {told} {early} {free}")
+
+
+def apart_heads(team, cases):
+    filed = lambda number, name: team.on(number, {f"{name}.txt": f"{name}\n"}, f"part{team.count + 1}-worker")
+    low = team.ready({"low.txt": "low\n", "gone.txt": "gone\n"})
+    main = team.rev("main")
+    team.sandbox.git("rm", "-q", "gone.txt", cwd=team.trees[low])
+    team.sandbox.git("commit", "-q", "-m", "drop it", cwd=team.trees[low])
+    team.judged(low, main)
+    mid, _ = filed(low, "mid")
+    top, _ = filed(mid, "top")
+    newest = team.judged(top, main)[1]
+    landed = team.merged(low)
+    order = team.judged(top, team.rev("main"))[1]
+    team.sandbox.git("rebase", "-q", "--onto", "main", team.heads[low], cwd=team.trees[mid])
+    team.judged(mid, team.rev("main"))
+    middle = team.merged(mid)
+    both = team.merged(top)[0]
+    under = team.ready({"under.txt": "under\n"})
+    upper, _ = filed(under, "upper")
+    team.sandbox.git("merge", "-q", "--ff-only", f"part{upper}-worker", cwd=team.trees[under])
+    team.judged(under, team.rev("main"))
+    taken = team.merged(under)
+    base = team.ready({"base.txt": "one\n"})
+    team.sandbox.git("commit", "-q", "--amend", "-m", "amended", cwd=team.trees[base])
+    team.judged(base, team.rev("main"))
+    amended = filed(base, "amended")[1]
+    team.commit(team.trees[base], {"later.txt": "later\n"}, "a tip no record holds yet")
+    team.count += 1
+    empty = str(team.count)
+    team.trees[empty] = pathlib.Path(team.use("add", f"part{empty}-worker", f"part{base}-worker").strip())
+    told = team.file(empty, f"part{empty}-worker")
+    again = team.sandbox.python(LANDING, "change", f"part{empty}-worker", "Probe again", team.work / "body.md", cwd=team.trees[empty]).stderr
+    team.count += 1
+    bare = str(team.count)
+    team.trees[bare] = pathlib.Path(team.use("add", f"part{bare}-worker", "main").strip())
+    team.file(bare, f"part{bare}-worker")  # filed at a commit of the base, which every branch holds
+    team.judged(base, team.rev("main"))
+    free = team.merged(base)
+    retaken = retaken_branch = team.ready({"retaken.txt": "retaken\n"})
+    taker = team.ready({"taker.txt": "taker\n"})
+    team.sandbox.git("reset", "-q", "--hard", f"part{retaken}-worker", cwd=team.trees[taker])
+    team.judged(taker, team.rev("main"))
+    team.use("abandon", retaken, "filed again", cwd=team.trees[retaken], claude=["--name", f"part{retaken}-worker"])
+    replay_probe.write_text(team.trees[retaken], "mended.txt", "mended\n")
+    team.sandbox.git("add", "-A", cwd=team.trees[retaken])
+    team.sandbox.git("commit", "-qm", "mend before it is filed again", cwd=team.trees[retaken])
+    team.count += 1
+    team.trees[str(team.count)] = team.trees[retaken]
+    retaken = str(team.count)
+    team.file(retaken, f"part{retaken_branch}-worker")
+    stays = team.merged(taker)
+    branch = f"part{retaken_branch}-worker"
+    team.sandbox.git("reset", "-q", "--hard", "main", cwd=team.trees[retaken])
+    team.commit(team.trees[retaken], {"other.txt": "other\n"}, "other work on the branch")
+    team.use("abandon", retaken, "its work went on elsewhere", cwd=team.trees[retaken], claude=["--name", branch])
+    team.count += 1
+    team.trees[str(team.count)] = team.trees[retaken]
+    team.file(str(team.count), branch)
+    given = team.merged(taker)
+    team.commit(team.trees[bare], {"bare.txt": "bare\n"}, "bare")
+    team.use("abandon", bare, "filed again", cwd=team.trees[bare], claude=["--name", f"part{bare}-worker"])
+    team.count += 1
+    unjudged = str(team.count)
+    team.trees[unjudged] = team.trees[bare]
+    team.file(unjudged, f"part{bare}-worker")
+    team.count += 1
+    over = str(team.count)
+    team.trees[over] = pathlib.Path(team.use("add", f"part{over}-worker", f"part{bare}-worker").strip())
+    team.commit(team.trees[over], {"over.txt": "over\n"}, "over")
+    alone = team.file(over, f"part{over}-worker")
+    team.commit(team.trees[base], {"next.txt": "next\n"}, "goes on where it landed")
+    team.count += 1
+    onward = str(team.count)
+    team.trees[onward] = team.trees[base]
+    kept = team.file(onward, f"part{base}-worker")
+    wrong = [name for name, right in {
+        "each change it holds a head of is named": all(f"of change {one}, which has not landed" in newest for one in (low, mid)) and landed[1] == 0 and f"of change {low}, which landed as" in order and f"once change {mid} landed" in order,
+        "and still once each landed": middle[1] == 0 and all(f"of change {one}, which landed as" in both for one in (low, mid)) and "once" not in both,
+        "one that takes the head of the one on top is refused": taken[1] == 1 and f"of change {upper}, which has not landed" in taken[0],
+        "a head only filed counts": f"of change {unjudged}, which has not landed" in alone,
+        "a head only judged counts": f"of change {base}, which has not landed" in amended,
+        "one filed before its first commit waits, the one below does not": f"of change {base}, which has not landed" in told and free[1] == 0,
+        "one filed again on its branch, with a commit more, keeps its head": stays[1] == 1 and f"of change {retaken}, which has not landed" in stays[0],
+        "a branch filed again without the head gives it up": given[1] == 0,
+        "a new text is told too": f"of change {base}, which has not landed" in again,
+        "a branch that goes on where it landed holds its landed head": f"of change {base}, which landed as" in kept}.items() if not right]
+    cases.step("apart-heads", not wrong, f"{wrong}: {newest} {landed} {order} {middle} {both} {taken} {amended} {alone} {told} {again} {free} {stays} {given} {kept}")
+
+
+def apart_unlogged(team, cases):
+    team.move({"list.txt": "1\n2\n3\n4\n5\n6\n"})
+    plain, other = team.ready({"list.txt": "1\n2\nplain\n4\n5\n6\n"}), team.ready({"other.txt": "other\n"})
+    main, tree = team.rev("main"), team.trees[plain]
+    over, _ = team.on(other, {"over.txt": "over\n"}, "over-worker")
+    fast = team.ready({"fast.txt": "fast\n"})
+    team.sandbox.git("reset", "-q", "--hard", "main", cwd=team.trees[fast])
+    team.sandbox.git("cherry-pick", "--ff", team.head(other), cwd=team.trees[fast])
+    team.commit(team.trees[fast], {"fast.txt": "fast\n"}, "fast")
+    team.sandbox.git("config", "core.logAllRefUpdates", "false")
+    shutil.rmtree(team.repository / ".git/logs/refs/heads")
+    team.sandbox.git("commit", "-q", "--amend", "-m", "amended", cwd=team.trees[other])
+    team.commit(tree, {"extra.txt": "extra\n"}, "extra")
+    team.sandbox.git("revert", "--no-edit", "HEAD", cwd=tree)
+    team.commit(tree, {"fixed.txt": "one\n"}, "fixed")
+    team.commit(tree, {"fixed.txt": "two\n"}, "fixup! fixed")
+    team.sandbox.git("-c", "sequence.editor=true", "rebase", "-q", "-i", "--autosquash", "main", cwd=tree)
+    team.sandbox.git("commit", "-q", "--amend", "-m", "reworded", cwd=tree)
+    team.move({"beside.txt": "beside\n"})
+    team.sandbox.git("pull", "-q", "--no-rebase", "--no-edit", ".", "main", cwd=tree)
+    main = team.rev("main")
+    for number in plain, over, fast:
+        team.judged(number, main)
+    said = [team.merged(number) for number in (over, fast, plain)]
+    cases.step("apart-unlogged", [code for _, code in said] == [1, 1, 0] and all(f"of change {other}, which has not landed" in text for text, _ in said[:2]), said)
+
+
 def early_word(team, cases):
     front, clashing, plain = [team.ready(files) for files in ({"a.txt": "front\n"}, {"a.txt": "clashing\n"}, {"c.txt": "plain\n"})]
     team.move()
@@ -1082,7 +1305,7 @@ def early_mend(team, cases):
     cases.step("early-mend", "conflicts" not in shown[mend] and f"conflicts with change {mend} in a.txt" in shown[plain] and told(), f"{shown} {heard}")
 
 
-CASES = {"crash-line": crash_line, "early-word": early_word, "early-hidden": early_hidden, "early-order": early_order, "early-mend": early_mend, "base-fault": base_fault, "fault-owner": fault_owner, "fault-gone": fault_gone, "mend-first": mend_first, "mend-at-times": mend_at_times, "mend-late": mend_late, "newer": newer, "untagged": untagged, "left-out": left_out, "unmoved": unmoved, "mended": mended, "shared": shared, "shared-failure": shared_failure, "shared-push": shared_push, "withdrawn": withdrawn, "asked": asked, "together": together, "turns": turns, "order": order, "conflict": conflict, "killed": killed, "stalled": stalled, "frozen": frozen, "merged-base": merged_base, "older-code": older_code, "repository-decides": repository_decides, "checked-behind": checked_behind, "crossed": crossed, "passes-by": passes_by, "passes-at-turn": passes_at_turn}
+CASES = {"apart": apart, "apart-free": apart_free, "apart-heads": apart_heads, "apart-unlogged": apart_unlogged, "crash-line": crash_line, "early-word": early_word, "early-hidden": early_hidden, "early-order": early_order, "early-mend": early_mend, "base-fault": base_fault, "fault-owner": fault_owner, "fault-gone": fault_gone, "mend-first": mend_first, "mend-at-times": mend_at_times, "mend-late": mend_late, "newer": newer, "untagged": untagged, "left-out": left_out, "unmoved": unmoved, "mended": mended, "shared": shared, "shared-failure": shared_failure, "shared-push": shared_push, "withdrawn": withdrawn, "asked": asked, "together": together, "turns": turns, "order": order, "conflict": conflict, "killed": killed, "stalled": stalled, "frozen": frozen, "merged-base": merged_base, "older-code": older_code, "repository-decides": repository_decides, "checked-behind": checked_behind, "crossed": crossed, "passes-by": passes_by, "passes-at-turn": passes_at_turn}
 
 
 def main(args):
