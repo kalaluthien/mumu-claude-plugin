@@ -35,7 +35,7 @@ import replay_probe  # noqa: E402
 import shell  # noqa: E402
 
 SCRIPT = pathlib.Path("skills/kick-off/scripts/try-session.py")
-WAIT = 60
+WAIT = 120
 
 
 def sums(folder):

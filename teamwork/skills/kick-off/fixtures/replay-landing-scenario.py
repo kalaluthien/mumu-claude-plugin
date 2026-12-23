@@ -57,7 +57,7 @@ def worker_tree(sandbox, name, text):
     return sandbox.git("rev-parse", name).strip()
 
 
-def printed(log, text, seconds=20):
+def printed(log, text, seconds=120):
     end = time.time() + seconds
     while time.time() < end and text not in log.read_text():
         time.sleep(0.2)

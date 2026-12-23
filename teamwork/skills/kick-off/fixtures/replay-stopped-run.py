@@ -109,7 +109,7 @@ class Probe:
         return self.call("sweep", "--ref", "main", *options, body)
 
     def until(self, done):
-        end = time.monotonic() + 60
+        end = time.monotonic() + 120
         while not done() and time.monotonic() < end:
             time.sleep(0.02)
         return done()
@@ -132,7 +132,7 @@ class Probe:
         time.sleep(settle)
         if pid:
             os.kill(pid, number)
-        process.wait(timeout=60)
+        process.wait(timeout=120)
         begun = self.log()
         (self.state / "hold").unlink()
         self.until(lambda: ended(int((self.state / "held").read_text())))
@@ -335,7 +335,7 @@ def progress(cases, probe):
     before, out, after = path.read_bytes(), shown(probe), path.read_bytes()
     first = out.splitlines()[0]
     probe.fresh()
-    process.wait(timeout=60)
+    process.wait(timeout=120)
     counts = [int(part.split()[0]) for part in first.partition(": running for ")[2].partition(": ")[2].split(", ")[:3]]
     cases.step("during", before == after and first.startswith("sweep of body file ") and sum(counts) == 5 and counts[0] >= 2 and counts[1] >= 1 and first.endswith("more may follow")
                and "- pass: check 1 at the head, check 2 at the head" in out and "- running: " in out and "partial" not in out and not list(probe.runs.glob("*.jsonl")),
@@ -348,7 +348,7 @@ def progress(cases, probe):
         probe.clear()
     process, pid = probe.start(1, body)
     os.kill(pid, signal.SIGKILL)
-    process.wait(timeout=60)
+    process.wait(timeout=120)
     child = int((probe.state / "held").read_text())
     out, lives = shown(probe), not ended(child)
     probe.fresh()
@@ -373,7 +373,7 @@ def progress(cases, probe):
         process, pid = probe.start(2, body, *words)
         out = shown(probe)
         probe.fresh()
-        process.wait(timeout=60)
+        process.wait(timeout=120)
         cases.step(verb, f"{verb} of body file" in out and "1 done, 1 running, 0 left" in out.splitlines()[0] and "2. The second file" in out and not list(probe.runs.glob("*.jsonl")), out)
 
     process, pid = probe.start(3, body)
@@ -383,7 +383,7 @@ def progress(cases, probe):
     names = len(list(probe.runs.glob("*.jsonl")))
     alive = shown(probe)
     probe.fresh()
-    process.wait(timeout=60)
+    process.wait(timeout=120)
     cases.step("beside", code == 1 and "c:1: unneeded hunk" in out and names == 1 and len((second / "log").read_text().splitlines()) == 7 and alive.count("running for") == 1 and not list(probe.runs.glob("*.jsonl")), (code, out, names, alive))
 
     other = probe.work / ".git" / "other-passes" / "runs"

@@ -50,7 +50,7 @@ def close_first(cases, box):
     box.python(board, "hold", task, "--holders", "probe-closing-worker")
     closing = box.python(SCRIPTS / "use-session.py", "close", "probe-closing-worker", "--remove-worktree", pane="w1:p2", cwd=tree, TEAMWORK_CLOSE_SESSION_TIMEOUT="20")
     log = box.repository / ".git" / "teamwork" / "close-session" / "closed.log"
-    end = time.monotonic() + 40
+    end = time.monotonic() + 120
     while "kept" not in (log.read_text() if log.exists() else "") and time.monotonic() < end:  # the detached close runs on after the call
         time.sleep(0.2)
     text = log.read_text() if log.exists() else ""

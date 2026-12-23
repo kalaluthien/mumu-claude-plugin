@@ -258,7 +258,7 @@ def session_killed(cases):
         claude = replay_probe.Group([str(work / "stand-in" / "claude"), "-c", f"{monitor} & echo $! > {pid}; wait"], cwd=sandbox.repository,
                                     env={**sandbox.environment, "HERDR_PANE_ID": "w1:p1", "TEAMWORK_MONITOR_POLL": "0.1"}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         lists = lambda: sandbox.herdr_calls().count(["agent", "list"])
-        end = time.monotonic() + 30
+        end = time.monotonic() + 120
         while lists() < 4 and time.monotonic() < end:
             time.sleep(0.05)
         polled, beat = lists() >= 4, int(pid.read_text())

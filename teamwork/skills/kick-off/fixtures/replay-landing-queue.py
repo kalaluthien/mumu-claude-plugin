@@ -71,7 +71,7 @@ if sys.argv[1] == "--when":
     sys.exit(0 if answer.exists() and not answer.read_text().endswith("!") else 2)
 log = open({log!r}, "a", buffering=1)
 log.write("start %d %s\\n" % (os.getpid(), sys.argv[2]))
-time.sleep(60 if pathlib.Path("hang.txt").exists() else 1.5)
+time.sleep(600 if pathlib.Path("hang.txt").exists() else 1.5)
 while pathlib.Path({log!r}).with_name("hold").exists():
     time.sleep(0.1)
 def broken(name):
@@ -170,7 +170,7 @@ class Team:
 
     def mend(self, number, runner):
         """The session of change NUMBER's worker, which named it the mend of RUNNER and lives on until it is killed."""
-        argv = replay_probe.as_claude(["/bin/sh", "-c", '"$@"; sleep 120', "sh", LANDING, "mend", number, runner], ["--name", f"part{number}-worker"], self.work / "stand-in")
+        argv = replay_probe.as_claude(["/bin/sh", "-c", '"$@"; sleep 600', "sh", LANDING, "mend", number, runner], ["--name", f"part{number}-worker"], self.work / "stand-in")
         session = replay_probe.Group(argv, cwd=self.trees[number], env=self.sandbox.environment, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.until(lambda: any(line.startswith(f"the base fails {runner},") and f"change {number} mends it" in line for line in self.use("queue").splitlines()))
         return session
@@ -204,7 +204,7 @@ class Team:
             started, ended, most = started + line.startswith("start"), ended + line.startswith("end"), max(most, now)
         return started, most, ended
 
-    def until(self, done, seconds=60):  # a whole check beside it slows each merge several times over
+    def until(self, done, seconds=120):  # far past what a loaded machine takes, since only a wait in vain lasts that long
         end = time.time() + seconds
         while time.time() < end and not done():
             time.sleep(0.05)
@@ -218,7 +218,7 @@ class Team:
         return [subject.split()[1] for subject in subjects if subject.startswith("Probe ")] if same else ["local main is not origin's"]
 
 
-def ends(runs, timeout=60):
+def ends(runs, timeout=120):
     """The last words and exit code of each of RUNS, all killed when one outlasts TIMEOUT."""
     try:
         return [(run.communicate(timeout=timeout)[0].strip()[-900:], run.returncode) for run in runs]
@@ -288,7 +288,7 @@ def stalled(team, cases):
     team.move()
     run = team.merge(slow, TEAMWORK_CHECK_SECONDS=LIMIT)
     team.until(lambda: team.checks()[0] == 1)
-    said = ends([run, team.merge(next_one, TEAMWORK_CHECK_SECONDS=LIMIT)], 45)
+    said = ends([run, team.merge(next_one, TEAMWORK_CHECK_SECONDS=LIMIT)])
     cases.step("stalled", said[0][1] == 1 and "check-merge.py" in said[0][0] and said[1][1] == 0 and team.landed() == [next_one], f"{said} {team.landed()}")
 
 
@@ -299,11 +299,11 @@ def frozen(team, cases):
     team.until(lambda: team.checks()[0] == 1)
     os.killpg(run.pid, signal.SIGSTOP)
     try:
-        said = ends([team.merge(next_one, TEAMWORK_CHECK_SECONDS=LIMIT)], 90)  # the machine's turn outlasts the merge's by a grace
+        said = ends([team.merge(next_one, TEAMWORK_CHECK_SECONDS=LIMIT)])  # the machine's turn outlasts the merge's by a grace
         alone = team.landed()
     finally:
         os.killpg(run.pid, signal.SIGCONT)
-    late = ends([run], 45)
+    late = ends([run])
     cases.step("frozen", said[0][1] == 0 and alone == [next_one] and late[0][1] == 1 and team.landed() == [next_one], f"{said} {alone} | {late} {team.landed()}")
 
 
@@ -347,11 +347,11 @@ def repository_decides(team, cases):
     said += ends([team.merge(numbers[4])])
     checks = team.checks()[0]
     answer.write_text("behind")
-    argv = [LANDING, "turn", "machine", "--", "sleep", "60"]
+    argv = [LANDING, "turn", "machine", "--", "sleep", "600"]
     holder = replay_probe.Group(argv, cwd=team.repository, env=team.sandbox.environment, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         team.until(lambda: "turn at machine" in team.use("queue"))
-        said += ends([team.merge(numbers[2])], 20)
+        said += ends([team.merge(numbers[2])])
     finally:
         holder.kill()
         holder.wait()
@@ -398,7 +398,7 @@ def checked_behind(team, cases):
     hold.touch()
     first = behind()
     team.until(lambda: team.checks()[0] == 1)
-    second = ends([behind()], 20)[0]
+    second = ends([behind()])[0]
     hold.unlink()
     passed = ends([first])[0]
     shared = team.checks()
@@ -433,7 +433,7 @@ def checked_behind(team, cases):
         fcntl.flock(frozen, fcntl.LOCK_EX)
         json.dump({"by": "elsewhere", "command": "check-merge.py", "at": "2026-01-01T00:00:00Z", "turn": 1, "limit": 1, "alone": False}, frozen)
         frozen.flush()
-        clean = ends([behind()], 30)[0]
+        clean = ends([behind()])[0]
     inside = ends([replay_probe.Group([LANDING, "turn", "machine", "--", LANDING, "check"], cwd=team.repository, env=team.sandbox.environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)])[0]
     ends([team.merge(loose)])
     before = team.checks()[0]
@@ -443,7 +443,7 @@ def checked_behind(team, cases):
     # another repository's merge, by the name of what it runs in the machine's turn
     elsewhere = replay_probe.write_text(team.work, "check-merge.py", f"#!/bin/sh\ntouch '{team.work}/other'\n")
     elsewhere.chmod(0o755)
-    other = ends([replay_probe.Group([LANDING, "turn", "machine", "--", elsewhere], cwd=team.repository, env=team.sandbox.environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)], 20)[0]
+    other = ends([replay_probe.Group([LANDING, "turn", "machine", "--", elsewhere], cwd=team.repository, env=team.sandbox.environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)])[0]
     hold.unlink()
     unnamed = ends([unnamed])[0]
     again, told_loose = team.checks()[0], team.use("queue")
@@ -511,7 +511,7 @@ def together(team, cases):
     os.killpg(killed_one.pid, signal.SIGKILL)
     killed_one.wait()
     hold.unlink()
-    (slowed, slow_code), (clashed, clash_code), (_, good_code) = said = ends(runs, 120)
+    (slowed, slow_code), (clashed, clash_code), (_, good_code) = said = ends(runs)
     first, checks = team.landed(), team.checks()[0]
     again = ends([team.merge(dead)])
     wrong = [name for name, right in {

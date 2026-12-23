@@ -117,17 +117,17 @@ def killed(cases, sandbox, folder):
     dead.wait()
     (temporary / f"run-criteria-sweep-{dead.pid}-x" / "0").mkdir(parents=True)
     # the head passes at once and each revert sleeps, so the signal meets a run waiting on its thread pool
-    command = f"if grep -q new a.txt; then echo PASS; else echo $$ > {marker}; exec sleep 120; fi"
+    command = f"if grep -q new a.txt; then echo PASS; else echo $$ > {marker}; exec sleep 600; fi"
     body = replay_probe.write_text(folder, "killed.md", BODY.format(command=command, more=""))
     process = sandbox.start([sys.executable, SCRIPT, "sweep", "--ref", "main", body], folder / "killed.log", TMPDIR=temporary)
-    end = time.monotonic() + 30
+    end = time.monotonic() + 120
     while not (marker.exists() and marker.read_text().strip()) and time.monotonic() < end:
         time.sleep(0.05)
     held = [path.name for path in temporary.iterdir()]
     for name in held:  # the run itself, since the stand-in `claude` above it would not pass the signal on
         os.kill(int(name.split("-")[3]), signal.SIGTERM)
     try:
-        code = process.wait(timeout=30)
+        code = process.wait(timeout=120)
     except subprocess.TimeoutExpired:
         code = process.kill()
     sleeper = int(marker.read_text()) if marker.exists() else 0

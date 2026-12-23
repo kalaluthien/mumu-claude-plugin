@@ -42,7 +42,7 @@ import replay_probe  # noqa: E402
 USE_LANDING = ROOT / "skills" / "kick-off" / "scripts" / "use-landing.py"
 TAKE_TURN = ROOT / "bin" / "take-turn"
 NAMES = ("w-manager", "a-worker", "b-worker", "c-worker", "d-worker", "e-worker", "f-worker", "z-worker")
-WAIT = 60  # seconds a step may take before the case fails
+WAIT = 120  # seconds a step may take before the case fails
 # a command that notes when it began and ended, and ends once its release file is there
 COMMAND = 'echo "$0 start" >> "$1"; until [ -e "$2" ]; do sleep 0.1; done; echo "$0 end" >> "$1"; exit "$3"'
 

@@ -29,7 +29,7 @@ import replay_probe  # noqa: E402
 import turns  # noqa: E402
 
 SCRIPTS = ROOT / "skills" / "kick-off" / "scripts"
-WAIT = 60  # seconds a step may take before the case fails
+WAIT = 120  # seconds a step may take before the case fails
 RUNNER = f'''import os, pathlib, subprocess, sys, time
 sys.path.insert(0, {str(ROOT / "lib")!r})
 import replay_probe

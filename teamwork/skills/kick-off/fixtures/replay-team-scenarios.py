@@ -326,7 +326,7 @@ def draft_close(box):
     def self_kept():
         screen(BOX.format(draft="my own words"))
         run(box, argv, "w9:p1", seconds=60, **box.session("draft-manager"))
-        log, until = pathlib.Path(box.repository) / ".git" / "teamwork" / "close-session" / "closed.log", time.monotonic() + 30
+        log, until = pathlib.Path(box.repository) / ".git" / "teamwork" / "close-session" / "closed.log", time.monotonic() + 120
         while time.monotonic() < until and not (log.exists() and "'my own words'" in log.read_text()):
             time.sleep(0.2)
         return log.exists() and "'my own words'" in log.read_text() and bool(listed(box, "draft-manager")), "self close logged no refusal"
@@ -363,7 +363,7 @@ def close_unread_board(box):
     refused, own = close(names[0]), close(names[0], pane="w1:p2")
     kept = bool(listed(box, names[0]))
     forced, outside = close(names[0], "--force"), close(names[1], cwd=box.work)
-    left, end = close(names[2], "--force", pane="w1:p4"), time.monotonic() + 30
+    left, end = close(names[2], "--force", pane="w1:p4"), time.monotonic() + 120
     while listed(box, names[2]) and time.monotonic() < end:  # its close runs on after the call
         time.sleep(0.2)
     ok = all(code == 0 for code, _ in set_up) and kept and left[0] == 0 and not listed(box, names[2]) and all(code == 1 and error in out and "nothing closed" in out for code, out in (refused, own)) \

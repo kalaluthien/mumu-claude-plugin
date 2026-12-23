@@ -98,7 +98,7 @@ class Team:
 
     def program(self):
         """A program the worker's session started, by the environment Claude Code gives it."""
-        return subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], env={**self.box.environment, "CLAUDE_CODE_SESSION_ID": self.session})
+        return subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"], env={**self.box.environment, "CLAUDE_CODE_SESSION_ID": self.session})
 
     def live(self):
         return NAME in {one.get("name") for one in self.box.herdr_state()["agents"]}
@@ -169,7 +169,7 @@ def running(team):
     process = team.program()
     try:
         code, said = team.stop("drop", team.task)
-        return code == 2 and "time.sleep(60)" in said and process.poll() is None and team.live() and team.read(team.task) == before, said
+        return code == 2 and "time.sleep(600)" in said and process.poll() is None and team.live() and team.read(team.task) == before, said
     finally:
         process.kill()
         process.wait()
@@ -205,7 +205,7 @@ def parts(team):
 def queue(team):
     team.script("use-landing.py", "verdict", "--change", "1", "--head", team.box.git("rev-parse", NAME).strip(), "--base", team.box.git("rev-parse", "main").strip())
     merge = [sys.executable, SCRIPTS / "use-landing.py", "merge", "1", team.box.git("rev-parse", NAME).strip()]
-    ahead = "import landing, time\nwith landing.turn(9, 'x', 'other-worker'): time.sleep(90)"
+    ahead = "import landing, time\nwith landing.turn(9, 'x', 'other-worker'): time.sleep(600)"
     started = [team.box.start([sys.executable, "-c", ahead], team.box.work / "ahead.log", PYTHONPATH=SKILL.parents[1] / "lib")]
     try:
         waits = lambda who: any(who in line for line in team.script("use-landing.py", "queue").splitlines())
@@ -234,7 +234,7 @@ def queue(team):
 
 
 def wait_for(done):
-    until = time.monotonic() + 30
+    until = time.monotonic() + 120
     while not done():
         if time.monotonic() > until:
             raise RuntimeError("the queue never showed the merge")
@@ -305,7 +305,7 @@ def parked_first(team):
     process = team.program()
     try:
         code, said = team.stop("drop", team.task)
-        if code != 2 or "time.sleep(60)" not in said:
+        if code != 2 or "time.sleep(600)" not in said:
             return False, said
     finally:
         process.kill()

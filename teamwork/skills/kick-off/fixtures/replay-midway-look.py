@@ -29,7 +29,7 @@ import replay_probe  # noqa: E402
 SCRIPTS = ROOT / "skills" / "kick-off" / "scripts"
 POLLS = 2000  # far more than the cases take, so the monitor still polls when a case ends
 LIMIT = 6  # seconds without a look, longer than a write and the poll that sees it
-WAIT = 30  # seconds a line may take on a loaded machine, so one that never comes fails its case
+WAIT = 120  # seconds a line may take on a loaded machine, so one that never comes fails its case
 
 
 class Team:

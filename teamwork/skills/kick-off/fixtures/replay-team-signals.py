@@ -49,7 +49,7 @@ USE_LANDING = ROOT / "skills" / "kick-off" / "scripts" / "use-landing.py"
 USE_BOARD = ROOT / "skills" / "kick-off" / "scripts" / "use-board.py"
 USE_LANDING, USE_SESSION = USE_BOARD.with_name("use-landing.py"), USE_BOARD.with_name("use-session.py")
 POLLS = 2000  # far more than the cases take, so each monitor still polls when a case ends
-WAIT = 30  # seconds a line may take on a loaded machine, so a signal that never comes fails its case
+WAIT = 120  # seconds a line may take on a loaded machine, so a signal that never comes fails its case
 WORKERS = ("a-worker", "b-worker", "deep-worker", "far-worker")
 
 
