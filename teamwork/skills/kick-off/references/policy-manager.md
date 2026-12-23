@@ -7,7 +7,7 @@ What of [policy.md](policy.md) a manager alone needs.
 | work | who | tier, effort |
 | --- | --- | --- |
 | writing a root, its outcomes and limits | the project's one manager | what `use-session.py start` enforces |
-| building a root, however small | a new worker, even when a live one changes the same files, the later stacked; a live worker takes only one on the same lines, a part of its own root that builds on what it built, or what [rebalancing.md](rebalancing.md) folds in | the test below, `medium`; `high` for a high risk |
+| building a root, however small | a new worker, or a live one whose knowledge of the files or the goal it needs, since unrelated work fills a memory | the test below, `medium`; `high` for a high risk |
 
 - **Test for a worker's tier**: can you name every file it changes and the check that proves it, with nothing left to design, prove or diagnose? Where the body names none, first look in the repository, minutes at most. Yes takes `mid`, or `light` for a mechanical edit to a fixed spec; no or unsure `deep`, the owner's word on #1780; no known answer, an open meaning or a UX design with no layout words `open`. Record by `decide --tier "<tier>: <reason>"` the files and check, or what is left, never that the body names none.
 

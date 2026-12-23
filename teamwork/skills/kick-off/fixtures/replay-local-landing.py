@@ -26,6 +26,8 @@ usage: replay-local-landing.py [--case <name>]   (no argument: every one in turn
   both sides' other edits; one that also conflicts on another line of the manifest or in another file, or in a repository with no release hook, is refused and moves nothing
 - finder: `find` ends a body's task url at `;` or `,`, lists in the changes' order, and outside a repository exits 1 naming that;
 - closed: `find <task>...` lists each open change citing one of the tasks by its title, else its body's first task url, and none by a later mention, nor an abandoned one; an `abandon` with no reason and an unknown verb print the usage, exit 2 and change nothing; another worker's `abandon` of a change, and its own worker's with a blank reason, exit 1 and leave it open, its own worker's closes it unmerged with its reason, trimmed, the branch's tip and the time, and a second close and a merge of it are then refused, the base as it was
+- gathered: two workers, each in its own worktree, feed one branch by `git merge`; one change naming both tasks lands on one approval as one commit with the work of both, and `remove` then puts away
+  the worktree and branch of the one that fed it
 - strategy: in a worktree whose change is an eight-line `tool.py`, an untracked nested repository and a broken link count no lines, so `use-landing.py strategy` prints the code playbook
   at its small-change tier, `mid`, `medium`, under its 10 lines, and an unreadable untracked file counts as too many, so it prints the full tier, `mid`, `high`
 - fix-count: across the changes of one task, an abandoned one included, a `fix` from the judged head `FIX_VERDICTS` counts on prints a `BLOCKED due` line naming that task, a head kept twice or on two changes counting once, a change citing two tasks counting for each, and no other verdict nor a task with two does;
@@ -378,6 +380,25 @@ def case_closed(work):
     run = merged(sandbox, tree, head)
     if run.returncode != 1 or "change 1 is closed" not in run.stderr or bases(sandbox) != before:
         return replay_probe.fail(f"a merge of the closed change exited {run.returncode}: {run.stdout}{run.stderr}; the bases moved {before} -> {bases(sandbox)}")
+    return 0
+
+
+def case_gathered(work):
+    sandbox = setup(work)
+    lead = {"claude": ["--name", "lead-worker"]}
+    trees = [pathlib.Path(script(sandbox, LANDING, "add", name, "main", check=True).stdout.strip()) for name in ("lead-worker", "mate-worker")]
+    for n, tree in enumerate(trees, 1):
+        commit_in(sandbox, tree, f"part{n}.txt", f"{n}\n", f"part {n}")
+    sandbox.git("merge", "-q", "--no-edit", "mate-worker", cwd=trees[0])
+    body = replay_probe.write_text(sandbox.work, "body.md", "Both parts.\n")
+    script(sandbox, LANDING, "change", "lead-worker", "Probe both (task 1) (task 2)", body, cwd=trees[0], check=True, **lead)
+    judge(sandbox, trees[0], "1")
+    before = bases(sandbox)[0]
+    run = script(sandbox, LANDING, "merge", "1", rev(sandbox, trees[0], "HEAD"), cwd=trees[0], **lead)
+    files, new = sorted(path.name for path in sandbox.repository.glob("part*")), sandbox.git("rev-list", "--count", f"{before}..main", cwd=sandbox.repository).strip()
+    put = sandbox.python(LANDING, "remove", "mate-worker", cwd=sandbox.repository, claude=None)
+    if run.returncode or files != ["part1.txt", "part2.txt"] or new != "1" or put.returncode or trees[1].exists() or rev(sandbox, sandbox.repository, "refs/heads/mate-worker"):
+        return replay_probe.fail(f"two workers' parts on one branch: {run.returncode} {run.stderr}; {files}, {new} commits; {put.stdout}{put.stderr}")
     return 0
 
 
@@ -950,7 +971,7 @@ def case_text_approval(work):
 
 CASES = {"new-text": case_new_text, "text-approval": case_text_approval, "version-line": case_version_line, "version-trees": case_version_trees, "draft": case_draft, "release": case_release, "hook-timeout": case_hook_timeout, "finder": case_finder, "fix-count": case_fix_count, "pushes": case_pushes, "push-refused": case_push_refused, "no-gh": case_no_gh, "no-origin": case_no_origin, "swap-retired": case_swap_retired, "rebased": case_rebased, "merged-base": case_merged_base,
          "dirty-base": case_dirty_base, "owned-branches": case_owned_branches,
-         "moved-base-breaks": case_moved_base_breaks, "closed": case_closed, "strategy": case_strategy, "approved": case_approved, "pull-request": case_pull_request, "old-record": case_old_record}
+         "moved-base-breaks": case_moved_base_breaks, "closed": case_closed, "gathered": case_gathered, "strategy": case_strategy, "approved": case_approved, "pull-request": case_pull_request, "old-record": case_old_record}
 
 
 def main(args):
