@@ -11,12 +11,10 @@ usage: map-session.py [<transcript|session>] [<page>]   the session in CLAUDE_CO
 A map opens a stretch each time an outside voice speaks: the owner, another agent, a hook's block, the end of background work. A stretch's line
 gives its share of the spend (tokens weighed by kind, whatever the model), its tool calls, its minutes, the voice and its words; under it come its
 failed calls, each counted when its kind failed before. `@<n>` is a line of the transcript. Common forms of a secret are masked.
-The map since the last retro leaves the subagents' spend out, and shows output that says fail in a call that did not, each row with the call that
-led to it. It prints an entry whole up to some thousand characters, in pages, since Bash cuts a longer output.
-The map of a session's spend cuts each entry short, parts a stretch that has run long at the agent's next step, marked `work`, and ends with the
-subagents' share and the costliest subagents with their transcripts, each of which it maps too.
-The cost is the sum of the total Claude Code writes when a session ends, subagents included, then the five costliest sessions with their
-transcripts and what the sum leaves out. Exits 1 when no transcript is found.
+The map since the last retro leaves the subagents' spend out, prints entries whole, in pages, and adds output that says fail, each row with the
+call that led to it. The map of a session's spend cuts entries short, parts a long stretch at the agent's next step, marked `work`, and ends with
+the costliest subagents and their transcripts, each of which it maps too.
+The cost is the sum of the totals Claude Code writes when a session ends, then the costliest sessions and what the sum leaves out.
 """
 import glob
 import json
@@ -41,7 +39,6 @@ READ_AT_MOST = 4000  # characters of one output searched for a failure, since a 
 READ, WRITTEN_5M, WRITTEN_1H, OUTPUT = 0.1, 1.25, 2, 5
 SAYS_FAIL = re.compile(r"^.*(?:\bFAIL(?:ED)?\b|\bpanicked\b|^error\b|\bconflict).*$", re.M | re.I)
 VARIES = re.compile(r"\$\w+[\w./-]*|[\d/\w.-]*[/\d][\w./-]*")  # a path, number or variable, which differs between failures of one kind
-REMINDER = re.compile(r"<system-reminder[^>]*>(?!\s*Another Claude).*?</system-reminder[^>]*>", re.S)
 HANDED_BACK = "[Subagent hand-back]"
 HANDED_FRAME = re.compile(r"^.*?\[Subagent hand-back\](?:.*?The report follows:)?|</agent-message>.*$", re.S)
 PEER = re.compile(r"^.*?<cross-session-message[^>]*>|</cross-session-message>.*$", re.S)
@@ -49,17 +46,15 @@ SUMMARY = re.compile(r"<summary>(.*?)</summary>", re.S)
 NOT_SAID = ("<command-", "<local-command", "Base directory for this skill")
 
 
-def shown(value, width):
-    """A value on one line, its secrets masked before the cut, so no half of one is left."""
+def shown(value, width):  # masked before the cut, so no half of a secret is left
     return " ".join(transcript.masked(value).split())[:width]
 
 
 def voice(entry):
-    """Who speaks to the agent in this entry and what they say, None when nobody does."""
     if transcript.is_stop(entry) and entry.get("hookErrors"):
         return "hook", " ".join(map(str, entry["hookErrors"]))
     origin, text = transcript.message_in(entry)
-    text = REMINDER.sub("", text).strip()
+    text = text.strip()
     if HANDED_BACK in text:
         return "report", HANDED_FRAME.sub("", text)
     if "<cross-session-message" in text[:300]:
@@ -75,7 +70,7 @@ def voice(entry):
 
 
 def window_start(entries):
-    """Index after the stop that ended the last retro the hook asked for; one a new turn cut off, as after a restart, did not end."""
+    # a retro that a new turn cut off, as after a restart, did not end
     for ask in reversed([index for index, entry in enumerate(entries) if transcript.asked_at(entry, "retro")]):
         after = next((index for index in range(ask + 1, len(entries)) if transcript.is_stop(entries[index]) or transcript.starts_turn(entries[index])), None)
         if after is not None and transcript.is_stop(entries[after]):
@@ -84,7 +79,6 @@ def window_start(entries):
 
 
 def weight(entry):
-    """A reply's id and its tokens in plain input tokens, None for any other entry."""
     message = entry.get("message")
     usage = message.get("usage") if entry.get("type") == "assistant" and isinstance(message, dict) else None
     if not usage:
@@ -96,17 +90,16 @@ def weight(entry):
 
 
 def spent(entry, counted):
-    """What this entry adds to the spend; one reply spans several entries, each repeating its usage, and a fork's transcript repeats its parent's."""
+    # one reply spans several entries, each repeating its usage, and a fork's transcript repeats its parent's
     reply = weight(entry)
-    if not reply:
+    if not reply or reply[0] in counted:
         return 0
-    more = max(reply[1] - counted.get(reply[0], 0), 0)
-    counted[reply[0]] = counted.get(reply[0], 0) + more
-    return more
+    counted.add(reply[0])
+    return reply[1]
 
 
 def subagents(path, counted):
-    """The spend, task and transcript of each subagent of a session, those a subagent or a workflow started included, costliest first."""
+    """(spend, task, transcript) of each subagent of a session, costliest first"""
     found = []
     for agent in glob.glob(os.path.join(glob.escape(os.path.splitext(path)[0]), "subagents", "**", "*.jsonl"), recursive=True):
         try:
@@ -122,12 +115,10 @@ def opened(line, who, said):
 
 
 def stretches_of(entries, start=0, whole=False):
-    """The stretches, and what each reply counted for; `whole` is the retro's own map, which parts no stretch and cuts little."""
-    stretches, met, counted, called = [], Counter(), {}, {}
+    stretches, met, counted, called = [], Counter(), set(), {}
     now = opened(0, "", "")  # what came before the window, of which only the failures met count
-    beside = not next((entry.get("isSidechain") for entry in entries if entry.get("message")), False)  # a subagent's own transcript is marked whole
     for index, entry in enumerate(entries):
-        said = None if index < start or beside and entry.get("isSidechain") else voice(entry)
+        said = None if index < start else voice(entry)
         steps = [*transcript.blocks_of(entry, "text"), *transcript.blocks_of(entry, "tool_use")] if entry.get("type") == "assistant" else []
         if index == start or said:
             now = opened(index + 1, *(said or ("start", "")))
@@ -191,7 +182,6 @@ def retro_pages(entries):
 
 
 def started_in(path):
-    """The folder a session started in, None when its transcript names none."""
     with open(path, encoding="utf-8", errors="ignore") as handle:
         for line in handle:
             if '"cwd"' in line:
@@ -205,7 +195,6 @@ def started_in(path):
 
 
 def last_total(path):
-    """The session and dollars of the last total Claude Code wrote in a transcript, None when it holds none."""
     found = None
     with open(path, encoding="utf-8", errors="ignore") as handle:
         for line in handle:
@@ -214,13 +203,12 @@ def last_total(path):
                     record = json.loads(line)
                 except json.JSONDecodeError:
                     continue
-                if record.get("type") == "cost-state" and "totalCostUSD" in record:
+                if "totalCostUSD" in record:
                     found = record.get("sessionId"), record["totalCostUSD"]
     return found
 
 
 def cost_lines(folder, since):
-    """What the ended sessions of a project cost, None when it has no session."""
     encoded = glob.escape(re.sub(r"[^A-Za-z0-9]", "-", folder))
     sessions, unended = {}, 0
     for path in glob.glob(os.path.join(glob.escape(str(claude_config.folder())), "projects", encoded + "*", "*.jsonl")):

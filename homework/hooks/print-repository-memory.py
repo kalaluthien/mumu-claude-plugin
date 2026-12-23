@@ -13,7 +13,6 @@ import pathlib
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "lib"))
-import memory  # noqa: E402
 import memory_home  # noqa: E402
 
 SENTENCE = "Memory: a project's lesson goes in the project; one you may not put there, or a private one, in {folder}/ with its own MEMORY.md; any other in {root}/."
@@ -41,8 +40,7 @@ def main(args):
         text = index.read_text(encoding="utf-8", errors="replace").rstrip()
     except OSError:
         return 0
-    lessons = memory.index_words(text)
-    if lessons:
+    if "\n- " in f"\n{text}":
         print(text)
     return 0
 

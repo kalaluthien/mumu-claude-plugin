@@ -8,9 +8,7 @@ import claude_config
 
 SIGNAL = "Wrap-up signal:"
 # what Claude Code, its auto mode classifier and the hooks and scripts here print when they refuse a step
-REFUSED_BY_CODE = re.compile(r"hook error|<tool_use_error>Blocked|denied by (?:the )?(?:Claude Code )?auto mode|denied by a built-in"
-                             r"|Blocked by classifier|classifier denied|Permission (?:to use \w+|for this \w+)\b.{0,300}? has been denied"
-                             r"|requested permissions|contains multiple operations|requires approval|nothing in this command ran|nothing posted")
+REFUSED_BY_CODE = re.compile(r"hook error|<tool_use_error>Blocked|denied by (?:the )?(?:Claude Code )?auto mode|denied by a built-in|requested permissions|contains multiple operations|requires approval|nothing in this command ran|nothing posted")
 
 # no word boundary before a prefix, since a token glued to Hangul has none
 SECRET = re.compile(r"(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}|github_pat_\w{20,}|glpat-[\w-]{20,}|npm_[A-Za-z0-9]{30,}"
@@ -47,7 +45,7 @@ def entries_of(path):
     for line in lines:
         try:
             entry = json.loads(line)
-        except json.JSONDecodeError:
+        except ValueError:
             continue
         if isinstance(entry, dict):
             entries.append(entry)
@@ -81,9 +79,9 @@ def seconds(stamp):
 
 
 def message_in(entry):
-    """The sender's kind and the text of a message sent to the agent; one that came while it worked is an attachment, not a user entry."""
+    """(the sender's kind, the text) of a message sent to the agent"""
     attachment = entry.get("attachment") or {}
-    if attachment.get("type") == "queued_command":
+    if attachment.get("type") == "queued_command":  # a message that came while the agent worked
         origin, body = attachment.get("origin"), attachment.get("prompt")
     elif entry.get("type") == "user":
         origin, body = entry.get("origin"), (entry.get("message") or {}).get("content")
@@ -95,7 +93,7 @@ def message_in(entry):
 
 
 def starts_turn(entry):
-    """Whether a message woke the agent; a tool's result, a skill's text and a compaction carry no origin."""
+    # a tool's result, a skill's text and a compaction carry no origin
     return entry.get("type") == "user" and bool(entry.get("origin"))
 
 

@@ -4,12 +4,7 @@
 # ///
 """Run the real Stop hook over made-up sessions, and print `ok <case>` or `FAIL <case>` per case, then `PASS` as the last line when all hold, else `FAIL`.
 
-usage: replay-due-sources.py
-
-Cases: retro is due at 25 calls and then after 100 more, a call repeated in a request's record counted once; a stop the hook caused, an SDK session,
-a folder in no repository, a hung `git` and HOMEWORK_WRAP_UP=off ask nothing; a new module in a copy's `lib/due/` is asked with no other edit; stops
-that run at once lose none of each other's changes; and `--help`, a wrong call
-and a missing data folder answer as the usage says."""
+usage: replay-due-sources.py"""
 import json
 import os
 import pathlib
@@ -40,8 +35,7 @@ def main(args):
         repository, data = root / "repository", root / "data"
         subprocess.run(["git", "init", "-q", str(repository)], check=True)
         environment = {**os.environ, "CLAUDE_CONFIG_DIR": str(root / "config"), "CLAUDE_PLUGIN_DATA": str(data)}
-        for name in ("HOMEWORK_WRAP_UP", "HOMEWORK_DATA"):
-            environment.pop(name, None)
+        environment.pop("HOMEWORK_WRAP_UP", None)
 
         def start(session, calls, hook=HOOK, cwd=repository, active=False, entrypoint="cli", line="", **extra):
             path = root / f"{session}.jsonl"
@@ -71,6 +65,16 @@ def main(args):
         case("an SDK session is never asked", said("s2", 30, entrypoint="sdk-cli") == "")
         case("a folder in no repository is never asked", said("s2", 30, cwd=root) == "")
         case("HOMEWORK_WRAP_UP=off asks nothing", said("s2", 30, HOMEWORK_WRAP_UP="off") == "" and "retro due" in said("s2", 30))
+
+        memory = root / "memory" / repository.name
+        memory.mkdir(parents=True)
+        (root / "with").mkdir()
+        (root / "with/settings.json").write_text(json.dumps({"autoMemoryDirectory": str(memory.parent)}))
+        for index, shown in {"- [a](a.md) — you meet a\n": True, "# Index\n\n- a — you meet a; asleep: `git show abc:a.md`\n": True, "# Index\n": False}.items():
+            (memory / "MEMORY.md").write_text(index)
+            text = subprocess.run([sys.executable, str(HOOK.with_name("print-repository-memory.py"))], input=json.dumps({"cwd": str(repository)}), capture_output=True, text=True,
+                                  env={**environment, "CLAUDE_CONFIG_DIR": str(root / "with")}).stdout
+            case(f"a start {'shows' if shown else 'leaves out'} the index {index!r}", text.startswith("Memory: ") and (index.strip() in text) == shown, text)
 
         copy = root / "copy"
         shutil.copytree(HOOK.parents[1], copy, ignore=shutil.ignore_patterns("fixtures", "__pycache__"))

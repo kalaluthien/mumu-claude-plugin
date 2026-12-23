@@ -2,75 +2,46 @@
 # /// script
 # requires-python = ">=3.14"
 # ///
-"""List the drift of auto-memory pools that a shell can find, one line per finding.
+"""List the drift between a memory folder's index and its files, one line per finding, then the count.
 
-usage: list-drift.py <config> [<pool>...]   every memory folder: the auto-memory home its
-                                            settings name and each folder under it, then
-                                            <config>/projects/*/memory; or only those named
-
-A finding is a `MEMORY.md` link to a missing file, a memory file no index
-links, a file name two pools share, an index past the load limit (only its
-first 200 lines or 25KB load at start), a file whose header lacks a `name` that
-is its file name, a `description` or a `metadata.type`, an index line whose words differ
-from its file's `description`, a file missing a `When it applies:` or
-`When it is wrong:` line, or a line that holds a credential's value. It ends with the count, so no
-output is never mistaken for no drift. With no pool named and no `autoMemoryDirectory` in
-<config>/settings.json it exits 1 with a message naming the setting.
-"""
-import glob
-import os
+usage: list-drift.py <memory folder>..."""
 import pathlib
 import re
 import sys
-from collections import defaultdict
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "lib"))
 import credentials  # noqa: E402
 import memory  # noqa: E402
-import memory_home  # noqa: E402
 
-INDEX_LINES, INDEX_BYTES = 200, 25_000
+LOADED_LINES, LOADED_BYTES = 200, 25_000  # what Claude Code loads of an index
+TYPES = ("user", "feedback", "project", "reference")
+TOLD = re.compile("^" + memory.index_line(r"[^)]+\.md"), re.M)
 LINK = re.compile(r"\]\(([^)]+\.md)\)")
 
 
-def read(path):
-    with open(path, encoding="utf-8") as handle:
-        return handle.read()
-
-
-def drift(pools):
-    found, names = [], defaultdict(list)
-    for pool in pools:
-        index = os.path.join(pool, "MEMORY.md")
-        text = read(index) if os.path.exists(index) else ""
-        linked = set(LINK.findall(text))
-        words = memory.index_words(text)
-        found += [f"dangling link: {index} -> {name}" for name in sorted(linked)
-                  if not os.path.exists(os.path.join(pool, name))]
-        lines, size = len(text.splitlines()), len(text.encode())
-        if lines > INDEX_LINES or size > INDEX_BYTES:
-            found.append(f"index past its load limit: {index}, {lines} lines, {size} bytes; "
-                         f"only the first {INDEX_LINES} lines or {INDEX_BYTES} bytes load")
-        for path in sorted(glob.glob(os.path.join(glob.escape(pool), "*.md"))):
-            name = os.path.basename(path)
-            if name == "MEMORY.md":
-                continue
-            names[name].append(path)
-            if name not in linked:
-                found.append(f"unindexed: {path}")
-            body = read(path)
-            problems = memory.header_problems(path, body)
-            if problems:
-                found.append(f"bad header: {path}, {'; '.join(problems)}")
-            described = memory.description(body)
-            if name in words and described and not memory.same_words(words[name], described):
-                found.append(f"index unlike description: {path}, index \"{words[name]}\", "
-                             f"description \"{described}\"; make both the same words")
-            missing = [phrase for phrase in ("When it applies:", "When it is wrong:") if phrase not in body]
-            if missing:
-                found.append(f"missing {' and '.join(missing)} {path}")
-            found += [f"credential: {path}:{number}, a {kind}; keep its name alone" for number, kind in credentials.redact(body)[1]]
-    found += [f"one name in {len(paths)} pools: {' '.join(paths)}" for paths in names.values() if len(paths) > 1]
+def drift(folder):
+    index = folder / "MEMORY.md"
+    text = index.read_text(encoding="utf-8") if index.exists() else ""
+    linked, words = set(LINK.findall(text)), {match["file"]: match["when"].strip() for match in TOLD.finditer(text)}
+    found = [f"dangling link: {index} -> {name}" for name in sorted(linked) if not (folder / name).exists()]
+    lines, size = len(text.splitlines()), len(text.encode())
+    if lines > LOADED_LINES or size > LOADED_BYTES:
+        found.append(f"index past its load limit: {index}, {lines} lines, {size} bytes; only the first {LOADED_LINES} lines or {LOADED_BYTES} bytes load")
+    for path in sorted(folder.glob("*.md")):
+        if path == index or path.name.startswith("."):  # macOS keeps a file's attributes in `._<name>`
+            continue
+        body = path.read_text(encoding="utf-8")
+        described = memory.field(body, "description")
+        problems = [problem for wrong, problem in (
+            (path.name not in linked, "no index line"),
+            (memory.field(body, "name") != path.stem, f"its `name` is not {path.stem}"),
+            (not described, "no `description`"),
+            (memory.field(body, "[ \t]+type") not in TYPES, f"its `type` under `metadata:` is none of {', '.join(TYPES)}"),
+            (described and words.get(path.name, described) != described, f"its index line says \"{words.get(path.name)}\", its `description` \"{described}\"; make both the same words"),
+            ("When it applies:" not in body, "no `When it applies:` line"),
+            ("When it is wrong:" not in body, "no `When it is wrong:` line")) if wrong]
+        problems += [f"a credential at line {number}, a {kind}; keep its name alone" for number, kind in credentials.redact(body)[1]]
+        found += [f"{path}: {problem}" for problem in problems]
     return found
 
 
@@ -81,17 +52,12 @@ def main(args):
     if not args or any(arg.startswith("-") for arg in args):
         print(__doc__, file=sys.stderr)
         return 2
-    pools = args[1:] or memory_home.pools(args[0])
-    missing = [pool for pool in pools if not os.path.isdir(pool)]
-    if missing or not pools:
-        print(f"could not look: no memory pool at {' '.join(missing) or args[0]}", file=sys.stderr)
+    missing = [arg for arg in args if not pathlib.Path(arg).is_dir()]
+    if missing:
+        print(f"no folder: {' '.join(missing)}", file=sys.stderr)
         return 1
-    try:
-        lines = drift(pools)
-    except OSError as error:
-        print(f"could not look: {error.filename}: {error.strerror}", file=sys.stderr)
-        return 1
-    print("\n".join(lines + [f"drift: {len(lines)} findings in {len(pools)} pools"]))
+    found = [line for arg in args for line in drift(pathlib.Path(arg))]
+    print("\n".join([*found, f"drift: {len(found)} findings in {len(args)} folders"]))
     return 0
 
 

@@ -1,7 +1,3 @@
-"""Which files past sessions opened while they worked, read from the transcripts, the only record of it.
-
-An open is a Read of the file, or a Bash command that names its path, its name after a `cd`, or `git … show <commit>:<path>`, the command a
-sleeping file leaves. A wrap-up's own opens, its subagents' too, are left out, since they tidy a file and show no need of it."""
 import concurrent.futures
 import dataclasses
 import functools
@@ -18,12 +14,11 @@ import transcript
 DAYS = 30  # what Claude Code keeps by default, so an older open cannot be counted anyway
 WORKERS = 4
 SIGNAL = transcript.SIGNAL.encode()
-CALL, REQUEST = b'"type":"tool_use"', b'{"type":"api-request-blob"'  # a request repeats the calls before it
+CALL = b'"type":"tool_use"'
 ENDINGS = (b".md", b".rst", b".adoc")
 NAME = re.compile(r"[\w~$./{},+-]+\.(?:mdx?|rst|adoc)\b")
 # a call of git up to the end of its own command, a separator inside quotes left in it
 GIT = re.compile(r"""\bgit\s(?:'[^']*'|"[^"]*"|[^;&|\n'"])*""")
-QUOTED = re.compile(r"""(["'])([^"'\n]+\.(?:mdx?|rst|adoc))\1""")  # one path that holds a space
 FOLDER = re.compile(r"""\bcd\s+("[^"]+"|'[^']+'|[^\s"';&|]+)""")
 # a background call's end names the call; a subagent's report, which comes first, only the agent its launch printed
 LAUNCHED = re.compile(rb'"agentId":"([^"]+)"')
@@ -33,22 +28,19 @@ BRACES = re.compile(r"^(.*)\{([^{}]*)\}(.*)$")
 
 @dataclasses.dataclass
 class Session:
-    """One session a person started: the top of its repository, when it began, and each file it opened, a sleeping one as `<commit>:<path>` too."""
     root: str
     start: float
-    opened: set
+    opened: set  # paths, and `<commit>:<path>` of each file a `git show` printed
 
 
 def plain(path, folder="/"):
-    """The one name of a path as a command wrote it, a worktree's file taken as its repository's; by its text alone, since a past command may name
-    a folder this session must not touch."""
-    path = os.path.join(folder, os.path.expanduser(path.replace("${HOME}", "~", 1).replace("$HOME", "~", 1)))
-    return re.sub(r"/\.claude/worktrees/[^/]+", "", re.sub(r"^/private(?=/(?:tmp|var)/)", "", os.path.normpath(path)))
+    # by its text alone, since a past command may name a folder this session must not touch
+    return re.sub(r"/\.claude/worktrees/[^/]+", "", os.path.normpath(os.path.join(folder, os.path.expanduser(path))))
 
 
 @functools.cache
 def top(folder):
-    """The top of the repository a session worked in, a worktree's own repository, else its folder; read from the disk, since git answers nothing in a removed worktree."""
+    # read from the disk, since git answers nothing in a removed worktree
     here = folder = plain(folder)
     while here != os.path.dirname(here):
         beside = os.path.join(here, ".git")
@@ -62,7 +54,7 @@ def top(folder):
 
 
 def shown(command, cwd):
-    """(repository's folder, `<commit>:<path>`) of each `git show <commit>:<path>` in a command."""
+    """(the repository's folder, `<commit>:<path>`) of each `git show` in a command"""
     for call in GIT.findall(command):
         try:
             words = shlex.split(call)
@@ -79,30 +71,28 @@ def shown(command, cwd):
 
 
 def named(command, cwd):
-    """The files a Bash command names, and each `<commit>:<path>` it shows."""
     found = set()
     for base, at in shown(command, cwd):
         found |= {plain(at.split(":", 1)[1], base), at}
     if found:
         command = GIT.sub("", command)
     moves = [(match.start(), plain(match[1].strip("\"'"), cwd)) for match in FOLDER.finditer(command)]
-    for match in [*NAME.finditer(command), *QUOTED.finditer(command)]:
-        written = match[match.lastindex or 0]
-        braces = BRACES.match(written)
+    for match in NAME.finditer(command):
+        braces = BRACES.match(match[0])
         folder = next((to for start, to in reversed(moves) if start < match.start()), cwd)
-        for name in [braces[1] + part + braces[3] for part in braces[2].split(",")] if braces else [written]:
+        for name in [braces[1] + part + braces[3] for part in braces[2].split(",")] if braces else [match[0]]:
             found.add(plain(name, folder))
     return found
 
 
 def read(path):
-    """(working folder, start, opened, wrap-ups) of one transcript file, each wrap-up its start and end; None for one no person started.
-    A wrap-up runs from the hook's signal or the skill's call to the next stop, and again when what it launched reports back."""
+    """(working folder, start, opened, wrap-ups as [start, end]) of a transcript, None for one no person started.
+
+    What a wrap-up opens is no use, since it tidies a file and shows no need of it. A wrap-up runs from the hook's signal or the skill's call
+    to the next stop, and again when what it launched reports back."""
     cwd, start, now, opened, wraps, wrapping, launched = None, None, None, set(), [], False, set()
     with open(path, "rb") as handle:
         for line in handle:
-            if line.startswith(REQUEST):
-                continue
             # the cheap looks come first, on bytes, since the transcripts hold gigabytes and few lines count
             call = CALL in line and b'"type":"assistant"' in line and (wrapping or b"Skill" in line or any(ending in line for ending in ENDINGS))
             stop = b'"stop_hook_summary"' in line
@@ -143,7 +133,6 @@ def read(path):
 
 
 def sessions():
-    """Every session of the last DAYS days, its subagents' opens counted as its own."""
     folder = os.path.join(glob.escape(str(claude_config.folder())), "projects", "*")
     oldest = time.time() - DAYS * 86400
     paths = [path for pattern in ("*.jsonl", "*/subagents/**/*.jsonl") for path in glob.glob(os.path.join(folder, pattern), recursive=True)

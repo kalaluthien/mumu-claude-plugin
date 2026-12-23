@@ -5,17 +5,23 @@
 """Run sleep-files.py on throwaway memory folders, a throwaway repository and transcripts, print one line per step, and `PASS` last only when all pass.
 
 usage: replay-sleep-files.py"""
+import contextlib
 import json
 import os
 import pathlib
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
 import time
+import unittest.mock
 
 SCRIPT = pathlib.Path(__file__).resolve().parents[1] / "scripts/sleep-files.py"
+sys.path.insert(0, str(SCRIPT.parents[3] / "lib"))
+import memory_history  # noqa: E402
+
 COMMAND = re.compile(r"asleep: `([^`]+)`")
 results = []
 
@@ -35,10 +41,8 @@ STOP = {"type": "system", "subtype": "stop_hook_summary", "hookErrors": []}
 
 
 class World:
-    """A config folder with its memory home, one repository `farm`, and the sessions that worked there."""
-
     def __init__(self, root):
-        self.root, self.config, self.home, self.farm = root, root / "con fig", root / "con fig/memory", root / "farm"
+        self.root, self.config, self.home, self.farm = root, root / "config", root / "config/memory", root / "farm"
         self.home.mkdir(parents=True)
         (self.config / "settings.json").write_text(json.dumps({"autoMemoryDirectory": str(self.home)}))
         self.count = 0
@@ -124,6 +128,11 @@ def memory_home(world):
     code, text = world.sleep("fit", home)
     step("one opened by its command wakes", (home / "second.md").is_file() and (home / "second.md").read_text() == whole["second.md"]
          and "- [second](second.md) — you meet second" in index.read_text() and command not in index.read_text(), text)
+    command = next(one for one in COMMAND.findall(index.read_text()) if "tidied.md" in one)
+    (home / "tidied.md").write_text("written anew")
+    world.work(command)
+    text = world.sleep("fit", home)[1]
+    step("a waking file replaces none of its name", "a file of its name is there" in text and (home / "tidied.md").read_text() == "written anew", text)
     step("the folder still fits after a wake", code == 0 and sum(path.stat().st_size for path in home.glob("*.md") if path != index) <= 40000, text)
 
 
@@ -136,17 +145,31 @@ def merged(world):
     world.fill(home, {"joined up": 9000, "other": 9000})
     (home / "first.md").unlink()
     snapshot = SCRIPT.with_name("snapshot-memory.py")
-    subprocess.run([sys.executable, str(snapshot), str(world.config), "dream: one cause\n\nMerged: farm/first.md -> farm/joined up.md"], check=True, capture_output=True, env=world.environment)
+    subprocess.run([sys.executable, str(snapshot), "dream: one cause\n\nMerged: farm/first.md -> farm/joined up.md"], check=True, capture_output=True, env=world.environment)
+    world.fill(home, {"at last": 9000, "other": 9000})
+    (home / "joined up.md").unlink()
+    subprocess.run([sys.executable, str(snapshot), "dream: again\n\nMerged: farm/joined up.md -> farm/at last.md"], check=True, capture_output=True, env=world.environment)
     text = world.sleep("show", home)[1]
     moved = subprocess.run([sys.executable, str(SCRIPT.with_name("move-memory.py")), str(home / "other.md"), str(world.home)], capture_output=True, text=True, env=world.environment).stdout
     step("a move prints the line that keeps the uses", moved.splitlines()[-1] == "Merged: farm/other.md -> other.md" and (world.home / "other.md").is_file(), moved)
-    step("a merged file keeps its uses", "joined up.md: 2 uses" in text and "first.md" not in text and history.is_dir(), text)
+    index = world.home / "MEMORY.md"
+    opened = index.read_text()
+    index.write_text(opened.rstrip())
+    (home / "last.md").write_text("last")
+    (home / "other.md").write_text("another")
+    (home / "MEMORY.md").write_text("- [last](last.md) — you meet last\n")
+    said = [subprocess.run([sys.executable, str(SCRIPT.with_name("move-memory.py")), str(home / name), str(world.home)], capture_output=True, text=True, env=world.environment).stderr for name in ("MEMORY.md", "other.md", "last.md")]
+    step("neither an index nor a file whose name is taken moves", "is no memory file" in said[0] and "exists; merge" in said[1] and (home / "other.md").is_file() and not said[2], said)
+    step("a line moves onto a line of its own", index.read_text() == f"{opened}- [last](last.md) — you meet last\n", index.read_text())
+    step("a new index opens with a title", re.match(r"# .+\n\n- \[other\]", opened), moved)
+    step("a file merged twice keeps its first uses", "at last.md: 2 uses" in text and "first.md" not in text and history.is_dir(), text)
 
 
 def counted(world):
     home, farm = world.home, world.home / "farm"
     world.fill(home, {"a": 100, "b": 100, "c": 100})
     world.fill(farm, {"d": 100})
+    (home / "README.md").write_text("what this folder is")
     world.work("ls")
     world.sleep("fit", home)
     parent = world.work(f'cd "{home}" && cat {{a,b}}.md', "echo 'Wrap-up signal: quoted'", f'sed -n 1,5p "{home}/c.md"')
@@ -155,6 +178,7 @@ def counted(world):
     (world.root / "other").mkdir()
     world.work("ls", cwd=world.root / "other")
     text = world.sleep("show", home, farm)[1]
+    step("a folder's own README is no lesson", "README.md" not in text, text)
     step("a brace names each file, and a quoted signal ends no count", all(f"{name}.md: 1 uses in 3 sessions" in text for name in "abc"), text)
     step("a subagent's open is its session's, and only the repository's sessions count for its folder", "d.md: 1 uses in 2 sessions" in text, text)
 
@@ -244,9 +268,10 @@ def crowded(world):
     world.fill(home, {"kept": 100})
     line = "- gone {n} — you meet {n}; asleep: `git --git-dir x.git show abc:{n}.md`\n"
     (home / "MEMORY.md").write_text("# Index\n\n- [kept](kept.md) — you meet kept\n" + "".join(line.format(n=n) for n in range(120)))
-    world.work("ls")
-    world.sleep("fit", home)
+    world.work("git --git-dir x.git show abc:119.md")
+    said = world.sleep("fit", home)[1]
     text = (home / "MEMORY.md").read_text()
+    step("one whose command prints nothing stays asleep, with its line", "still asleep: - gone 119" in said and "gone 119 " in text and not (home / "119.md").exists(), said)
     step("a full index loses its oldest sleeping lines", len(re.findall("^- ", text, re.M)) == 100 and "gone 119 " in text and "gone 21 " in text and "gone 20 " not in text and "](kept.md)" in text, text[:300])
 
 
@@ -265,6 +290,8 @@ def documents(world):
     world.git("add", "-A")
     world.git("commit", "-qm", "more")
     whole = (docs / "plain.md").read_text()
+    (docs / "README.md").write_text("# Docs\n" + "".join(f"- [Page {n}](page{n}.md)\n" for n in range(105)) + "- Old — you meet it; asleep: `git show abc:docs/old.md`")
+    world.git("commit", "-qam", "index")
     with open(docs / "edited.md", "a") as handle:
         handle.write("words no commit holds\n")
     world.work("cat docs/read.md")
@@ -275,6 +302,9 @@ def documents(world):
     code, text = world.sleep("fit", world.farm)
     step("the project's top fits its memory and names a full folder of documents, untouched", code == 1 and f"{world.home}: " in text
          and re.search(rf"{docs}: \d+ of 40000 bytes, over by \d+: run `fit {docs}`", text) and (docs / "plain.md").is_file(), text)
+    step("the top changes no index", (docs / "README.md").read_text().endswith("docs/old.md`") and "left the index" not in text, text)
+    (docs / "README.md").write_text("# Docs\n")
+    world.git("commit", "-qm", "short index", "docs/README.md")
     step("show at the top lists the files of a full folder, its index aside", "  plain.md: 0 uses" in world.sleep("show", world.farm)[1] and "  README.md:" not in world.sleep("show", world.farm)[1])
     code, text = world.sleep("fit", docs)
     left = {path.name for path in docs.glob("*.md")}
@@ -282,7 +312,7 @@ def documents(world):
     step("its index says when to open the sleeping one", "- The plain guide — How plain works.; asleep: `git show " in (docs / "README.md").read_text(), (docs / "README.md").read_text())
     step("its command prints the whole document in the repository", world.shown(docs / "README.md", world.farm) == [whole], (docs / "README.md").read_text())
     step("a file an agent loads by its name stays", "stays: an agent loads it by its name" in world.sleep("show", world.farm / ".claude")[1])
-    step("the change waits for a branch to land it", "D docs/plain.md" in world.git("status", "--porcelain") and world.git("log", "--format=%s") == "more\ndocs\n")
+    step("the change waits for a branch to land it", "D docs/plain.md" in world.git("status", "--porcelain") and world.git("log", "--format=%s") == "short index\nindex\nmore\ndocs\n")
     for name in ("named", "read"):
         (docs / f"{name}.md").write_text("x" * 30000)
     code, text = world.sleep("fit", docs)
@@ -293,18 +323,20 @@ def documents(world):
 def documents_wake(world):
     deep = world.farm / "docs/deep"
     deep.mkdir(parents=True)
-    (deep / "one.md").write_text("# One\n\n- an item\n" + "x" * 30000 + "\n")
-    (world.farm / "docs/two.md").write_text("# Two\n" + "x" * 20000 + "\n")
+    (deep / "one.md").write_text("---\ntags: ops\n---\n# One\n\n- an item\n" + "x" * 30000 + "\n")
+    (world.farm / "docs/two.md").write_text("---\n---\nUse when two.\n\n---\n# Two\n---\n" + "x" * 30100 + "\n")
+    (world.farm / "docs/three.md").write_text("# Three\n" + "x" * 20000 + "\n")
     world.git("add", "-A")
     world.git("commit", "-qm", "docs")
     whole, index = (deep / "one.md").read_text(), world.farm / "docs/README.md"
     world.work("ls")
     world.sleep("fit", world.farm / "docs")
+    step("a header is no first words", "- Two — Use when two.; asleep: " in index.read_text(), index.read_text())
     step("a line whose file opens with a list names no item", "- One — you need what One holds; asleep: " in index.read_text(), index.read_text())
     world.git("add", "-A")
     world.git("commit", "-qm", "sleep")
     deep.rmdir()
-    world.work(COMMAND.findall(index.read_text())[0])
+    world.work(next(one for one in COMMAND.findall(index.read_text()) if "one.md" in one))
     text = world.sleep("fit", world.farm / "docs")[1]
     step("a document opened by its command in the repository wakes in its folder", (deep / "one.md").is_file() and (deep / "one.md").read_text() == whole
          and "- [One](deep/one.md) — " in index.read_text(), text)
@@ -448,6 +480,87 @@ def off_default(world):
     step("a remote names the default branch, whatever it is called", "asleep " in text, text)
 
 
+def guarded(world):
+    history, lesson_file, hook = world.config / "memory.git", world.home / "a.md", world.root / "template/hooks/reference-transaction"
+    hook.parent.mkdir(parents=True)
+    hook.write_text("#!/bin/sh\nexit 1\n")
+    hook.chmod(0o755)
+
+    def record(**variables):
+        return subprocess.Popen([sys.executable, str(SCRIPT.with_name("snapshot-memory.py")), "one"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env={**world.environment, **variables})
+
+    def held(*args):
+        return subprocess.run(["git", "--git-dir", str(history), *args], capture_output=True, text=True, env=world.environment)
+
+    # the person's own settings, whose template no history may take
+    (world.root / ".gitconfig").write_text(f"[init]\n\ttemplateDir = {world.root}/template\n")
+    del world.environment["GIT_CONFIG_GLOBAL"]
+    world.environment["HOME"] = str(world.root)
+    git_dir, before = world.farm / ".git", sorted(world.farm.rglob("*"))
+    for name, value in {"GIT_DIR": git_dir, "GIT_COMMON_DIR": git_dir, "GIT_OBJECT_DIRECTORY": git_dir / "objects", "GIT_INDEX_FILE": git_dir / "index",
+                        "GIT_WORK_TREE": world.farm}.items():
+        shutil.rmtree(history, ignore_errors=True)
+        said = []
+        for text in ("first", "second"):
+            lesson_file.write_text(text)
+            said.append(record(**{name: str(value)}).communicate()[0])
+        step(f"the caller's {name} sends no lesson elsewhere", held("show", "main:a.md", "main~:a.md").stdout == "secondfirst" and not held("fsck").returncode and sorted(world.farm.rglob("*")) == before, said)
+    said = []
+    for _ in range(3):
+        shutil.rmtree(history)
+        said += [run.communicate()[0] for run in [record() for _ in range(6)]]
+    step("first snapshots made at once refuse none", not any("refused" in one for one in said), said)
+
+    git = memory_history.git
+
+    def another():
+        """Another session's first snapshot, which ends while this one is made."""
+        git(history, "init", "-q", "--bare", "--template=")
+        git(history, "update-ref", memory_history.REF, git(history, "commit-tree", memory_history.EMPTY_TREE, "-m", "another").stdout.strip())
+
+    def overtaken(git_dir, *words, **options):
+        if words[0] == "init":
+            another()
+        return git(git_dir, *words, **options)
+
+    def refused(*words):
+        another()
+        raise memory_history.Refused
+
+    shutil.rmtree(history)
+    with unittest.mock.patch.object(memory_history, "git", overtaken):
+        made = memory_history.start(history)
+    step("one overtaken takes the other's history and leaves nothing beside", not made and held("log", "--format=%s", "main").stdout == "another\n" and len(list(world.config.glob("memory.git*"))) == 1, made)
+    shutil.rmtree(history)
+    with unittest.mock.patch.object(memory_history, "commit_tree", refused), contextlib.suppress(memory_history.Refused):
+        memory_history.snapshot(world.home, "one")
+    step("a refusal removes no history another wrote in", held("log", "--format=%s", "main").stdout == "another\n")
+    shutil.rmtree(history)
+    lesson_file.unlink()
+    said = record().communicate()[0]
+    step("an empty home is refused, so no lesson is recorded as gone", "holds no file" in said and not history.exists(), said)
+    git(history, "init", "-q", "--bare", "--template=")
+    record().communicate()
+    step("a refusal leaves the history another is making", history.exists())
+    lesson_file.write_text("kept")
+    (world.home / ".gitignore").write_text("*.md\n")
+    said = record().communicate()[0]
+    step("a file an ignore rule names is recorded", held("show", "main:a.md").stdout == "kept", said)
+    shutil.rmtree(history)
+    subprocess.run(["git", "init", "-q", "--template=", str(world.home / "inner")], check=True, env=world.environment)
+    said = record().communicate()[0]
+    step("a repository within the home is refused", "is a git repository" in said and not history.exists(), said)
+    shutil.rmtree(world.home / "inner")
+    subprocess.run(["git", "init", "-q", "--template=", str(world.config)], check=True, env=world.environment)
+    said = record().communicate()[0]
+    step("a repository around that would record the history is refused", "does not ignore memory.git" in said and not history.exists(), said)
+    for rule in ("memory.git/", "/memory.git/", "/memory.git"):
+        (world.config / ".gitignore").write_text(f"{rule}\n")
+        shutil.rmtree(history, ignore_errors=True)
+        said = record().communicate()[0]
+        step(f"one that ignores {rule} is not", held("show", "main:a.md").stdout == "kept", said)
+
+
 def main(args):
     if {"-h", "--help"} & set(args):
         print(__doc__)
@@ -455,7 +568,7 @@ def main(args):
     if args:
         print(__doc__, file=sys.stderr)
         return 2
-    for case in (memory_home, merged, counted, ranked, wrapped, shows, many, untouched, crowded, documents, documents_wake, top_wakes, landed, linked, off_default):
+    for case in (memory_home, merged, counted, ranked, wrapped, shows, many, untouched, crowded, documents, documents_wake, top_wakes, landed, linked, off_default, guarded):
         with tempfile.TemporaryDirectory() as folder:
             try:
                 case(World(pathlib.Path(folder).resolve()))

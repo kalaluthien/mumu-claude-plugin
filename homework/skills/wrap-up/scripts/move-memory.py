@@ -6,9 +6,8 @@
 
 usage: move-memory.py <memory file> <destination folder>
 
-The file's line in its folder's `MEMORY.md` moves to the destination's `MEMORY.md`, which is made when missing; it refuses a
-destination that already holds a file of that name, so no lesson is overwritten. Under the auto-memory home it then prints the line that
-keeps the file its uses, for the message of the snapshot that records the move."""
+It refuses a destination that holds a file of that name. Under the auto-memory home it prints the line that keeps the file its uses, for the
+message of the snapshot that records the move."""
 import pathlib
 import re
 import sys
@@ -41,7 +40,7 @@ def main(args):
     source_index, destination_index = source.parent / INDEX, destination / INDEX
     try:
         lines = source_index.read_text(encoding="utf-8").splitlines(keepends=True) if source_index.is_file() else []
-        before = destination_index.read_text(encoding="utf-8") if destination_index.is_file() else ""
+        before = destination_index.read_text(encoding="utf-8") if destination_index.is_file() else f"# {destination.name}\n\n"
     except (OSError, UnicodeDecodeError) as e:
         print(f"not moved: an index cannot be read: {e}", file=sys.stderr)
         return 1

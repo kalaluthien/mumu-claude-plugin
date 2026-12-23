@@ -105,7 +105,7 @@ Homework makes each session keep what it learned, a **lesson**, where the next s
    { "autoMemoryDirectory": "~/.claude/memory" }
    ```
 
-   Every project's sessions now read and write that folder, so copy in any older notes you want to keep. The memory scripts exit with a message naming this setting until you set it.
+   Every project's sessions now read and write that folder, so copy in any older notes you want to keep.
 3. Correct a session and say "keep this as a lesson". It runs a **retro**: it reviews what went wrong, then puts each lesson in the folder, or in the project's own document or code when it holds only there.
 4. Or work as usual. When a session in a git repository stops after enough happened, a hook asks it for a retro with a line that starts `Wrap-up signal:`.
 5. Read `~/.claude/memory/MEMORY.md` to see what was kept there. Each situation is one file with its lessons under it.

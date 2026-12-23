@@ -2,21 +2,20 @@
 # /// script
 # requires-python = ">=3.14"
 # ///
-"""Keep a folder of lessons or documents within its budget: the least used files fall asleep, and one opened since wakes.
+"""Keep a folder of lessons or documents within its budget: the least useful files fall asleep, and one opened since wakes.
 
 usage: sleep-files.py show <folder>...   each file, the least useful first, with what counts for it; changes nothing
        sleep-files.py fit <folder>...    wake each sleeping file a session opened, then put files to sleep until the folder fits
 
-A repository's top stands for every place of that project: its memory folders, and each folder at the top that holds documents. `fit` leaves
-such a folder of documents as it is and says what it is over by, since no count tells whether people read it; name the folder itself to let it sleep.
+A repository's top stands for every folder of that project: its memory folders, and each folder at the top that holds documents. `fit` puts no
+document to sleep there, since no count tells whether people read it; name the folder itself for that.
 
 Useful is `(uses + 1) / (chances + 2) / bytes`: a use is a session of the last 30 days that opened the file for work, a chance a session that
 started in the folder's repository, any for the shared memory, since the file was first recorded. A file merged into another, told by a line
 `Merged: <old path> -> <new path>` of a commit message, leaves it its uses.
-A sleeping file is gone from the folder, and its line in the folder's index, `MEMORY.md` or else `README.md`, ends with the git command that
-prints it. A folder no session worked in is left as it is. An index past its own budget loses its oldest sleeping lines, whose files the history still holds. A memory folder is recorded in its
-history before and after; a repository's folder is only edited, for a branch to land. There a file another tracked file names, one the
-default branch does not hold as it is and one an agent loads by its name stay, so `fit` may end `over`: shorten those files by hand."""
+A sleeping file is gone from the folder, and its line in the folder's index, `MEMORY.md` or `README.md`, ends with the git command that prints
+it. An index past its own budget loses its oldest sleeping lines. A memory folder is recorded in its history before and after; a repository's
+folder is only edited, for a branch to land, and `show` says why a file there `stays`."""
 import functools
 import pathlib
 import re
@@ -41,7 +40,6 @@ name_of = functools.cache(memory_home.repository)  # many sessions share one roo
 
 
 class Memory:
-    """A memory folder, whose history is the git directory beside the shared home."""
     index_name = "MEMORY.md"
 
     def __init__(self, folder):
@@ -70,7 +68,6 @@ class Memory:
 
 
 class Documents:
-    """A folder of a repository, whose own history keeps what sleeps."""
     index_name = "README.md"
 
     def __init__(self, folder):
@@ -92,7 +89,6 @@ class Documents:
         return f"git show {shlex.quote(f'{self.commit}:{name}')}"
 
     def stays(self, path):
-        """Why the file may not sleep, None when it may."""
         name = str(path.relative_to(self.top))
         if name.startswith(".claude/"):
             return "an agent loads it by its name"
@@ -101,8 +97,8 @@ class Documents:
             return "the default branch does not hold it as it is, and another's commits may go"
         own_line = re.compile(memory.index_line(re.escape(str(path.relative_to(self.folder)))))
         index = str((self.folder / self.index_name).relative_to(self.top))
-        written = {form for word in (path.name, name.removesuffix(".md")) for form in (word, urllib.parse.quote(word))}  # a link writes a space as %20
-        for line in self.git("grep", "-nIwF", *(f"-e{form}" for form in sorted(written))).splitlines():
+        # a link writes a space as %20
+        for line in self.git("grep", "-nIwF", f"-e{path.name}", f"-e{name.removesuffix('.md')}", f"-e{urllib.parse.quote(path.name)}").splitlines():
             where, _, text = line.split(":", 2)
             if where != name and not (where == index and own_line.match(text)):
                 return f"{where} names it"
@@ -113,7 +109,7 @@ class Documents:
 
 
 def place(folder):
-    """The folder as a memory folder or a repository's, None when its changes would leave no history."""
+    """The folder as a Memory or a Documents, None when its changes would leave no history"""
     folder = pathlib.Path(folder).resolve()
     if not folder.is_dir():
         return None
@@ -126,7 +122,7 @@ def place(folder):
 
 
 def places(folder):
-    """(place, whether it was named itself) for a folder, a repository's top giving each place of its project."""
+    """(place, whether it was named itself) of a folder, or of each place of the project at a repository's top"""
     here = place(folder)
     if not isinstance(here, Documents) or here.folder != here.top.resolve():
         return [(here, True)]
@@ -137,27 +133,17 @@ def places(folder):
     return [(one, True) for one in memories if one] + [(Documents(here.top / name), False) for name in sorted(names)]
 
 
-def merged_into(here):
-    """Each file merged into another, by path from the top, with where its uses went at last."""
-    into = dict(MERGED.findall(here.git("log", "--reverse", "--format=%B")))
-    ends = {}
-    for old in into:
-        new, passed = old, set()
-        while new in into and new not in passed:
-            passed.add(new)
-            new = into[new]
-        ends[old] = new
-    return ends
-
-
 def measure(here, sessions):
-    """(value, uses, chances, bytes, path) per file, the least useful first."""
-    merged = merged_into(here)
+    """(value, uses, chances, bytes, path) per file, the least useful first"""
+    merged = MERGED.findall(here.git("log", "--reverse", "--format=%B"))[::-1]
     ran = [session for session in sessions if here.ran_in(session.root)]
     rows = []
     for path in here.files:
         name = str(path.relative_to(here.top))
-        names = [name] + [old for old, new in merged.items() if new == name]
+        names = [name]
+        for old, new in merged:  # the last merge first, so a file merged twice is followed back to its first name
+            if new in names:
+                names.append(old)
         born = here.git("log", "--diff-filter=A", "--format=%at", "--", *names).split()
         used = sum(any(f"{here.known}/{one}" in session.opened for one in names) for session in sessions)
         chances = sum(session.start >= int(born[-1]) for session in ran) if born else 0
@@ -171,10 +157,10 @@ def size_of(here):
 
 
 def opened_asleep(line, sessions):
-    """(title, when, `<commit>:<path>`) of a sleeping line whose command a session ran, else None."""
+    """(title, when, `<commit>:<path>`) of a sleeping line whose command a session ran, else None"""
     asleep = memory.SLEEPING.match(line)
     at = asleep and next((at for _, at in uses.shown(asleep["command"], "/")), None)
-    return (asleep["title"], asleep["when"], at) if at and any(at in session.opened for session in sessions) else None
+    return (asleep["title"], asleep["when"], at) if any(at in session.opened for session in sessions) else None
 
 
 def show(here, sessions, named):
@@ -193,18 +179,17 @@ def show(here, sessions, named):
 
 
 def moment(path):
-    """(title, when to open it) for a file no index line tells of, from its own first words."""
+    """(title, when to open it) of a file no index line tells of"""
     text = path.read_text(encoding="utf-8", errors="replace")
-    body = memory.split(text)[1]
+    body = memory.HEADER.sub("", text)
     title = HEADING.search(body)
     first = next((line.strip() for line in body.splitlines() if line.strip() and not line.startswith("#")), "")
     title = title.group(1).strip() if title else path.stem
     # an item of a list tells one thing of many, never what the whole file is for
-    return title, memory.description(text) or (first[:120] if first[:1].isalnum() else f"you need what {title} holds")
+    return title, memory.field(text, "description") or (first[:120] if first[:1].isalnum() else f"you need what {title} holds")
 
 
 def wake(here, sessions):
-    """Bring back each sleeping file a session opened."""
     index = here.folder / here.index_name
     lines = index.read_text(encoding="utf-8").splitlines() if index.is_file() else []
     woken = False
@@ -230,24 +215,23 @@ def wake(here, sessions):
         index.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-def fit(here, sessions):
-    """Wake what was opened, then put to sleep the least useful until the folder fits; whether it does."""
+def fit(here, sessions, named):
     if not any(here.ran_in(session.root) for session in sessions):
         print(f"{here.folder}: no session worked here in {uses.DAYS} days, so nothing changes")
         return True
     index = here.folder / here.index_name
     here.record("before")
     wake(here, sessions)
-    lines = index.read_text(encoding="utf-8").splitlines() if index.is_file() else [f"# {here.folder.name}", ""]
-    slept = []
+    before = index.read_text(encoding="utf-8") if index.is_file() else f"# {here.folder.name}\n\n"
+    lines, slept = before.splitlines(), []
 
     def save():
         text = "\n".join(lines) + "\n"
-        if index.is_file() and index.read_text(encoding="utf-8") != text or not index.is_file() and len(lines) > 2:
+        if text != before:
             index.write_text(text, encoding="utf-8")
 
     size = size_of(here)
-    for *_, bytes_, path in measure(here, sessions) if size > memory.BUDGET else ():
+    for *_, bytes_, path in measure(here, sessions) if named and size > memory.BUDGET else ():
         if size <= memory.BUDGET:
             break
         name, short = str(path.relative_to(here.top)), str(path.relative_to(here.folder))
@@ -264,16 +248,18 @@ def fit(here, sessions):
         path.unlink()
         size -= bytes_
         print(f"asleep {short}: {command}")
-    # a line written now stays, since its reader has not yet seen it
-    old = [line for line in lines if memory.SLEEPING.match(line) and line not in slept]
-    listed = sum(line.startswith("- [") for line in lines) + len(old) + len(slept)
-    for line in old[:max(0, listed - memory.INDEX_LINES)]:
-        lines.remove(line)
-        print(f"left the index: {line}")
-    save()
+    if named:
+        # a line written now stays, since its reader has not yet seen it
+        old = [line for line in lines if memory.SLEEPING.match(line) and line not in slept]
+        listed = sum(line.startswith("- [") for line in lines) + len(old) + len(slept)
+        for line in old[:max(0, listed - memory.INDEX_LINES)]:
+            lines.remove(line)
+            print(f"left the index: {line}")
+        save()
     here.record("after")
     over = size - memory.BUDGET
-    print(f"{here.folder}: {size} of {memory.BUDGET} bytes" + (f", over by {over}: the files left must stay, so shorten them" if over > 0 else ", fits"))
+    way = "the files left must stay, so shorten them" if named else f"run `fit {here.folder}` when only agents read it, else shorten it"
+    print(f"{here.folder}: {size} of {memory.BUDGET} bytes, " + (f"over by {over}: {way}" if over > 0 else "fits"))
     return over <= 0
 
 
@@ -291,14 +277,9 @@ def main(args):
             fits = False
         elif args[0] == "show":
             show(here, sessions, named)
-        elif not named:
-            wake(here, sessions)
-            over = size_of(here) - memory.BUDGET
-            print(f"{here.folder}: {size_of(here)} of {memory.BUDGET} bytes" + (f", over by {over}: run `fit {here.folder}` when only agents read it, else shorten it" if over > 0 else ", fits"))
-            fits = fits and over <= 0
         else:
             try:
-                fits = fit(here, sessions) and fits
+                fits = fit(here, sessions, named) and fits
             except (memory_history.Refused, OSError) as error:
                 print(f"{folder}: not changed further: {error}", file=sys.stderr)
                 fits = False

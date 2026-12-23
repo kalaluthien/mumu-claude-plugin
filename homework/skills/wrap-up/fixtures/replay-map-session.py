@@ -4,14 +4,7 @@
 # ///
 """Run map-session.py over made-up transcripts, and print `ok <case>` or `FAIL <case>` per case, then `PASS` as the last line when all hold, else `FAIL`.
 
-usage: replay-map-session.py
-
-Cases: each outside voice opens a stretch, one that came while the agent worked too, and a hook's or a skill's own text opens none; a stretch's
-spend, calls and minutes count a repeated reply or call once; a failure met again is counted across paths; a subagent's
-spend counts and its transcript maps; a secret is masked, quoted or not, before the cut; the map since
-the last retro starts after the last one that ended, through a compaction but not after one a new turn cut off, nor after a dream, shows entries whole
-with the call that led to them and output that says fail, and comes in pages that lose no line; the cost counts each session once, the last total of it, only in the folder or under it and since the day, and says what it leaves out; and `--help`, a wrong call and
-an unknown session answer as the usage says."""
+usage: replay-map-session.py"""
 import json
 import os
 import pathlib
@@ -87,7 +80,7 @@ def main(args):
              ["owner] Fix the parser", "owner] Stop, use the other file", "report] Verdict: fix", "peer] Please rebase", "task] Tests ended", "hook] Say more"], lines)
 
         blob = {"type": "api-request-blob", "message": {"content": [{"type": "tool_use", "id": "other"}]}}
-        lines = mapped(person("One"), reply(1, 10, "t1"), reply(1, 100, "t1", "t2", minute=3), blob, person("Two", 5), reply(2, 304, "t3", minute=5))
+        lines = mapped(person("One"), reply(1, 100, "t1"), reply(1, 100, "t1", "t2", minute=3), blob, person("Two", 5), reply(2, 304, "t3", minute=5))
         case("a repeated reply or call counts once", [line.split(" [")[0] for line in lines] == ["@1 25% of spend, 2 calls, 3 min", "@5 75% of spend, 1 calls, 0 min"], lines)
 
         failures = [reply(1, 1, "t1"), result("t1", f"cd enters $A, refused at /a/b {TOKEN}", True), reply(2, 1, "t2"), result("t2", f"cd enters $B, refused at /c {TOKEN}", True)]
@@ -138,8 +131,8 @@ def main(args):
         half = mapped(person("x " * 295 + TOKEN), reply(1, 1, "t1"))
         case("a secret in the words is masked before the cut", TOKEN[:8] not in half[0] and "<secr" in half[0], half)
         lines = mapped(person("Before"), {**person("This session is being continued"), "isCompactSummary": True}, reply(1, 1, "t1"),
-                       person("<system-reminder>Be brief</system-reminder>"), {**person("A subagent's brief"), "isSidechain": True}, person("Thanks"))
-        case("a compaction shows, an owner's word with no work too, a reminder or a brief does not", [line.split("[")[1] for line in lines] == ["owner] Before", "compaction]", "owner] Thanks"], lines)
+                       person("Thanks"))
+        case("a compaction shows, an owner's word with no work too", [line.split("[")[1] for line in lines] == ["owner] Before", "compaction]", "owner] Thanks"], lines)
         mapped(person("Go"), reply(1, 90, "t1"))
         folder = root / "session" / "subagents" / "workflows" / "run"
         folder.mkdir(parents=True)
@@ -169,7 +162,7 @@ def main(args):
         quoted[-2]["message"]["content"][0]["input"] = {"command": 'export DB_PASSWORD="hunter2x"', "password": "hunter3x", "edits": [{"new_string": "API_TOKEN='hunter4x'"}]}
         quoted[-1]["message"]["content"][0]["content"] = [{"type": "text", "text": 'login --password="hunter5x" failed'}]
         told = mapped(person("Go"), *quoted)[:3]
-        forms = ('--password "{}"', "--token '{}'", 'curl -d "{{\\"password\\": \\"{}\\"}}"', 'ssh h "export TOKEN=\\"{}\\""', 'password="correct horse {}"', 'PASSWORD="암호 {}"', "PASSWORD={}", "tokens=12{}", 'tokens: ["{}', 'PASSWORD="{}')
+        forms = ('--password "{}"', "--token '{}'", 'curl -d "{{\\"password\\": \\"{}\\"}}"', 'ssh h "export TOKEN=\\"{}\\""', 'password="correct horse {}"', 'PASSWORD="암호 {}"', "PASSWORD={}", "tokens=12{}", 'tokens: ["{}', 'PASSWORD="{}', "password=ab1@{}", "authorization: Basic {}", "https://me:{}@host", "Bearer {}", "eyJ{}a1.eyJa1b2c3d4e5.a1b2c3d4e5", *("토큰" + prefix + "{}" + "a1" * 14 for prefix in ("ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "glpat-", "npm_", "sk-", "sk_live_", "sk_test_", "xoxb-")), "AIza{}" + "a" * 27)
         near = """tokens: 120, max_tokens=1,024 --max-tokens 512, tokens: 120k of 2m, total_tokens: None, max_tokens: null, a secret "handshake", password="" and "x", the tokens ["a"], 토큰"""
         kept = (near, """echo "TOKEN=" >> .env; git push --force origin main; echo "done\"""", """Set the "token:" field, then check the "name" field""", """grep -n "password:" config.yml && echo "found\"""",
                 """grep 'secret=' a; echo 'b'""")

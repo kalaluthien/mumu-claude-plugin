@@ -11,7 +11,7 @@ Turn what a stretch of work showed into a change a later agent meets, by one loo
 ## Domain
 
 - **Signal**: the Stop hook's sentence opening `Wrap-up signal:`, which names each source that is due and why.
-- `<config>` is `${CLAUDE_CONFIG_DIR:-$HOME/.claude}`, and `<data>` what Bash prints for `"${HOMEWORK_DATA:-${CLAUDE_PLUGIN_DATA}}"`.
+- `<data>` is `${CLAUDE_PLUGIN_DATA}`.
 
 ## Loop
 
@@ -19,7 +19,7 @@ Copy these steps into the todo list, a step not done staying as `skip: <reason>`
 
 1. **Notice**: follow each source the signal names, `references/<source>.md`, one that starts a long run last. With no signal, `grep -m1 "^Use when" ${CLAUDE_PLUGIN_ROOT}/skills/wrap-up/references/*.md` prints each source's condition to match with the owner's words. A lesson the owner hands you is a finding already.
 2. **Dig**: settle each finding's cause by asking why, each answer the cause of the one before and citing the transcript line or fresh read that shows it; an uncited answer is a guess no change rests on. Keep a cause only if removing it would have prevented every example, and stop at the first one a change could remove. Findings with one cause are one. A mistake code refused rightly once is handled and gets no change; the same refusal met again is a finding, its cost the repeats, and a refusal of a right step is one about the code that refused.
-3. **Place**: `${CLAUDE_PLUGIN_ROOT}/skills/wrap-up/scripts/list-places.py [<project folder>...]` prints each place in reach, how it takes a change, and each tactic. A finding that a place, a repository or the history of either already states, and that was not missed, gets no new text: confirm it where the place counts that, then drop it with that reason. Else choose:
+3. **Place**: `${CLAUDE_PLUGIN_ROOT}/skills/wrap-up/scripts/list-places.py [<project folder>...]` prints each place in reach, how it takes a change, and each tactic. A finding that a place, a repository or the history of either already states, and that was not missed, gets no new text: drop it with that reason. Else choose:
    - what a check can decide, or a tool's own message can say, goes in code, since it acts where a sentence is only read;
    - a finding already stated yet missed moves to a stronger place: one met earlier, then code;
    - any other goes where its readers are those it holds for, no more and no fewer, and at the latest moment still before its situation; a file loaded at every start takes only what nothing earlier would point to.

@@ -30,7 +30,6 @@ PLUGIN = SCRIPT.parents[3]
 TACTICS = {path.stem: path.read_text() for path in sorted((SCRIPT.parents[1] / "references/tactics").glob("*.md"))}
 NEXT = "before each place you change, a second one too, print the one tactic that fits it, and no other"
 PROSE = (".md", ".mdx", ".rst", ".adoc")
-MOST_FOLDERS = 40  # a list longer than this is hard to read
 
 
 @functools.cache
@@ -48,7 +47,7 @@ def way(path, own=False):
     if not os.access(path, os.W_OK):
         return "never: read-only"
     top = memory_home.git(folder, "rev-parse", "--show-toplevel")
-    ignored = top and memory_home.git(top, "check-ignore", str(path))
+    ignored = memory_home.git(top, "check-ignore", str(path))
     if not top or ignored:
         return "in place" if own else f"never: ignored by {top}" if top else "never: in no repository"
     url = memory_home.git(top, "remote", "get-url", "origin")
@@ -69,13 +68,10 @@ def tracked(top, skip):
     top = top.resolve()
     paths = [pathlib.PurePath(name) for name in memory_home.git(top, "ls-files", "-z").split("\0") if name.endswith(PROSE)]
     paths = [path for path in paths if (top / path).is_file() and (top / path).resolve() == top / path and top / path not in skip]
-    for depth in (2, 1):
-        places = defaultdict(list)
-        for path in paths:
-            alone = len(path.parts) == 1 or not os.access(top / path, os.W_OK)
-            places[str(path) if alone else "/".join(path.parts[:-1][:depth])].append(top / path)
-        if len(places) <= MOST_FOLDERS:
-            break
+    places = defaultdict(list)
+    for path in paths:
+        alone = len(path.parts) == 1 or not os.access(top / path, os.W_OK)
+        places[str(path) if alone else "/".join(path.parts[:-1][:2])].append(top / path)
     return places
 
 
@@ -95,11 +91,8 @@ def main(args):
     if missing:
         print(f"no folder: {' '.join(missing)}", file=sys.stderr)
         return 1
-    found = 0
 
     def show(path, when, files, how):
-        nonlocal found
-        found += 1
         print(f"place {path}: {when}, {len(files)} files, {words(files)} words; change it {how}")
 
     session = os.environ.get("CLAUDE_CODE_SESSION_ID")
@@ -119,7 +112,7 @@ def main(args):
         print(f"code {folder}: change it {how}")
     if entries is None:
         print("no transcript of this session: what loads at start is what your context opened with")
-    print(f"{found} places: a place these files name elsewhere, such as a wiki's clone, is listed by naming its folder")
+    print("a place these files name elsewhere, such as a wiki's clone, is listed by naming its folder")
     print(f"{NEXT}:")
     for name, text in TACTICS.items():
         print(f"{SCRIPT} --tactic {name}: {next((line for line in text.splitlines() if line.startswith('Use when')), 'no `Use when` line')}")

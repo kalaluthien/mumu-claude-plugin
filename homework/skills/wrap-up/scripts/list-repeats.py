@@ -35,7 +35,6 @@ HIDDEN = re.compile(r"<(system-reminder|task-notification|pasted_content|command
 
 
 def signature(tool, text):
-    """The tool and the last telling line of its error, None when it tells nothing or the owner refused the call."""
     if DENIED.search(text):
         return None
     telling = None
@@ -47,9 +46,8 @@ def signature(tool, text):
 
 
 def spoken(entry):
-    """The owner's words in an entry: a message they typed, or each question they answered with the answer."""
     result = entry.get("toolUseResult")
-    if isinstance(result, dict) and isinstance(result.get("answers"), dict):
+    if isinstance(result, dict) and result.get("answers"):
         return [f"{question} -> {answer}" for question, answer in result["answers"].items()]
     if (entry.get("origin") or {}).get("kind") != "human":
         return []
@@ -59,7 +57,7 @@ def spoken(entry):
 
 
 def read(path, top, oldest):
-    """(failures, owner lines) of a transcript of the repository at top, None for another's or one no person started."""
+    """(failures, owner lines) of a transcript, None for another repository's or one no person started"""
     tools, failures, owner, cwd = {}, [], [], None
     with open(path, encoding="utf-8", errors="ignore") as handle:
         for number, line in enumerate(handle, 1):
@@ -86,7 +84,7 @@ def read(path, top, oldest):
                     failures.append((key, when, number, bool(transcript.REFUSED_BY_CODE.search(text))))
             for text in spoken(entry):
                 words = " ".join(HIDDEN.sub("", credentials.redact(text)[0]).split())
-                if words and not words.startswith("[Request interrupted"):
+                if words:
                     owner.append((when, number, words[:WIDTH]))
     return failures, owner
 

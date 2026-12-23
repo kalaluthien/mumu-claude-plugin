@@ -122,8 +122,6 @@ def main(args):
         text = listed(dict(environment, CLAUDE_CODE_SESSION_ID="s2"), cwd=plain)
         step("a loaded link into another owner's clone never takes a change", f"place {plain}/LINK.md: loads at start, 1 files, 3 words; change it never: origin" in text, text)
 
-        many = project(root, "many", [f"docs/{number}/page.md" for number in range(41)])
-        step("a project of many folders folds one level higher", f"place {many}/docs: read on demand, 41 files" in listed(environment, many, cwd=plain))
         locked = project(root, "locked", ["AGENTS.md"])
         locked.chmod(0o555)
         text = listed(environment, locked, cwd=plain)

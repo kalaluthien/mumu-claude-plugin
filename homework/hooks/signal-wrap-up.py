@@ -8,7 +8,7 @@ usage: signal-wrap-up.py   the Stop hook: its payload on stdin; HOMEWORK_WRAP_UP
 
 A source is a playbook `skills/wrap-up/references/<source>.md` with a module of its name in [lib/due/](../lib/due/), whose `due(stop, kept)`
 gives the reason it is due, or None; adding the two files adds a source, and no line here names one. `kept` is the source's own part of
-`<data>/due.json`, where <data> is HOMEWORK_DATA, else CLAUDE_PLUGIN_DATA.
+`<data>/due.json`, where <data> is CLAUDE_PLUGIN_DATA.
 Every stop of a session a person started in a git repository asks each source, even a stop this hook caused, whose `may_ask` is false.
 Runs that change the file wait for each other on `<data>/due.json.lock` and replace it whole.
 """
@@ -19,15 +19,14 @@ import importlib
 import json
 import os
 import pathlib
-import subprocess
 import sys
 
 LIB = pathlib.Path(__file__).resolve().parents[1] / "lib"
 sys.path.insert(0, str(LIB))
+import memory_home  # noqa: E402
 import transcript  # noqa: E402
 
 SOURCES = sorted(path.stem for path in (LIB / "due").glob("*.py"))
-GIT_SECONDS = 10
 
 
 @dataclasses.dataclass
@@ -35,16 +34,7 @@ class Stop:
     session: str
     cwd: str
     entries: list
-    data: str
     may_ask: bool
-
-
-def in_repository(folder):
-    try:
-        run = subprocess.run(["git", "-C", folder or ".", "rev-parse", "--git-common-dir"], capture_output=True, timeout=GIT_SECONDS)
-    except (OSError, subprocess.TimeoutExpired):
-        return False
-    return run.returncode == 0
 
 
 @contextlib.contextmanager
@@ -55,10 +45,9 @@ def state(data):
         fcntl.flock(held, fcntl.LOCK_EX)
         try:
             with open(path, encoding="utf-8") as handle:
-                saved = json.load(handle)
+                kept = json.load(handle)
         except (OSError, ValueError):
-            saved = {}
-        kept = {source: part for source, part in saved.items() if isinstance(part, dict)} if isinstance(saved, dict) else {}
+            kept = {}
         yield kept
         with open(path + ".new", "w", encoding="utf-8") as handle:
             json.dump(kept, handle)
@@ -81,12 +70,12 @@ def hook(data):
     if os.environ.get("HOMEWORK_WRAP_UP") == "off":
         return 0
     payload = json.load(sys.stdin)
-    entries = transcript.entries_of(payload.get("transcript_path") or "")
+    entries = transcript.entries_of(payload["transcript_path"])
     if entries is None or next((str(entry["entrypoint"]) for entry in entries if "entrypoint" in entry), "").startswith("sdk"):
         return 0
-    if not in_repository(payload.get("cwd")):
+    if not memory_home.git(payload["cwd"], "rev-parse", "--git-common-dir"):
         return 0
-    stop = Stop(payload.get("session_id", ""), payload.get("cwd") or ".", entries, data, not payload.get("stop_hook_active"))
+    stop = Stop(payload["session_id"], payload["cwd"], entries, not payload.get("stop_hook_active"))
     with state(data) as kept:
         reasons = {source: reason(source, stop, kept) for source in SOURCES}
     due = "; ".join(f"{source} due, {why}" for source, why in reasons.items() if why)
@@ -102,9 +91,9 @@ def main(args):
     if args:
         print(__doc__, file=sys.stderr)
         return 2
-    data = os.environ.get("HOMEWORK_DATA") or os.environ.get("CLAUDE_PLUGIN_DATA")
+    data = os.environ.get("CLAUDE_PLUGIN_DATA")
     if not data:
-        print("signal-wrap-up: neither HOMEWORK_DATA nor CLAUDE_PLUGIN_DATA names the data folder", file=sys.stderr)
+        print("signal-wrap-up: CLAUDE_PLUGIN_DATA names no data folder", file=sys.stderr)
         return 1
     return hook(data)
 
