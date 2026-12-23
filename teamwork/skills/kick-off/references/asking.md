@@ -6,7 +6,7 @@ Settle a choice, or put it to the owner so that one answer is enough.
 
 - **Find it first**: get a missing input from a tool, then from a peer; check a peer's "the owner must" before you pass it on.
 - **Class, not case**: solve for the kind of case a named one belongs to, and run the way you favour over past cases by script before you recommend it, since one case that failed proves little.
-- **Take parts out**: weigh first the option that removes, merges or narrows; score a design of several parts again with each part left out, and drop what changes nothing.
+- **Take parts out**: weigh first the option that removes, merges or narrows; score a design of several parts again with each part left out, and drop what changes nothing, as [refactoring.md](refactoring.md) says for a project's parts.
 - **Yours or theirs**: make a choice your role leaves you that can be taken back, destroys nothing and reaches nobody outside; a name the owner reads goes to them as two or three candidates, each said in plain words.
 - **Names**: use the owner's word or the field's standard term, specific about its scope, no metaphor or catch-all, and look for a clash.
 

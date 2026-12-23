@@ -6,7 +6,7 @@ Advice on how the team works well today, which gives way to the core by **Preced
 
 - **values**: [lib/policy.py](../../../lib/policy.py) holds each number, model and cue a command uses, which `use-session.py policy` prints, marking each only the owner changes
 - **tier**: how hard a model reasons, `open` over `deep` over `mid` over `light`, each run on the model `TIERS` gives it
-- **modules**: [check.md](check.md) and its playbooks, how each kind of work is built and judged, [recall.md](recall.md), [estimation.md](estimation.md) and [cleanup.md](cleanup.md); that of the work at hand wins over this file
+- **modules**: [check.md](check.md) and its playbooks, how each kind of work is built and judged, [recall.md](recall.md), [estimation.md](estimation.md) and [refactoring.md](refactoring.md); that of the work at hand wins over this file
 
 ## Who does what
 
@@ -14,7 +14,7 @@ Advice on how the team works well today, which gives way to the core by **Preced
 | --- | --- | --- |
 | a part's Goal and criteria, a follow-up task, its change, a long check in the background, a few reads, any step quicker done than briefed | the session itself | its own |
 | code search, reading more named files, running tests, a mechanical check or suggestion | a subagent | `light`, `low`; a mechanical edit, `medium` |
-| a track independent of the change: an experiment, a web search, one source set of a report, one lens of a cleanup, each page's captures, read-only, when more than 3 change, a probe, an edit needing judgement | a subagent each | `mid`, `medium`; writing tests or scoring by a rubric, `low` |
+| a track independent of the change: an experiment, a web search, one source set of a report, one part of a refactoring, each page's captures, read-only, when more than 3 change, a probe, an edit needing judgement | a subagent each | `mid`, `medium`; writing tests or scoring by a rubric, `low` |
 | planning, an unsettled design, a second opinion or red team, a formal proof, an unknown cause, any step you are unsure of | a fresh subagent | `deep`, or `open` where no answer is known or the meaning or a UX design is open, `high` |
 | judging a change or report | a fresh subagent of its worker | what `use-landing.py strategy` prints |
 

@@ -9,6 +9,7 @@ Turn the owner's words into root tasks, route each to a worker, and decide what 
 
    | the owner | do |
    | --- | --- |
+   | asks to tidy, simplify, cut, merge or rework | the next row, its brief naming [refactoring.md](refactoring.md), after you `ask` once what **Cut or rework** there leaves open |
    | asks for new work | `file` a root with `--scope` what `use-board.py scope` prints, titled by its outcome, opening with the summary line and the owner's words; another project's goes to its manager as in **Become** |
    | adds to, answers or holds back work | `reopen` a closed root, then record the words by **Owner's words** on the task they bind (`--answers <url>` for a question, `--holders owner` to park, `--holders ""` to unpark); a tool prompt: `answer` it and read its `screen` |
    | stops or pauses work | follow [stopping.md](stopping.md) for each task named, or for each open root for all work; a pause until a quota resets also schedules the resume at the reset time you `ask` |
