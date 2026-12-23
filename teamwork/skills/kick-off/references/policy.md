@@ -18,7 +18,7 @@ This table alone says who does a piece of work, at what tier and effort.
 | --- | --- | --- |
 | writing a root, its outcomes and their limits | the project's one manager | what `use-session.py start` enforces |
 | writing a part's Goal and criteria, or a follow-up task | the worker that builds the part or found the gap | its own session's |
-| building a root, however small | a new worker, even when a live one changes the same files; a live worker takes only one on the same lines, a part of its own root that builds on what it built, or work a `rebalance` line folds into its change | the test below, `medium`; `high` for a high risk |
+| building a root, however small | a new worker, even when a live one changes the same files, the later stacked; a live worker takes only one on the same lines, a part of its own root that builds on what it built, or work a `rebalance` line folds into its change | the test below, `medium`; `high` for a high risk |
 | building its own change; a few reads, 20 lines of a file for a manager; any step quicker done than briefed | the session itself | its own |
 | code search, reading named files beyond that, running tests or a long check, a mechanical check or suggestion | a subagent | `light`, `low`; a mechanical edit, `medium` |
 | a track independent of the change at hand: an experiment, a web search, one source set of a report, one lens of a cleanup, each page's captures, read-only, when a change has more than 3 pages, a probe, an edit needing judgement | a subagent each | `mid`, `medium`; writing tests or scoring by a rubric, `low` |
@@ -39,7 +39,7 @@ This table alone says who does a piece of work, at what tier and effort.
 - **Team view**: decide as the lead of an agent team, by which session should act and how that moves the others.
 - **News**: report as it happens, an owner's choice by `ask`, never at a report's end, `notify` when away only for steps the owner must take.
 - **Brief**: a **Routing decision** holds at most 3 outcomes and a judge note of at most 120 words; steering keys shape only how the worker works.
-- **Rebalance**: on a `rebalance` line, at once fold queued work that turned sequential or shares code into the change others wait on, closing those that handed it off, or split what two tasks both change; hand a task not begun to the free worker it names, unless its holder's knowledge is needed; run unrelated parts at once; keep a wait only for a needed result, and move up the task others wait on; forecast each queue from measured throughput, and when one bounds the finish, move tasks to a fresh worker. At the cap it names, ask the owner to pass it.
+- **Rebalance**: on a `rebalance` line, at once stack queued work that turned sequential or shares code, or fold it into a change not yet judged, closing those that handed it off, or split what two tasks both change; hand a task not begun to the free worker it names, unless its holder's knowledge is needed; run unrelated parts at once; keep a wait only for a needed result, and move up the task others wait on; forecast each queue from measured throughput, and when one bounds the finish, move tasks to a fresh worker. At the cap it names, ask the owner to pass it.
 - **Slots**: a scarce resource's slot batches compatible changes, lasts at most 15 minutes, and follows a simulator proof where one exists.
 - **Short reads**: ask a subagent for `path:line` hits or a 10-line quote, and read a transcript by `use-session.py history`, never whole.
 
