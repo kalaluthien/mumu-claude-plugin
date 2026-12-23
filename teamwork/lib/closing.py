@@ -63,7 +63,7 @@ def reason_to_stay(tree, name, used, is_landed):
         return f"it holds the worktree {inner[0]}"
     if not is_landed(tree["HEAD"]):
         return f"unmerged commits at {tree['HEAD'][:9]}"
-    if (form := git("rev-parse", "--show-ref-format", cwd=shell.main_checkout()).stdout.strip()) != "files":  # `unfinished_alone` reads files, where any other form keeps no name of a commit
+    if (form := git("rev-parse", "--show-ref-format", cwd=shell.main_checkout()).stdout.strip()) not in ("files", "--show-ref-format"):  # `unfinished_alone` reads files, where any other form keeps no name of a commit; a git that knows files alone echoes the flag
         return f"git keeps this repository's refs as {form or 'no form it names'}, where a commit only an unfinished merge or rebase holds goes unseen"
     if lone := unfinished_alone(entry_of(path), is_landed):
         return f"its unfinished merge or rebase holds {lone[:9]}, which nothing landed and no branch has"

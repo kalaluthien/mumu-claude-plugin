@@ -54,6 +54,10 @@
 - `unread`: a worktree whose state git cannot read, one locked whose folder is gone and a plain folder in the worker's place stay and are named;
 - `stands`: `use-landing.py remove` called from inside the worker's second worktree removes nothing and exits 2;
 - `no-list`: while herdr gives no list, one nobody can read, or no answer, `use-landing.py remove` takes nothing, says so and exits 2, and takes the landed worktree once herdr answers;
+- `unlisted`: while the worker's session runs though herdr lists it nowhere, a close and a `remove` leave every worktree and branch of it and name the session, beside another name too, and one herdr lists is refused at once; one in which another such session stands stays
+  alone, and all go once they ended;
+- `ending`: a close waits for the worker's process, which outlives its row in herdr a moment;
+- `old-git`: a git that does not know `--show-ref-format` closes as one with `files`;
 - `waiting`: a worker that closes while it holds an open task keeps its worktree, and the close names the task.
 
 usage: replay-close-cleanup.py [--case <case>]"""
@@ -64,7 +68,9 @@ import re
 import shlex
 import shutil
 import sys
+import threading
 import time
+import uuid
 
 SKILL = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SKILL.parents[1] / "lib"))
@@ -867,6 +873,53 @@ def no_list(team):
     return seen == [(2, True, True)] * 3 and not tree.exists(), f"{seen} {said}"
 
 
+def unlisted(team):
+    """The worker's session runs while herdr lists none, then a session of no name in the worker's second worktree."""
+    tree, second, own_id, refused = team.tree(), team.tree(f"{NAME}-second"), str(uuid.uuid4()), []
+    replay_probe.keep_session(team.box, NAME, own_id, tree)
+    with replay_probe.ClaudeProcess(team.box, own_id, "--resume", own_id) as running:
+        for script, *words in (("use-session.py", "close", NAME), ("use-landing.py", "remove", "other-worker", NAME)):
+            done = team.box.python(SCRIPTS / script, *words)
+            refused.append((done.returncode != 0 and tree.exists() and second.exists() and team.branches() == {NAME, f"{NAME}-second"} and NAME in done.stderr
+                            and f"pid {running.process.pid}" in done.stderr, done.stdout, done.stderr))
+        team.box.herdr([replay_probe.agent(NAME, 2, agent_session={"value": own_id}, cwd=str(tree))])
+        began = time.time()
+        done = team.box.python(SCRIPTS / "use-landing.py", "remove", NAME)
+        refused.append((done.returncode == 2 and "still live" in done.stderr and time.time() - began < 10, done.stderr))  # one herdr lists is not waited for
+        team.box.herdr([])
+    with replay_probe.ClaudeProcess(team.box, str(uuid.uuid4()), folder=second):
+        stood = team.close()
+        left = not tree.exists() and second.exists() and team.branches() == {f"{NAME}-second"} and f"worktree {second} kept, a live session stands in it" in stood
+    said = team.close()
+    return all(ok for ok, *_ in refused) and left and not second.exists() and not team.branches(), (refused, stood, said)
+
+
+def ending(team):
+    """The worker's process outlives its row in herdr a moment, and the close waits for it."""
+    tree, own_id = team.tree(), str(uuid.uuid4())
+    replay_probe.keep_session(team.box, NAME, own_id, tree)
+    with replay_probe.ClaudeProcess(team.box, own_id, "--resume", own_id) as running:
+        team.box.herdr([replay_probe.agent(NAME, 2, agent_session={"value": own_id}, cwd=str(tree))])
+
+        def end():
+            while team.box.herdr_state()["agents"]:
+                time.sleep(0.1)
+            time.sleep(2)
+            running.__exit__()
+        threading.Thread(target=end, daemon=True).start()
+        said = team.close()
+    return not tree.exists() and not team.branches(), said
+
+
+def old_git(team):
+    """A git older than 2.45 prints the flag it does not know back."""
+    tree, real = team.tree(), shutil.which("git")
+    (git := replay_probe.write_text(team.box.bin, "git", f"""#!/bin/sh\ncase "$*" in *--show-ref-format*) echo --show-ref-format;; *) exec {shlex.quote(real)} "$@";; esac\n""")).chmod(0o755)
+    said = team.close()
+    git.unlink()
+    return not tree.exists() and not team.branches(), said
+
+
 def waiting(team):
     tree = team.tree()
     body = replay_probe.write_text(team.box.work, "task.md", replay_probe.BODY)
@@ -879,7 +932,7 @@ def waiting(team):
 CASES = {"landed": landed, "by-hand": by_hand, "folders": folders, "second": second, "no-commit": no_commit, "partly": partly, "unlanded": unlanded,
          "unclean": unclean, "ignored": ignored, "locked": locked, "own-base": own_base, "unfinished": unfinished, "alone": alone, "reftable": reftable, "submodule": submodule, "stray": stray, "half": half, "stale-ref": stale_ref, "clones": clones, "expired": expired, "changed": changed, "copy": copy, "links": links, "reset": reset, "origin-tips": origin_tips, "hangs": hangs, "way-back": way_back, "ended": ended, "spaced": spaced, "inner": inner, "expired-gc": expired_gc, "worker-name": worker_name, "lease": lease, "taken": taken, "other-disk": other_disk,
          "manager": manager, "detached": detached, "missing": missing, "other": other, "peer": peer, "headless": headless, "unpushed": unpushed, "ahead": ahead, "unreachable": unreachable,
-         "flagged": flagged, "unread": unread, "stands": stands, "no-list": no_list, "waiting": waiting}
+         "flagged": flagged, "unread": unread, "stands": stands, "no-list": no_list, "unlisted": unlisted, "ending": ending, "old-git": old_git, "waiting": waiting}
 
 
 def main(args):

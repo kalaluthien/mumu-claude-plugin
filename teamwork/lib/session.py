@@ -50,12 +50,14 @@ def live_names():
 
 
 def folders():
-    """The folders the live agents stand in; None when herdr gave no list."""
+    """The folders the live agents stand in, and those a running `claude` that herdr may not list started in; None when herdr gave no list."""
     try:
         listed = sessions()[0]
     except RuntimeError:
         return None
-    return None if _latest["statuses"] is None else [pathlib.Path(live[key]).resolve() for live in listed for key in ("cwd", "foreground_cwd") if live.get(key)]
+    if _latest["statuses"] is None:
+        return None
+    return [pathlib.Path(folder).resolve() for folder in (*(live.get(key) for live in listed for key in ("cwd", "foreground_cwd")), *(each.folder for each in coding_agent.processes())) if folder]
 
 
 def agent(name):

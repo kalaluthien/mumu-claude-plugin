@@ -324,13 +324,20 @@ class Sandbox:
         return Group(self.command(argv, pane, claude), cwd=cwd or self.repository, env=environment, stdout=open(log, "w"), stderr=subprocess.STDOUT)
 
 
+def keep_session(sandbox, name, session_id, folder):
+    """The session SESSION_ID of FOLDER as Claude Code and teamwork leave it on disk under NAME."""
+    for place, file, record in (("projects/probe", f"{session_id}.jsonl", {"type": "user", "cwd": str(folder), "message": {"role": "user", "content": "go on"}}), ("teamwork/session-names", f"{session_id}.json", {"name": name})):
+        (sandbox.config / place).mkdir(parents=True, exist_ok=True)
+        write_text(sandbox.config / place, file, json.dumps(record) + "\n")
+
+
 class ClaudeProcess:
     """A process in SANDBOX that reads as `claude` with WORDS, which Claude Code's own record names as the session SESSION_ID; ended on exit."""
 
-    def __init__(self, sandbox, session_id, *words):
+    def __init__(self, sandbox, session_id, *words, folder=None):
         self.process = subprocess.Popen(["bash", "-c", 'exec -a claude /bin/sh -c "sleep 60; :" sh "$@"', "bash", *words], start_new_session=True)
         (records := sandbox.config / "sessions").mkdir(parents=True, exist_ok=True)
-        write_text(records, f"{self.process.pid}.json", json.dumps({"pid": self.process.pid, "cwd": str(sandbox.repository), **({"sessionId": session_id} if session_id else {})}))
+        write_text(records, f"{self.process.pid}.json", json.dumps({"pid": self.process.pid, "cwd": str(folder or sandbox.repository), **({"sessionId": session_id} if session_id else {})}))
 
     def __enter__(self):
         time.sleep(0.3)  # the shell's exec

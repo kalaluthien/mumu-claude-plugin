@@ -27,7 +27,7 @@ and every landed branch its name owns, here and on `origin`, abandoning an open 
 them back whole for {HELD_DAYS} days, until a later `remove` deletes what nobody changed, with it, as `git worktree remove` does at once, ignored files,
 edits `skip-worktree` or `assume-unchanged` hides, and commits only a worktree's own log or refs name; `restore` alone prints what is held and the room it takes. Landed is a commit the default branch or a merged change's head holds, so a squash
 by hand no change records does not count. It leaves in place and names what is not landed, and a worktree plain `git worktree remove` refuses, as one that is unclean, locked or has a submodule, one whose unfinished merge or rebase
-holds a commit no branch has, one on another disk, another worker's, any of a repository whose refs git keeps as `reftable`, or stood in by a live session; with no list from herdr it removes nothing, exit 2, and a session that runs though herdr lists it nowhere it cannot see: `restore <held>` brings its worktree back; from inside one, or while its session lives, it removes nothing, exit 2.
+holds a commit no branch has, one on another disk, another worker's, any of a repository whose refs git keeps as `reftable`, or stood in by a live session; with no list from herdr, from inside one, or while its session lives, one that runs though herdr lists it nowhere too, unless Claude Code has kept no record of it yet, it removes nothing, exit 2.
 `change` takes a branch no open change holds, and with `merge` only from a worker owning the branch or a session in no team, never a
 manager, though a worker holding a task the change cites merges it too, as on a handoff. `merge` takes a sha whose newest kept verdict is `approve`,
 and refuses while a task the change cites has an open question to the owner; merges started
@@ -63,6 +63,7 @@ import math
 import pathlib
 import re
 import sys
+import time
 
 HERE = pathlib.Path(__file__).resolve().parent
 CALLER = pathlib.Path.cwd()  # read before `--repository` moves this process: the caller's shell stands here
@@ -74,6 +75,7 @@ import landing  # noqa: E402
 import model  # noqa: E402
 import policy  # noqa: E402
 import rules  # noqa: E402
+import seats  # noqa: E402
 import session  # noqa: E402
 import shell  # noqa: E402
 import turns  # noqa: E402
@@ -81,6 +83,7 @@ import turns  # noqa: E402
 shell.require_values()
 __doc__ = __doc__.format(FIX_VERDICTS=policy.FIX_VERDICTS, HELD_DAYS=policy.HELD_DAYS, WHOLE_MACHINE=policy.WHOLE_MACHINE, TURN_NICE=policy.TURN_NICE, TURN_HOURS=policy.TURN_SECONDS / 3600)
 BLOCKING = ("code-fault", "failed-scenario", "not-run")
+ENDING = 15  # seconds a closed session's process may outlive its row in herdr
 LISTED = ("fixture-gap", "document", "form", "scope", "release", "other")
 ROW = re.compile(r"^\| [^|]+ \| (?P<patterns>[^|]+) \| \[[^]]+\]\((?P<playbook>[^)]+)\) \|$")
 TIER = re.compile(r"\*\*Judge tier\*\*: (?P<tier>[^;\n]+?)(?:; under (?P<lines>\d+) changed lines, (?P<small>[^\n]+?))?\.?$", re.M)
@@ -98,6 +101,12 @@ def remove(options):
         print(f"use-landing.py: the folder you stand in is inside the worktree {inside[0]}, so removing it would take the folder from under your shell; "
               f"nothing removed. Run: cd ~ && {script} --repository {root} remove {' '.join(options.name)}", file=sys.stderr)
         return 2
+    deadline = time.time() + ENDING
+    while running := [(name, each.pid) for name in options.name if name not in (session.live_names() or ()) for each in seats.Team(shell.main_checkout(), []).runs(name)]:
+        if time.time() > deadline:
+            print(f"use-landing.py: {', '.join(f'{name} still runs as pid {pid}' for name, pid in running)}, so nothing removed; once it ended, run `use-landing.py remove {' '.join(options.name)}`", file=sys.stderr)
+            return 2
+        time.sleep(1)
     if (used := session.folders()) is None:
         print("use-landing.py: herdr gives no list of the live sessions, so whether one stands in a worktree is unknown; nothing removed. Run it again once `herdr agent list` answers.", file=sys.stderr)
         return 2
