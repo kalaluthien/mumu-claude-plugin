@@ -168,6 +168,8 @@ SYSTEM_SHELL = re.compile(r"/(?:usr/)?bin/(?:zsh|bash|sh)\b")
 # a `run-criteria.py` run, never a shell whose command line only names it
 CRITERIA_RUN = re.compile(r"(?:\S*/)?(?:uv run|[Pp]ython[\d.]*)(?: -\S+)* (?:\S*/)?run-criteria\.py(?: |$)")
 HEARTBEAT = "/monitors/print-team-gaps.py"
+# a heartbeat itself, never a shell or an editor whose command line only names its file
+HEARTBEAT_RUN = re.compile(r"(?:\S*/)?(?:uv run|[Pp]ython[\d.]*)(?: -\S+)* \S*" + re.escape(HEARTBEAT) + " ")
 
 
 def running_work(transcript):
@@ -254,6 +256,13 @@ def runs(session_ids):
         if age < LIMIT_SECONDS or criteria:  # a pipeline's stages share their call's process group, so a stage waiting on a busy one is no stuck run
             found[owner[pid]].append((pid, shown(command), sum(processes[member][2] for member in set(members) | {member for member, group in group_of.items() if group == group_of[pid]}), criteria))
     return found
+
+
+def without_heartbeat(session_ids):
+    """Those of SESSION_IDS for which no heartbeat runs, so a board write wakes them by nothing."""
+    listing = shell.run(["ps", "-E", "-ww", "-A", "-o", "command="], capture_output=True).stdout.decode(errors="replace").split("\n")
+    beats = [line + " " for line in listing if HEARTBEAT_RUN.match(line)]
+    return [sid for sid in session_ids if not any(f" CLAUDE_CODE_SESSION_ID={sid} " in line for line in beats)]
 
 
 def remote_control(session_id):

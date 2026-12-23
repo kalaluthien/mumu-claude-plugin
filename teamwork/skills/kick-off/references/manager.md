@@ -6,15 +6,15 @@ Turn the owner's words into root tasks, route each to a worker, and decide what 
 
 1. **Become**: the project is the repository the words name, else the cwd's. When `list` shows its manager live, hand it the words and stop; when the words name another project's work and none is live, `start` `<project>-manager` at that project's root with the words and stop; when another team's manager shares your workspace, `start` `<project>-manager` with your arguments and stop; else `rename` yourself `<project>-manager`.
 2. **Triage** each request in the owner's message by the first row that fits. At their first typed message after an away word, whatever it asks, first end the absence:
-   - record that message by **Owner's words** on each root holding the away word, `--supersedes` its url, and `tell` each worker;
+   - record that message by **Owner's words** on each root holding the away word, `--supersedes` its url;
    - list each choice to confirm, one line with its url, and record each answer by **Owner's words**; for a draft they turn down, `abandon` its change and `resolve --not-planned` it.
 
    | the owner | do |
    | --- | --- |
    | asks for new work | `file` a root with `--scope` what [use-board.py](../scripts/use-board.py) `scope` prints, titled by its outcome, opening with the summary line and the owner's words; another project's goes to its manager, `start`ed as in **Become** when none is live |
-   | adds to, answers or holds back work | record the words by **Owner's words** on the task they bind (`--answers <url>` for a question, `--holders owner` to park, `--holders ""` to unpark), `reopen` a closed root, and `tell` each holder; a tool prompt: `answer` it and read its `screen` |
-   | stops or pauses work | stop: `resolve --not-planned`, `abandon` its changes, `close` its workers; pause: `decide` it on each task, `tell` each worker, and schedule the resume at the reset time you `ask` |
-   | says they are away | record it by **Owner's words** on each open root, and on each you file until they are back, and `tell` each worker **Owner away** holds |
+   | adds to, answers or holds back work | `reopen` a closed root, then record the words by **Owner's words** on the task they bind (`--answers <url>` for a question, `--holders owner` to park, `--holders ""` to unpark); a tool prompt: `answer` it and read its `screen` |
+   | stops or pauses work | stop: `resolve --not-planned`, `abandon` its changes, `close` its workers; pause: `decide` it on each task named, or with `--every-root` for all work, and schedule the resume at the reset time you `ask` |
+   | says they are away | record it by **Owner's words** with `--every-root`, and on each root you file until they are back |
    | asks for a session | a manager by **Succession**; a lost Tasks pane by `use-session.py pane` run alone |
    | asks for a status | run `use-board.py status`; report what is done (landings reported to you), running and remaining, its tree shown as printed, then each owner choice |
    | asks or remarks | read the board and `list`, and answer; file nothing |

@@ -5,8 +5,8 @@
 """Do one board operation: read or write a task, print what is open, or read the board's past to recall earlier work or estimate a time.
 
 usage: use-board.py read <task> [--as worker|judge] [--full] [--body | --since <k>]
-usage: use-board.py comment <task> (--blocked [<question>] | --reported [<line>]) [--text <file>] [--asks owner --option <answer>...] [--again <url>]
-usage: use-board.py decide <task> --decision <sentence> [--text <file>] [--by owner --owner-said <file>] [--judge-note <file>] [--supersedes <url>] [--answers <url>] [--holders <names>] [--live-runs <n>]
+usage: use-board.py comment <task>... (--blocked [<question>] | --reported [<line>]) [--text <file>] [--asks owner --option <answer>...] [--again <url>]
+usage: use-board.py decide (<task>... | --every-root) --decision <sentence> [--text <file>] [--by owner --owner-said <file>] [--judge-note <file>] [--supersedes <url>] [--answers <url>] [--holders <names>] [--live-runs <n>]
 usage: use-board.py hold <task> --holders <names>
 usage: use-board.py depend <task> --depends <numbers>
 usage: use-board.py file --title <title> --body <file> [--scope <folder> | --parent <task>] [--depends <numbers>]
@@ -25,6 +25,8 @@ usage: use-board.py backtest
 url; `<names>` and `<numbers>` split by spaces, `""` for none. The script writes each keyword line, so `--text` holds only what follows it; a bare `--blocked`
 or `--reported` takes its line from the first line of `--text`. A write prints its url; a refused one posts nothing, exits 2 and names the fix, the grammar
 being references/task-grammar.md. `read --since <k>` prints only the records after `comment-<k>`, `<k>` a number or that record's url.
+A `comment` or `decide` on several tasks, or on `--every-root`, the open roots of the manager's folder, posts on all or none. The heartbeat of each holder prints the record,
+a decision also to the holders of the parts below; a `tell <name>` line names a holder with no heartbeat, the only one to message.
 `status` prints the open tasks, a manager's project's alone in its session, as a tree: a task waiting on no open task is a root, and each other sits under
 the last task it waits on; then the live workers.
 `recall` prints the 10 earlier tasks most related to the words and to each path's history, best first, with their first records. `additions` prints
@@ -139,7 +141,37 @@ def print_comments(comments, role, hidden, full):
     return 0
 
 
+def holders_of(numbers, below):
+    """The holders of the open tasks NUMBERS, with BELOW of their open parts too."""
+    holders, pending = set(), list(numbers)
+    while pending:
+        found = board.fresh(pending.pop())  # the first read of a call, before which the board holds no task
+        if found and found["state"] == "open":
+            holders |= set(model.status(found).holders or ())
+            pending += model.parts(found["body"]) if below else []
+    return holders
+
+
+def tell_unheard(holders):
+    """Names on stderr each live one of HOLDERS that no heartbeat wakes, since the record alone reaches every other."""
+    try:
+        listed, me = session.sessions()
+    except RuntimeError:  # the record is posted, so a herdr that never answers must not make the write look failed
+        return
+    live = {one["name"]: (one.get("agent_session") or {}).get("value") for one in listed if one.get("name") in holders and one.get("name") != me.get("name")}
+    deaf = set(agent.without_heartbeat(live.values())) if live else ()
+    for name in sorted(name for name, session_id in live.items() if session_id in deaf):
+        print(f"tell {name}: no heartbeat runs in its session, so it does not see this record; message it the url", file=sys.stderr)
+
+
+def one_task(verb, options, *flags):
+    """Refuses each of FLAGS given with several tasks, since it names a record or a holder of one."""
+    refuse(verb, [f"`--{flag.replace('_', '-')}` fits one task, not several" for flag in flags if getattr(options, flag) is not None and len(options.task) > 1])
+
+
 def comment(options):
+    options.task = list(dict.fromkeys(options.task))
+    one_task("comment", options, "again")
     asking = options.blocked is not None
     if asking == (options.reported is not None):
         raise model.Refused("give one of `--blocked '<question>'` or `--reported '<line>'`")
@@ -148,12 +180,13 @@ def comment(options):
     if options.asks and len(options.option) < 2:
         found.append("a question to the owner offers two answers or more, each as `--option '<answer>'`, since the owner answers with a number")
     if options.again is not None:
-        asked = {link for question in model.questions(model.read_tree(options.task, board.fresh)[options.task]) for link in question["links"]}
+        asked = {link for question in model.questions(model.read_tree(options.task[0], board.fresh)[options.task[0]]) for link in question["links"]}
         if model.stored(options.again) not in asked:
-            found.append(f"`--again` names {options.again}, which is no question on #{options.task}; give the url of the question this one repeats")
+            found.append(f"`--again` names {options.again}, which is no question on #{options.task[0]}; give the url of the question this one repeats")
     refuse("comment", found + board.defects("comment", text))
     fields = {**({"asks": "owner"} if options.asks else {}), **({"options": options.option} if options.option else {}), **({"again": options.again} if options.again else {})}
-    print(board.comment(options.task, text, fields))
+    print("\n".join(board.atomic(lambda: [board.comment(number, text, fields) for number in options.task])))
+    tell_unheard(holders_of(options.task, below=False))
     return 0
 
 
@@ -167,7 +200,21 @@ def park_refusals(number, holders, by):
     return []
 
 
+def open_roots():
+    """The open roots of a manager's own folder, or of every folder for a manager that has none; a parked one too, since a part below it may still be held."""
+    name = (session.own_name() or "").removesuffix("-next")
+    if model.role_of(name) != model.Role.MANAGER:
+        raise model.Refused("`--every-root` is a manager's: name the tasks")
+    return [task["number"] for task in board.tasks("open", model.project(name) if board.scoped(model.project(name)) else None) if task["parent"] is None]
+
+
 def decide(options):
+    if options.every_root == bool(options.task):
+        raise model.Refused("name the tasks the decision binds, or give `--every-root` and none")
+    options.task = list(dict.fromkeys(options.task or open_roots()))
+    if not options.task:
+        raise model.Refused("no root is open, so nothing was posted")
+    one_task("decide", options, "supersedes", "answers", "holders", "live_runs")
     said = composed("decide", model.ANSWER, options.decision, "--decision", options.text)
     if options.owner_said:  # the owner's words as `>` lines after the keyword line
         head, _, rest = said.partition("\n")
@@ -179,14 +226,17 @@ def decide(options):
     fields = {"decision": options.decision.strip(), "by": by, **({"supersedes": options.supersedes} if options.supersedes else {}), **({"answers": [options.answers]} if options.answers else {}),
               **({"judge_note": pathlib.Path(options.judge_note).read_text().strip()} if options.judge_note else {}),
               **({"holders": options.holders.split()} if options.holders is not None else {}), **({"live_runs": options.live_runs} if options.live_runs is not None else {})}
+    before = holders_of(options.task, below=True)  # one this decision takes the task from hears of it too
     # inside the board's swap, so a write raced past them is checked again on the board it lands on
-    print(board.comment(options.task, said, fields, lambda: refuse("decide", ([] if options.holders is None else park_refusals(options.task, options.holders, by))
-                                                                    + model.decision_refusals(options.task, fields, model.read_tree(options.task, board.fresh)))))
+    print("\n".join(board.atomic(lambda: [board.comment(number, said, fields, lambda: refuse("decide", ([] if options.holders is None else park_refusals(number, options.holders, by))
+                                                                                                 + model.decision_refusals(number, fields, model.read_tree(number, board.fresh))))
+                                           for number in options.task])))
+    tell_unheard(before | holders_of(options.task, below=True))
     if options.answers:
-        task, live = board.fresh(options.task), session.live_names()
+        task, live = board.fresh(options.task[0]), session.live_names()
         asker = next(question["ask"]["author"] for question in model.questions(task) if model.stored(options.answers) in question["links"])
         if live is not None and asker not in live and not model.status(task).parked:  # a worker closed for a long wait, so its manager starts a fresh one
-            print(f"start #{options.task}: its asker {asker} is closed, so `start` a fresh worker named {asker} on {task['url']}, whose first read shows this answer and its last report")
+            print(f"start #{options.task[0]}: its asker {asker} is closed, so `start` a fresh worker named {asker} on {task['url']}, whose first read shows this answer and its last report")
     return 0
 
 
@@ -445,8 +495,8 @@ def wait(text):
 TASK = "<task> "
 TEXT = " --text="
 VERBS = {"read": (read, TASK + "--as=worker|judge --full --body --since="),
-         "comment": (comment, TASK + "--blocked=? --reported=? --asks=owner --option=* --again=" + TEXT),
-         "decide": (decide, TASK + "--decision=! --by= --owner-said= --judge-note= --supersedes= --answers= --holders= --live-runs=" + TEXT),
+         "comment": (comment, "<task>+ --blocked=? --reported=? --asks=owner --option=* --again=" + TEXT),
+         "decide": (decide, "<task>... --every-root --decision=! --by= --owner-said= --judge-note= --supersedes= --answers= --holders= --live-runs=" + TEXT),
          "hold": (hold, TASK + "--holders=!"),
          "depend": (depend, TASK + "--depends=!"),
          "file": (file, "--title=! --body=! --scope= --parent= --depends="),

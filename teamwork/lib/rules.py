@@ -1,6 +1,6 @@
 """The team's pure control, each rule a function of `model` values and of what a caller read, never reading anything itself:
 - the task board: `tree(nodes, live)` the open tasks in reading order, `layout` its rows laid out by display cells, `counts` the lines above them
-- the heartbeat: `manager_gaps` and `worker_gaps`, each gap a line naming the act that closes it, `goals`, `change_line`, `rebalance_lines`
+- the heartbeat: `manager_gaps` and `worker_gaps`, each gap a line naming the act that closes it, `goals`, `change_line`, `parent_lines`, `rebalance_lines`
 - the write gate `write_refusals`, by the one table `MAY` of which role may write which kind of record
 - the approval carry of a change: `approved`, `sent_back_after`, `cited`
 - the time estimate: `group`, `bounds`, `total_range`, `restart_hours`, `durations`, `backtest`
@@ -237,6 +237,28 @@ def change_line(seen, task, me, now, batch_seconds):
     return "; ".join([f"changed #{task['number']} ({named}): read only these by `use-board.py read {task['number']} --since {cursor}`, {CHECK}", *said])
 
 
+def parent_lines(seen, held, open_tasks, me):
+    """A `changed` line per open ancestor of the tasks HELD that ME does not hold, naming its new decisions by others, which bind HELD; SEEN keeps the last record read of
+    each, also while ME holds no part of it, so only the very first sight shows nothing. Its other records bind no part, so they stay quiet."""
+    below = {}
+    for task in held:
+        for number in model.chain(task["number"], open_tasks)[1:]:
+            if not holds(open_tasks[number], me):
+                below.setdefault(number, []).append(f"#{task['number']}")
+    lines = []
+    for number, parts in below.items():
+        found = open_tasks[number]["comments"]
+        last = model.comment_number(found[-1]["url"]) if found else 0
+        cursor, seen[number] = seen.get(number, last), last
+        new = [record for record in found if model.comment_number(record["url"]) > cursor and record["kind"] == "decision" and record["author"] != me]
+        if new:
+            said = [f"comment-{model.comment_number(record['url'])} by {model.quote(record['author'], 40)}: {model.quote(record['line'])}"
+                    + (f", supersedes {'comment-{1} of #{0}'.format(*model.stored(old))}" if (old := record["fields"].get("supersedes")) else "") for record in new]
+            lines.append("; ".join([f"changed #{number} ({', '.join(f'comment-{model.comment_number(record["url"])}' for record in new)}), a parent of your {' '.join(parts)}: "
+                                    f"a decision there binds you too: read it by `use-board.py read {number} --since {cursor}`, then go on, change course or stop as it says", *said]))
+    return lines
+
+
 def covered_files(task):
     return {name.strip() for text in COVERED.findall(task["body"]) for name in text.split(",") if name.strip()}
 
@@ -316,26 +338,39 @@ def manager_gaps(me, listed, data, live, clock, limits, readings=None, fed=None)
                                report=" | ".join(model.shown(comment).strip().splitlines()[0] for comment in posted)) for task, posted in news.values()]
 
 
-def worker_gaps(me, data, clock, epoch, waited, read_of, limits):
-    """What ended a wait of the worker ME, as the act it needs; WAITED and READ_OF, kept by the caller, hold the tasks seen waiting and what each last showed."""
+def taken_line(seen, task, me):
+    """The line for TASK, which came to name the worker ME while it watched, unless ME wrote that record itself; the read it asks for shows the older records, so SEEN starts there."""
+    kept = [record for record in task["comments"] if "holders" in record["fields"]][-1]
+    seen[task["number"]] = {"cursor": model.comment_number(kept["url"]), "since": None}
+    return None if kept["author"] == me else f"changed #{task['number']} (`holders` by comment-{model.comment_number(kept['url'])}): it now names you; read it by `use-board.py read {task['number']}`, {CHECK}"
+
+
+def worker_gaps(me, data, clock, epoch, waited, read_of, above, first, limits):
+    """What ended a wait of the worker ME, as the act it needs; WAITED, READ_OF and ABOVE, kept by the caller, hold the tasks seen waiting, what each last showed
+    and the last record read of each parent; FIRST says nothing was read before, so a task held now is no news."""
     name, found = me["name"], data["found"]
     open_tasks = {task["number"]: task for task in found}
     held = [task for task in found if holds(task, name)]
     lines = []
     for number in set(read_of) - {task["number"] for task in held}:
-        del read_of[number]
-        if number in open_tasks:  # still open and no longer naming this worker; the latest record makes each drop its own line
+        # the place read to is kept, so a task that comes back shows what others wrote meanwhile, and one now only a parent what binds from there
+        above[number] = max(above.get(number, 0), read_of[number]["cursor"])
+        if number in open_tasks and not read_of[number].get("left"):  # still open and no longer naming this worker; the latest record makes each drop its own line
             dropped = model.comment_number(open_tasks[number]["comments"][-1]["url"])
             lines.append(f"changed #{number} (`holders` by comment-{dropped}): it no longer names you; read it by `use-board.py read {number}`, {CHECK}")
+        read_of[number]["left"] = True
     if not held:
         lines.append("holds nothing: no open task names you in its `holders`; read your task and name yourself by `hold`, or close yourself when your work is done")
     for task in held:
+        lines += filter(None, [taken_line(read_of, task, name)] if not first and task["number"] not in read_of else [])
+        read_of.get(task["number"], {}).pop("left", None)
         lines += filter(None, [change_line(read_of, task, name, clock, limits["batch"])])
         if waiting(task, open_tasks, data["blockers"]):
             waited.add(task["number"])
         elif task["number"] in waited:
             waited.discard(task["number"])
             lines.append(f"start #{task['number']}: every task it waited on is closed")
+    lines += parent_lines(above, held, open_tasks, name)
     waits = [(model.status(task).owner_since, task["number"]) for task in held]
     if held and all(since for since, _ in waits) and epoch - model.seconds(min(waits)[0]) >= limits["close_wait"]:
         lines.append(f"close {name}: #{min(waits)[1]} has waited on the owner since {min(waits)[0]} and every task you hold waits on the owner; "

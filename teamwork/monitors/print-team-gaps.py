@@ -55,7 +55,7 @@ def main(options):
     while (polls is None or polls > 0) and (claude is None or shell.alive(claude)):
         polls = polls and polls - 1
         if fresh:  # a team with no worker is waited out here; the next worker's first read shows every open gap
-            waited, read_of, fed, readings, data, read_at, signal, awake, fresh = set(), {}, set(), {}, None, 0.0, 0, False, False
+            waited, read_of, above, fed, readings, data, read_at, signal, awake, fresh, first = set(), {}, {}, set(), {}, None, 0.0, 0, False, False, True
         try:
             listed, me = session.own()
             hosted = session.live_names() is not None  # herdr gave no list: a team that looks empty may not be
@@ -83,7 +83,8 @@ def main(options):
                         live = session.team_live(me, listed, data["scoped"], data["feed"])
                         lines = rules.manager_gaps(me, listed, data, live, time.monotonic(), limits, readings, fed)
                     elif data is not None:
-                        lines = rules.worker_gaps(me, data, time.monotonic(), time.time(), waited, read_of, limits)
+                        lines = rules.worker_gaps(me, data, time.monotonic(), time.time(), waited, read_of, above, first, limits)
+                        first = False
                 except Exception as e:
                     report(e)
                 for line in lines or []:  # a failed read (None) keeps what was shown, so the next poll repeats nothing
