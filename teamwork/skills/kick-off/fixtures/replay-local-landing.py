@@ -548,12 +548,12 @@ def case_fix_count(work):
             script(sandbox, LANDING, "abandon", "1", "refiled", cwd=tree, claude=["--name", "probe-worker"], check=True)
     due = [[line for line in out.splitlines() if line.startswith("BLOCKED due")] for out in said]
     counts = ((7, 1), (8, 1), (7, 2), (7, 2), (8, 2), None, (7, 3), None, (7, 4))  # each round's task and its `fix` heads so far; `form` asks for no fix
-    if due != [[f"BLOCKED due: a judge returned fix {of[1]} times on #{of[0]}; ask your manager by BLOCKED:"] if of and of[1] >= policy.FIX_VERDICTS else [] for of in counts]:
+    if due != [[f"BLOCKED due: a judge returned fix {of[1]} times on #{of[0]}; name what removes their cause; ask your manager by BLOCKED:"] if of and of[1] >= policy.FIX_VERDICTS else [] for of in counts]:
         return replay_probe.fail(f"the BLOCKED due lines of each verdict were {due}")
     # a change citing two tasks counts for each, and a head one of them already counts, on another of its changes, counts once
     script(sandbox, LANDING, "change", sibling(sandbox, tree, 3), "Joint part (task 7) (task 8)", sandbox.work / "body.md", cwd=tree, check=True)
     joint = sorted(line for line in judge(sandbox, tree, "4", "code-fault").stdout.splitlines() if line.startswith("BLOCKED due"))
-    if joint != [f"BLOCKED due: a judge returned fix {count} times on #{task}; ask your manager by BLOCKED:" for count, task in ((3, 8), (4, 7)) if count >= policy.FIX_VERDICTS]:
+    if joint != [f"BLOCKED due: a judge returned fix {count} times on #{task}; name what removes their cause; ask your manager by BLOCKED:" for count, task in ((3, 8), (4, 7)) if count >= policy.FIX_VERDICTS]:
         return replay_probe.fail(f"the BLOCKED due lines of a change citing two tasks were {joint}")
     return 0
 

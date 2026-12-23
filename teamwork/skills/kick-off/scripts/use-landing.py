@@ -104,7 +104,7 @@ def kept(change, said, head, base=None, since=None):
         return ""
     line = f"\nKept on change {change} at {landing.verdict(change, said, head, base, since)}."
     due = landing.sent_back(change) if said == "fix" else {}
-    return line + "".join(f"\nBLOCKED due: a judge returned fix {count} times on #{task}; ask your manager by BLOCKED:" for task, count in due.items() if count >= policy.FIX_VERDICTS)
+    return line + "".join(f"\nBLOCKED due: a judge returned fix {count} times on #{task}; name what removes their cause; ask your manager by BLOCKED:" for task, count in due.items() if count >= policy.FIX_VERDICTS)
 
 
 def verdict(options):

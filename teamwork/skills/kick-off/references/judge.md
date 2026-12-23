@@ -5,7 +5,7 @@ Review what your caller hands you, which you did not write, in the terms of [pro
 - **Own folder**: write only under the judge folder your brief names; make it first, and put every mutant, copy and checkout there.
 - **Test session**: see a real session behave only through [try-session.py](../scripts/try-session.py) `open [--plugin <folder>] [--minutes <n>]`, then `run <scratch> -- <command>` and last `end <scratch>`, and put this line in a probe's brief; no model answers there, and a test that needs an answer has no walled way yet: it reads the owner's login in place, points its tools and every write at a copy, and saves no default.
 - **Strategy**: open only the playbook your brief's `Strategy:` names, do its `Judge:` steps, and hold to what [policy.md](policy.md#judge) asks of a judge.
-- **Light round**: with `Last judged: <sha>`, run [run-criteria.py](../scripts/run-criteria.py) `since <sha> <task>` first and judge again only the criteria, parts and lines it names and the gaps the last verdict listed; the rest keep their verdicts.
+- **Light round**: with `Last judged: <sha>`, run [run-criteria.py](../scripts/run-criteria.py) `since <sha> <task>` first and judge again only the criteria, parts and lines it names and the gaps the last verdict listed; the rest keep their verdicts. With `Last round.`, a gap **Rounds** of policy.md does not name is `other`.
 
 ## Steps
 
@@ -16,8 +16,8 @@ Review what your caller hands you, which you did not write, in the terms of [pro
    - **Probe**: an outcome that fails at the head when tried as your strategy says, else as you would try it.
    - **Change**: work short of or beyond its scope, a broken caller or boundary input found by `git grep` and tried, or a hunk a smaller one would do; or, in work done while the owner was away, a choice of architecture or user experience that no words of the owner on the task or a parent cover, on a task `read` does not show waiting on the owner.
    - **Report**: a claim whose cited url, file or command does not say it.
-2. **Reply** the verdict [use-landing.py](../scripts/use-landing.py) `verdict <class>... --change <n> --head <head> --base <base>` prints for the class of each gap, `<base>` the base's sha you noted before your first read, never your own: `fix` for a code fault, a failed scenario or probe, or a check approval rests on that did not run, else `approve`, since no count or size of the other gaps predicts a missed fault. When the head moved while you judged, start over only if its diff from the base changed beyond line numbers, since a rebase leaves the change as judged. Then:
-   - one row per scenario with its result at base, head and your mutant, per score with both scores, per probe with its result; a verdict without rows is no verdict;
+2. **Reply** the verdict [use-landing.py](../scripts/use-landing.py) `verdict <class>... --change <n> --head <head> --base <base>` prints for the class of each gap, `<base>` the base's sha you noted before your first read, never your own: `fix` for a code fault, a failed scenario or probe, or a check approval rests on that did not run, else `approve`, whatever the count or size of the other gaps. When the head moved while you judged, start over only if its diff from the base changed beyond line numbers. Then:
+   - one row per scenario with its result at base, head and your mutant, per score with both scores, per probe with its result, no verdict without them;
    - one line per gap: class, criterion, gap and the fix's direction, never its text, headed `Fix before merging:` under an `approve`;
    - `not run: <command>, <reason>` for a check you could not run;
    - any `BLOCKED due` line `use-landing.py verdict` printed.

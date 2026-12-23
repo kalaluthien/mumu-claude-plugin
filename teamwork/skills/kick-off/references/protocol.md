@@ -40,7 +40,7 @@ Intent flows owner → manager → root task → worker → tasks → judged cha
 | session | `reload` | makes a session load the plugins again |
 | landing | `branch` | a worktree and branch `<name>` from the base |
 | landing | `change` | proposes a branch for merging, citing its task |
-| landing | `judge` | a fresh subagent by `delegate`, briefed `Read <this folder>/judge.md, then judge <url or path>. Judge folder: <scratchpad>/judge-<round>/. Strategy: <playbook>.`, plus ` Last judged: <sha>.` after the first round |
+| landing | `judge` | a fresh subagent by `delegate`, briefed `Read <this folder>/judge.md, then judge <url or path>. Judge folder: <scratchpad>/judge-<round>/. Strategy: <playbook>.`, plus ` Last judged: <sha>.` after the first, ` Last round.` by **Rounds** of policy.md |
 | landing | `merge` | merges a change whose approval holds, releasing it as the repository's rules ask |
 | landing | `abandon` | closes a change unmerged, its reason kept |
 | landing | `accept` | keeps the owner's word that a merge with no approval stands |
@@ -54,7 +54,7 @@ Intent flows owner → manager → root task → worker → tasks → judged cha
 | --- | --- | --- |
 | owner | anything | |
 | manager, `<project>-manager` | roots, their outcomes and **limit**s, routes, orders, resource holders, workers' questions; never edits, judges or merges | the owner, on architecture, infrastructure, user experience, or a wider permission or guard, and before `accept` |
-| worker, `<task>-worker` | design inside its task; the Goal and criteria of its parts and follow-ups, until the first judge; merging what a judge approved; never merges unapproved | its manager by `BLOCKED:`, when its step needs more, a criterion fails alike as often as `SAME_FAILS` of `use-session.py policy` or a judge returns `fix` as often as its `FIX_VERDICTS`, whether or not a script prints `BLOCKED due`, or it would change the owner's words, a frozen criterion or a `DECIDED:` |
+| worker, `<task>-worker` | design inside its task; the Goal and criteria of its parts and follow-ups, until the first judge; merging what a judge approved; never merges unapproved | its manager by `BLOCKED:`, when its step needs more, a criterion fails alike as often as `SAME_FAILS` of `use-session.py policy` or a judge returns `fix` as often as its `FIX_VERDICTS`, or it would change the owner's words, a frozen criterion or a `DECIDED:` |
 | judge, a subagent | `approve` or `fix`, from what it runs; never edits or posts | |
 
 ## Rules

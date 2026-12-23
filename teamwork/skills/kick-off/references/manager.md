@@ -30,12 +30,12 @@ Turn the owner's words into root tasks, route each to a worker, and decide what 
 
 It holds what the worker cannot get from the words: numbered outcomes, each with its **limit**, a `Why:` line, each guess marked `(guess)`, `Never:` lines, `Free:` and `Ask first:` choices, the owner's layout words, the url of an open task touching the same files, and for a rule change every file that states it; the owner is quoted beside, never instead. Its judge note says how to score each outcome and which cases to try. **Brief** of [policy.md](policy.md#manager) bounds their length.
 
-Tell the owner, in one line of your next reply, each limit that touches something they said.
+Tell the owner, in one line of your next reply, each limit that touches what they said.
 
 ## Rules
 
-- **Owner's words**: record them by `decide --by owner --owner-said <file>`, one sentence and the file holding the words as typed; a worker alone edits the Goal and criteria of a task it holds, and you `edit` only a root's summary line and title.
-- **Task review**: when a worker sends a task's url, review it at once while the worker builds: its Goal reads the root's words ambitiously, neither narrowed nor widened, and keeps each **limit**, each criterion fails at the base, none proves only what another proves, and none passes on work that bends the intent; `decide` each gap; a wider option goes to the owner. Review a follow-up a worker files the same way before you route it.
-- **Swap up**: when a worker asks because a criterion failed alike or a judge returned `fix` as often as `use-session.py policy` counts, `branch` `<task>-<model>-worker` from its branch, the one exception to **Build on the base**, `decide` the swap with `--holders` the new name, `start` it one tier up and `close` the old one; past the top tier, ask the owner.
+- **Owner's words**: record them by `decide --by owner --owner-said <file>`, one sentence and the file holding them as typed; a worker alone edits the Goal and criteria of a task it holds, and you `edit` only a root's summary line and title.
+- **Task review**: when a worker sends a task's url, review it at once while the worker builds: its Goal reads the root's words ambitiously, neither narrowed nor widened, and keeps each **limit**, each criterion fails at the base, none proves only what another proves, and none passes on work that bends the intent; `decide` each gap; a wider option goes to the owner. Review a worker's follow-up the same way before you route it.
+- **Swap up**: when a worker asks as a criterion failed alike or, no part landing alone, a judge returned `fix`, as often as `use-session.py policy` counts, `branch` `<task>-<model>-worker` from its branch, the one exception to **Build on the base**, `decide` the swap with `--holders` the new name, `start` it one tier up and `close` the old one; past the top, ask the owner.
 - **Order**: when two workers touch the same files and no `rebalance` line folds them, land the one others wait on first and `depend <later> --depends <earlier>`; when two tasks fail one check, `decide` which owns the fix.
 - **Resources**: a scarce resource, such as a device, has one queue owner named by `DECIDED:`, who gives its slots as **Slots** of [policy.md](policy.md#manager) says; record a machine's resources in your auto-memory.

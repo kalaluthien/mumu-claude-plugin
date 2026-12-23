@@ -27,7 +27,7 @@ LIVE_RUNS = 4  # live sessions a task's checks may start
 WHOLE_CHECK = "check-repository.py"  # the costly check no criterion may run
 CRITERIA = 5  # criteria of one task
 SAME_FAILS = 2  # fails of one criterion with the same output at which its worker asks the manager
-FIX_VERDICTS = 3  # the `fix` verdicts on one task at which its worker asks the manager
+FIX_VERDICTS = 4  # the `fix` verdicts on one task at which its worker asks the manager
 
 # --- words: the live board's plain lines ran to 20 words, and a second `,` `;` or `:` joined a further idea in every dense one
 
