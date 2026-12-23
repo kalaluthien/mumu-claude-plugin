@@ -59,6 +59,7 @@ named files, its `Strategy:` line and the judge's tier, read from the playbook's
 ``- **Judge tier**: `<tier>`, `<effort>`; under <n> changed lines, `<tier>`, `<effort>`.``, whose part from `; under` is optional, then what `overlaps` finds. `overlaps` prints a line per other open branch that changes a file this
 branch changes, committed or not, or FILE, or whose commits conflict with this branch's, naming the files, and a line for BASE, `main` by default, when this
 branch conflicts with it."""
+import contextlib
 import fnmatch
 import math
 import pathlib
@@ -195,10 +196,15 @@ def queue(_options):
               + (f"change {kept['mend']} mends it and lands before the merges not begun, which " + (f"no longer hold for it: {over}" if over else "hold until it lands or is abandoned") if runner in kept["of"] else "no change is named its mend"))
     if not found:
         print("no merge is under way")
+    clashing = {}
+    with contextlib.suppress(Exception):  # the list matters more than its forecast
+        clashing = {ticket["path"]: clash for ticket, clash in landing.forecast()}
     for ticket in found:
         state = "past its limit, so the next one passes it" if landing.passed(ticket) else f"landing since {shell.stamp(ticket['turn'])}" if ticket["turn"] and not ticket.get("queued") else "waiting"
         state += f", one check shared with change {', '.join(map(str, ticket['with']))}" if ticket.get("with") else ""
         print(f"change {ticket['change']}{' by ' + ticket['by'] if ticket['by'] else ''}: {state}, asked {ticket['at']}")
+        if not ticket["turn"] and (clash := clashing.get(ticket["path"])) is not None:
+            print(f"  conflicts with {landing.told_clash(clash) if clash else 'the base'}")
     for ticket in turns.under_way():
         print(f"turn at {turns.name_of(ticket)}: {f'running since {shell.stamp(ticket['turn'])}' if ticket['turn'] else 'waiting'}{', alone' if ticket['alone'] else ''}, "
               f"asked {ticket['at']}: {ticket['command']}")

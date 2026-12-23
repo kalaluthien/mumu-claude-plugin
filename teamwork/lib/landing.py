@@ -4,6 +4,7 @@ that head onto the base, pushes it to `origin` first when there is one, then mov
 when the merge commit tracks them, release and check it. Merges started together land in turn, each by a ticket in the data folder QUEUE. Merged GitHub pull requests count as merged changes for cleanup."""
 import contextlib
 import fnmatch
+import functools
 import json
 import os
 import pathlib
@@ -440,13 +441,14 @@ def turn(number, sha, name):
     as a function that starts its time anew, writes the fields it is given and returns the ticket."""
     folder = store.data_folder(QUEUE)
     with turns.ticket(folder, {"change": number, "sha": sha, "by": name}) as (start, path):
-        shown = None
+        shown = looked = clash = None
         while True:
             with store.alone(folder):  # so no two take the turn when a mend is named between their looks
                 kept = faults()
                 mend, held = kept["mend"], kept["mend"] not in (None, number) and not hold_over(kept)
                 # a mend waits only for the merge that has the turn, and the others for a mend that waits
-                ahead = [one["change"] for one in tickets()
+                queued = tickets()
+                ahead = [one["change"] for one in queued
                          if one["path"] != path and not passed(one) and (one["turn"] if mend == number else one["path"] < path or one["change"] == mend)]
                 if not ahead and not held:
                     start()
@@ -456,8 +458,71 @@ def turn(number, sha, name):
             if told != shown:
                 print(told, file=sys.stderr, flush=True)
                 shown = told
+            if (seen := (mend, [one["path"] for one in queued])) != looked:
+                looked = seen
+                with contextlib.suppress(Exception):  # a word of advice ends no merge
+                    if (lines := clash_lines(number=number)) and lines != clash:
+                        print(lines[0], file=sys.stderr, flush=True)
+                        clash = lines
             time.sleep(0.5)
         yield start
+
+
+def order(found, kept):
+    """FOUND, the merges under way, first to land first: the one that has the turn, those its check took in, the mend that KEPT names, then the rest as they asked."""
+    holder = next((one for one in found if one["turn"] and not passed(one)), {})
+    return sorted((one for one in found if not passed(one)), key=lambda one: (one is not holder, one["change"] not in holder.get("with", []), one["change"] != kept["mend"], one["path"]))
+
+
+def forecast():
+    """[(ticket, clash)] of each merge under way that nothing but another could refuse, first to land first, as if each landed and was released in turn: CLASH None where it lands, else
+    [(change, files)] of those that land before it and conflict with it, no file where git names none, empty when it conflicts with the base itself."""
+    landed, said = {}, []  # by base, each change landed so far with its head and its commit, the base's own tip first
+    for ticket in order([one for one in tickets() if "sha" in one], faults()):
+        with contextlib.suppress(Exception):  # its own turn says why
+            number, entry = ticket["change"], opened(ticket["change"])
+            base, at = tip(f"refs/heads/{entry['base']}"), tip(f"refs/heads/{entry['headRefName']}")
+            before = landed.setdefault(entry["base"], [(None, base, base)])
+            if number in [one for one, *_ in before]:
+                continue
+            head = landed_head(number, entry, base, tip(ticket["sha"]), at)
+            if commit := landed_on(number, before[-1][-1], head):
+                before.append((number, head, commit))
+                said.append((ticket, None))
+                continue
+            # each ahead alone on the base, since the names of a conflict need not be those of the files the one ahead touched
+            alone = [(one, landed_on(one, base, other)) for one, other, _ in before[1:]]
+            if merged_tree(base, head):
+                clash = [(one, commit) for one, commit in alone if commit and not merged_tree(commit, head)]
+                # else only several together conflict with it: all up to the first that no longer lets it land
+                clash = clash or [(one, before[last][-1]) for last in [next(k for k, (*_, commit) in enumerate(before) if not merged_tree(commit, head))] for one, *_ in before[1:last + 1]]
+            else:
+                clash = []
+            # git names a file that meets a folder `<file>~<commit>`
+            said.append((ticket, [(one, sorted({name.removesuffix(f"~{commit}").removesuffix(f"~{head}") for name in merged(commit, head, shell.main_checkout())[1]})) for one, commit in clash]))
+    return said
+
+
+@functools.lru_cache(512)  # a waiting merge asks again at each change of the queue
+def landed_on(number, base, head):
+    """The released commit of HEAD, of change NUMBER, merged into the commit BASE; None when they conflict."""
+    tree = merged_tree(base, head)
+    return tree and release(number, base, git("commit-tree", tree, "-p", base, stdin="forecast\n").stdout.strip())[0]
+
+
+def clash_lines(name=None, number=None):
+    """What a worker does about the merges ahead that conflict with its waiting one, for each change the session NAME asked for, or for change NUMBER alone; of a change queued twice the newer head counts."""
+    newest = {ticket["change"]: (ticket, clash) for ticket, clash in forecast() if number in (None, ticket["change"])}
+    lines = []
+    for change, (ticket, clash) in newest.items():
+        if clash and not ticket["turn"] and name in (None, ticket["by"]):
+            lines.append(f"rebase #{change}: its merge waits and conflicts with {told_clash(clash)}, so it is refused at its turn. "
+                         f"Settle the conflict now on a throwaway branch that holds {' and '.join(f'change {other}' for other, _ in clash)}; once change {clash[-1][0]} landed, rebase onto the base, have the tip judged and merge it again. The old place is lost")
+    return lines
+
+
+def told_clash(clash):
+    return " and ".join(f"change {other}" + (f" in {', '.join(files)}" if files else "") for other, files in clash) + ", which " + ("lands" if len(clash) == 1 else "land") + " before it"
 
 
 # --- a fault of the base, which refuses every merge until its mend lands
@@ -856,9 +921,12 @@ def stacked(own, holds_now, shared):
     if not shared or not due(first["base"], first["entry"], first["commit"]):
         return found
     holder = worktree_of(first["entry"]["base"])
+    clashing = []
+    with contextlib.suppress(Exception):  # a forecast ends no merge
+        clashing = [ticket["path"] for ticket, clash in forecast() if clash is not None]  # so none passes one before it that this check cannot take
     for ticket in tickets():
         # code from before checks were shared writes no `sha`
-        if ticket["path"] <= own["path"] or "sha" not in ticket or ticket.get("alone") or ticket["change"] in [one["change"] for one in found]:
+        if ticket["path"] <= own["path"] or ticket["path"] in clashing or "sha" not in ticket or ticket.get("alone") or ticket["change"] in [one["change"] for one in found]:
             continue
         with contextlib.suppress(LookupError, shell.NoAnswer):  # it learns why at its own turn
             entry, base, head, named, _ = asked(ticket, holds_now)

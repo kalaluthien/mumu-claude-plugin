@@ -8,6 +8,7 @@ usage: print-team-gaps.py [--polls <n>]
 
 It takes the session's role from herdr and watches while a worker lives, or one that held a task is gone, for a manager, always for a worker, never for another session; it reads the board when
 a team session signals a change or 15 minutes pass, and polls every TEAMWORK_MONITOR_POLL seconds. A manager at the repository root gets every folder's lines.
+A worker whose merge waits behind one it conflicts with gets a `rebase` line at the next poll.
 Limits, each `TEAMWORK_<NAME>_SECONDS`: a team run with no CPU for STUCK ({stuck}) prints `stuck`, a `run-criteria.py` run past SLOW ({slow}) `slow`, a worker's turn at a shared
 resource past TURN ({turn}) `overlong`, a worker
 whose every task waits on the owner for CLOSE_WAIT ({close_wait}) `close`, and a report or event waits up to BATCH ({batch}) so changes inside it share one `changed` line.
@@ -101,6 +102,8 @@ def main(options):
                     elif data is not None:
                         lines = rules.worker_gaps(me, data, time.monotonic(), time.time(), waited, read_of, above, first, limits)
                         first = False
+                        # read at each poll, since a merge that joins the queue changes no record
+                        lines += landing.clash_lines(me["name"])
                 except Exception as e:
                     report(e)
                 for line in lines or []:  # a failed read (None) keeps what was shown, so the next poll repeats nothing
