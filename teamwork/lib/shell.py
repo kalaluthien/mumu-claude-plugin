@@ -243,6 +243,17 @@ def send(pid, number):
     return True
 
 
+def alive(pid):
+    """Whether PID runs, also as a process this one may not signal."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        pass
+    return True
+
+
 def run_json(*argv):
     """The command's parsed JSON output, or None when it fails or is missing, such as a tool outside the host it needs; a RuntimeError when it hangs."""
     try:

@@ -16,20 +16,25 @@ commands that fail while a flag file exists, and print `ok <case>` or `fail <cas
 - `sub-folder question`: the heartbeat of a manager at the repository root prints one `answer`, `feed` and `route` line each for tasks filed in a sub-folder, owner question included, and no `superseded twice` line, as `decide` refuses a second supersede,
   though the folder's own manager watches a worker, and no `route` line for a sub-folder task held by that manager's worker or by a tab of its workspace, but one for a root task its worker holds; the folder's manager prints its own tasks' lines, a `route` line for one held outside its workspace included, and none of the root's, its idle worker holding a root task;
 - `folder rebalance`: of two tasks that each wait on another only for a file both change, one pair at the root and one in a sub-folder, the sub-folder's manager prints a `rebalance` line for its own alone, the root's manager for both, and a worker's queue of waiting tasks names the sub-folder's alone to that manager;
+- `session-killed`: a heartbeat whose `claude` is killed ends by itself, and one that may not signal its living `claude` polls on (`session-unsignalled`);
 
 Each group of cases runs at once in a sandbox of its own, a process each, so the longest group alone sets the wall time; then it prints `PASS` or `FAIL`, each failing group's last lines and `FAIL <group>` before it.
 
-usage: replay-heartbeat-failures.py [--case <group>]   (a group: host, start-role, manager-gone, sub-folder)"""
+usage: replay-heartbeat-failures.py [--case <group>]   (a group: host, start-role, manager-gone, sub-folder, session-killed)"""
 import json
 import os
 import pathlib
+import shlex
 import shutil
+import signal
+import subprocess
 import sys
 import time
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "lib"))
 import replay_probe  # noqa: E402
+import shell  # noqa: E402
 
 USE_BOARD = ROOT / "skills" / "kick-off" / "scripts" / "use-board.py"
 POLLS = 2000  # far more than the cases take, also on a loaded machine where one ran past 400, so the monitor still polls when a case ends
@@ -255,8 +260,39 @@ def sub_folder(cases):
         cases.step("folder rebalance", above[-3:] == [1, 1, 0] and below[-3:] == [0, 1, 1], {"keys": keys[-3:], "root": above[-3:], "the folder's manager": below[-3:]})
 
 
+def session_killed(cases):
+    """The monitor in a process group of its own, as Claude Code starts it, outlives a kill of its `claude` alone unless it looks for it."""
+    with replay_probe.scratch("heartbeat-killed-") as work:
+        sandbox, pid = replay_probe.Sandbox(work, [MANAGER, WORKER]), work / "pid"
+        own_group = "import os, sys; os.setpgid(0, 0); os.execv(sys.argv[1], sys.argv[1:])"
+        monitor = shlex.join([sys.executable, "-c", own_group, sys.executable, str(replay_probe.MONITOR), "--polls", str(POLLS)])
+        claude = sandbox.start(["/bin/sh", "-c", "exit"], work / "stand-in.log")  # makes the stand-in
+        claude.wait()
+        claude = replay_probe.Group([str(work / "stand-in" / "claude"), "-c", f"{monitor} & echo $! > {pid}; wait"], cwd=sandbox.repository,
+                                    env={**sandbox.environment, "HERDR_PANE_ID": "w1:p1", "TEAMWORK_MONITOR_POLL": "0.1"}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        lists = lambda: sandbox.herdr_calls().count(["agent", "list"])
+        end = time.monotonic() + 30
+        while lists() < 4 and time.monotonic() < end:
+            time.sleep(0.05)
+        polled, beat = lists() >= 4, int(pid.read_text())
+        os.kill(claude.pid, signal.SIGKILL)
+        claude.wait()
+        end = time.monotonic() + 10
+        while shell.send(beat, 0) and time.monotonic() < end:
+            time.sleep(0.05)
+        stayed = shell.send(beat, signal.SIGKILL)
+        cases.step("session-killed", polled and not stayed, f"polled before the kill: {polled}; still running 10 s after it: {stayed}")
+        if shutil.which("sandbox-exec"):
+            began = lists()
+            wall = '(version 1)(allow default)(deny signal)(allow process-exec (with no-sandbox) (literal "/bin/ps"))'
+            barred = shlex.join(["sandbox-exec", "-p", wall, sys.executable, str(replay_probe.MONITOR), "--polls", "3"])
+            subprocess.run([str(work / "stand-in" / "claude"), "-c", f"{barred}; true"], cwd=sandbox.repository, timeout=60,
+                           env={**sandbox.environment, "HERDR_PANE_ID": "w1:p1", "TEAMWORK_MONITOR_POLL": "0.1"}, stdout=subprocess.DEVNULL)
+            cases.step("session-unsignalled", lists() - began >= 3, f"{lists() - began} lists in 3 polls")
+
+
 GROUPS = {"host": host, "start-role": start_role, "manager-gone": manager_gone,
-          "sub-folder": sub_folder}
+          "sub-folder": sub_folder, "session-killed": session_killed}
 
 
 def main(args):

@@ -37,6 +37,7 @@ CALLS = {
     "skills/kick-off/scripts/use-session.py": [["start", "name", ".", "worker name", "--model", "m", "--effort", "low", "--allow", "Bash", "--steer", "key"],
                                                ["close", "name", "--force", "--remove-worktree"], ["list", "--me"], ["answer", "name", "1"], ["rename", "name"],
                                                ["tell", "name", "body"], ["steer", "key"], ["pane"], ["remote"]],
+    "skills/kick-off/scripts/try-session.py": [["open", "--plugin", "folder", "--minutes", "1"], ["run", "folder", "command"], ["end", "folder"]],
 }
 
 

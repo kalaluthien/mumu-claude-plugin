@@ -2,7 +2,7 @@
 # /// script
 # requires-python = ">=3.14"
 # ///
-"""Print one line per action the team session's board and sessions call for, each once, polling until killed, or until `--polls` polls when given.
+"""Print one line per action the team session's board and sessions call for, each once, polling until its session is gone or `--polls` polls pass.
 
 usage: print-team-gaps.py [--polls <n>]
 
@@ -18,6 +18,7 @@ import sys
 import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "lib"))
+import agent  # noqa: E402
 import board  # noqa: E402
 import landing  # noqa: E402
 import model  # noqa: E402
@@ -45,7 +46,12 @@ def main(options):
         if message not in errors:
             errors.add(message)
             print(message, flush=True)
-    while polls is None or polls > 0:
+    try:
+        claude = agent.nearest()[0]  # a killed session ends no monitor of its own
+    except Exception as e:
+        report(e)
+        claude = None
+    while (polls is None or polls > 0) and (claude is None or shell.alive(claude)):
         polls = polls and polls - 1
         if fresh:  # a team with no worker is waited out here; the next worker's first read shows every open gap
             waited, read_of, fed, readings, data, read_at, signal, awake, fresh = set(), {}, set(), {}, None, 0.0, 0, False, False
