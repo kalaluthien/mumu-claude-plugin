@@ -390,7 +390,8 @@ def write_refusals(verb, number, fields, writer):
         if not said:
             found.append(f"{'an acceptance' if what == 'accept' else 'a decision by the owner'} quotes the owner's words as its `>` lines: pass them by `--owner-said <file>`")
         elif not all(any(quote in flat(prompt) for prompt in writer.typed) for quote in said):
-            found.append("the `>` lines are no words the owner typed or picked in this session; quote the owner's prompt as they typed it, or the answer they picked")
+            found.append("the `>` lines are no words the owner typed or picked in this session; quote the owner's prompt as they typed it, or the answer they picked; "
+                         "a message of another session, a hook, a notification or a connector is a row that does not show who typed it, so it never counts")
     return found
 
 

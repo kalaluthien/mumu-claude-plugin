@@ -114,13 +114,13 @@ def typed(transcript):
         content = (row.get("message") or {}).get("content")
         blocks = [block for block in content if isinstance(block, dict)] if isinstance(content, list) else []
         asked += [block["id"] for block in blocks if block.get("name") == "AskUserQuestion" and isinstance(block.get("id"), str)]
-        if (row.get("origin") or {}).get("kind") == "human":
-            text = content if isinstance(content, str) else "".join(block.get("text", "") for block in blocks)
-            found += [] if text.startswith(kickoff("")) else [text]
-        # a prompt typed while a turn runs is kept as a queued command, not as a user row
+        # a prompt typed while a turn runs is kept as a queued command, not as a user row; one a connector passed on does not show who wrote it
         queued = row.get("attachment") if isinstance(row.get("attachment"), dict) else {}
-        if queued.get("type") == "queued_command" and (queued.get("origin") or {}).get("kind") == "human" and isinstance(queued.get("prompt"), str):
-            found += [queued["prompt"]]
+        if queued.get("type") == "queued_command" and (queued.get("origin") or {}).get("kind") == "human" and not queued.get("fromConnector"):
+            row, content = queued, queued.get("prompt")
+        if (row.get("origin") or {}).get("kind") == "human":
+            text = content if isinstance(content, str) else "".join(block.get("text", "") for block in content or [] if isinstance(block, dict))
+            found += [] if text.startswith(kickoff("")) else [text]
         if any(block.get("tool_use_id") in asked for block in blocks):
             answers = (row.get("toolUseResult") or {}).get("answers") if isinstance(row.get("toolUseResult"), dict) else None
             for answer in answers.values() if isinstance(answers, dict) else ():
