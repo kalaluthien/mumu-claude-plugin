@@ -28,7 +28,7 @@ usage: replay-local-landing.py [--case <name>]   (no argument: every one in turn
 - closed: `find <task>...` lists each open change citing one of the tasks by its title, else its body's first task url, and none by a later mention, nor an abandoned one; an `abandon` with no reason and an unknown verb print the usage, exit 2 and change nothing; another worker's `abandon` of a change, and its own worker's with a blank reason, exit 1 and leave it open, its own worker's closes it unmerged with its reason, trimmed, the branch's tip and the time, and a second close and a merge of it are then refused, the base as it was
 - strategy: in a worktree whose change is an eight-line `tool.py`, an untracked nested repository and a broken link count no lines, so `use-landing.py strategy` prints the code playbook
   at its small-change tier, `mid`, `medium`, under its 10 lines, and an unreadable untracked file counts as too many, so it prints the full tier, `mid`, `high`
-- fix-count: across the changes of one task, an abandoned one included, a `fix` from the third judged head on prints a `BLOCKED due` line naming that task, a head kept twice or on two changes counting once, a change citing two tasks counting for each, and no other verdict nor a task with two does;
+- fix-count: across the changes of one task, an abandoned one included, a `fix` from the judged head `FIX_VERDICTS` counts on prints a `BLOCKED due` line naming that task, a head kept twice or on two changes counting once, a change citing two tasks counting for each, and no other verdict nor a task with two does;
 - approved: a merge of a head no judge approved, or one sent back by `fix`, exits 1 and moves nothing, as a `--change` with no number or head exits 2;
   after an `approve` and a fix `use-landing.py verdict --since` calls `judge again`, the tip is refused, a verdict on the head the tip moved past is refused, and the
   approved head, named by a short sha, lands without the fix; a document fix it calls `merge` carries the approval to the tip, a rewritten tip is refused,
@@ -378,17 +378,19 @@ def case_closed(work):
 def case_strategy(work):
     sandbox = setup(work, remote=False)
     tree = pathlib.Path(script(sandbox, LANDING, "add", "probe-worker", "main", check=True).stdout.strip())
-    commit_in(sandbox, tree, "tool.py", "print(1)\n" * 8, "tool")
+    tier = re.search(r"\*\*Judge tier\*\*: `(\w+)`, `(\w+)`(?:; under (\d+) changed lines, `(\w+)`, `(\w+)`)?", (SCRIPTS.parent / "references/check/code.md").read_text())
+    whole = tier.group(1, 2)
+    commit_in(sandbox, tree, "tool.py", "print(1)\n" * (int(tier[3] or 2) - 1), "tool")  # the largest change still under the line's number
     sandbox.init(tree / "lib" / "nested")
     (tree / "gone").symlink_to(work / "missing")
     locked = tree / "locked.py"
-    for tier in ("medium", "high"):
-        if tier == "high":
+    for large, (name, effort) in enumerate((tier.group(4, 5) if tier[3] else whole, whole)):
+        if large:
             replay_probe.write_text(tree, locked.name, "print(2)\n").chmod(0)
         run = script(sandbox, LANDING, "strategy", cwd=tree)
-        if run.returncode or "Strategy: check/code.md." not in run.stdout or f"start the judge at `mid` (`{policy.TIERS['mid']}`), `{tier}`." not in run.stdout:
+        if run.returncode or "Strategy: check/code.md." not in run.stdout or f"start the judge at `{name}` (`{policy.TIERS[name]}`), `{effort}`." not in run.stdout:
             locked.unlink(missing_ok=True)
-            return replay_probe.fail(f"the pick at the {tier} tier exited {run.returncode}: {run.stdout}{run.stderr}")
+            return replay_probe.fail(f"the pick at `{name}`, `{effort}` exited {run.returncode}: {run.stdout}{run.stderr}")
     locked.unlink()
     return 0
 
@@ -545,13 +547,13 @@ def case_fix_count(work):
         if round_ == 4:  # a closed change's verdicts still count
             script(sandbox, LANDING, "abandon", "1", "refiled", cwd=tree, claude=["--name", "probe-worker"], check=True)
     due = [[line for line in out.splitlines() if line.startswith("BLOCKED due")] for out in said]
-    asked = [[f"BLOCKED due: a judge returned fix {count} times on #7; ask your manager by BLOCKED:"] for count in (3, 4)]
-    if due != [[], [], [], [], [], [], asked[0], [], asked[1]]:
+    counts = ((7, 1), (8, 1), (7, 2), (7, 2), (8, 2), None, (7, 3), None, (7, 4))  # each round's task and its `fix` heads so far; `form` asks for no fix
+    if due != [[f"BLOCKED due: a judge returned fix {of[1]} times on #{of[0]}; ask your manager by BLOCKED:"] if of and of[1] >= policy.FIX_VERDICTS else [] for of in counts]:
         return replay_probe.fail(f"the BLOCKED due lines of each verdict were {due}")
     # a change citing two tasks counts for each, and a head one of them already counts, on another of its changes, counts once
     script(sandbox, LANDING, "change", sibling(sandbox, tree, 3), "Joint part (task 7) (task 8)", sandbox.work / "body.md", cwd=tree, check=True)
     joint = sorted(line for line in judge(sandbox, tree, "4", "code-fault").stdout.splitlines() if line.startswith("BLOCKED due"))
-    if joint != [f"BLOCKED due: a judge returned fix {count} times on #{task}; ask your manager by BLOCKED:" for count, task in ((3, 8), (4, 7))]:
+    if joint != [f"BLOCKED due: a judge returned fix {count} times on #{task}; ask your manager by BLOCKED:" for count, task in ((3, 8), (4, 7)) if count >= policy.FIX_VERDICTS]:
         return replay_probe.fail(f"the BLOCKED due lines of a change citing two tasks were {joint}")
     return 0
 

@@ -24,7 +24,7 @@ const $ = {
   clock: { after: () => ({ cancel: () => undefined }) },
   process: {
     run: async (argv: string[], options: { cwd?: string } = {}) => {
-      if (argv[0].endsWith('use-session.py')) return { exitCode: 0, stdout: 'probe-manager\n', stderr: '' }
+      if (argv[1] === 'name') return { exitCode: 0, stdout: 'probe-manager\n', stderr: '' }
       reads.push(options.cwd ?? '')
       return { exitCode: 0, stdout: '{"shape":3,"counts":[],"rows":[]}', stderr: '' }
     },

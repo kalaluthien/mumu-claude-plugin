@@ -18,7 +18,7 @@ usage: replay-hook-guards.py
 - cd-named: a worker's `cd $NAME` passes when one plain `NAME=<absolute path>` statement of its command names a folder elsewhere or a worktree git lists, and is denied when it
   leads into the live checkout, by a link or a `..` too, or into an unlisted folder among the worktrees, or when the variable is unset, relative, set twice or for one command, or set from a variable or a substitution
 - quotes: a call with no command, a null one or a command of 30000 quotes, and a command with an escaped quote inside quotes, or any of fifty generated from quotes, escapes, heredocs and joiners, ends 0 with nothing on stderr, never raises or hangs
-- order: a session whose name ends in no role gets no answer and no `ps` run, by the hook or by `use-session.py list --me`, while the worker's own run does call `ps`
+- order: a session whose name ends in no role gets no answer and no `ps` run, by the hook or by its `name` verb, while the worker's own run does call `ps`
 - claims: a worker and a manager are told to check a claim as a peer's message, a subagent's report or a person's prompt arrives and as a foreground subagent's result comes back,
   and as a notice carries a monitor's event or an agent's result, while any other notice, a monitor's bracketed status line included, a subagent only launched, a result of another shape and a session with no role add nothing;
   a plain Bash call looks no session up, and a `herdr` that hangs ends a prompt's call within seconds with no error and a guarded call later with one
@@ -43,7 +43,6 @@ import replay_probe  # noqa: E402
 PLUGIN = pathlib.Path(__file__).resolve().parents[2]
 ROUTE = PLUGIN / "hooks" / "route-event.py"
 USE_BOARD = PLUGIN / "skills" / "kick-off" / "scripts" / "use-board.py"
-USE_SESSION = PLUGIN / "skills" / "kick-off" / "scripts" / "use-session.py"
 WRITES = ("cat <<EOF | sh\ngh issue create\nEOF", "gh api repos/o/r/sub_issues -f a=b", "gh api repos/o/r/dependencies -f a=b", "bash /dev/stdin <<< 'gh issue create'", "echo hi; eval \"gh\" issue create", "bash -lc 'gh issue create'", "bash --command='gh issue create'", "pwsh -Command \"gh issue create\"", "eval -- gh issue create", "gh --paginate issue create", "gh api --input f.json repos/o/r/issues",
           "gh api -H 'A: b' repos/o/r/issues -f body=x", "gh api repos/o/r/issues -X PATCH", "gh api repos/o/r/issues -XDELETE", "gh api repos/o/r/issues --method PUT", "gh api graphql --raw-field query='mutation{createIssue{id}}'",
           "echo 'gh issue create' | env sh -s", "sudo -u me gh issue create", "gh issue \"create\" -t x", "\"gh\" \"issue\" \"create\" -t x", "gh api repos/o/r/issues -X \"POST\"", "gh api repos/o/r/issues --method \"POST\"", "gh api repos/o/r/issues \"-f\" body=x",
@@ -164,7 +163,7 @@ def order(sandbox, work):
         hook, status, error = ask(sandbox, "gh issue create -t x", work)
         asked = bool(log.read_text().strip())
         log.write_text("")
-        listed = sandbox.python(USE_SESSION, "list", "--me", pane="w1:p1", timeout=TIMEOUT)
+        listed = sandbox.python(ROUTE, "name", pane="w1:p1", timeout=TIMEOUT)
         outcomes.append((name, hook.get("permissionDecision"), asked, listed.stdout.strip(), bool(log.read_text().strip()), status or error))
     sandbox.herdr([replay_probe.agent("t-worker", 1)])
     (sandbox.bin / "ps").unlink()

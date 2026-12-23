@@ -22,6 +22,7 @@ import time
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "lib"))
 import replay_probe  # noqa: E402
 import agent  # noqa: E402
+import policy  # noqa: E402
 import shell  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
@@ -549,13 +550,14 @@ def lint_names_span(box):
 
 
 def lint_title_beside_body(box):
-    """`run-criteria.py lint` lints a title beside a body in one run: exit 0 on a clean pair, exit 1 with a `write:` line on a title past 40 characters;
+    """`run-criteria.py lint` lints a title beside a body in one run: exit 0 on a clean pair, exit 1 with a `write:` line on a title one character past the cap;
     a clean title alone still exits 0."""
     body = replay_probe.write_text(box.work, "clean.md", "## Goal\n\nThe device answers the probe it is sent.\n\nPath: caller: a probe; meets: probe.py; after: nothing.\n\n"
                                    "## Definition of done\n\n1. [check] **The device answers the probe it is sent**: `sh -c \"python3 probe.py && echo PASS || echo FAIL\"` "
                                    "prints `PASS`; on base `FAIL`; covers: `probe.py`\n")
     lint = lambda *argv: box.python(SCRIPTS / "run-criteria.py", "lint", *argv)
-    clean, long, alone = lint("--title", "Answer the probe a device is sent", body), lint("--title", "Answer every probe each device is sent by the team", body), lint("--title", "Answer the probe a device is sent")
+    title = ("Answer " + "probe " * policy.TITLE_CHARS)[:policy.TITLE_CHARS - 1] + "s"
+    clean, long, alone = lint("--title", title, body), lint("--title", title + "s", body), lint("--title", title)
     return (clean.returncode == 0 and not clean.stdout and long.returncode == 1 and "write: the title has" in long.stdout and alone.returncode == 0 and not alone.stdout), str((clean, long, alone))
 
 

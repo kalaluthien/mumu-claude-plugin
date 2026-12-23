@@ -35,7 +35,7 @@ async function openPane($: any, force = false) {
 
 // this session's name, read with its id, since Claude Code sets CLAUDE_CODE_SESSION_ID only in a tool's shell
 async function readName($: any) {
-  return $.process.run([`${$.plugin.root}/skills/kick-off/scripts/use-session.py`, 'list', '--me'], { env: { CLAUDE_CODE_SESSION_ID: await $.session.id() } })
+  return $.process.run([`${$.plugin.root}/hooks/route-event.py`, 'name'], { env: { CLAUDE_CODE_SESSION_ID: await $.session.id() } })
 }
 
 async function begin($: any) {

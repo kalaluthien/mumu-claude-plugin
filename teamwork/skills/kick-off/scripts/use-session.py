@@ -6,7 +6,7 @@
 
 usage: use-session.py start <name> <cwd> <kick-off arguments> --model <model> --effort <effort> [--allow <tool>]... [--steer <key>]...
 usage: use-session.py close <name> [--force] [--remove-worktree]
-usage: use-session.py list [--me]
+usage: use-session.py list
 usage: use-session.py answer <name> <choice>
 usage: use-session.py rename <name>
 usage: use-session.py tell <name> <text-file>
@@ -49,6 +49,7 @@ import session  # noqa: E402
 import shell  # noqa: E402
 import store  # noqa: E402
 
+shell.require_values()
 __doc__ = __doc__.format(MANAGER=", ".join(policy.MANAGER))
 FORMS = "`<task>-worker`, `<project>-manager` or `<manager>-next`"
 WORKER_KICKOFF = re.compile(r"worker \S+ manager \S+ git\+file://\S*/refs/teamwork-blackboard/(\S+/)?\d+(#comment-\d+)?")
@@ -304,10 +305,8 @@ def close(options):
         return subprocess.run([python, HERE / "use-landing.py", *(["--repository", str(root)] if root else []), "remove", name], cwd=pathlib.Path.home(), timeout=CLOSE_TIMEOUT).returncode
 
 
-def list_sessions(options):
-    listed, me = session.own()
-    if options.me:
-        return print(me["name"]) if me.get("name") else None
+def list_sessions(_options):
+    listed, _ = session.own()
     for each in (each for each in listed if each.get("name")):
         print(each["name"], each.get("pane_id", "-"), each.get("workspace_id", "-"), each.get("agent_status", "-"))
     if not listed:
@@ -434,6 +433,6 @@ def remote(_options):
 
 
 shell.command(__doc__, {"start": (start, "<name> <cwd> <kick-off-arguments> --model=! --effort=! --allow=* --steer=*"),
-                        "close": (close, "<name> --force --remove-worktree"), "list": (list_sessions, "--me"), "answer": (answer, "<name> <choice>"),
+                        "close": (close, "<name> --force --remove-worktree"), "list": (list_sessions, ""), "answer": (answer, "<name> <choice>"),
                         "rename": (rename, "<name>"), "tell": (tell, "<name> <text-file>"), "steer": (steer, "<key>..."), "policy": (show_policy, ""), "pane": (pane, ""), "remote": (remote, ""),
                         "history": (history, "<hand-off> --grep= --last=")}, types={"last": positive})

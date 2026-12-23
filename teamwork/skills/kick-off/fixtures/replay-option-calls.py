@@ -21,7 +21,7 @@ PLUGIN = "teamwork"
 UNKNOWN = ("--help", "--x")
 # the valid calls of each script, each word either a file the sandbox holds (`body`, `diff`) or a name; an option goes in at every position
 CALLS = {
-    "hooks/route-event.py": [["rows", "project", "--width", "80"], ["rows", "--nodes", "body", "--json"], ["watch", "true"]],
+    "hooks/route-event.py": [["rows", "project", "--width", "80"], ["rows", "--nodes", "body", "--json"], ["watch", "true"], ["name"]],
     "monitors/print-team-gaps.py": [["--polls", "1"]],
     "skills/kick-off/scripts/run-criteria.py": [["lint", "--title", "Add thing", "body"], ["base", "--ref", "main", "1"], ["since", "main", "body"]],
     "skills/kick-off/scripts/use-board.py": [
@@ -35,7 +35,7 @@ CALLS = {
                                                ["verdict", "document", "--change", "1", "--head", "abc", "--base", "abc"], ["verdict", "--since", "abc", "--change", "1"],
                                                ["merge", "1", "abc"], ["queue"], ["abandon", "1", "reason"], ["accept", "1", "--owner-said", "said"], ["find", "1"], ["strategy", "--ref", "main", "--refactor", "file"], ["overlaps", "--ref", "main", "file"]],
     "skills/kick-off/scripts/use-session.py": [["start", "name", ".", "worker name", "--model", "m", "--effort", "low", "--allow", "Bash", "--steer", "key"],
-                                               ["close", "name", "--force", "--remove-worktree"], ["list", "--me"], ["answer", "name", "1"], ["rename", "name"],
+                                               ["close", "name", "--force", "--remove-worktree"], ["list"], ["answer", "name", "1"], ["rename", "name"],
                                                ["tell", "name", "body"], ["steer", "key"], ["pane"], ["remote"]],
     "skills/kick-off/scripts/try-session.py": [["open", "--plugin", "folder", "--minutes", "1"], ["run", "folder", "command"], ["end", "folder"]],
 }

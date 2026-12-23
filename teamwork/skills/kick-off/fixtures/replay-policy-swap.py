@@ -13,8 +13,9 @@ The policy is `lib/policy.py`, `references/policy.md` and the modules that file 
 - points: the hook sends a resumed worker to `policy.md`, a `rebalance` line of two tasks that change one file names it too, and `use-session.py policy` marks each value the owner set with the task that keeps their word
 - cues: under a whole policy the hook ends the block of a stopping worker by `GO_ON` and a prompt that brings a claim by `CLAIMS`
 - broken: with `lib/policy.py` empty, short of one value, holding a syntax error or gone, the hook still denies a worker's `cd` into the live checkout and a GitHub issue write, holds a worker that stops, on a question too, to its open task, and runs a background wait loop
-- lacking: with one value gone a command refuses naming it and calls no herdr
+- lacking: with one value gone a command refuses naming it and calls no herdr; so does each whose usage text holds a value that is gone, in one line
 - core-alone: with every prose module removed, the protocol, playbooks, adapters and scripts still name the same operations
+- ignored: a file git ignores counts as no core file, and one git would add does
 - untouched: every core file of the copy is the plugin's own"""
 import ast
 import json
@@ -41,8 +42,23 @@ REFUSED = {"text scan": CHECK.format("grep PASS probe.txt"), "early-exiting grep
 
 
 def core_files(plugin):
-    names = [str(path.relative_to(plugin)) for path in sorted(plugin.rglob("*")) if path.is_file() and not {"fixtures", "__pycache__"} & set(path.parts)]
+    """What each core file of PLUGIN holds, by name: those git tracks or would add, since Claude Code writes ignored ones beside them, or in a copy with no git all."""
+    asked = replay_probe.sh("git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", cwd=plugin, environment=None, check=False)
+    paths = [plugin / name for name in asked.stdout.split("\0") if name] if not asked.returncode else plugin.rglob("*")
+    names = [str(path.relative_to(plugin)) for path in sorted(set(paths)) if path.is_file() and not {"fixtures", "__pycache__"} & set(path.relative_to(plugin).parts)]
     return {name: (plugin / name).read_bytes() for name in names if not name.startswith(MODULES) and name != "lib/replay_probe.py"}
+
+
+def ignored_case(cases, folder, core):
+    """A file git ignores that names a model is no core file, and one git would add is."""
+    folder.mkdir()
+    replay_probe.sh("git", "init", "-q", cwd=folder, environment=None)
+    for name in ("ignored", "new"):
+        (folder / name).mkdir()
+        replay_probe.write_text(folder / name, "notes.md", "model-x\n")
+    replay_probe.write_text(folder, ".gitignore", "ignored/\n")
+    found = sorted(core_files(folder))
+    cases.step("ignored", core and found == [".gitignore", "new/notes.md"], found)
 
 
 def names_case(cases, core, shell):
@@ -206,6 +222,11 @@ def broken_case(cases, swap, policy):
     lacking = swap.use("use-session.py", "start", "new-manager", swap.box.repository, "new", "--model", "other", "--effort", "low")
     cases.step("lacking", lacking.returncode == 1 and "holds no COMPACT_WINDOW" in lacking.stderr and not swap.box.herdr_calls(), [lacking.stderr, swap.box.herdr_calls()])
 
+    values.write_text(re.sub(r"^(?:MANAGER|TITLE_CHARS|LIMITS|FIX_VERDICTS|CHECK_SECONDS) = .*$", "", held, flags=re.M))  # each stands in a usage text
+    told = [swap.box.python(swap.plugin / path, *words) for path, *words in ((f"{SKILL}/scripts/use-session.py", "list"), (f"{SKILL}/scripts/use-board.py", "list"), (f"{SKILL}/scripts/use-landing.py", "queue"),
+                                                                            (f"{SKILL}/scripts/run-criteria.py", "lint"), ("monitors/print-team-gaps.py", "--polls", "1"))]
+    cases.step("lacking-usage", all(done.returncode == 1 and len(done.stderr.splitlines()) == 1 and "holds no MANAGER" in done.stderr for done in told), [done.stderr for done in told])
+
     swap.box.herdr([replay_probe.agent("probe-worker", 1)])
     tree = swap.box.worktree()
 
@@ -226,9 +247,10 @@ def broken_case(cases, swap, policy):
                   for command in (f"cd {swap.box.repository} && ls", "gh issue create -t x", "ls")]
         stopped = hook(**asks)
         looped = json.loads(hook(hook_event_name="PreToolUse", tool_name="Bash", tool_input={"command": wait, "run_in_background": True}))["hookSpecificOutput"]["updatedInput"]["command"]
+        named = swap.box.python(swap.plugin / "hooks/route-event.py", "name", pane="w1:p1").stdout
         ran = replay_probe.sh("bash", "-c", looped, cwd=tree, environment=swap.box.environment, check=False)
-        cases.step(f"broken {way}", denied == [True, True, False] and '"decision": "block"' in stopped and "#1 " in stopped and "You stopped on a question" in stopped and ran.stdout == "WAITED\n",
-                   [denied, stopped, ran.stdout, ran.stderr])
+        cases.step(f"broken {way}", denied == [True, True, False] and '"decision": "block"' in stopped and "#1 " in stopped and "You stopped on a question" in stopped and ran.stdout == "WAITED\n" and named == "probe-worker\n",
+                   [denied, stopped, ran.stdout, ran.stderr, named])
 
 
 def alone_case(cases, plugin):
@@ -256,11 +278,14 @@ def main(args):
     with replay_probe.scratch("policy-swap-") as work:
         plugin = work / "plugin"
         shutil.copytree(PLUGIN, plugin, ignore=shutil.ignore_patterns("__pycache__", "core-proofs"))
+        for name in core_files(plugin).keys() - core.keys():  # what git ignores stays out of the copy too
+            (plugin / name).unlink()
         swapped(plugin, OTHER)
         swap = Swap(work / "team", plugin)
         guards_case(cases, swap, *follows_case(cases, swap))
         broken_case(cases, swap, policy)
         alone_case(cases, plugin)
+        ignored_case(cases, work / "tracked", core)
         cases.step("untouched", core_files(plugin) == core, "a core file of the copy differs")
     return cases.finish()
 

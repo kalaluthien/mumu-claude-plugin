@@ -49,6 +49,7 @@ import rules  # noqa: E402
 import session  # noqa: E402
 import shell  # noqa: E402
 
+shell.require_values()
 __doc__ = __doc__.format(TITLE_CHARS=policy.TITLE_CHARS, SENTENCE_WORDS=policy.SENTENCE_WORDS, SENTENCE_BREAKS=policy.SENTENCE_BREAKS, SENTENCE_MIN_WORDS=policy.SENTENCE_MIN_WORDS)  # the caps the write path refuses by
 LINE_OPTIONS = {model.ASK: "--blocked", model.INFORM: "--reported", model.ANSWER: "--decision"}
 STOP = set("a an and as at be by for from in into is it its no not of on or the to with".split())

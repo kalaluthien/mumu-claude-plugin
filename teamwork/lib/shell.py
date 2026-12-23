@@ -61,20 +61,24 @@ POLICY = ("TIERS", "MANAGER", "COMPACT_WINDOW", "LIVE_WORKERS", "QUEUE", "LIMITS
           "TITLE_CHARS", "SENTENCE_WORDS", "SENTENCE_MIN_WORDS", "SENTENCE_BREAKS", "STEERING_WORDS", "EARLIER_DECISIONS", "CLAIMS", "GO_ON", "OWNER")
 
 
-def command(doc, verbs, args=None, types=None, needs=POLICY):
+def require_values():
+    """Exits 1 naming each value of POLICY that lib/policy.py lacks. A command that cannot work without them calls it as it loads, before its usage text takes one in."""
+    if lost := [name for name in POLICY if not hasattr(policy, name)]:
+        sys.exit(f"{pathlib.Path(sys.argv[0]).name}: lib/policy.py holds no {', '.join(lost)}: add each, since the commands read it")
+
+
+def command(doc, verbs, args=None, types=None):
     """Runs the verb ARGS name, its words parsed once by its spec into the values its function takes, and exits with what that returns.
     VERBS maps each verb, or None for a command with no verb, to `(function, spec)`; a spec word is `<name>` one word, `<name>?` one or none,
     `<name>...` any, `<name>+` one or more, `--flag` a switch, `--flag=` one value, `--flag=!` one required, `--flag=*` any count, `--flag=a|b` one of these (`--flag=a` the one),
     `--flag=?` a value or none. TYPES maps a name to the parser of its value, whose ValueError or LookupError refuses the call naming the word.
     `--repository <folder>` is read first as `enter` says. A call it cannot read prints the reason and DOC on stderr, exit 2; a verb another
-    command offers names that command; so does a policy file that lacks a name of NEEDS, exit 1; a `model.Refused` exits 2 and an OSError or LookupError 1, each in one line."""
+    command offers names that command; a `model.Refused` exits 2 and an OSError or LookupError 1, each in one line."""
     args = sys.argv[1:] if args is None else args
     if {"-h", "--help"} & set(args):
         print(doc)
         sys.exit(0)
     prog = pathlib.Path(sys.argv[0]).name
-    if lost := [name for name in needs if not hasattr(policy, name)]:
-        sys.exit(f"{prog}: lib/policy.py holds no {', '.join(lost)}: add each, since the commands read it")
     args = enter(args, doc)
     if None not in verbs and args and not args[0].startswith("-") and args[0] not in verbs:
         elsewhere = other_command(args[0])

@@ -8,10 +8,12 @@ usage: route-event.py
 usage: route-event.py watch <command>
 usage: route-event.py rows (<project> | --nodes <file>) [--json [--pane]] [--width <n>] [--repository <folder>]
 usage: route-event.py wait
+usage: route-event.py name
 
 With no verb it answers one hook event read as JSON on stdin. `watch` runs a background wait loop and ends its process group once its session's process,
 or a folder it runs in or names, is gone for GRACE seconds. `rows` prints the open tasks as text, or with `--json` the pane's rows, `--pane` adding the shape
-and counts; `--nodes` reads nodes from a file. `wait` prints `changed` at start and once per burst of board writes."""
+and counts; `--nodes` reads nodes from a file. `wait` prints `changed` at start and once per burst of board writes. `name` prints this session's
+name, or nothing for one without."""
 # kept watch as a seam: the hook itself wraps a background wait loop in this verb
 # kept --nodes as a seam: a replay feeds the pane's reads from a file of task nodes
 import json
@@ -367,6 +369,11 @@ def wait(_options):
             print("changed", flush=True)
 
 
+def name(_options):
+    if found := session.own()[1].get("name"):
+        print(found)
+
+
 def number(text):
     if not text.isdigit():
         raise ValueError("is no number")
@@ -376,5 +383,5 @@ def number(text):
 if __name__ == "__main__":
     if not sys.argv[1:]:
         sys.exit(hook())
-    shell.command(__doc__, {"watch": (watch, "<command>"), "rows": (rows, "<project>? --nodes= --json --pane --width="), "wait": (wait, "")},
-                  types={"width": number}, needs=())  # a session's wait loop and its pane go on past a broken policy file
+    shell.command(__doc__, {"watch": (watch, "<command>"), "rows": (rows, "<project>? --nodes= --json --pane --width="), "wait": (wait, ""), "name": (name, "")},
+                  types={"width": number})  # with no `require_values`, since a session's wait loop and its pane go on past a broken policy file

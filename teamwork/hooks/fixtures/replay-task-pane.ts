@@ -144,7 +144,7 @@ const $ = {
   process: {
     run: async (argv: string[]) => {
       if (argv[0] === 'git') return { exitCode: 0, stdout: '' }  // the start folder holds no board
-      if (argv[0].endsWith('use-session.py')) return { exitCode: 0, stdout: 'probe-manager\n' }
+      if (argv[1] === 'name') return { exitCode: 0, stdout: 'probe-manager\n' }
       reads++
       const stdout = listed(...argv.slice(2))  // after the verb `rows`
       if (!process.argv.includes('--stale')) return { exitCode: 0, stdout, stderr: '' }

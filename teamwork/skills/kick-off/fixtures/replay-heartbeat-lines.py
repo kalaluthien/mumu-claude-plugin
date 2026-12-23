@@ -38,6 +38,7 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "lib"))
+import policy  # noqa: E402
 import replay_probe  # noqa: E402
 
 SCRIPTS = ROOT / "skills" / "kick-off" / "scripts"
@@ -293,11 +294,11 @@ def parked_cases(team, cases):
     sharing = team.file("Probe a task sharing a file", holder="s-worker", depends=[free], text=covered)
     kept = team.file("Probe a task its worker keeps", holder="k-worker")
     first = team.file("Probe a first task", holder="o-worker")
-    queue = [team.file(f"Probe a queued task {place}", holder="q-worker", depends=[first]) for place in "abc"]
+    queue = [team.file(f"Probe a queued task {place}", holder="q-worker", depends=[first]) for place in range(policy.QUEUE)]
     waiting = team.file("Probe an unheld waiting task", depends=[first])
     asking = team.file("Probe an unheld asking task")
     team.use("comment", asking, "--blocked", "which way?", "--asks", "owner", "--option", "ok: this", "--option", "no: that")
-    for place in "abc":
+    for place in range(policy.QUEUE):
         team.file(f"Probe a started task {place}", holder="o-worker")
     agents = [replay_probe.agent(name, tab, status) for tab, (name, status) in enumerate((("k-worker", "idle"), ("o-worker", "working"), ("q-worker", "working"), ("s-worker", "working")), 2)]
 

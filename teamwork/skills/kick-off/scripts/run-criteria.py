@@ -63,6 +63,7 @@ import rules  # noqa: E402
 import shell  # noqa: E402
 import store  # noqa: E402
 
+shell.require_values()
 __doc__ = __doc__.format(CHECK_SECONDS=policy.CHECK_SECONDS, LIVE_RUNS=policy.LIVE_RUNS, SAME_FAILS=policy.SAME_FAILS)
 HEADER = f"{model.INFORM}: {model.CRITERIA_REPORT}"
 CELL = 160

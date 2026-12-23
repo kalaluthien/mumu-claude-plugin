@@ -58,6 +58,7 @@ import rules  # noqa: E402
 import session  # noqa: E402
 import shell  # noqa: E402
 
+shell.require_values()
 __doc__ = __doc__.format(FIX_VERDICTS=policy.FIX_VERDICTS)
 BLOCKING = ("code-fault", "failed-scenario", "not-run")
 LISTED = ("fixture-gap", "document", "form", "scope", "release", "other")

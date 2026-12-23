@@ -27,6 +27,7 @@ import rules  # noqa: E402
 import session  # noqa: E402
 import shell  # noqa: E402
 
+shell.require_values()
 __doc__ = __doc__.format(**policy.LIMITS)
 POLL = float(os.environ.get("TEAMWORK_MONITOR_POLL", 60))  # the sessions are read each poll, which costs no board read
 REFRESH = 900  # a change made outside the team sends no signal
