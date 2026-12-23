@@ -2,16 +2,15 @@
 # /// script
 # requires-python = ">=3.14"
 # ///
-"""Count what one record reads on a scratch git board of 60 tasks, since a count holds under any load. Print `ok <case>` or `fail <case>: <detail>` per case, then
-`PASS` or `FAIL`, and exit 1 on any failure:
-- `decide`, `hold`, `comment`: each reads the parts of a task it does not touch at most twice, once on the board before its record and once on the board after it;
-- `staged`: inside one change, the parent of a part is read right after each staged file: one filed, moved to another task, dropped by an edit, and a new task's own part,
-  also when the parents were read just before it;
-- `kept`: inside a change that staged nothing, and between two of its files, the parents are derived once however often they are asked;
-- `undone`: a change that raises after it staged a body leaves the parents as they were, and the next change does not see its files;
-- `after`: once a change landed, its parents are read, in this process and after another process's write.
+"""Count what one record reads on a scratch git board of 60 tasks, since a count, unlike a time, holds under any load, and print `ok` or `fail` per case, then `PASS` or `FAIL`.
 
-usage: replay-board-cost.py"""
+usage: replay-board-cost.py
+
+- `decide`, `hold`, `comment`: each reads the parts of a task it does not touch at most twice
+- `staged`: inside one change, a part's parent is read right after each staged file
+- `kept`: with nothing staged, the parents are derived once
+- `undone`: a change that raises leaves the parents as they were
+- `after`: a landed change's parents are read, another process's too"""
 import pathlib
 import sys
 
@@ -29,7 +28,6 @@ def seed():
         board.save(number, title=f"Probe {{number}}", labels=[], state="open", createdAt=shell.stamp(), closedAt=None, depends=[])
 board.STORE.write(seed)
 print("null")"""
-# runs the script its arguments name, counting how often the parts of the last task's body are read, and appends the count to the file named first
 COUNTED = f"""import atexit, runpy, sys, model
 read, count = model.parts, [0]
 def parts(text):

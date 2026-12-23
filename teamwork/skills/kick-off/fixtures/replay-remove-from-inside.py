@@ -2,20 +2,17 @@
 # /// script
 # requires-python = ">=3.14"
 # ///
-"""Check that `use-landing.py remove` never deletes the folder its caller stands in, in a scratch repository with no remote, and print `ok <case>` or `fail <case>: <what it saw>`
-per case, then `PASS remove from inside` or `FAIL remove from inside`; exit 1 on any failure:
-- `inside`: called from inside the worktree it removes, it removes nothing, exits 2 and prints a call that starts with `cd ~`, names the main checkout by `--repository`
-  and the script by its path;
-- `printed-call`: that printed call, run from the worktree, removes the worktree;
-- `subfolder`: called from a folder under the worktree, it removes nothing and exits 2;
-- `linked`: called from inside the worktree with `--repository` a symbolic link to the main checkout, it removes nothing and exits 2;
-- `live`: called while the worktree's session lives, it removes nothing and exits 2;
-- `outside`: called from the main checkout, it removes the worktree, and abandons the open change on the branch it deletes;
-- `close-first`: a worker closing itself from its worktree by `use-session.py close <name> --remove-worktree`, its branch holding an unmerged commit, is closed,
-  then its worktree and the branch kept in place, the close's line before the removal's in the log the detached close writes, and the task it held names it no more;
-- `close-timeout`: a close of a session still at work when its wait ends exits 1 and leaves the task it holds naming it.
+"""Check that `use-landing.py remove` never deletes the folder its caller stands in, and print `ok` or `fail` per case, then `PASS` or `FAIL`.
 
-usage: replay-remove-from-inside.py"""
+usage: replay-remove-from-inside.py
+
+- `inside`: from inside the worktree it removes nothing, exits 2 and prints the call that would
+- `printed-call`: that call, run from the worktree, removes it
+- `subfolder`, `linked`: so it is from a folder below, and with `--repository` a symbolic link
+- `live`: nor does it remove the worktree of a live session
+- `outside`: from the main checkout it removes the worktree and abandons the open change on its branch
+- `close-first`: a worker that closes itself with `--remove-worktree` is closed first; its unmerged branch and worktree stay, and its task names it no more
+- `close-timeout`: a close whose wait ends exits 1 and leaves the task's holder"""
 import pathlib
 import shlex
 import sys

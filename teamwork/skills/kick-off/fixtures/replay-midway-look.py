@@ -2,21 +2,21 @@
 # /// script
 # requires-python = ">=3.14"
 # ///
-"""Replay the look a worker takes midway through its work, on a scratch repository with a git board and landing and the fake herdr, the real heartbeat run as that worker
-with a limit of a few seconds, and print `ok <case>` or `fail <case>: <what it saw>` per case, then `PASS midway look` or `FAIL midway look`; exit 1 on any failure:
-- `early`: with the default limit of 3 hours no `midway` line comes; `due`: past the limit one line names the held task that waits on nothing, and not the one that waits on a task;
-- `once`: the line comes no second time inside the next limit, and again once that has passed with no look recorded;
-- `recorded`: `comment --reported "midway: pivot; <why>"` puts the next line off by a whole limit from the record, also for a heartbeat started after it;
-- `form`: a `midway` report that names none of go on, pivot, split and stop, or gives no reason, posts nothing, whether by `--reported` or `--text`;
-- `oldest`, `kept`: the limit runs from the hold of the oldest task, which a later holders record that still names the worker does not move; `other`: another session's look puts
-  nothing off, nor does a comment of another kind; `closed`: the worker's own look on a task closed since still does;
-- `waits`, `waits-parts`: no line for a task whose question is open, nor for one with no criterion of its own whose only open part another worker
-  holds or asks about, or has a part below that waits on a task (`deep`), and one again for a part nobody holds, or for a criterion of its own (`own`);
-- `running`: no line while the worker's transcript shows a background command running, and one once it ended; `landing`: none while a change of the worker's own, not another's, is approved, and one again once its text changed or after a later `fix`;
-- `news`: the manager's heartbeat prints a `feed` line for a pivot recorded on a part, and none for a `go on`, on a root either; `closing`: a split still comes when the part closes before the manager's next poll;
-- `stop`: a recorded stop reaches the manager and leaves the task open and held, and the worker's `BLOCKED:` gives the manager the `answer` line it then waits on.
+"""Replay the look a worker takes midway through its work, with a git board, the fake herdr and the real heartbeat at a limit of a few seconds, and print `ok` or `fail` per case, then `PASS` or `FAIL`.
 
-usage: replay-midway-look.py [--case <group>]   (a group: due, quiet, news)"""
+usage: replay-midway-look.py [--case <group>]   (a group: due, quiet, news)
+
+- `early`, `due`: no `midway` line before the limit, and one past it, naming the held task that waits on nothing
+- `once`: no second line inside the next limit, and one after it with no look recorded
+- `recorded`: a `midway:` report puts the next line off by a whole limit, for a new heartbeat too
+- `form`: a `midway` report with no known word or no reason posts nothing
+- `oldest`, `kept`: the limit runs from the hold of the oldest task, which a later holders record that still names the worker does not move
+- `other`, `closed`: another session's look or another kind of comment puts nothing off; the worker's own on a task closed since does
+- `waits`, `waits-parts`, `deep`, `own`: no line while the task, or its only open parts, wait on others; one for a part nobody holds or a criterion of its own
+- `running`: no line while a background command of the worker runs
+- `landing`: no line while its own change is approved, until the text changes or a `fix` follows
+- `news`, `closing`: the manager gets a `feed` line for a pivot or split on a part, also when the part closes at once, and none for a `go on`
+- `stop`: a recorded stop reaches the manager and leaves the task held"""
 import json
 import pathlib
 import sys
@@ -63,13 +63,11 @@ def lines(live, word="midway "):
 
 
 def within(live, count, seconds, word="midway "):
-    """The lines opening with WORD once COUNT of them came or SECONDS passed."""
     end = time.monotonic() + seconds
     live.until(lambda: len(lines(live, word)) >= count or time.monotonic() > end)
     return lines(live, word)
 
 
-# the line the rule gives W-WORKER at each number of seconds after the epoch argv[1], read from the board as it is
 ASKED = """import json, sys, board, model, rules
 me, start, limit = {"name": "w-worker"}, float(sys.argv[1]), float(sys.argv[2])
 data = board.heartbeat_read(me, False, "1970-01-01T00:00:00Z")
@@ -81,7 +79,6 @@ AN_HOUR = 3600  # a limit no write of a case comes near, so the clock of a loade
 
 
 def named(line):
-    """The tasks a `midway` LINE names; none for no line."""
     return sorted(line.split(":")[0].split()[1:]) if line else []
 
 

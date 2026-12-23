@@ -2,15 +2,11 @@
 # /// script
 # requires-python = ">=3.14"
 # ///
-"""Replay the team in varied scenarios, each in a scratch repository with a git board and the fake herdr `fake-herdr/herdr`, each run under a stand-in `claude` started
-as the session its pane holds; print `ok <scenario>` or `fail <scenario>: <the output that failed>` per scenario, then `PASS` or `FAIL`, and exit 1
-on any failure.
-
-With no scenario named, each runs at once as a call of its own, since each keeps its own scratch repository, and the longest alone sets the wall time; then it
-prints each failing scenario's last lines and `FAIL <scenario>`, then `PASS` or `FAIL`.
+"""Replay the team in scenarios, each with a git board, the fake herdr `fake-herdr/herdr` and a stand-in `claude` in a scratch repository, and print `ok` or `fail` per scenario, then `PASS` or `FAIL`.
 
 usage: replay-team-scenarios.py [--only <scenario>,...] [--verbose]
-`--verbose` also prints each run's output."""
+
+With no scenario named each runs at once as a call of its own. `--verbose` also prints each run's output."""
 import json
 import pathlib
 import re
@@ -53,7 +49,6 @@ def hook(box, pane, event, **options):
 
 
 def heartbeat(box, pane):
-    """The lines the monitor prints in PANE over two polls."""
     return run(box, [ROOT / "monitors" / "print-team-gaps.py", "--polls", "2"], pane, seconds=60, TEAMWORK_MONITOR_POLL="0.2")[1]
 
 
@@ -90,7 +85,7 @@ TEAM = (agent("teamwork-manager", 1, "idle"), agent("protocol-split-worker", 2, 
 
 
 def git_team(box):
-    """A manager with two workers on a git board: its start and heartbeat name the idle worker once, with what it holds, and the asking one by its `answer` line; a worker with an open goal is stopped once."""
+    """The manager's start and heartbeat name the idle worker once and the asking one by its `answer` line; a worker with an open goal is stopped once."""
     box.herdr(TEAM)
 
     def use(*argv):
@@ -123,7 +118,7 @@ def herdr_receiver(box, status_now, expect_code, expect):
 
 
 def tell_claude(box):
-    """A Claude receiver, idle or working, told by `use-session.py tell` with a text file or with a second argument that is no file: refused naming SendMessage, herdr asked only once for its list, so the refusal waits for no one and types nothing."""
+    """A `tell` to a Claude receiver is refused naming SendMessage, herdr asked only once, so the refusal waits for no one."""
     box.herdr([agent("protocol-split-worker", 1, "working"), agent("idle-worker", 2, "idle"), agent("busy-worker", 3, "working")])
     outs = []
     for name, before in (("idle-worker", "idle"), ("busy-worker", "working")):
@@ -151,8 +146,7 @@ def monitor_restart(box):
 
 
 def two_managers(box):
-    """Two managers of two projects in one workspace: neither is told to close the other, each is told to move to a workspace of its own,
-    and a successor misnamed is refused."""
+    """Two managers of two projects in one workspace: each is told to move to one of its own, neither to close the other, and a misnamed successor is refused."""
     box.herdr([*TEAM, agent("other-manager", 4, "idle"), agent("other-task-worker", 5, "idle")])
     outs = {pane: hook(box, pane, {"hook_event_name": "SessionStart", "session_id": ""}) for pane in ("w1:p1", "w1:p4")}
     ok = all([line.split(":")[0] for line in lines_about(output, other)] == ["shared workspace"] and f"`start` `{me}-next` with `succeed {me}`" in output for output, me, other in
@@ -162,8 +156,7 @@ def two_managers(box):
 
 
 def worker_placement(box):
-    """A worker started from a pane in another workspace lands in its manager's; one naming a manager not live
-    is refused with nothing opened, and no placement flag is taken."""
+    """A worker started from another workspace lands in its manager's; one naming a manager not live is refused, and no placement flag is taken."""
     box.route_task("light")
     box.herdr([*TEAM, agent("other-task-worker", 1, "idle", "w2")])
     before = workspaces(box)
@@ -179,8 +172,7 @@ def worker_placement(box):
 
 
 def worker_workspace(box):
-    """A name ending in one role whose kick-off arguments name another is refused with nothing opened, since a worker
-    read as a manager would get a workspace of its own outside its team."""
+    """A name ending in one role whose kick-off names another is refused, since a worker read as a manager would get a workspace outside its team."""
     box.herdr(TEAM)
     before, tabs_before = workspaces(box), tabs(box)
     refused = [start(box, "w1:p1", "stray-task-worker", "manager stray-task-worker"),
@@ -190,8 +182,7 @@ def worker_workspace(box):
 
 
 def role_names(box):
-    """A session starts only under a name ending in a role suffix, however long its stem; any other name is refused with the allowed forms
-    named and nothing opened, since the heartbeat lists a session by that suffix."""
+    """A session starts only under a name ending in a role suffix, since the heartbeat lists a session by it."""
     box.route_task("light")
     box.herdr([agent("teamwork-manager", 1, "idle", **recorded(box, "teamwork-manager")), *TEAM[1:]])
     long_stem = "x" * 40
@@ -207,8 +198,7 @@ def role_names(box):
 
 
 def manager_placement(box):
-    """A manager opens a workspace of its own; a successor joins its predecessor's workspace, or opens its own when another project's
-    manager shares that workspace."""
+    """A manager opens a workspace of its own; a successor joins its predecessor's, unless another project's manager shares that."""
     box.herdr([agent("teamwork-manager", 1, "idle", **recorded(box, "teamwork-manager")), *TEAM[1:],
                agent("crowded-manager", 1, "idle", "w3", **recorded(box, "crowded-manager")), agent("other-manager", 2, "idle", "w3")])
     outs = [start(box, "w1:p2", "fresh-manager", "fresh"),
@@ -222,8 +212,7 @@ def manager_placement(box):
 
 
 def succeed_twice(box):
-    """(the outputs, the two hand-off texts) of `teamwork-manager` succeeded twice from a board holding a task with an open owner question: first a manager whose
-    owner typed one sentence, then, as if renamed, a successor whose owner typed two more."""
+    """(the outputs, the two hand-off texts) of `teamwork-manager` succeeded twice, the owner having typed one sentence to the first manager and two more to its successor."""
     def use(*argv):
         return box.python(SCRIPTS / "use-board.py", *argv, pane="w1:p1").stdout.strip()
     number = use("file", "--title", "Probe the hand-off task", "--body", replay_probe.write_text(box.work, "body.md", "Probe the hand-off.\n")).rsplit("/", 1)[1]
@@ -238,8 +227,7 @@ def succeed_twice(box):
 
 
 def succession_handoff(box):
-    """A successor started by the script names a hand-off file in its output and kick-off; it opens with a summary naming the open task, its owner question
-    and the live workers, then the predecessor's transcript, and on the second succession the transcript that predecessor succeeded from below it."""
+    """The hand-off opens with the open task, its owner question and the live workers, then the predecessor's transcript and those before it."""
     number, outs, texts = succeed_twice(box)
     paths = [str(next((box.config / "projects").glob(f"*/{box.session(name)['CLAUDE_CODE_SESSION_ID']}.jsonl"))) for name in ("teamwork-manager-0", "teamwork-manager-1")]
     summary, _, deeper = texts[1].partition("## Transcripts")
@@ -250,8 +238,7 @@ def succession_handoff(box):
 
 
 def succession_history(box):
-    """`use-session.py history` on the latest hand-off finds an owner sentence present only in the predecessor's transcript, and one only in the transcript it
-    succeeded from, neither in the hand-off itself; `--last 1` prints only the newest owner message."""
+    """`history` finds an owner sentence of each earlier transcript, none in the hand-off itself; `--last 1` prints only the newest."""
     _, outs, texts = succeed_twice(box)
     handoff = re.search(r"hand-off: (\S+\.md)", outs[1][1])
     if not handoff:
@@ -265,7 +252,7 @@ def succession_history(box):
 
 
 def succession_refused(box):
-    """A successor of a manager herdr gives no session id, or one whose transcript is missing, is refused naming the missing field, with no tab opened."""
+    """A successor of a manager with no session id or no transcript is refused naming the missing field, with no tab opened."""
     outs = []
     for more, why in (({}, "no session id"), ({"agent_session": {"value": "no-such-session"}}, "has no transcript")):
         box.herdr([agent("teamwork-manager", 1, "idle", **more), *TEAM[1:]])
@@ -291,7 +278,7 @@ BOX = "─" * 20 + " teamwork-manager ─\n❯ {draft}\n" + "─" * 40 + "\n  --
 
 
 def rename(box, session_id, seconds=60, variables=(), **more):
-    """`use-session.py rename` run by the manager in w9:p1, with the environment VARIABLES, whose /rename the fake herdr records in the sandbox's transcript, as Claude Code does."""
+    """`use-session.py rename` run by the manager in w9:p1, whose /rename the fake herdr records in the sandbox's transcript, as Claude Code does."""
     box.herdr([agent("teamwork-manager", 1, "idle", "w9", agent_session={"value": session_id}, **more)])
     return run(box, [RENAME, "rename", "renamed-manager"], "w9:p1", seconds=seconds, CLAUDE_CODE_SESSION_ID=session_id, **dict(variables))
 
@@ -303,15 +290,14 @@ def hinted_rename(box):
 
 
 def kept_draft(box):
-    """A session whose prompt box holds an unsent draft is sent no `/rename`: the script says why it did not rename, and the draft stays."""
+    """A session whose prompt box holds an unsent draft is sent no `/rename`, and the draft stays."""
     code, out = rename(box, "draft-id", variables={"TEAMWORK_RENAME_SESSION_DRAFT_WAIT": "2"}, screen=BOX.format(draft="half a sentence"))
     typed = (box.config / "projects").exists()  # the fake herdr writes a transcript only for a typed `/rename`
     return code == 1 and out.startswith("not renamed to renamed-manager: the prompt box holds an unsent draft") and not typed, out
 
 
 def draft_close(box):
-    """A session is typed `/exit`, --force or not, only once its prompt box reads empty, a late one too, and the dialog that raises is answered: a draft, shown,
-    scrolled or cut off by its pane, a dialog, a menu and a prompt it is blocked at get no key and are named, closing itself too, its refusal logged."""
+    """A session is typed `/exit`, --force or not, only once its prompt box reads empty, and the dialog that raises is answered; a draft, a dialog, a menu or a prompt gets no key and is named."""
     argv = [sys.executable, SCRIPTS / "use-session.py", "close", "draft-manager"]
 
     def screen(shown, status="idle", **fields):
@@ -323,7 +309,7 @@ def draft_close(box):
 
     def kept(shown, named, **fields):
         code, out = close(shown, "--force", **fields)
-        untouched = listed(box, "draft-manager").get("screen") == shown  # a key or `/exit` would change it
+        untouched = listed(box, "draft-manager").get("screen") == shown
         return code == 1 and named in out and untouched, out
 
     def closed(shown, **options):
@@ -356,8 +342,7 @@ def draft_close(box):
 
 
 def close_unread_board(box):
-    """A close, by the manager or by the worker itself, refuses while the board stops with an error, as after an older session's write a day after the move or with a
-    damaged store, and prints that error; `--force` still closes and keeps the worktree, passed by the manager or by the worker itself, and a close from no repository closes too."""
+    """A close refuses while the board cannot be read, and prints why; `--force` still closes and keeps the worktree, and a close from no repository closes too."""
     names = ("unread-worker", "outside-worker", "leaving-worker")
     seats = lambda: box.herdr([agent("probe-manager", 1), *(agent(name, 2 + at, screen=BOX.format(draft="")) for at, name in enumerate(names))])
     seats()
@@ -388,9 +373,7 @@ def close_unread_board(box):
 
 
 def close_broken_repository(box):
-    """A close, by the manager or by the worker itself, refuses while git cannot read the repository, printing git's own error, as does a start or
-    a call with `--repository`; from a folder in no repository, one that was removed or one with an empty `.git`, and by `--force`, it
-    still closes. So it goes where `.git` is a link to nothing or nobody may read it, and asking for the cause with no git on PATH raises nothing."""
+    """A close, a start and a call with `--repository` refuse while git cannot read the repository, printing git's own error; from a folder in no repository, or by `--force`, a close still closes."""
     names = ("asking-worker", "outside-worker", "gone-worker", "lost-worker", "barred-worker")
     box.herdr([agent("probe-manager", 1, **recorded(box, "probe-manager", "route the work")), *(agent(name, 2 + at, screen=BOX.format(draft="")) for at, name in enumerate(names))])
     board = [sys.executable, SCRIPTS / "use-board.py"]
@@ -434,9 +417,7 @@ def close_broken_repository(box):
 
 
 def heartbeat_start(box):
-    """A worker a heartbeat event set working before herdr read it ready, its pane showing no kick-off, is typed its kick-off once and called started; one whose pane already shows it is typed nothing; one read neither ready nor working, or blocked, is
-    called not ready; one that stays idle, or shows no status, after its kick-off is reported as typed, one already showing it that never starts as showing it; a working one that refuses it is not called started, and one that
-    leaves it in its box is sent Enter."""
+    """A worker a heartbeat event set working before herdr read it ready is called started and typed its kick-off once, or not at all when its pane shows it already; any other state is reported as it is, and a kick-off left in the box is sent Enter."""
     box.route_task("light")
     box.herdr(TEAM)
     code, out = run(box, [SCRIPTS / "use-session.py", "start", "heartbeat-worker", box.worktree("heartbeat-worker"), "worker heartbeat-worker manager teamwork-manager git+file:///tmp/board/.git/refs/teamwork-blackboard/teamwork/1",
@@ -468,8 +449,7 @@ def heartbeat_start(box):
 
 
 def startup_context(box):
-    """The SessionStart context of a worker at a fresh start, one whose board read fails included, names the kick-off skill and holds it off every
-    heartbeat line until its prompt arrives; on a resume, a compaction or a clear, with no source, or for a manager, it names the playbook."""
+    """A worker's fresh start names the kick-off skill and holds it off every heartbeat line until its prompt arrives; a resume, a compaction, a clear or a manager gets its playbook."""
     box.herdr(TEAM)
 
     def context(pane, source=None, **options):
@@ -483,7 +463,7 @@ def startup_context(box):
 
 
 def resumed_without_name(box):
-    """A session started as a worker and resumed without `--name` decides on the board as that worker, one that never started named does not, of the session starts only a compaction keeps a name recorded since the start, and a clear carries a resumed session's name, or the name a rename gave it, to its new id within that process only."""
+    """A worker resumed without `--name` decides as that worker, one never started named does not; a clear carries the name to its new id within that process only."""
     box.herdr(TEAM)
     session_id = "00000000-0000-4000-8000-000000000001"
     named, resumed = ({"claude": words, "CLAUDE_CODE_SESSION_ID": session_id} for words in (["--name", "restored-worker"], ["--resume", session_id]))
@@ -543,7 +523,7 @@ def resumed_without_name(box):
 
 
 def lint_names_span(box):
-    """`run-criteria.py lint` refuses a criterion whose prose span `rmctl probe` stands before `on base` as no scenario, exit 1."""
+    """A criterion whose prose span `rmctl probe` stands before `on base` is refused as no scenario."""
     body = ("## Goal\n\nThe device answers.\n\nPath: caller: a probe; meets: probe.py; after: nothing.\n\n## Definition of done\n\n"
             "1. [check] **The device answers the probe it is sent**: `sh -c \"python3 probe.py && echo PASS || echo FAIL\"` prints `PASS`; it drives `rmctl probe`; "
             "on base `FAIL`; covers: `probe.py`\n")
@@ -553,8 +533,7 @@ def lint_names_span(box):
 
 
 def lint_title_beside_body(box):
-    """`run-criteria.py lint` lints a title beside a body in one run: exit 0 on a clean pair, exit 1 with a `write:` line on a title one character past the cap;
-    a clean title alone still exits 0."""
+    """A title beside a body is linted in one run, and a clean title alone exits 0."""
     body = replay_probe.write_text(box.work, "clean.md", "## Goal\n\nThe device answers the probe it is sent.\n\nPath: caller: a probe; meets: probe.py; after: nothing.\n\n"
                                    "## Definition of done\n\n1. [check] **The device answers the probe it is sent**: `sh -c \"python3 probe.py && echo PASS || echo FAIL\"` "
                                    "prints `PASS`; on base `FAIL`; covers: `probe.py`\n")

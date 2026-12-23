@@ -2,20 +2,19 @@
 # /// script
 # requires-python = ">=3.14"
 # ///
-"""Replay the changes a worker's heartbeat wakes it for, on a scratch repository with a git board and the fake herdr, the real heartbeat run as that worker
-and the Stop hook as it, and print `ok <case>` or `fail <case>: <what it saw>` per case, then `PASS change wakes` or `FAIL change wakes`; exit 1 on any failure:
-- `names`: a manager's decision on a held task prints at once one `changed` line naming that record, its kind, author and line, and the `read --since` that reads past the one before;
-- `own`: a report the worker writes on its own task prints nothing, and the manager's next decision names only that decision, read past the worker's report;
-- `batch`: two reports by the manager inside one batch window print one `changed` line naming both, and none before the window ends;
-- `dropped`: the manager handing the task to another holder prints one line saying it no longer names the worker;
-- `default`: with no TEAMWORK_BATCH_SECONDS a report prints nothing for several polls, since the window is 300 seconds;
-- `since`: `use-board.py read <task> --since <k>`, `<k>` a number or a record's url, prints a header counting the records after `comment-<k>`, those records and neither
-  earlier ones nor the body; a malformed `<k>` or `--body` with `--since`, `--as` or `--full` is refused with exit 2, and a missing task exits 1 naming it;
-- `roles`: a plain `read --as worker` prints every record, and `--as judge` leaves out a question that `--as worker` shows;
-- `start`: SessionStart tells the worker which held task is open and which waits on its question to the owner;
-- `stop`: the Stop hook lets a worker stop whose one held task waits on its open question to the owner, and blocks one that also holds an open task with none, naming only that one.
+"""Replay the changes a worker's heartbeat wakes it for, with a git board, the fake herdr and the real heartbeat and Stop hook, and print `ok` or `fail` per case, then `PASS` or `FAIL`.
 
-usage: replay-change-wakes.py"""
+usage: replay-change-wakes.py
+
+- `names`: a decision on a held task prints one `changed` line naming that record, and the `read --since` for it
+- `own`: the worker's own report prints nothing, and the next line reads past it
+- `batch`: two reports inside one batch window print one line naming both, and none before the window ends
+- `dropped`: a task handed to another holder prints one line saying so
+- `default`: with the default window a report prints nothing for several polls
+- `since`: `read --since <k>` prints the records after `comment-<k>` alone; a malformed `<k>`, `--body` beside it or a missing task is refused
+- `roles`: `read --as judge` leaves out a question that `--as worker` shows
+- `start`: SessionStart tells which held task is open and which waits on the owner
+- `stop`: the Stop hook lets go a worker whose tasks all wait on the owner, and no other"""
 import re
 import sys
 import time
@@ -41,7 +40,7 @@ def main(args):
     cases = replay_probe.Cases("change wakes")
     with replay_probe.scratch("change-wakes-") as work:
         sandbox = replay_probe.Sandbox(work, [replay_probe.agent("w-manager", 1, "working"), replay_probe.agent("w-worker", 2, "working")])
-        (sandbox.repository / "x").mkdir()  # the scope folder each filed task names
+        (sandbox.repository / "x").mkdir()
 
         def run(pane, *argv):
             return sandbox.python(USE_BOARD, *argv, pane=pane)

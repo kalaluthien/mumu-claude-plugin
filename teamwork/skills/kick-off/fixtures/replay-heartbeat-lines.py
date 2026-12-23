@@ -2,34 +2,26 @@
 # /// script
 # requires-python = ">=3.14"
 # ///
-"""Replay the lines a manager's heartbeat once printed to no purpose, on a scratch repository with a git board and landing and the fake herdr, with the real heartbeat
-monitor run as the manager for a set number of polls, and print `ok <case>` or `fail <case>: <what it saw>` per case, then `PASS` or `FAIL`; exit 1 on any fail.
-Each case is a class of line found in past managers' transcripts (#1202):
-- idle-again, blocked-again: a worker that goes back to idle, or to the same prompt, after working is named again, since each return is news to the manager; a countdown or a footer hint that comes and goes in the prompt does not make it a new line
-- probe-quiet: a session with no `-worker` name, such as a worker's `probe-end-manager-49609`, gets no `idle` or `blocked` line
-- blocked-prompt, blocked-empty: a blocked pane names its prompt's choices; one showing an empty input under a banner gets no line
-- merged-later: a merged change is not named while its worker holds an open task, and the worker's `idle` line is named once
-- merged-nothing-open: a merged change is named once its worker holds nothing open, and then without an `idle` line beside it, on a blocked pane with no prompt too
-- unapproved: a merged change record with no approve verdict, as a hand-written one is, gets an `unapproved` line, the change use-landing merged none
-- accepted: `use-landing.py accept` by the manager, quoting words the owner typed in its session, ends that change's `unapproved` line and no other's; a worker, a session in no team,
-  invented or no words, or a change a judge approved or that never merged are refused, each naming why; the record keeps the words, who and when
-- idle-waits: no `idle` line for a worker whose tasks wait on an open task or on an answer, whose `answer` line is its line
-- idle-background: no `idle` line while the worker's transcript shows a background command still running
-- idle-moved: nor while it shows a command moved to the background after printing output, however it was moved, while output that only quotes the move's words starts nothing
-- idle-failed-call: a failed command, whose record holds its error as text, leaves its worker idle
-- idle-agent: no `idle` line while the transcript shows an agent started, or resumed by a message, and not ended, while one that ran in the foreground, whose result says completed, leaves its worker idle
-- idle-agent-waits: nor after the notice that the agent stopped to wait on its own background work, though it says completed, until its last notice, a message of its own or an hour, while a queue's removal of an old notice ends no resumed agent
-- idle-monitor: nor while it shows a monitor or a workflow started and not ended, an event of the monitor ending nothing, whatever its output quotes, while its expiry, time-out, stop, or its socket's close, refusal or oversized frame, or either's ending status, in a note listing several tasks or after another note too, leaves the worker idle
-- feed-steps: no `feed` line for a worker's `REPORTED: criteria at` or `REPORTED: task filed`
-- feed-own: no `feed` line for a report this manager posted through use-board.py
-- parked-task-silent: a task the owner parked, by `decide --by owner --holders owner`, gets no `route` line, no `idle` line naming it, and no `rebalance` line,
-  in a worker's queue, for the queue that waits on it, or for a file another task shares with it; each returns once the owner's word unparks it
-
-Each group of cases runs at once in a scratch repository of its own, a process each, and each heartbeat of `idle-monitor` in one of its own, so the longest
-alone sets the wall time; then it prints `PASS` or `FAIL`, each failing group's last lines and `FAIL <group>` before it.
+"""Replay the lines a manager's heartbeat once printed to no purpose, with a git board, the fake herdr and the real heartbeat for a set number of polls, and print `ok` or `fail` per case, then `PASS` or `FAIL`.
 
 usage: replay-heartbeat-lines.py [--verbose] [--case <group>]   (a group: prompts, landing, transcript, notices, feed, parked-task-silent)
-With a group, only its cases run, each printed. `--verbose` prints each use-board.py call and its output on stderr, running the groups one by one."""
+
+`--verbose` prints each use-board.py call on stderr and runs the groups one by one.
+- idle-again, blocked-again: a worker back to idle, or to the same prompt, is named again; a countdown or footer that changes is no new line
+- probe-quiet: a session with no `-worker` name gets no line
+- blocked-prompt, blocked-empty: a blocked pane names its prompt's choices; an empty input gets no line
+- merged-later: a merged change is not named while its worker holds an open task
+- merged-nothing-open: it is named once the worker holds none, with no `idle` line beside it
+- unapproved: a merged change with no approve verdict gets an `unapproved` line
+- accepted: `accept` by the manager with the owner's words ends that line alone; any other caller, words or change is refused
+- idle-waits: no `idle` line for a worker whose tasks wait on a task or an answer
+- idle-background, idle-moved: nor while a background command runs, however it was moved there; output that only quotes the move starts nothing
+- idle-failed-call: a failed command leaves its worker idle
+- idle-agent: no `idle` line while an agent started or resumed has not ended
+- idle-agent-waits: nor while an agent waits on its own background work, until its last notice, a message or an hour
+- idle-monitor: nor while a monitor or workflow has not ended, whatever its output quotes
+- feed-steps, feed-own: no `feed` line for a worker's routine report or the manager's own
+- parked-task-silent: a task the owner parked gets no `route`, `idle` or `rebalance` line until the owner unparks it"""
 import concurrent.futures
 import json
 import pathlib
@@ -64,7 +56,6 @@ class Team:
         return done.stdout.strip()
 
     def owner_holds(self, task, holders, said):
-        """The owner's word SAID, typed in the manager's session, setting TASK's holders to HOLDERS."""
         owner, words = self.sandbox.decider("owner", said, manager="x-manager")
         done = self.sandbox.python(SCRIPTS / "use-board.py", "decide", task, "--decision", "set who holds this task", "--holders", holders, *words, pane="w1:p1", **owner)
         if done.returncode:
@@ -78,11 +69,10 @@ class Team:
         return number
 
     def herdr(self, read=""):
-        """A herdr that runs READ, a shell line, before it passes each call to the fake herdr, which checks and answers it."""
+        """A herdr that runs READ, a shell line, before it passes each call to the fake herdr."""
         replay_probe.write_text(self.sandbox.bin, "herdr", f'#!/bin/sh\n{read}\nexec "{replay_probe.FAKE_HERDR / "herdr"}" "$@"\n').chmod(0o755)
 
     def heartbeat(self, *agents, polls=3):
-        """The lines the manager's monitor printed in POLLS polls with AGENTS live beside it, and its exit when not 0."""
         self.sandbox.herdr([manager, *agents])
         done = self.sandbox.python(replay_probe.MONITOR, "--polls", polls, pane="w1:p1", timeout=120, TEAMWORK_MONITOR_POLL="0.1")
         return done.stdout.splitlines() + ([] if done.returncode == 0 else [f"exit {done.returncode}: {done.stderr}"])
@@ -94,7 +84,7 @@ def about(output, name):
 
 def monitor_cases(team, cases):
     count = team.work / "reads"
-    # each read of the counting pane shows the next countdown and footer, through the fake herdr, which still checks the call
+    # each read goes to the fake herdr too, which checks its form
     team.herdr(f'if [ "$1 $2 $3" = "agent read w1:p8" ]; then\n  "{replay_probe.FAKE_HERDR / "herdr"}" "$@" > /dev/null || exit 1\n  echo x >> "{count}"\n'
                + "".join(f'  [ $(( $(wc -l < "{count}") % 2 )) = {at % 2} ] && printf %s {shlex.quote(COUNTDOWN.format(left=left, hint=hint))} && exit 0\n'
                          for at, (left, hint) in enumerate(HINTS, 1)) + "fi")
@@ -124,9 +114,9 @@ def line_cases(team, cases):
     merged = sandbox.python(USE_LANDING, "merge", change, sandbox.git("rev-parse", "m-worker").strip())
     out = team.heartbeat(replay_probe.agent("m-worker", 2, "idle"))
     cases.step("merged-later", not about(out, "merged") and len(about(out, "idle m-worker")) == 1, "\n".join([merged.stdout + merged.stderr] + out))
-    team.use("hold", busy, "--holders", "")  # the worker's task is done
+    team.use("hold", busy, "--holders", "")
     out = team.heartbeat(replay_probe.agent("m-worker", 2, "idle"))
-    stuck = team.heartbeat(replay_probe.agent("m-worker", 2, "blocked", screen="❯ \n\n  Update installed"))  # no prompt on a blocked pane hides nothing
+    stuck = team.heartbeat(replay_probe.agent("m-worker", 2, "blocked", screen="❯ \n\n  Update installed"))
     cases.step("merged-nothing-open", len(about(out, f"merged #{change} by m-worker: it holds nothing open")) == 1 and not about(out, "idle m-worker")
                and len(about(stuck, f"merged #{change}")) == 1, "\n".join(out + ["--"] + stuck))
     record, hand = sandbox.change(change), int(change) + 1
@@ -141,7 +131,7 @@ def line_cases(team, cases):
     said = words[words.index("--owner-said"):][:2]
     refused = [accept(hand, forged, **owner), accept(change, said, **owner), sandbox.python(USE_LANDING, "accept", hand, *said, pane="w1:p2", claude=["--name", "m-worker"]),
                accept(hand, ["--owner-said", replay_probe.write_text(team.work, "empty.txt", "\n")], **owner)]
-    shut = other + 1  # abandoned, so never merged
+    shut = other + 1
     sandbox.put_change(shut, {**record, "number": shut, "verdicts": [], "mergedAt": None})
     refused += [accept(shut, said, **owner), sandbox.python(USE_LANDING, "accept", hand, *said, pane="w1:p2", claude=["--name", "probe"]), accept(hand, [], **owner)]
     why = ["no words the owner typed", "nothing to accept", f"may not write an accept on change {hand}", "an acceptance quotes the owner's words",
@@ -167,7 +157,6 @@ BACKGROUND = replay_probe.agent("b-worker", 2, "idle", agent_session={"value": "
 
 
 def tool_records(*pairs):
-    """A transcript's records: a block that answers no tool call, then per pair of PAIRS a call of its tool NAME and its result, CONTENT and RESULT."""
     written = [{"type": "user", "message": {"content": [{"type": "text", "text": "go on"}]}}]
     for number, (name, content, result) in enumerate(pairs):
         written += [{"type": "assistant", "message": {"content": [{"type": "tool_use", "id": f"t{number}", "name": name, "input": {}}]}},
@@ -176,7 +165,6 @@ def tool_records(*pairs):
 
 
 def harness(team):
-    """The transcript of BACKGROUND, a worker TEAM's board names as a task's holder."""
     transcript = team.sandbox.config / "projects" / "p" / "sess1.jsonl"
     transcript.parent.mkdir(parents=True)
     team.file("Probe a task a harness runs", holder="b-worker")
@@ -204,7 +192,7 @@ def transcript_cases(team, cases):
 
     moved = [line for flag in ({"timedOutAfterMs": 600000}, {"backgroundedToDeliverMessage": True}, {"backgroundedByUser": True})
              for line in said("built 3 of 9\nCommand was moved to the background (ID: abc)", stdout="built 3 of 9", backgroundTaskId="abc", **flag)]
-    printed = said("Command was moved to the background (ID: abc)", stdout="Command was moved to the background (ID: abc)")  # a command's own output that says so starts nothing
+    printed = said("Command was moved to the background (ID: abc)", stdout="Command was moved to the background (ID: abc)")
     cases.step("idle-moved", not moved and len(printed) == 1, "\n".join(moved + ["--"] + printed))
 
     def records(*pairs):
@@ -308,7 +296,6 @@ def parked_cases(team, cases):
                 bool(about(out, f"rebalance #{sharing} waits"))], out
 
     def quiet(out):
-        """No route line for a held task, an unheld one that waits on a task or on the owner's answer, and no queue line for tasks that wait on nothing."""
         return not any(about(out, f"route #{task} ") for task in (sharing, first, waiting, asking)) and not about(out, "rebalance o-worker")
 
     before, first_out = seen()

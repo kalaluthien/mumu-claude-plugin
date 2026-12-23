@@ -2,34 +2,29 @@
 # /// script
 # requires-python = ">=3.14"
 # ///
-"""Replay a team whose herdr stops, restarts or loses its state, on a scratch repository with a git board and the fake herdr, and print `ok <case>` or
-`fail <case>: <what it saw>` per case, then `PASS team restart` or `FAIL team restart`; exit 1 on any failure:
-- `close-own`: a closed worker's own tab shuts, moved at any moment of its close or not, or left by the session itself meanwhile, and its neighbours' stay;
-- `close-relabelled`: a worker whose herdr restarted while it exits has another session in a pane of its old id and label, which stays;
-- `close-down`: a herdr that stops while a worker exits, and is back with another session in the old pane id, loses no pane; one that lists no panes, or none with a terminal id, has
-  none closed, and the close says that the worker's stays open;
-- `close-unanswered`: a close while herdr gives no list closes nothing, says so, and the worker's task keeps its holder; one list or prompt herdr does not take, whichever it is, never
-  gets a session at work or at a dialog typed into or closed, and the close of an idle one shuts its own pane, or none and names herdr's silence;
-- `reboot`: sessions that ended come back with their roles' options, the manager first, in the panes herdr kept, and a second call starts nothing;
-- `state-lost`: a herdr that kept nothing gets the manager in a workspace of its own and the worker in a tab of it, and a worker alone waits for its manager;
-- `resuming`: a session herdr resumes meanwhile is started by no one else;
-- `idle-manager`: a manager no task expects stays ended;
-- `missing`: a worker that was cleared keeps the manager, model and effort of its session before, and one whose transcript names none is called one that cannot be resumed;
-- `live`: a session herdr resumed without its options is named with its lost limits first, and one with no name, another name or no pane in herdr, or that starts just now, is not called ended,
-  its signs told where they disagree; a renamed manager keeps its new name over a `/clear`;
-- `bare`: a session herdr resumed without its options is left alone by `--all` and restarted by its name once idle and with no background command, never ended when it could not come back; a labelled shell in
-  another folder or workspace is not taken for the worker's pane;
-- `unnamed`: a live session herdr lists with no name gets it back, with nothing started;
-- `start`: a start of a name that runs, or that ended holding its task, or of a manager that can come back, is refused naming `restore`, and `--fresh` passes all but the first;
-- `close-unsure`: a close of a worker that runs without its name in herdr closes nothing and keeps its task;
-- `elsewhere`: a session of the same name in another repository, one nested in this checkout too, is not taken for the team's;
-- `two-managers`: of a manager and its successor the live one, else the one that wrote last, is right;
-- `gone-folder`: a holder whose folder is gone, that kept no session, or whose last session ended before the hold, is named as such;
-- `heartbeat`: the manager's heartbeat, and its session start, names a holder whose session ended though its tab's label stays, and prints no `route` line for it or for a live nameless one;
-  a manager with no other worker is told too, also of one that cannot be resumed;
-- `unanswered`: a `restore` while herdr gives no list, or git cannot read the repository, says so.
+"""Replay a team whose herdr stops, restarts or loses its state, with a git board and the fake herdr, and print `ok` or `fail` per case, then `PASS` or `FAIL`.
 
-usage: replay-team-restart.py [--only <case>,...]"""
+usage: replay-team-restart.py [--only <case>,...]
+
+- `close-own`: a closed worker's own tab shuts, wherever it moved, and its neighbours' stay
+- `close-relabelled`: a pane of its old id and label that holds another session stays
+- `close-down`: a herdr that stops meanwhile loses no pane; with no list or no terminal id none is closed, and the close says so
+- `close-unanswered`: with no list from herdr nothing closes and the task keeps its holder; one missed answer never gets a session at work typed into or closed
+- `reboot`: ended sessions come back with their roles' options in the panes herdr kept, the manager first, and a second call starts nothing
+- `state-lost`: with nothing kept the manager gets a workspace and the worker a tab of it; a worker alone waits for its manager
+- `resuming`: a session herdr resumes meanwhile is started by no one else
+- `idle-manager`: a manager no task expects stays ended
+- `missing`: a cleared worker keeps the manager, model and effort of its session before; one with none cannot be resumed
+- `live`: a live session is `back`, `bare` with its lost limits first, or `unsure` where its signs disagree, never ended
+- `bare`: `--all` leaves a bare session alone; its name restarts it once idle with no background command, never when it could not come back
+- `unnamed`: a live session herdr lists with no name gets it back
+- `start`: a start of a name that runs is refused, also with `--fresh`; one that can come back is refused naming `restore`, unless `--fresh`
+- `close-unsure`: a close of a worker that runs without its name in herdr closes nothing
+- `elsewhere`: a session of the same name in another repository is not the team's
+- `two-managers`: of a manager and its successor the live one is right, else the one that wrote last
+- `gone-folder`: a holder with no folder, no kept session or one that ended before the hold is named as such
+- `heartbeat`: the manager's heartbeat and session start name a holder whose session ended, and give it no `route` line
+- `unanswered`: a `restore` with no list from herdr, or no answer from git, says so"""
 import concurrent.futures
 import json
 import os
@@ -41,7 +36,7 @@ import threading
 import time
 import uuid
 
-ROOT = pathlib.Path(__file__).resolve().parents[3]  # the plugin
+ROOT = pathlib.Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "lib"))
 import replay_probe  # noqa: E402
 from agent import inside  # noqa: E402
@@ -57,12 +52,11 @@ def write(folder, name, text):
 
 
 def state(*agents, **more):
-    """A herdr's whole state with AGENTS live."""
     return {"n": 20, "agents": list(agents), "tabs": [], **more}
 
 
 def close(box, *agents, limit="60", **more):
-    """Closes a-worker beside AGENTS. What ends the close is a call herdr answers, never a clock a loaded machine outruns, so LIMIT is short only where the wait itself must run out."""
+    """Closes a-worker beside AGENTS. A call herdr answers ends the close, never a clock a loaded machine outruns, so LIMIT is short only where the wait itself must run out."""
     box.state.write_text(json.dumps(state(*agents, **more)))
     done = box.run([SCRIPTS / "use-session.py", "close", "a-worker"], TEAMWORK_CLOSE_SESSION_TIMEOUT=limit, TEAMWORK_RENAME_SESSION_DRAFT_WAIT="60")
     left = box.herdr_state()
@@ -123,7 +117,7 @@ def close_moved(box):
 
 
 def close_leaving(box):
-    """A session that leaves by itself while the close waits for its prompt box, at the second look, so that a close which looks once is caught."""
+    """The session leaves at the second look for its prompt box, so that a close which looks once is caught."""
     done, left, seen = close(box, agent("b-manager", 1), agent("a-worker", 2, screen="starting up", leave_after=2))
     return done.returncode == 0 and left == ["b-manager"], (left, seen)
 
@@ -147,7 +141,6 @@ def close_unanswered(box):
 
 
 def both(first, second):
-    """A case that holds when FIRST and SECOND do."""
     def case(box):
         seen = first(replay_probe.Sandbox(box.work / "one")), second(replay_probe.Sandbox(box.work / "two"))
         return all(ok for ok, _ in seen), [detail for ok, detail in seen if not ok]
@@ -159,8 +152,7 @@ OTHER = str(uuid.uuid4())  # new ids each run, since a process list shows the st
 
 
 def kept(box, name, folder=None, ago=0, own_id=None, kickoff=True):
-    """The session NAME as Claude Code and teamwork leave it on disk, its last line written AGO seconds before now, under OWN_ID in place of its usual id; without
-    KICKOFF its transcript is one a `/clear` opened, which holds neither a kick-off nor a reply."""
+    """The session NAME as Claude Code and teamwork leave it on disk, its last line written AGO seconds before now; without KICKOFF its transcript is one a `/clear` opened, which holds neither a kick-off nor a reply."""
     folder, own_id = folder or (box.worktree(name) if name.endswith("-worker") else box.repository), own_id or ID[name]
     first = f"Run the teamwork:kick-off skill with these arguments: worker {name} manager b-manager git+file:///x/1" if name.endswith("-worker") and kickoff else "route the work"
     replies = [{"type": "assistant", "effort": "medium", "message": {"model": "claude-sonnet-5-6", "content": []}}, {"type": "assistant", "effort": "low", "message": {"model": "<synthetic>", "content": []}}]
@@ -172,13 +164,11 @@ def kept(box, name, folder=None, ago=0, own_id=None, kickoff=True):
 
 
 def running_as(box, name, *words, own_id=None, resumed=True):
-    """The process of the session NAME, or of OWN_ID, resumed by its id unless RESUMED is false."""
     own_id = own_id or ID[name]
     return replay_probe.ClaudeProcess(box, own_id, *(["--resume", own_id] if resumed else []), *words)
 
 
 def row(box, name, number, status="idle", own_id=None, **more):
-    """herdr's row of the live session NAME, with its session id."""
     return agent(name, number, status, **{"agent_session": {"value": own_id or ID[name]}, "cwd": str(box.worktree(name) if name.endswith("-worker") else box.repository), **more})
 
 
@@ -190,7 +180,7 @@ def held_task(box, *names):
 
 
 def restore(box, *argv):
-    """(the finished `restore`, its `starts` the words of each `claude` it had herdr start by name and pane; what a failure shows); one that only lists never acts."""
+    """(the finished `restore`, its `starts` the words of each `claude` herdr started by name and pane; what a failure shows)."""
     box.calls.unlink(missing_ok=True)
     done = box.run([SCRIPTS / "use-session.py", "restore", *argv], TEAMWORK_RESTORE_SESSION_SETTLE="0", TEAMWORK_START_SESSION_TIMEOUT="60", TEAMWORK_CLOSE_SESSION_TIMEOUT="60",
                    TEAMWORK_RENAME_SESSION_DRAFT_WAIT="60")
@@ -220,7 +210,6 @@ def end_with_row(box, running, name="a-worker"):
 
 
 def whole(words, name, off, model, effort, own_id=None):
-    """Whether WORDS resume NAME with the options of its role."""
     value = lambda option: words[words.index(option) + 1] if option in words else None
     return (value("--resume"), value("--name"), value("--disallowedTools"), value("--model"), value("--effort")) == (own_id or ID[name], name, off, model, effort) \
         and "--plugin-dir" in words and "--settings" in words
@@ -239,7 +228,6 @@ def set_state(box, *agents, **more):
 
 
 def team(box):
-    """A manager and a worker that holds a task, both ended."""
     task = held_task(box, "a-worker")
     kept(box, "a-worker")
     kept(box, "b-manager")
@@ -247,7 +235,6 @@ def team(box):
 
 
 def reboot(box):
-    """Sessions whose labelled panes herdr left as shells come back in them, the manager first, once."""
     task = team(box)
     set_state(box, shells=[shell_pane(box, "a-worker", 2), shell_pane(box, "b-manager", 1)])
     (listed, seen), (first, seen_first), (second, seen_second) = restore(box), restore(box, "--all"), restore(box, "--all")
@@ -258,7 +245,6 @@ def reboot(box):
 
 
 def state_lost(box):
-    """A herdr that kept nothing gets the manager in a workspace of its own and the worker in a tab of it, and a worker alone waits for its manager."""
     team(box)
     set_state(box)
     (alone, seen_alone), (lost, seen) = restore(box, "a-worker"), restore(box, "--all")
@@ -268,7 +254,6 @@ def state_lost(box):
 
 
 def resuming(box):
-    """A session herdr resumes after the first look, or after the second, is started by no one else, nor one that comes back in doubt."""
     team(box)
     manager, worker, results = row(box, "b-manager", 1), row(box, "a-worker", 2), []
     for lists, back, says in ((1, worker, "back a-worker: "), (2, worker, "a-worker: it is live by now"), (2, {**worker, "name": "scratch"}, "not brought back: herdr lists it in pane w1:p2 as scratch")):
@@ -279,7 +264,6 @@ def resuming(box):
 
 
 def cleared(box):
-    """A worker that was cleared keeps its manager, model and effort from the session before; one whose sessions name none is not called resumable."""
     team(box)
     kept(box, "a-worker", ago=60)
     kept(box, "a-worker", own_id=OTHER, kickoff=False)
@@ -301,8 +285,6 @@ def cleared(box):
 
 
 def live(box):
-    """A live session is `back`, or `bare` with its lost limits first, and `unsure` when herdr lists it under another name or in no pane, or another `claude` runs as it, never ended, also
-    with no task and beside an ended one of its name that wrote later; one a person started is not bare."""
     kept(box, "a-worker")
     kept(box, "b-manager")
     kept(box, "a-worker", own_id=OTHER, ago=-60)
@@ -382,7 +364,6 @@ def live(box):
 
 
 def starting(box):
-    """A `claude` started by the name, or to resume its session, that has said nothing yet is told of, and no call that would start a second one is printed."""
     kept(box, "a-worker")
     kept(box, "b-manager")
     held_task(box, "a-worker")
@@ -396,7 +377,6 @@ def starting(box):
 
 
 def elsewhere(box):
-    """Another repository's session of a name is not this one's, live or ended, whatever stands beside it here; one in a worktree of this repository outside its checkout is."""
     kept(box, "a-worker", folder=box.work / "elsewhere")
     kept(box, "b-manager", folder=box.work / "elsewhere", own_id=OTHER)
     held_task(box, "a-worker", "b-manager")
@@ -431,8 +411,6 @@ def elsewhere(box):
 
 
 def two_managers(box):
-    """Of a manager and its successor, both ended, the one that wrote last is missing and the other `unsure`, unless that last one cannot be resumed; a live one stays though the
-    other wrote later, and a third name's worker brings in a manager that was never kept."""
     results = []
     for older, later in (("b-manager", "b-manager-next"), ("b-manager-next", "b-manager")):
         kept(box, older, ago=60)
@@ -480,8 +458,6 @@ def gone_folder(box):
 
 
 def bare(box):
-    """A bare session is left alone by `--all`, and restarted by its name once idle, in its own tab, also when herdr lost its name or its successor runs beside it; with its manager
-    not live it is not ended."""
     kept(box, "a-worker")
     kept(box, "b-manager")
     manager, worker, results = row(box, "b-manager", 1), row(box, "a-worker", 2), []
@@ -517,7 +493,6 @@ def bare(box):
 
 
 def idle_manager(box):
-    """A manager no task expects stays ended under `--all`."""
     kept(box, "b-manager", ago=40 * 24 * 3600)
     set_state(box)
     done, seen = restore(box, "--all")
@@ -525,7 +500,6 @@ def idle_manager(box):
 
 
 def unnamed(box):
-    """A live session with only a lost name is named again; a manager of another repository stands for no worker's, whether the worker lives or ended."""
     kept(box, "a-worker")
     kept(box, "b-manager", ago=60)
     results = []
@@ -569,7 +543,6 @@ def begin(box, name, *flags, words=None):
 
 
 def start(box):
-    """Each start says why it is refused, or starts one session."""
     box.route_task("deep")
     team(box)
     manager, results = row(box, "b-manager", 1), []
@@ -603,7 +576,6 @@ def start(box):
 
 
 def start_elsewhere(box):
-    """A session of another repository is no manager to start a worker beside, bars its name here, and is shut by no close, with this repository's own of that name on disk or not."""
     box.route_task("deep")
     results = []
     for mine in (False, True):
@@ -624,8 +596,6 @@ def start_elsewhere(box):
 
 
 def close_unsure(box):
-    """A worker that runs with no name in herdr, or with another, or that loses its name while the close waits for its turn to end, is not called gone and keeps its task; one in a
-    worktree outside the checkout closes."""
     task, results = team(box), []
     manager, hidden = row(box, "b-manager", 1), lambda name: {**row(box, "a-worker", 2), "name": name}
     with running_as(box, "a-worker"):
@@ -642,7 +612,6 @@ def close_unsure(box):
 
 
 def renamed(box):
-    """A manager started as a successor and renamed keeps the new name over a `/clear`, each done in one process as Claude Code does."""
     names = lambda own_id: box.config / "teamwork" / "session-names" / f"{own_id}.json"
     begin = lambda own_id, source: shlex.join([sys.executable, str(replay_probe.ROUTER)]) + " <<'EOF'\n" + json.dumps({"hook_event_name": "SessionStart", "source": source, "session_id": own_id}) + "\nEOF"
     rename = f"PYTHONPATH={shlex.quote(str(ROOT / 'lib'))} " + shlex.join([sys.executable, "-c", "import agent; agent.record_name('b-manager')"])
@@ -653,8 +622,6 @@ def renamed(box):
 
 
 def heartbeat_alone(box):
-    """A manager left alone is told of a worker that is gone, also one that cannot be resumed, or whose last session ended before the hold, though its tab's label stays;
-    one whose `claude` starts now wakes no one, and neither does a team with no holder."""
     set_state(box, agent("b-manager", 1))
     lines = lambda: box.run([ROOT / "monitors" / "print-team-gaps.py", "--polls", "2"], "w1:p1", TEAMWORK_MONITOR_POLL="0.2").stdout.splitlines()
     idle = lines()
@@ -686,7 +653,6 @@ def heartbeat_alone(box):
 
 
 def heartbeat_wakes(box):
-    """A manager alone from its start is told of a worker once a task names it, without a new start of the monitor."""
     set_state(box, agent("b-manager", 1))
     with box.monitor("w1:p1", 2000, box.work / "alone.log") as live:
         live.polls(2)

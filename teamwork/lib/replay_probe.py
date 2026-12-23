@@ -1,7 +1,5 @@
-"""The harness every fixture runner of teamwork stands on: `Cases`, its `ok`/`fail` lines and verdict; `scratch`, a folder that removes itself;
-and `Sandbox`, a scratch git repository with an environment isolated from this machine, the herdr state the runner declares served by
-`fake-herdr/herdr`, stand-ins first on `PATH`, a clock the runner sets, lib code evaluated inside it and the heartbeat monitor run for a number of polls.
-A call the fake herdr refuses fails the verdict, naming the call. A runner that imports it waits for its place on the machine first."""
+"""The harness every fixture runner stands on: `Cases`, its `ok`/`fail` lines and verdict, and `Sandbox`, a scratch git repository cut off from this machine, with a fake herdr.
+A call the fake herdr refuses fails the verdict. A runner that imports this waits for its place on the machine first."""
 import atexit
 import concurrent.futures
 import contextlib
@@ -32,7 +30,7 @@ GIT_CONFIG = "[user]\n\tname = probe\n\temail = probe@example.com\n[init]\n\tdef
 SESSION_PREFIXES = ("HERDR_", "HC_", "CLAUDE", "TEAMWORK_", "GH_", "GIT_")
 PLACE = "TEAMWORK_PLACE"  # as `turns` sets it, which a plugin copy with no policy file could not import
 KEPT = ("GIT_ALLOW_PROTOCOL", PLACE)  # set by a caller that bars the network, and by a run that holds a place for all it starts
-DETAIL = 1500  # characters of a fail line's detail, its head and its tail kept
+DETAIL = 1500
 _refusal_logs, _refused = [], []
 # so a runner a `timeout` ends still ends what it started; set here, since only the main thread may and a runner opens folders in others
 signal.signal(signal.SIGTERM, lambda number, _frame: sys.exit(128 + number))
@@ -52,8 +50,7 @@ take_place()
 
 
 class Cases:
-    """A runner's cases: `step` prints `ok <case>` or `fail <case>: <detail>`, `finish` the last line `PASS` or `FAIL`, followed by WORDS, and returns
-    the exit code; ONLY, when given, names the cases `wanted` runs, and `finish` fails each name `wanted` never met."""
+    """A runner's cases; ONLY names those `wanted` runs, and `finish` fails each name `wanted` never met."""
 
     def __init__(self, words="", only=()):
         self.words, self.only, self.failed, self.met = words, only, [], set()
@@ -83,7 +80,6 @@ class Cases:
 
 
 def fail(why):
-    """1 after the verdict line `FAIL: WHY` of a runner with one verdict."""
     print(f"FAIL: {why}")
     return 1
 
@@ -98,7 +94,6 @@ def collect_refusals():
 
 @contextlib.contextmanager
 def scratch(prefix="replay-"):
-    """A new folder under the temporary folder, removed with all it holds on leaving."""
     folder = pathlib.Path(tempfile.mkdtemp(prefix=prefix)).resolve()
     try:
         yield folder
@@ -111,8 +106,7 @@ _templates = {}
 
 
 def copy_template(key, folder, build):
-    """FOLDER given a copy of what BUILD wrote into an empty folder, built once per process for KEY in a scratch folder removed at exit, and each
-    file of the copy naming that folder's path, such as a git config's remote, made to name FOLDER; one copy costs less than the dozen git processes a build starts."""
+    """FOLDER given a copy of what BUILD wrote, built once per process for KEY, since a copy costs less than the dozen git processes of a build; a path of the built folder inside a file, such as a remote, is made to name FOLDER."""
     if key not in _templates:
         built = pathlib.Path(tempfile.mkdtemp(prefix="template-"))
         atexit.register(shutil.rmtree, built, ignore_errors=True)
@@ -135,7 +129,7 @@ def write_text(folder, name, text):
 
 def isolated(work):
     """This process's environment without a session's variables, with HOME and the Claude config in WORK, the config outside HOME so a reader
-    that skips CLAUDE_CONFIG_DIR finds nothing, no system or global git config but an identity and `main` as the default branch, and no bytecode written."""
+that skips CLAUDE_CONFIG_DIR finds nothing, no system or global git config but an identity and `main` as the default branch, and no bytecode written."""
     work = pathlib.Path(work)
     (work / "home").mkdir(parents=True, exist_ok=True)
     (work / "config").mkdir(exist_ok=True)
@@ -160,8 +154,7 @@ def agent(name, pane, status="idle", workspace="w1", **more):
 
 
 def as_claude(argv, options, folder):
-    """ARGV run under a stand-in `claude` in FOLDER whose command line holds OPTIONS, such as `--name t-worker` or `-p probe`, since a script takes its
-    session's name from the nearest `claude` above it; the options sit in the shell's own line, which then runs ARGV."""
+    """ARGV run under a stand-in `claude` in FOLDER whose command line holds OPTIONS, since a script takes its session's name from the nearest `claude` above it."""
     stand_in = pathlib.Path(folder) / "claude"
     stand_in.parent.mkdir(parents=True, exist_ok=True)
     try:
@@ -185,8 +178,7 @@ class Group(subprocess.Popen):
 
 
 class Sandbox:
-    """A scratch git repository `repository` on `main`, with one empty commit, in the folder WORK, and the `environment` its scripts run in: `isolated`,
-    with `fake-herdr/herdr` serving the AGENTS `herdr` sets, recording each `/rename` in the Claude config `config`, and a `gh` stand-in that `gh` sets first on PATH, and the commit time `clock` sets."""
+    """A scratch git repository `repository` on `main` in the folder WORK, and the `environment` its scripts run in, with `fake-herdr/herdr` serving the AGENTS `herdr` sets."""
 
     def __init__(self, work, agents=(), commit=True):
         self.work = pathlib.Path(work)
@@ -204,7 +196,6 @@ class Sandbox:
         self.repository = self.init(self.work / "repo", commit)
 
     def init(self, folder, commit=True):
-        """FOLDER made a git repository on `main`, with one empty commit when COMMIT."""
         return copy_template(commit, folder, lambda built: self.build(built, commit))
 
     def build(self, folder, commit):
@@ -215,14 +206,12 @@ class Sandbox:
         return pathlib.Path(folder)
 
     def worktree(self, name="seat"):
-        """The worktree `.claude/worktrees/NAME` of the repository, where a worker starts, made on first use."""
         tree = self.repository / ".claude" / "worktrees" / name
         if not tree.exists():
             self.git("worktree", "add", "-q", "--detach", str(tree))
         return tree
 
     def git(self, *argv, cwd=None):
-        """What `git ARGV` printed in CWD, the repository by default; a failure raises RuntimeError."""
         return sh("git", *argv, cwd=cwd or self.repository, environment=self.environment).stdout
 
     def store(self, *argv, check=True):
@@ -231,7 +220,6 @@ class Sandbox:
         return "" if done.returncode else done.stdout
 
     def change(self, number):
-        """The record of change NUMBER; None when there is none."""
         text = self.store("show", f"refs/teamwork-changes:{number}.json", check=False)
         return json.loads(text) if text else None
 
@@ -251,11 +239,10 @@ class Sandbox:
         return json.loads(self.state.read_text())
 
     def herdr_calls(self):
-        """Each call the fake herdr took, as its argv."""
         return [json.loads(line) for line in self.calls.read_text().splitlines()] if self.calls.exists() else []
 
     def gh(self, pulls=None):
-        """A `gh` that appends each call to `gh.log` in the sandbox and answers `gh pr list` with the JSON PULLS when given, refusing every other call."""
+        """A `gh` that logs each call to `gh.log` and answers `gh pr list` with PULLS when given, refusing every other call."""
         answer = f"if [ \"$1 $2\" = 'pr list' ]; then cat '{write_text(self.work, 'gh-pulls.json', json.dumps(pulls))}'; exit 0; fi\n" if pulls is not None else ""
         write_text(self.bin, "gh", f"#!/bin/sh\necho \"$@\" >> '{self.work / 'gh.log'}'\n{answer}exit 1\n").chmod(0o755)
 
@@ -272,15 +259,12 @@ class Sandbox:
         return next((listed.get("name") for listed in self.herdr_state()["agents"] if listed.get("pane_id") == pane), None)
 
     def command(self, argv, pane=None, claude=None):
-        """ARGV as a session runs it: under a stand-in `claude` started with the options CLAUDE, else as the name the fake herdr lists for PANE,
-        since a script takes its writer's name only from a session started as that name; a nameless one when neither gives one, so the session running the
-        replay lends it no name."""
+        """ARGV as a session runs it: under a stand-in `claude` with the options CLAUDE, else as the name the fake herdr lists for PANE, else nameless, so the session running the replay lends it no name."""
         options = claude if claude is not None else (["--name", self.name_of(pane)] if pane and self.name_of(pane) else [])
         return as_claude(argv, options, self.work / "stand-in")
 
     def session(self, name, *typed):
-        """The `run` options of a session a person types into, started as NAME, whose transcript holds each row of TYPED: a prompt the person typed,
-        or a (kind, text) pair, a message of that `origin.kind`, such as `peer` for one another session sent; each call writes it anew."""
+        """The `run` options of a session started as NAME, whose transcript holds each row of TYPED: a prompt a person typed, or a (kind, text) pair of that `origin.kind`, such as `peer`; each call writes it anew."""
         session_id = str(uuid.uuid5(uuid.NAMESPACE_URL, name))
         transcript = self.config / "projects" / "sandbox" / f"{session_id}.jsonl"
         transcript.parent.mkdir(parents=True, exist_ok=True)
@@ -290,15 +274,13 @@ class Sandbox:
         return {"claude": ["--name", name], "CLAUDE_CODE_SESSION_ID": session_id}
 
     def decider(self, by, said="", manager="probe-manager"):
-        """(the `run` options, the `decide` arguments) of a decision by BY: a session started as BY, or for `owner` the session MANAGER,
-        in which the owner typed SAID, which `--owner-said` quotes."""
+        """(the `run` options, the `decide` arguments) of a decision by BY: a session started as BY, or for `owner` the session MANAGER, in which the owner typed SAID."""
         if by != "owner":
             return {"claude": ["--name", by]}, []
         return self.session(manager, said), ["--by", "owner", "--owner-said", write_text(self.work, "owner-said.txt", said + "\n")]
 
     def run(self, argv, pane=None, claude=None, cwd=None, input=None, timeout=120, **variables):
-        """ARGV finished as `command` runs it, from CWD (the repository by default), in pane PANE with VARIABLES added to the environment; a run past
-        TIMEOUT seconds is ended with all it started and has returncode None."""
+        """ARGV finished as `command` runs it; a run past TIMEOUT seconds is ended with all it started and has returncode None."""
         environment = {**self.environment, **({"HERDR_PANE_ID": pane} if pane else {}), **{key: str(value) for key, value in variables.items()}}
         argv = self.command(argv, pane, claude)
         process = Group(argv, cwd=cwd or self.repository, env=environment, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -311,7 +293,6 @@ class Sandbox:
             return subprocess.CompletedProcess(argv, None, out, err)
 
     def python(self, script, *argv, **options):
-        """The plugin script SCRIPT run with ARGV as `run` runs it."""
         return self.run([sys.executable, script, *argv], **options)
 
     def route_task(self, tier, title="Probe a routed task"):
@@ -325,7 +306,7 @@ class Sandbox:
         return number
 
     def evaluate(self, code, *argv, cwd=None):
-        """The JSON value the last line of CODE prints, CODE run by `run` with the plugin's lib importable and ARGV as its arguments."""
+        """The JSON value the last line of CODE prints, run with the plugin's lib importable and ARGV as its arguments."""
         done = self.run([sys.executable, "-c", code, *argv], cwd=cwd, PYTHONPATH=PLUGIN / "lib")
         if done.returncode is None:
             raise RuntimeError(f"{code}: no end within the run's limit")
@@ -374,7 +355,7 @@ class ClaudeProcess:
 
 
 class Monitor:
-    """A print-team-gaps.py run, counted by the `herdr agent list` calls of its own log, `calls`, since each poll opens with one."""
+    """A print-team-gaps.py run, counted by the `herdr agent list` calls of its own log, since each poll opens with one."""
 
     def __init__(self, sandbox, argv, pane, log, variables):
         self.log, self.calls = log, log.with_name(log.name + ".herdr")
@@ -415,8 +396,7 @@ class Monitor:
 
 
 def run_every(script, flag, names):
-    """Run SCRIPT once per name of NAMES, a list or dict read twice, as `SCRIPT FLAG <name>`, all at once, since each run keeps its own scratch folder, the longest case alone sets the wall time
-    and a Ctrl-C reaches every case, none left queued to start after it; print each failing run's last lines and `FAIL <name>` in the order of NAMES, then `PASS` or `FAIL`; 0 when all pass, else 1."""
+    """Run SCRIPT once per name of NAMES as `SCRIPT FLAG <name>`, all at once, since the longest case alone then sets the wall time; print each failing run's last lines and `FAIL <name>`, then the verdict; 0 when all pass, else 1."""
     names = list(names)
     failed = []
     for name, done in zip(names, concurrent.futures.ThreadPoolExecutor(max(len(names), 1)).map(

@@ -2,24 +2,16 @@
 # /// script
 # requires-python = ">=3.14"
 # ///
-"""Ask use-landing.py and the heartbeat which open branches collide, in a scratch repository with three workers' worktrees, and print `ok <case>` or
-`fail <case>: <what it saw>` per case, then `PASS` or `FAIL`; exit 1 on any fail.
+"""Ask use-landing.py and the heartbeat which open branches collide, in a scratch repository with three workers' worktrees, and print `ok` or `fail` per case, then `PASS` or `FAIL`.
 
 usage: replay-conflict-facts.py [--case <name>]   (no argument: every one in turn)
-- signal: a worker's heartbeat says `rebase #1` for a change that conflicts with its base, where both sides also changed another file alike, the shape
-  `git merge-tree --quiet` calls clean, as it did for the real heads 6f2e9126b and 8cb604c24; and says nothing for a change that merges cleanly
-- overlaps: `use-landing.py overlaps` in a worker's worktree names each other open branch that changes a file this one changes, with those files, a file
-  not committed or not added yet included, and says which conflicts with this branch and in what file, a renamed one too, alike
-  from a subfolder; it names no branch that shares no file, and none that landed (known limit: one is named
-  again when the base and this branch both edit its landed line later),
-  while a commit after its landing names that commit's files alone, also once it took the base in, and a
-  later edit of a file this branch renamed still conflicts
-- base: `overlaps` names the files in which this branch conflicts with its base, and once rebased no longer does; `--ref` names another base, for `strategy` too; it
-  names them again once a landed branch edits its file anew with no rebase, as the merge would, and says no more of a file not committed in the base's checkout;
-  a manifest whose version line alone conflicts, which the merge settles, is not among them
-- before-work: `overlaps <file>` and `strategy <file>`, in a worktree with no change yet, name the open branch that changes that file, and `strategy` still prints its playbook; a branch
-  whose worktree is gone but whose change is open is named too, for a file given by its absolute path, and one that adds
-  a file to a folder this branch moved conflicts with it though they share no file"""
+
+- signal: a heartbeat says `rebase #1` for a change that conflicts with its base, also where both sides changed another file alike, which
+  `git merge-tree --quiet` calls clean, and nothing for one that merges cleanly
+- overlaps: `overlaps` names each open branch that changes a file this one does, committed or not, and each that conflicts, over a rename too; none that
+  landed, but for a commit after its landing or once both edit its landed line later
+- base: `overlaps` names the files in which this branch conflicts with its base or `--ref`, not a manifest's version line, and none once rebased
+- before-work: `overlaps <file>` and `strategy <file>` answer in a worktree with no change yet, and name a branch whose worktree is gone"""
 import pathlib
 import shutil
 import sys
@@ -53,7 +45,6 @@ class Team:
         return done.stdout
 
     def tree(self, name, files=None):
-        """NAME's worktree, its branch changing FILES when given."""
         tree = pathlib.Path(self.use("add", name, "main").strip())
         if files:
             self.commit(tree, files, f"work of {name}")

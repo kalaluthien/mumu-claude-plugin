@@ -2,22 +2,18 @@
 # /// script
 # requires-python = ">=3.14"
 # ///
-"""Replay fixture runners started at once on a line of places of their own, as workers, judges and loops start them, and print `ok <case>` or
-`fail <case>: <what it saw>` per case, then `PASS runner places` or `FAIL runner places`; exit 1 on any failure:
-- `bound`: of nine runners started at once `policy.RUNNER_PLACES` run together and no more, each other one says what it waits for, and all nine end, while one
-  whole check's turn follows another (`nine`); each runs at nice 19, behind that check's 10 (`behind`);
-- `freed`: a runner that waits for hung ones starts once one of them is killed by SIGKILL, and not before;
-- `spared`: beside hung runners holding every place, one inside a whole check's turn, given an empty home and no Claude config as that check gives it, starts at once, says
-  nothing and keeps that turn's nice value (`check`), and one of a check outside a turn starts at once at nice 19, since that check's slots bound it (`by-hand`), as do one that a runner with a place starts
-  in a sandbox (`nested`), one of the session that mends a base fault (`mend`), also when it waited as the mend was named (`named-late`), one whose line cannot be
-  written (`unwritable`) and a call that only prints usage (`usage`), while one inside a turn at another resource waits (`other-turn`), as do one of another session while
-  that mend is open (`stranger`) and one of its session once the mend landed (`mended`);
-- `criteria`: a check of `run-criteria.py` waits for a place before its command starts, and that command's runner asks for none (`waits`); inside a run that holds a place it waits for none (`inside`);
-  its command's group ending as it is killed, which macOS refuses, is no fault (`refused-kill`);
-  one asked to stop while it waits, and again while it handles that, ends without running the check (`stopped`), and so does the wait of a job thread, which no signal reaches (`thread`);
-- `line`: the places are the same whatever HOME and CLAUDE_CONFIG_DIR a run is given.
+"""Replay fixture runners started at once on a line of places of their own, and print `ok` or `fail` per case, then `PASS` or `FAIL`.
 
-usage: replay-runner-places.py [--case <name>]"""
+usage: replay-runner-places.py [--case <name>]
+
+- `bound`: of nine runners `policy.RUNNER_PLACES` run together, the others say what they wait for, and all end (`nine`), at nice 19, behind a whole check's 10 (`behind`)
+- `freed`: a waiting runner starts once a hung one is killed, not before
+- `spared`: no wait, beside hung runners in every place, inside a whole check's turn (`check`) or a check outside one (`by-hand`), for a runner a placed one starts (`nested`), in the
+  session that mends a base fault (`mend`, `named-late`), with a line it cannot write (`unwritable`) or for its usage (`usage`); a wait in a turn at another resource (`other-turn`), in another
+  session (`stranger`) and once the mend landed (`mended`)
+- `criteria`: a check of `run-criteria.py` waits before its command starts, whose runner then asks for no place (`waits`), nor does one inside a run with a place (`inside`); a refused kill of an
+  ending group is no fault (`refused-kill`); one stopped as it waits never runs (`stopped`, `thread`)
+- `line`: the places are the same whatever HOME and CLAUDE_CONFIG_DIR a run is given"""
 import json
 import os
 import pathlib
@@ -34,7 +30,6 @@ import turns  # noqa: E402
 
 SCRIPTS = ROOT / "skills" / "kick-off" / "scripts"
 WAIT = 60  # seconds a step may take before the case fails
-# a runner that notes when it began, at which nice value, and when it ended: after a second, or once its release file is there
 RUNNER = f'''import os, pathlib, subprocess, sys, time
 sys.path.insert(0, {str(ROOT / "lib")!r})
 import replay_probe
@@ -68,8 +63,6 @@ threading.Event.set = set_event
 
 
 class Runs:
-    """Runners started in the scratch folder WORK, each noting its start and end in one log."""
-
     def __init__(self, work):
         self.work, self.log = work, replay_probe.write_text(work, "runs.log", "")
         self.sandbox = replay_probe.Sandbox(work)
@@ -84,7 +77,6 @@ class Runs:
         return run
 
     def fill(self):
-        """A hung runner in each place, all started."""
         hung = [self.start(f"hung{n}", release=self.work / "never") for n in range(policy.RUNNER_PLACES)]
         if not self.until(lambda: len(self.notes()) == len(hung)):
             sys.exit(f"replay-runner-places: the places never filled: {self.notes()}")

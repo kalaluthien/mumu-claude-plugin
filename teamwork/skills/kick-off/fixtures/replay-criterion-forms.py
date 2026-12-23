@@ -2,40 +2,30 @@
 # /// script
 # requires-python = ">=3.14"
 # ///
-"""Read criteria the way a worker writes them with `run-criteria.py lint`, and run them with `run-criteria.py run` on a scratch git repository, and print
-`ok <case>` or `fail <case>: <what it saw>` per case, then `PASS` or `FAIL`, and exit 1 on any failure:
-- `piped-grep`: a program that runs the system piped into a quiet grep is refused in every spelling, while a grep of a file, one behind a stage that
-  reads all its input and the later stages of a replayed live check are kept;
-- `substitution`: a scenario whose test runs the system inside `$(...)`, one holding parentheses, or backticks is no text scan, while a grep of a
-  single-quoted `'$(...)'`, which is literal text, is one;
-- `program-path`: a program named by a project path, such as `tools/probe/test`, runs the system though its name is a reader's or a wrapper's, while a
-  reader alone by a system path, such as `/usr/bin/grep`, behind `/usr/bin/env` or not, is a text scan;
-- `live-forms`: a check that starts `claude -p` inside a substitution, after a quoted `)`, a nested substitution or an escaped quote there, or inside backticks, or behind `npx`, `sudo` or a brace group, with no replayable
-  first stage, is named `live stage not replayable`;
-- `many`: a body of six criteria is named `too many criteria`;
-- `quoted-words`: a scenario that greps a single- or double-quoted `<div>`, runs inline code holding a quoted `...`, hands a script a quoted `...` word or a double-quoted `<div>` behind an escaped quote, or
-  hands a prompt naming `claude -p` to a script, is no placeholder, elided command or live session;
-- `unquoted-elision`: a `...` or `…` standing as a word outside quotes is an elided command, named once;
-- `once`: a check with no `on base` value is named `not a scenario` alone, and one that quotes `PASS` on base too;
-- `one-grammar`: a check that quotes the base after `prints`, or `on main`, is `not a scenario`;
-- `early-write`: a body whose criterion name is one word prints the `write:` line `use-board.py edit` would refuse it by;
-- `fenced-path`: a Goal whose only `Path:` line sits in a fence has no path;
-- `empty`: a Definition of done with no criterion and no part is named `no criterion`;
-- `one-reading`: a part named twice counts once, and the criteria of a body are its `[check]` and its `[score]`, never a `[check]` its
-  summary names or a fence shows;
-- `score-base`: a `[score]` that names the base with no number before the next `;` or names only a `baseline`, is named `no base measure`, and one whose base scores a number, after a
-  file name's dot, written `Base` or in a code span that holds only the measure, is not, while digits in a command's code span measure nothing;
-- `watched-before-prints`: the paths after `watches:` end where `prints` starts, written before it with no `;`, as they end at the clause's end after it, and a path named `prints.py` stays a path;
-- `last-line`: a scenario that prints a case's `PASS` and then fails another case, exit 1, is a `fail` row and the run exits 1, while one that prints
-  its cases' lines and then `PASS`, exit 0, is a `pass` row, while one whose `FAIL` line a later stage sorted before its `PASS`, one that prints a line after its `PASS`, and one that prints a
-  `fail <case>` line before its `PASS`, each exit 0, are `fail` rows;
-- `status`: a scenario that prints `PASS` alone but exits 1 is a `fail` row, and one that prints nothing and exits 0 is a `fail` row with no traceback;
-- `unclear-line`: a scenario printing a line that opens `UNCLEAR:` is an `unclear` row at the head, the run exiting 0, on the base, and on a sample;
-- `joined-errors`: a sample replaces a first stage that holds `2>&1 before the pipe`, or `2>/dev/null`, a live one too, while one holding `&`, `&&`, `||`, `>file`,
-  another redirection, a compound command or no pipe is refused, as is a missing sample, each row naming its one reason, and a quoted `2>&1` hides nothing;
-- `slot`: a scenario whose `slot:` command fails, or whose `slot:` names no command in a code span, is an `unclear` row and never runs, while one whose `slot:` command passes runs and passes.
+"""Read criteria with `run-criteria.py lint`, run them with `run` on a scratch repository, and print `ok` or `fail` per case, then `PASS` or `FAIL`.
 
-usage: replay-criterion-forms.py"""
+usage: replay-criterion-forms.py
+
+- `piped-grep`: a run of the system piped into a quiet grep is refused; a grep of a file, behind a stage that reads all its input or after a live first stage, is not
+- `substitution`: a test that runs the system inside `$(...)` or backticks is no text scan; a grep of a quoted `'$(...)'` is one
+- `program-path`: a program by a project path runs the system whatever its name; a reader by a system path is a text scan
+- `live-forms`: a `claude -p` inside a substitution or behind a wrapper is `live stage not replayable`
+- `many`: six criteria are `too many criteria`
+- `quoted-words`: a quoted `<div>`, `...` or `claude -p` is no placeholder, elided command or live session
+- `unquoted-elision`: a `...` or `…` outside quotes is an elided command, named once
+- `once`: a check with no `on base` value, or with `PASS` there, is named `not a scenario` alone
+- `one-grammar`: so is one that quotes the base in another form
+- `early-write`: a one-word criterion name prints the `write:` line `edit` would refuse it by
+- `fenced-path`: a `Path:` line in a fence is no path
+- `empty`: a Definition of done with no criterion and no part is `no criterion`
+- `one-reading`: a part named twice counts once, and a `[check]` in the summary or a fence is no criterion
+- `score-base`: a `[score]` whose base has no number is `no base measure`; digits in a command measure nothing
+- `watched-before-prints`: the paths after `watches:` end where `prints` or the clause ends
+- `last-line`: a `PASS` that is not the last line, or comes with a `FAIL` or `fail <case>` line, is a `fail` row
+- `status`: `PASS` with exit 1, or no output, is a `fail` row
+- `unclear-line`: a line that opens `UNCLEAR:` makes an `unclear` row at the head, on the base and on a sample
+- `joined-errors`: a sample replaces a first stage with `2>&1` or `2>/dev/null` before the pipe, and no compound or other redirection
+- `slot`: a check whose `slot:` command fails, or names none, is `unclear` and never runs"""
 import pathlib
 import sys
 

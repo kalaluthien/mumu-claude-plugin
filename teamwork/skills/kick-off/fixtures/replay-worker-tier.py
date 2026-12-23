@@ -2,15 +2,16 @@
 # /// script
 # requires-python = ">=3.14"
 # ///
-"""Record a task's tier and start workers on it against a fake herdr, and print `ok <case>` or `fail <case>: <what it saw>` per case, then `PASS`, or `FAIL` and exit 1:
-- `unrecorded`: a worker on a task whose record gives no tier is refused before any herdr call, with the test's question and the `decide` call that answers it, and so is one on a task the board lacks;
-- `recorded`: each tier starts on its model of `TIERS`, with that model named or none; the newest record counts, one without a tier changes nothing, and a url of a comment names the same task;
-- `other-model`: a model above or below the recorded tier's is refused, naming the record;
-- `reason`: `decide` refuses a tier it does not know, no reason, one too short, and a clear tier whose reason names no file, each with the question, and several tasks at once, posting nothing;
-- `one-up`: a harder tier is taken one step at a time, an easier one at once, and the swapped worker starts on the new one;
-- `others`: a manager starts with no model named, and a worker that ended is brought back on the model it ran at though its task has no tier.
+"""Record a task's tier and start workers on it against a fake herdr, and print `ok` or `fail` per case, then `PASS` or `FAIL`.
 
-usage: replay-worker-tier.py"""
+usage: replay-worker-tier.py
+
+- `unrecorded`: a worker on a task with no tier is refused before any herdr call, with the `decide` call to run; so is one on a task not on the board
+- `recorded`: each tier starts on its model of `TIERS`; the newest record with a tier counts
+- `other-model`: a model above or below the recorded tier's is refused
+- `reason`: `decide` refuses an unknown tier, a reason missing, too short or naming no file for a clear tier, and several tasks at once
+- `one-up`: a harder tier is taken one step at a time, an easier one at once
+- `others`: a manager starts with no model named, and a worker that ended comes back on the model it ran at"""
 import json
 import pathlib
 import sys
@@ -41,7 +42,6 @@ class Board:
         return self.use("decide", number, *more, "--decision", "a worker takes this", "--tier", said)
 
     def start(self, name, number, *options, suffix=""):
-        """(the finished start, the model it launched or None)"""
         self.box.herdr([replay_probe.agent("x-manager", 2)])
         self.box.calls.unlink(missing_ok=True)
         worker = name.endswith("-worker")

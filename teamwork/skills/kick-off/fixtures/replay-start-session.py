@@ -2,27 +2,28 @@
 # /// script
 # requires-python = ">=3.14"
 # ///
-"""Start sessions against a fake herdr and print `PASS` when a tier word as `--model` of a manager or a successor exits 2 naming its model,
-a worker started on a task url of the board, a root task's included, starts, one started on words, on a url not on the board, such as an issue page, or on one naming no task, exits 2,
-a worker at the checkout's root, a plain folder under its worktrees, another repository there, a worktree nested in one, a folder inside a worktree or outside the repository exits 2 naming `use-landing.py --repository <checkout> add` and calls no herdr,
-a worker at a copied worktree exits 2, one whose worktree exists is sent to that folder with no `add` and one with a plain folder there is not, a name with a space is quoted in the printed command,
-a worker in the worktree of another worker exits 2 naming that worker and the folder to use, one at a link to its own worktree starts, and one started from no repository exits 2 asking for `--repository`,
-a manager and a successor are not refused at the root,
-and each started runs with its role's tools off, ReportFindings among them unless `--allow` turns it on, else `FAIL: <what differed>`.
+"""Start sessions against a fake herdr, and print `PASS`, or `FAIL: <what differed>`.
 
-usage: replay-start-session.py"""
+usage: replay-start-session.py
+
+- a tier word as `--model` is refused, naming its model
+- a worker starts on a task url of the board alone, not on words, another url or one naming no task
+- a worker starts in its own worktree, or by a link to it; the root, a plain folder, a copied worktree, another worker's, another repository's, one nested or a folder inside one is refused, naming the worker's own worktree, or `add` when there is none
+- a start from no repository is refused, asking for `--repository`
+- a manager and a successor start at the root
+- each runs with its role's tools off, unless `--allow` turns one on"""
 import shutil
 import sys
 import pathlib
 
-ROOT = pathlib.Path(__file__).resolve().parents[3]  # the plugin
+ROOT = pathlib.Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "lib"))
 import policy  # noqa: E402
 import replay_probe  # noqa: E402
 
 
 def run(box, name, kickoff, *options, cwd=None):
-    """The finished start of NAME at CWD, a worktree by default, beside a live manager, and each word of the `agent start` calls it sent."""
+    """The finished start of NAME beside a live manager, and the words of each `agent start` it sent."""
     box.herdr([replay_probe.agent("teamwork-manager", 2)])
     box.calls.unlink(missing_ok=True)
     done = box.run([ROOT / "skills/kick-off/scripts/use-session.py", "start", name, cwd or box.worktree(name), kickoff, "--model", "haiku", "--effort", "medium", *options], TEAMWORK_START_SESSION_TIMEOUT="3")
@@ -30,7 +31,6 @@ def run(box, name, kickoff, *options, cwd=None):
 
 
 def settings_ok(words):
-    """Whether `--settings` is followed by a JSON object."""
     return "--settings" in words and words[words.index("--settings") + 1:][0].startswith("{")
 
 

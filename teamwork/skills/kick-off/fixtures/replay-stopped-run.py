@@ -2,38 +2,37 @@
 # /// script
 # requires-python = ">=3.14"
 # ///
-"""Stop `run-criteria.py sweep`, `run` and `base` at several points on a temporary git repository, start them again and read their progress meanwhile. Print
-`ok <case>` or `fail <case>: <detail>` per case, then `PASS` or `FAIL`, and exit 1 on any failure.
-`resume`:
-- `kill-<n>`, `term-<n>`: a sweep ended by SIGKILL or SIGTERM as its n-th check runs prints, started again, what an unbroken sweep prints, and runs again no check that
-  had finished, by a log each check writes outside its clone;
-- `term-early`: one ended by SIGTERM just after a check gave its verdict prints that too, and runs again no check that passed;
-- `twice`: a sweep stopped twice goes on from what both left.
-`sound`:
-- `head`, `base`, `criterion`, `option`, `library`, `code`: after a change of one of them the next sweep runs every check;
-- `finished`: a sweep after a finished one runs every check;
-- `moved-base`: a check that reads the base branch, moved after the stop, sees it where the stopped sweep saw it;
-- `gone-ref`: a ref of the stopped sweep whose object is gone makes the next one start anew;
-- `no-verdict`: a check that is unclear, killed or past its time leaves no kept verdict, and neither does a fail within a moment of the signal, which a pass outlives;
-- `paid`: a check saying `paid: 3` runs three times over both sweeps;
-- `paid-cut`: where the one paid run of a check was cut short at the head, the next sweep says the check could not be judged and names what only it needs `not swept`, never unneeded;
-- `unjudged`: a check unclear at the head judges no revert, so a hunk only it fails without is named `not swept`, neither needed nor unneeded;
-- `failed-head`: beside one that fails at the head, a hunk no other check needs is still named unneeded;
-- `live`: the verdict on a live session's stage is not kept;
-- `none-pass`: a sweep of checks that all fail at the head says that nothing was swept and exits 1;
-- `between`: a `--since` sweep and one of another body between a stopped sweep and its next start leave what the stopped one kept.
-`progress`:
-- `during`: while a sweep runs, `progress` names what is done, running and left, and changes no byte of its file;
-- `stopped-<n>`: a sweep killed at each of three points reads as stopped and partial, with what it finished and what it cut short;
-- `child`: a sweep killed while its check lives on reads as stopped;
-- `torn`: a record its writer's end cut short is passed over, by `progress` and by the next sweep;
-- `run`, `base`: each shows its criteria while it runs, and leaves no file at its end;
-- `beside`: a second sweep of the same name while the first runs answers whole and keeps apart;
-- `other-tool`: a file another tool writes beside its own data is read too;
-- `old`: a stopped run a day old goes at the next run, a younger one stays;
-- `none`: with no file it says so.
+"""Stop `run-criteria.py sweep`, `run` and `base` at several points, start them again and read their progress meanwhile, and print `ok` or `fail` per case, then `PASS` or `FAIL`.
 
-usage: replay-stopped-run.py [--case <resume | sound | progress>]"""
+usage: replay-stopped-run.py [--case <resume | sound | progress>]
+
+`resume`:
+- `kill-<n>`, `term-<n>`: a sweep ended as its n-th check runs prints, started again, what an unbroken one does, and repeats no finished check
+- `term-early`: so does one ended just after a verdict
+- `twice`: a sweep stopped twice goes on from what both left
+`sound`:
+- `head`, `base`, `criterion`, `option`, `library`, `code`: after a change of one of them every check runs
+- `finished`: so it does after a finished sweep
+- `moved-base`: a check sees the base branch where the stopped sweep saw it
+- `gone-ref`: a kept ref whose object is gone makes the next sweep start anew
+- `no-verdict`: no verdict is kept of a check that is unclear, killed or past its time, nor a fail within a moment of the signal
+- `paid`: a check saying `paid: 3` runs three times over both sweeps
+- `paid-cut`: one whose paid run was cut short names what only it needs `not swept`, never unneeded
+- `unjudged`: so does a check unclear at the head
+- `failed-head`: beside a check that fails at the head, a hunk no other needs is still unneeded
+- `live`: the verdict on a live session's stage is not kept
+- `none-pass`: with no check that passes at the head nothing is swept, exit 1
+- `between`: another sweep in between leaves what the stopped one kept
+`progress`:
+- `during`: it names what is done, running and left, and writes nothing
+- `stopped-<n>`: a killed sweep reads as stopped and partial
+- `child`: so does one whose check lives on
+- `torn`: a record cut short is passed over, by the next sweep too
+- `run`, `base`: each shows its criteria while it runs, and leaves no file
+- `beside`: a second sweep of the same name keeps apart
+- `other-tool`: a file another tool writes beside its own data is read too
+- `old`: a stopped run a day old goes at the next run
+- `none`: with no file it says so"""
 import json
 import os
 import pathlib
@@ -116,7 +115,6 @@ class Probe:
         return done()
 
     def start(self, at, body, *words):
-        """A run of WORDS, a sweep by default, whose AT-th check waits, and the pid of that run."""
         self.fresh()
         (self.state / "hold").write_text(str(at))
         process = self.box.start([sys.executable, SCRIPT, *(words or ("sweep", "--ref", "main")), body], self.folder / "run.log", cwd=self.work)
@@ -125,11 +123,10 @@ class Probe:
         return process, heads[0]["pid"] if heads else None
 
     def kept(self):
-        """The verdicts the runs of the folder kept."""
         return {record["kept"] for path in self.runs.glob("*.jsonl") for record in records(path) if "kept" in record}
 
     def stop(self, at, number, body, *words, settle=0.0, kept=0):
-        """The checks that had begun when a run was ended by the signal NUMBER as its AT-th waited and KEPT verdicts stood, since one that came before may still run, SETTLE seconds later."""
+        """The checks that had begun when signal NUMBER ended a run, SETTLE seconds after its AT-th waited and KEPT verdicts stood, since one that came before may still run."""
         process, pid = self.start(at, body, *words)
         self.until(lambda: len(self.kept()) >= kept)
         time.sleep(settle)
@@ -253,7 +250,7 @@ def sound(cases, probe):
     probe.fresh()
 
     def kept_after(command, settle=0.0, number=signal.SIGKILL):
-        """How many verdicts a sweep keeps whose first check runs COMMAND, stopped as its second, an ordinary one, waits."""
+        """How many verdicts a sweep keeps whose first check runs COMMAND, stopped as its second waits."""
         probe.stop(1, number, probe.body(command=f"case $0 in *) if [ ! -e {probe.state}/once ]; then touch {probe.state}/once; {command}; fi;; esac; python3 check.py {probe.state}"), settle=settle)
         found = probe.kept()
         (probe.state / "once").unlink(missing_ok=True)
@@ -382,7 +379,7 @@ def progress(cases, probe):
     process, pid = probe.start(3, body)
     second = probe.folder / "second"
     second.mkdir()
-    code, out = probe.call("sweep", "--ref", "main", body, TEAMWORK_PROBE_STATE=second)  # its checks wait at no gate
+    code, out = probe.call("sweep", "--ref", "main", body, TEAMWORK_PROBE_STATE=second)
     names = len(list(probe.runs.glob("*.jsonl")))
     alive = shown(probe)
     probe.fresh()
