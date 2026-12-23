@@ -5,7 +5,7 @@ How a task is written: prose a person reads, and data as options of `use-board.p
 ## Words
 
 - **outcome**: a behaviour the owner's words ask for, seen by running the system, or a question a report answers
-- **limit**: the end of an outcome, `Leaves out: <the odd inputs or cases>; a miss there costs <what>.` It bounds the work only in cases the owner's words do not name, and never drops, delays or weakens what they ask for, hold fixed or forbid; where only such a limit is left, write `No limit: <the words that ask for all>`
+- **limit**: the end of an outcome, `Leaves out: <the odd inputs or cases>; a miss there costs <what>.` It bounds the work only in cases the owner's words do not name, and never drops, delays or weakens what they ask for, hold fixed or forbid; where only such a limit is left, write `No limit: <the words that ask for all>`, which still asks for no input made only on purpose (**Intent** of [gaps.md](gaps.md))
 - **scope the path**: a change's scope takes in every flow that runs it: callers, the steps before and after, and whoever meets its result
 
 ## Records

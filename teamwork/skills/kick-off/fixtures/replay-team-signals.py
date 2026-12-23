@@ -333,7 +333,8 @@ def uneven_case(work, cases):
     team.worked({name: 45 for name in names})
     with team.heartbeat("even") as live:
         uneven_lines(live)
-        for label, shares in (("even", {name: 45 for name in names}), ("all-busy", {name: 80 for name in names}), ("all-free", {name: 10 for name in names}), ("own-tasks", {**{name: 45 for name in names}, "flow-worker": 80, "own-worker": 5})):
+        # own-tasks not after all-free: a poll between two writes would see flow-worker busy and the others still free
+        for label, shares in (("even", {name: 45 for name in names}), ("own-tasks", {**{name: 45 for name in names}, "flow-worker": 80, "own-worker": 5}), ("all-busy", {name: 80 for name in names}), ("all-free", {name: 10 for name in names})):
             team.worked(shares)
             even[label] = uneven_lines(live)
         team.worked({name: 45 for name in names})
