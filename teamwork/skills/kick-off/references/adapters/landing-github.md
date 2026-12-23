@@ -11,6 +11,7 @@ A change is a branch merged by a GitHub pull request, for a repository whose rul
 | `abandon` | `gh pr close <n> --comment <reason>`; `gh pr list --state open --json number,title,body` lists the open ones |
 | `accept` | none: only a change record here is named `unapproved` |
 | `remove` | [use-landing.py](../../scripts/use-landing.py) `remove <name>...` |
+| `restore` | [use-landing.py](../../scripts/use-landing.py) `restore [<held>]`, `<held>` as `remove` printed it; alone it prints what is held |
 
 - **Live checkout**: after a merge that needs a refresh, `git -C <live checkout> pull --ff-only` before `reload`.
 - **Verdict since**: after a fix, [use-landing.py](../../scripts/use-landing.py) `verdict --since <approved sha> --change <n>`, `<n>` the pull request, says `merge` or `judge again` as for a local change.

@@ -31,7 +31,7 @@ CALLS = {
         ["reopen", "1"], ["decide", "1", "--decision", "ship it", "--text", "body", "--by", "owner", "--owner-said", "said", "--judge-note", "body", "--supersedes", "1", "--answers", "1", "--holders", "name",
                           "--live-runs", "1"], ["recall", "words", "--path", "file"], ["additions", "1"], ["scope", "name"],
         ["estimate", "1", "--restarts", "1", "--wait", "name=1"], ["backtest"]],
-    "skills/kick-off/scripts/use-landing.py": [["add", "name", "main", "branch"], ["remove", "name", "other"], ["change", "branch", "Add thing", "body", "main"],
+    "skills/kick-off/scripts/use-landing.py": [["add", "name", "main", "branch"], ["remove", "name", "other"], ["restore", "name"], ["change", "branch", "Add thing", "body", "main"],
                                                ["verdict", "document", "--change", "1", "--head", "abc", "--base", "abc"], ["verdict", "--since", "abc", "--change", "1"],
                                                ["merge", "1", "abc"], ["queue"], ["abandon", "1", "reason"], ["accept", "1", "--owner-said", "said"], ["find", "1"], ["strategy", "--ref", "main", "--refactor", "file"], ["overlaps", "--ref", "main", "file"]],
     "skills/kick-off/scripts/use-session.py": [["start", "name", ".", "worker name", "--model", "m", "--effort", "low", "--allow", "Bash", "--steer", "key"],

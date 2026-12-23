@@ -30,6 +30,7 @@ it back; `restore --all` does those acts, managers first, and `restore <name>` o
 nothing; `start` refuses a manager, or a worker holding a task, it can bring back unless `--fresh`. `answer` picks a choice that
 allows only the one action asked. `tell` types the file into a non-Claude session once it is idle. `policy` prints each value of the work policy, one the owner
 set with the task that keeps their word. `pane` asks the Tasks pane to open or come forward.
+A `close` of a worker that held no open task runs that `use-landing.py remove <name>` with no flag.
 `history` prints the owner's typed messages in a hand-off's transcripts, oldest first, only those `--grep` matches (any case), the last `--last` of them, 10 by
 default, so a successor looks up what it needs and never reads a transcript whole."""
 import os
@@ -406,11 +407,13 @@ def close(options):
     own = session.own_name() == name
     try:
         held = [task for task in board.tasks("open") or [] if rules.holds(task, name)]
+        done_here = root is not None and model.role_of(name) == model.Role.WORKER and not held  # one still holding a task comes back to its worktree
     except LookupError as e:
         # an unread board may hold a question the worker waits on; outside a repository there is none to read
         if not options.force and (why := shell.broken_repository() or (e if root else None)):
             sys.exit(f"use-session.py: the board cannot be read, so what {name} holds is unknown: {why}; nothing closed. Mend the board, or pass --force.")
-        held = []
+        held, done_here = [], False
+    removes = options.remove_worktree or done_here
     asked = [(task.get("url"), model.first_line(question["ask"])) for task in held for question in model.open_questions(task)]
     if asked and not own and not options.force:
         print("\n".join(f"{url} {question}" for url, question in asked))
@@ -422,7 +425,7 @@ def close(options):
             log = open(folder / "closed.log", "a")
         subprocess.Popen([sys.executable, __file__, "close", name, "--force", *(["--remove-worktree"] if options.remove_worktree else [])],
                          env={**os.environ, "TEAMWORK_CLOSE_SESSION_DETACHED": "1"}, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
-        print(f"{name} closes once this turn ends" + (", then its worktree is removed" if options.remove_worktree else "") + (f", the output appended to {log.name}." if log != subprocess.DEVNULL else "."))
+        print(f"{name} closes once this turn ends" + (", then its landed branches and worktrees are put away" if removes else "") + (f", the output appended to {log.name}." if log != subprocess.DEVNULL else "."))
         return 0
     if session.find(name) is None:
         sys.exit(unheard(name))
@@ -444,7 +447,10 @@ def close(options):
         print(f"{name} is not live; nothing to close.")
     for task in [task for task in board.tasks("open") or [] if rules.holds(task, name)] if held else []:  # only once it is gone, so a live session keeps its tasks
         board.comment(task["number"], f"{model.ANSWER}: {name} closed, so it holds this no more.", {"holders": [one for one in model.holder_values(task)[-1] if one != name]})
-    if options.remove_worktree:  # from the home folder, since a removal refuses a caller standing in the worktree it removes
+    if not removes and root and model.role_of(name) == model.Role.WORKER:
+        print(f"{name}: its branches and worktrees are kept, since " + (f"it still held {', '.join('#' + str(task['number']) for task in held)}" if held else "the board could not be read")
+              + f"; once that is settled, run `use-landing.py remove {name}`.")
+    if removes:  # from the home folder, since a removal refuses a caller standing in the worktree it removes
         sys.stdout.flush()
         python = getattr(sys, "_base_executable", None) or sys.executable  # outside uv's cache, which a detached close outlives
         return subprocess.run([python, HERE / "use-landing.py", *(["--repository", str(root)] if root else []), "remove", name], cwd=pathlib.Path.home(), timeout=CLOSE_TIMEOUT).returncode

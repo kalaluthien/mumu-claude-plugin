@@ -44,7 +44,8 @@ Intent flows owner → manager → root task → worker → tasks → judged cha
 | landing | `merge` | merges a change whose approval holds, releasing it as the repository's rules ask |
 | landing | `abandon` | closes a change unmerged, its reason kept |
 | landing | `accept` | keeps the owner's word that a merge with no approval stands |
-| landing | `remove` | removes a closed worker's worktree and merged branches |
+| landing | `remove` | puts a closed worker's landed branches and worktrees away, to be undone by `restore`, naming what it leaves in place; `close` runs it for a worker that holds nothing open |
+| landing | `restore` | brings back what a close put away |
 | agent | `delegate` | starts a subagent at a tier and effort |
 | agent | `compact` | shrinks your context to what you name |
 

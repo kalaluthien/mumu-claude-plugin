@@ -11,6 +11,7 @@ A change is a branch filed and merged in local git by [use-landing.py](../../scr
 | `abandon` | `use-landing.py abandon <change> <reason>`, by its own worker or a manager; `use-landing.py find <task>...` prints each open change of the tasks |
 | `accept` | `use-landing.py accept <change> --owner-said <file>`, by a manager, once the owner says a merge its heartbeat names `unapproved` stands |
 | `remove` | `use-landing.py remove <name>...` |
+| `restore` | `use-landing.py restore [<held>]`, `<held>` as `remove` printed it; alone it prints what is held |
 
 - **Release hook**: when the merge commit tracks `.github/plan-release.py`, the merge runs it as `plan-release.py <base sha> <merge sha> <folder>`, commits each file it writes, tags the commit with each tag it prints and pushes them with the base; a non-zero exit refuses the merge.
 - **Merge check**: when the base moved since a judge first read the change, also when the head took that move in, and the merge commit tracks `.github/check-merge.py`, the merge runs `check-merge.py <base sha> <merge sha>` in a scratch worktree first, refusing on a non-zero exit, since two changes that each passed can break together; it may outlast a tool call, so run such a merge in the background.

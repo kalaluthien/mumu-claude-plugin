@@ -238,9 +238,9 @@ def case_carry_over(work):
     expect("branch: probe-worker" in use(sandbox, LANDING, "read", f"file://{sandbox.repository}/.teamwork/changes/1.json"), "an old change url reads no change")
     use(sandbox, LANDING, "merge", "1", head)
     expect(sandbox.change(1)["state"] == "CLOSED" and (sandbox.repository / "b.txt").exists(), "the approval given before the move did not merge")
-    sandbox.git("branch", "probe-worker-two", "main")
     use(sandbox, LANDING, "remove", "probe-worker", name="probe-manager")
     expect(not (folder / "live-runs" / "probe-worker").exists() and (folder / "live-runs" / ".git").exists(), "a removed worktree keeps its count of live runs")
+    sandbox.git("branch", "probe-worker-two", "main")
     second = use(sandbox, LANDING, "change", "probe-worker-two", "Probe more", sandbox.work / "change.md")
     expect(file(sandbox).endswith("/2") and second.endswith("/2"), "a number repeats:", second)
 

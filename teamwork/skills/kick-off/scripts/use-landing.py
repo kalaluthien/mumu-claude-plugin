@@ -6,6 +6,7 @@
 
 usage: use-landing.py add <name> <base> [<branch>]
 usage: use-landing.py remove <name>...
+usage: use-landing.py restore [<held>]
 usage: use-landing.py change <branch> <title> <body-file> [<base>]
 usage: use-landing.py read <change>
 usage: use-landing.py verdict [<class>...] [--change <n> --head <sha> --base <sha>]
@@ -20,9 +21,13 @@ usage: use-landing.py overlaps [--ref <base>] [<file>...]
 usage: use-landing.py strategy [--ref <base>] [--refactor] [<file>...]
 
 `--repository <folder>` names the checkout to act on. `add` prints the path of `.claude/worktrees/<name>` on BRANCH (default NAME) from BASE, refusing a
-branch with commits no merged change holds or one NAME does not own (`<name>` or `<name>-<word>`). `remove` removes each worktree and every merged branch
-its name owns, abandoning an open change on it, keeping an unclean worktree and an unmerged branch; from inside one, or while its session lives, it removes
-nothing, exit 2. `change` takes a branch no open change holds, and with `merge` only from a worker owning the branch or a session in no team, never a
+branch with commits no merged change holds or one NAME does not own (`<name>` or `<name>-<word>`). `remove` puts away each worktree, in any folder,
+and every landed branch its name owns, here and on `origin`, abandoning an open change on it: git lists them no more, and `restore <held>`, which it prints, brings
+them back whole for {HELD_DAYS} days, until a later `remove` deletes what nobody changed, with it, as `git worktree remove` does at once, ignored files,
+edits `skip-worktree` or `assume-unchanged` hides, and commits only a worktree's own log or refs name; `restore` alone prints what is held and the room it takes. Landed is a commit the default branch or a merged change's head holds, so a squash
+by hand no change records does not count. It leaves in place and names what is not landed, and a worktree plain `git worktree remove` refuses, as one that is unclean, locked or has a submodule, one whose unfinished merge or rebase
+holds a commit no branch has, one on another disk, another worker's, any of a repository whose refs git keeps as `reftable`, or stood in by a live session; with no list from herdr it removes nothing, exit 2, and a session that runs though herdr lists it nowhere it cannot see: `restore <held>` brings its worktree back; from inside one, or while its session lives, it removes nothing, exit 2.
+`change` takes a branch no open change holds, and with `merge` only from a worker owning the branch or a session in no team, never a
 manager, though a worker holding a task the change cites merges it too, as on a handoff. `merge` takes a sha whose newest kept verdict is `approve`,
 and refuses while a task the change cites has an open question to the owner; merges started
 together land one after another, and `queue` prints them in the order they land.
@@ -54,6 +59,7 @@ CALLER = pathlib.Path.cwd()  # read before `--repository` moves this process: th
 sys.path.insert(0, str(HERE.parents[2] / "lib"))
 import agent  # noqa: E402
 import board  # noqa: E402
+import closing  # noqa: E402
 import landing  # noqa: E402
 import model  # noqa: E402
 import policy  # noqa: E402
@@ -62,7 +68,7 @@ import session  # noqa: E402
 import shell  # noqa: E402
 
 shell.require_values()
-__doc__ = __doc__.format(FIX_VERDICTS=policy.FIX_VERDICTS)
+__doc__ = __doc__.format(FIX_VERDICTS=policy.FIX_VERDICTS, HELD_DAYS=policy.HELD_DAYS)
 BLOCKING = ("code-fault", "failed-scenario", "not-run")
 LISTED = ("fixture-gap", "document", "form", "scope", "release", "other")
 ROW = re.compile(r"^\| [^|]+ \| (?P<patterns>[^|]+) \| \[[^]]+\]\((?P<playbook>[^)]+)\) \|$")
@@ -74,16 +80,24 @@ def add(options):
 
 
 def remove(options):
-    if inside := [shell.worktree(name) for name in options.name if shell.worktree(name) in (CALLER, *CALLER.parents)]:
+    trees = [pathlib.Path(path) for name in options.name for path in (shell.worktree(name), *(tree["worktree"] for tree in closing.trees_of(name)))]
+    if inside := [tree for tree in trees if tree in (CALLER, *CALLER.parents)]:
         root, script = shell.main_checkout(), HERE / "use-landing.py"
         script = root / script.relative_to(inside[0]) if inside[0] in script.parents else script
-        print(f"use-landing.py: the folder you stand in is inside the worktree {inside[0]}, so removing it would leave your shell in a deleted folder; "
+        print(f"use-landing.py: the folder you stand in is inside the worktree {inside[0]}, so removing it would take the folder from under your shell; "
               f"nothing removed. Run: cd ~ && {script} --repository {root} remove {' '.join(options.name)}", file=sys.stderr)
+        return 2
+    if (used := session.folders()) is None:
+        print("use-landing.py: herdr gives no list of the live sessions, so whether one stands in a worktree is unknown; nothing removed. Run it again once `herdr agent list` answers.", file=sys.stderr)
         return 2
     if live := [name for name in options.name if name in (session.live_names() or ())]:  # its session would fail every later call
         print(f"use-landing.py: {', '.join(live)} still live, so nothing removed; close it first, as `use-session.py close <name> --remove-worktree` does", file=sys.stderr)
         return 2
-    print("\n".join(landing.remove(options.name)))
+    print("\n".join(closing.remove(options.name, used)))
+
+
+def restore(options):
+    print("\n".join(closing.restore(options.held)) if options.held else closing.held_now())
 
 
 def change(options):
@@ -233,7 +247,7 @@ def gap(text):
     return text
 
 
-shell.command(__doc__, {"add": (add, "<name> <base> <branch>?"), "remove": (remove, "<name>+"), "change": (change, "<branch> <title> <body-file> <base>?"),
+shell.command(__doc__, {"add": (add, "<name> <base> <branch>?"), "remove": (remove, "<name>+"), "restore": (restore, "<held>?"), "change": (change, "<branch> <title> <body-file> <base>?"),
                         "read": (read, "<change>"), "verdict": (verdict, "<class>... --change= --head= --base= --since="), "merge": (merge, "<change> <sha>"), "queue": (queue, ""), "mend": (mend, "<change> <runner>+"), "abandon": (abandon, "<change> <reason>"), "accept": (accept, "<change> --owner-said=!"), "find": (find, "<task>+"),
                         "overlaps": (overlaps, "--ref= <file>..."), "strategy": (strategy, "--ref= --refactor <file>...")},
               types={"change": landing.number_of, "task": number, "class": gap})

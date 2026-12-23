@@ -12,7 +12,7 @@ per case, then `PASS remove from inside` or `FAIL remove from inside`; exit 1 on
 - `live`: called while the worktree's session lives, it removes nothing and exits 2;
 - `outside`: called from the main checkout, it removes the worktree, and abandons the open change on the branch it deletes;
 - `close-first`: a worker closing itself from its worktree by `use-session.py close <name> --remove-worktree`, its branch holding an unmerged commit, is closed,
-  then its worktree removed and the branch kept, the close's line before the removal's in the log the detached close writes, and the task it held names it no more;
+  then its worktree and the branch kept in place, the close's line before the removal's in the log the detached close writes, and the task it held names it no more;
 - `close-timeout`: a close of a session still at work when its wait ends exits 1 and leaves the task it holds naming it.
 
 usage: replay-remove-from-inside.py"""
@@ -54,13 +54,13 @@ def close_first(cases, box):
     closing = box.python(SCRIPTS / "use-session.py", "close", "probe-closing-worker", "--remove-worktree", pane="w1:p2", cwd=tree, TEAMWORK_CLOSE_SESSION_TIMEOUT="20")
     log = box.repository / ".git" / "teamwork" / "close-session" / "closed.log"
     end = time.monotonic() + 40
-    while (tree.exists() or "kept" not in (log.read_text() if log.exists() else "")) and time.monotonic() < end:  # the detached close runs on after the call
+    while "kept" not in (log.read_text() if log.exists() else "") and time.monotonic() < end:  # the detached close runs on after the call
         time.sleep(0.2)
     text = log.read_text() if log.exists() else ""
     closed, kept = text.find("probe-closing-worker exited"), text.find("branch probe-closing-worker kept")
     live = [each["name"] for each in box.herdr_state()["agents"]]
     held = box.python(board, "read", task).stdout
-    cases.step("close-first", closing.returncode == 0 and not live and not tree.exists() and 0 <= closed < kept and box.git("branch", "--list", "probe-closing-worker").strip()
+    cases.step("close-first", closing.returncode == 0 and not live and tree.exists() and 0 <= closed < kept and box.git("branch", "--list", "probe-closing-worker").strip()
                and "\nholders: \n" in held, [closing.returncode, closing.stdout, closing.stderr, live, tree.exists(), text, held])
 
 

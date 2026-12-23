@@ -2,8 +2,8 @@
 prose and repeats no value of this file; `use-session.py policy` prints them all. Only values, no logic: a swap of this file changes no other.
 A broken or missing file stops none of the hook's denials or blocks, and a file that lacks a value stops each command before it acts,
 but for the verbs of `route-event.py`, which go on.
-Nothing checks a value's sense: each number is whole and 1 or more, `LIVE_RUNS` alone also 0. A cap or a limit of 0 is reached at once, so its rule asks, refuses or times
-out every time; a least or a count to show of 0 turns its rule off. A word in place of a number ends most commands that read it in an error, what they did before that
+Nothing checks a value's sense: each number is whole and 1 or more, `LIVE_RUNS` alone also 0. A cap or a limit of 0 is reached at once, so its rule asks, refuses, times
+out or deletes every time; a least or a count to show of 0 turns its rule off. A word in place of a number ends most commands that read it in an error, what they did before that
 standing, and may pass on unread, as `COMPACT_WINDOW` does to claude."""
 
 # --- models
@@ -17,6 +17,7 @@ COMPACT_WINDOW = 250000  # tokens at which a worker compacts where the owner cho
 LIVE_WORKERS = 6
 QUEUE = 3  # tasks one worker holds that each wait on a task, from which its queue is worth rebalancing
 LIMITS = {"stuck": 900, "slow": 3600, "close_wait": 3600, "batch": 300}  # seconds, each a default the heartbeat's environment may override
+HELD_DAYS = 7  # days a closed worker's landed work stays held, to be brought back, before a later close deletes it
 BATCHED = {"report", "event"}  # record kinds that wait for a batch; every other kind wakes the worker at once
 
 # --- checks and rounds

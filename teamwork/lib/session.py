@@ -3,6 +3,7 @@
 may be a session's name, which herdr resolves on each call, since it may move the pane. A write herdr refuses raises RuntimeError."""
 import json
 import os
+import pathlib
 import time
 
 import agent as coding_agent  # not `agent`, which `agent(name)` answers
@@ -45,6 +46,15 @@ def live_names():
         except RuntimeError:  # a herdr that never answers gave no list either
             remember(None)
     return _latest["statuses"]
+
+
+def folders():
+    """The folders the live agents stand in; None when herdr gave no list."""
+    try:
+        listed = sessions()[0]
+    except RuntimeError:
+        return None
+    return None if _latest["statuses"] is None else [pathlib.Path(live[key]).resolve() for live in listed for key in ("cwd", "foreground_cwd") if live.get(key)]
 
 
 def agent(name):
