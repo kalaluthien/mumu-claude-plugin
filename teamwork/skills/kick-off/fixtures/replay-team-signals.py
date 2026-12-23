@@ -29,7 +29,9 @@ as each worker, and print `ok <case>` or `fail <case>: <what it saw>` per case, 
   branch merges cleanly but for a plugin's `version`, which a merge settles, and one whose work landed by a squash, kept here or on GitHub alone, print none; a branch that changes a version alone, which the merge refuses, names that manifest; from their own worktrees the first
   prints the same line, and the landed one prints one once new work on it conflicts (`base-inside`);
 - `order`: the manager prints one `order` line for a task others wait on whose worker is on a task they do not wait on, or that nobody holds, again only when one more
-  waits, and none for a task that waits on both, for a follow-up the worker files meanwhile, while the worker asks about the task it was on last, once the worker is on it, or for a parked one.
+  waits, and none for a task that waits on both, for a follow-up the worker files meanwhile, while the worker asks about the task it was on last, once the worker is on it, or for a parked one;
+- `fold`: a manager's heartbeat prints one `rebalance` line for two changes of one worker on the same code file, again only when a task that covers it and is not begun joins them, not when that task
+  becomes a change, and none for a change with a verdict, a `fix` too, nor for changes that share a fixture and a manifest alone or a file of a change they stand on; `file` names the open tasks already on a code file its criteria cover, but for one whose change has a verdict (`fold-file`).
 
 usage: replay-team-signals.py [--case <name>]"""
 import contextlib
@@ -484,7 +486,83 @@ def order_case(team, cases):
                and moved == unheld and not parked, f"{shown}; parked: {parked}")
 
 
-GROUPS = {"parent": parent_case, "again": again_case, "heard": heard_case, "unheard": unheard_case, "base": base_case, "order": order_case}
+def fold_case(team, cases):
+    """a-worker files two changes on one code file and is given a task on it, while b-worker's two share a fixture and a manifest alone."""
+    git, shared = team.sandbox.git, "w/lib/shared.py"
+    tips, filed = {}, {}
+
+    def change(branch, files, task, base="main"):
+        tree = team.work / f"tree-{branch}"
+        if not tree.exists():
+            git("worktree", "add", "-q", "-b", branch, str(tree), base)
+        for file in files:
+            (tree / file).parent.mkdir(parents=True, exist_ok=True)
+            (tree / file).write_text(f"{branch}\n")
+        git("add", ".", cwd=tree)
+        git("commit", "-q", "-m", branch, cwd=tree)
+        tips[branch] = git("rev-parse", branch).strip()
+        body = replay_probe.write_text(team.work, "change.md", "Carry it.\n")
+        done = team.sandbox.python(USE_LANDING, "change", branch, f"Carry it (task {task})", body, pane=team.panes[branch[:8]])
+        if done.returncode:
+            sys.exit(f"replay-team-signals: use-landing.py change: {done.stderr.strip()}")
+        filed[branch] = int(done.stdout.strip().rsplit("/", 1)[-1].removesuffix(".json"))
+    for branch, files in {"a-worker-one": [shared, "w/lib/one.py"], "a-worker-two": [shared], "b-worker-one": ["w/fixtures/replay.py", "w/.claude-plugin/plugin.json"],
+                          "b-worker-two": ["w/fixtures/replay.py", "w/.claude-plugin/plugin.json", shared, "w/lib/moved.py"]}.items():
+        change(branch, files, team.first if branch.startswith("a") else team.deep)
+    change("b-worker-stacked", ["w/lib/three.py"], team.deep, "a-worker-one")  # it holds the shared file only by the change it stands on
+    (team.sandbox.repository / "w/lib").mkdir(parents=True, exist_ok=True)
+    (team.sandbox.repository / "w/lib/moved.py").write_text("main\n")
+    git("add", "w/lib/moved.py")
+    git("commit", "-q", "-m", "move main")
+    git("merge", "-q", "--no-edit", "main", cwd=team.work / "tree-b-worker-stacked")  # and this one only by the base
+    one, two = filed["a-worker-one"], filed["a-worker-two"]
+
+    def covering(title, text=f"Carry the change.\n\nIt covers: `w/lib/none.py`, `{shared}#part`\n"):
+        done = team.run("w-manager", "file", "--title", title, "--body", replay_probe.write_text(team.work, "covering.md", text), "--scope", "w")
+        if done.returncode:
+            sys.exit(f"replay-team-signals: use-board.py file: {done.stderr.strip()}")
+        return done.stdout.strip().splitlines()[0].rsplit("/", 1)[-1], done.stderr
+
+    def watched(label):
+        return team.sandbox.monitor(team.panes["w-manager"], POLLS, team.work / f"{label}.log", CLAUDE_CODE_SESSION_ID=f"{team.work.name}-w-manager")
+
+    def lines(monitor, count):
+        return settled({"w-manager": monitor}, lambda seen: len(seen["w-manager"]) >= count, kind="rebalance ")["w-manager"]
+    with watched("fold") as monitor:
+        pair = lines(monitor, 1)
+        task, answer = covering("Change the shared file")
+        team.use("w-manager", "hold", task, "--holders", "a-worker")
+        three = lines(monitor, 2)
+        team.use("w-manager", "comment", task, "--reported", "a note that changes no file")
+        change("a-worker-three", [shared], f"{task}) (task {team.root}")  # the same work as before, now a change that cites its root too
+        team.use("w-manager", "comment", task, "--reported", "another note")
+        same = lines(monitor, 2)
+        for branch, title in (("a-worker-four", "Bring a fourth work"), ("a-worker-five", "Bring a fifth work")):  # each new work of one root is a new pair
+            change(branch, [shared], f"{team.file(title, team.root)}) (task {team.root}")
+            joined = lines(monitor, 3 + branch.endswith("five"))
+    done = team.sandbox.python(USE_LANDING, "abandon", str(filed["a-worker-five"]), "filed again", pane=team.panes["a-worker"])
+    if done.returncode:
+        sys.exit(f"replay-team-signals: use-landing.py abandon: {done.stderr.strip()}")
+    change("a-worker-five", ["w/lib/five.py"], team.first)
+    with watched("again") as monitor:
+        again = lines(monitor, 1)  # filed again with one more file, it still has its first
+    for branch, number in filed.items():
+        if not branch.startswith("a-worker-") or branch == "a-worker-three":  # the one left alone is no pair
+            continue
+        entry = team.sandbox.change(number)
+        team.sandbox.put_change(number, {**entry, "verdicts": [{"sha": tips[branch], "verdict": "fix", "at": entry["updatedAt"]}]})
+    with watched("judged") as monitor:
+        monitor.until(lambda: monitor.lists() >= 4)
+        judged = lines(monitor, 0)
+    cases.step("fold", len(pair) == 1 and f"a-worker has change {one}, change {two} on {shared}, none with a verdict" in pair[0].replace(f"change {two}, change {one}", f"change {one}, change {two}")
+               and len(three) == 2 and three[0] == pair[0] and f"#{task} on {shared}," in three[1] and same == three and len(joined) == 4 and joined[:2] == three
+               and len(again) == 1 and f"change {filed['a-worker-five']} on {shared}," in again[0] and not judged, f"{pair}; {three}; {same}; {joined}; {again}; judged: {judged}")
+    silent = covering("Change nothing shared", "Carry the change.\n\nIt covers: `w/lib/other.py`, `w/fixtures/replay.py`\n")[1]
+    after = covering("Change the shared file again")[1]
+    cases.step("fold-file", f"#{team.first} (a-worker)" in answer and f"#{team.deep} (deep-worker)" in answer and "already on" not in silent and f"#{task} (a-worker)" in after and f"#{team.first} " not in after, f"{answer}; {silent}; {after}")
+
+
+GROUPS = {"parent": parent_case, "again": again_case, "heard": heard_case, "unheard": unheard_case, "base": base_case, "order": order_case, "fold": fold_case}
 ALONE = {"uneven": uneven_case, "hours": hours_case}  # each on a team of its own
 JOINED = {"above": ["parent", "again"], "several": ["heard", "unheard"]}  # a criterion runs both, side by side
 

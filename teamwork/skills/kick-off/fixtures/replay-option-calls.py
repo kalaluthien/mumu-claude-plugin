@@ -21,7 +21,7 @@ PLUGIN = "teamwork"
 UNKNOWN = ("--help", "--x")
 # the valid calls of each script, each word either a file the sandbox holds (`body`, `diff`) or a name; an option goes in at every position
 CALLS = {
-    "hooks/route-event.py": [["rows", "project", "--width", "80"], ["rows", "--nodes", "body", "--json"], ["watch", "true"], ["name"]],
+    "hooks/route-event.py": [["rows", "project", "--width", "80"], ["rows", "--nodes", "body", "--json"], ["watch", "output", "1", "folder"], ["name"]],
     "monitors/print-team-gaps.py": [["--polls", "1"]],
     "skills/kick-off/scripts/run-criteria.py": [["lint", "--title", "Add thing", "body"], ["base", "--ref", "main", "1"], ["since", "main", "body"]],
     "skills/kick-off/scripts/use-board.py": [

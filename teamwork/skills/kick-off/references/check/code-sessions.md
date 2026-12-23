@@ -18,7 +18,7 @@ Start, probe or read a Claude Code session by script, or build the hook, monitor
 
 ## Parts of a plugin
 
-- **Hooks**: they fire in `claude -p` too, where the entrypoint reads `sdk-cli`. `CLAUDE_PLUGIN_DATA` reaches a hook, not the model's shell, so a skill's body passes it on. A hook that rewrites a call by `updatedInput` voids auto mode's verdict on every later Bash call of that response; a `deny` does not.
+- **Hooks**: they fire in `claude -p` too, where the entrypoint reads `sdk-cli`. `CLAUDE_PLUGIN_DATA` reaches a hook, not the model's shell, so a skill's body passes it on. A hook that rewrites a call by `updatedInput` voids auto mode's verdict on every later call of that response, such as a `SendMessage`; a `deny` does not.
 - **Stop hook probe**: from an empty folder, `claude -p --setting-sources project --settings <file with that hook alone> --output-format stream-json --verbose --include-hook-events "<prompt>" </dev/null`; that a person sees its text takes a look at the screen.
 - **Mods**: bind each `on("<event>", hook)` by a literal name to a top-level function, declare each file's own atoms, start a watch on the first event of any kind, and write no state in a `ui.render` hook, which stops the drawing.
 - **Workflows**: a script has no filesystem or environment, so `args` carries paths; each step names its `model`.

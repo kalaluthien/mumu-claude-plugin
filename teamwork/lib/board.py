@@ -531,7 +531,8 @@ def heartbeat_read(me, manager, since=None):
     unfiled = [] if manager else landing.unfiled_conflicts(lambda branch: model.owns(me["name"], branch))
     return None if waits is None else {"found": found, "unfiled": unfiled, "everything": everything, "prs": [pull for pull in pulls if not manager or pull["mergedAt"]],
                                        "feed": feed, "posted": [comment for _, comment in posted], "blockers": waits, "scoped": scope is not None,
-                                       "changed": {number for entry in landing.records(skip=True) or [] for number in rules.cited(entry)} if manager else set()}
+                                       "changed": {number for entry in landing.records(skip=True) or [] for number in rules.cited(entry)} if manager else set(),
+                                       "unlanded": landing.unlanded() if manager else []}
 
 
 def goal_read(me):

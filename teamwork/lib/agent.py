@@ -22,23 +22,23 @@ SETTINGS = {"disableClaudeAiConnectors": True}
 # each tool off saves its description, ~2-11k tokens every turn: a manager publishes nothing and orchestrates by hand, a worker asks the owner through its
 # manager, neither reports findings to a host UI; subagents get only their session's tools
 TOOLS_OFF = {"worker": "Artifact,AskUserQuestion,ReportFindings", "manager": "Artifact,Workflow,ReportFindings"}
-TRUST = ("Yes, I trust this folder", ("down", "enter"))
+TRUST = ("Yes, I trust this folder", ("down", "enter"))  # relies on claude: `Yes, I trust this folder`
 EXIT = "/exit"
 TELL = "SendMessage"  # herdr typing reaches a Claude session only once its turn ends
-# what Claude Code may ask on /exit, and the key that exits saving nothing
-DIALOGS = [("Background work is running", "enter"), ("unsent feedback draft", "esc"), ("d to discard", "d"), ("No feedback drafts queued", "esc")]
+# what Claude Code may ask on /exit, and the key that exits
+DIALOGS = [("Background work is running", "enter")]  # relies on claude
 
 
 def command(name, plugin_folder, model, effort, off):
     settings = SETTINGS
     if name.endswith("-worker"):
         try:
-            window = json.loads((shell.config_folder() / "settings.json").read_text()).get("autoCompactWindow")
+            window = json.loads((shell.config_folder() / "settings.json").read_text()).get("autoCompactWindow")  # relies on claude
         except (OSError, ValueError, AttributeError):
             window = None
         settings = {**SETTINGS, "autoCompactWindow": window if type(window) is int else policy.COMPACT_WINDOW}
-    return ["--name", name, "--plugin-dir", plugin_folder, "--model", model, "--effort", effort, "--settings", json.dumps(settings),
-            *(["--disallowedTools", ",".join(off)] if off else [])]
+    return ["--name", name, "--plugin-dir", plugin_folder, "--model", model, "--effort", effort, "--settings", json.dumps(settings),  # relies on claude
+            *(["--disallowedTools", ",".join(off)] if off else [])]  # relies on claude
 
 
 def kickoff(args):
@@ -101,7 +101,7 @@ def titles(transcript):
         lines = pathlib.Path(transcript or "").read_text(errors="replace").splitlines()
     except OSError:
         return []
-    return [kept_line(line).get("customTitle") for line in lines if line.startswith('{"type":"custom-title"')]
+    return [kept_line(line).get("customTitle") for line in lines if line.startswith('{"type":"custom-title"')]  # relies on claude: `custom-title`, `customTitle`
 
 
 def named(name, transcript):
@@ -129,14 +129,14 @@ def typed(transcript, terminal=False):
         asked += [block["id"] for block in blocks if block.get("name") == "AskUserQuestion" and isinstance(block.get("id"), str)]
         # a prompt typed while a turn runs is kept as a queued command, not as a user row
         queued = row.get("attachment") if isinstance(row.get("attachment"), dict) else {}
-        if queued.get("type") == "queued_command" and queued.get("humanTurn") is True:
+        if queued.get("type") == "queued_command" and queued.get("humanTurn") is True:  # relies on claude
             row, content = queued, queued.get("prompt")
         if (row.get("origin") or {}).get("kind") == "human":
             blocks = [block for block in content if isinstance(block, dict)] if isinstance(content, list) else []
             text = content if isinstance(content, str) else "".join(block["text"] for block in blocks if isinstance(block.get("text"), str))
             found += [] if text.startswith(kickoff("")) else [text]
         if any(block.get("tool_use_id") in asked for block in blocks):
-            answers = (row.get("toolUseResult") or {}).get("answers") if isinstance(row.get("toolUseResult"), dict) else None
+            answers = (row.get("toolUseResult") or {}).get("answers") if isinstance(row.get("toolUseResult"), dict) else None  # relies on claude
             for answer in answers.values() if isinstance(answers, dict) else ():
                 found += [pick for pick in (answer if isinstance(answer, list) else [answer]) if isinstance(pick, str)]
     return found
@@ -166,18 +166,18 @@ def draft(screen):
 
 
 # --- background work: a tool's record names what it started, a task notification what ended
-RECORDED = {"Bash": "backgroundTaskId", "Monitor": "taskId", "Workflow": "taskId"}
-STARTED = {"Agent": r"^agentId: (\w+)", "SendMessage": r"\"resumedAgentId\":\s*\"(\w+)\""}
+RECORDED = {"Bash": "backgroundTaskId", "Monitor": "taskId", "Workflow": "taskId"}  # relies on claude
+STARTED = {"Agent": r"^agentId: (\w+)", "SendMessage": r"\"resumedAgentId\":\s*\"(\w+)\""}  # relies on claude: `resumedAgentId`
 ENDING = r"<status>(?:completed|failed|killed|stopped)</status>"
-# a monitor's end told as an event with no status, by each notice of Claude Code's own that ends one
-CLOSED = r"<task-id>(\w+)</task-id>\s*<summary>(?:(?!</summary>).)*</summary>\s*<event>\[(?:Monitor (?:stopped|timed out|expired)|WebSocket (?:closed|upgrade rejected): |Dropped \d+-byte frame )"
+# a monitor's end told as an event with no status, by each notice of Claude Code's own that ends one, in the words of its own pattern for them
+CLOSED = r"<task-id>(\w+)</task-id>\s*<summary>(?:(?!</summary>).)*</summary>\s*<event>\[(?:Monitor (?:stopped|timed out|expired)|Subscription (?:ended|stopped): |WebSocket (?:closed|error|upgrade rejected): |Dropped \d+-byte frame )"  # relies on claude: `Monitor stopped`, `Monitor timed out`, `Monitor expired`, `Subscription ended: `, `Subscription stopped: `, `WebSocket closed: `, `WebSocket error: `, `WebSocket upgrade rejected: `, `-byte frame `
 # an agent that stops while its own background work runs is told as completed; it ends later by a notice or by a message of its own, its report,
 # yet a resumed or named one may send neither after that notice, so its wait also expires
-WAITING = "is waiting on its own background work</summary>"
-MESSAGE = r'^<agent-message from="(\w+)">'
+WAITING = "is waiting on its own background work</summary>"  # relies on claude: `is waiting on its own background work`
+MESSAGE = r'^<agent-message from="(\w+)">'  # relies on claude: `<agent-message`
 WAIT_SECONDS = 3600
-TURN_ENDS = ("stop_hook_summary", "turn_duration")
-INTERRUPTED = "[Request interrupted by user"
+TURN_ENDS = ("stop_hook_summary", "turn_duration")  # relies on claude
+INTERRUPTED = "[Request interrupted by user"  # relies on claude
 LIMIT_SECONDS = 12 * 3600  # a process older than this is a daemon a command left behind, no work
 SYSTEM_SHELL = re.compile(r"/(?:usr/)?bin/(?:zsh|bash|sh)\b")
 # a `run-criteria.py` run, never a shell whose command line only names it
@@ -196,7 +196,7 @@ def running_work(transcript, before=lambda record, running: None):
     except OSError:
         return running
     # an `api-request-blob` replays old results, and a queue's `remove` an old notice, maybe of an agent resumed since; a message read mid-turn shows only there
-    replayed = lambda record: record.get("operation") == "remove" and str(record.get("content")).startswith("<task-notification>")
+    replayed = lambda record: record.get("operation") == "remove" and str(record.get("content")).startswith("<task-notification>")  # relies on claude: `queue-operation`
     for record in records:
         before(record, running - heartbeats)
         if record.get("type") not in ("user", "assistant", "queue-operation") or replayed(record):
@@ -250,7 +250,7 @@ def activity(transcript):
 
     def before(record, running):
         nonlocal turn, last, asked
-        if record and (not record.get("timestamp") or record.get("isSidechain")):
+        if record and (not record.get("timestamp") or record.get("isSidechain")):  # relies on claude
             return
         if last is not None:
             found.append((last, "worked" if turn else "waited" if running else "idle"))
@@ -258,7 +258,7 @@ def activity(transcript):
             return
         last = max(last or 0, rules.parse_time(record["timestamp"]).timestamp())
         content = str((record.get("message") or {}).get("content"))
-        if record.get("subtype") in TURN_ENDS or record.get("isApiErrorMessage") or INTERRUPTED in content[:80]:
+        if record.get("subtype") in TURN_ENDS or record.get("isApiErrorMessage") or INTERRUPTED in content[:80]:  # relies on claude: `isApiErrorMessage`
             turn = False
         elif record.get("type") == "user":
             asked = len(found)
@@ -326,7 +326,7 @@ def without_heartbeat(session_ids):
 
 def remote_control(session_id):
     """Whether the live session record of SESSION_ID names a bridge session, which Claude Code writes while Remote Control is connected."""
-    return bool(session_id) and any(record.get("bridgeSessionId") for record in live_records() if record.get("sessionId") == session_id)
+    return bool(session_id) and any(record.get("bridgeSessionId") for record in live_records() if record.get("sessionId") == session_id)  # relies on claude
 
 
 def session_times(root):
@@ -336,8 +336,8 @@ def session_times(root):
         names_in, stamps = set(), []
         for line in path.read_text(errors="replace").splitlines():
             record = kept_line(line) if '"agent-name"' in line or '"timestamp"' in line else {}
-            if record.get("type") == "agent-name":
-                names_in.add(record.get("agentName"))
+            if record.get("type") == "agent-name":  # relies on claude
+                names_in.add(record.get("agentName"))  # relies on claude
             elif record.get("type") in ("user", "assistant") and record.get("timestamp"):
                 stamps.append(rules.parse_time(record["timestamp"]))
         for name in names_in if stamps else ():

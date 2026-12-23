@@ -14,7 +14,7 @@ usage: replay-heartbeat-failures.py [--case <group>]   (a group: host, start-rol
 - `start-role`: SessionStart prints the role line whatever the gap read does
 - `manager-gone`: a worker hears once each time no manager lives in its workspace
 - `sub-folder question`: a root's manager and a sub-folder's manager each get only the lines that are theirs
-- `folder rebalance`: a sub-folder's manager gets its own `rebalance` lines alone, the root's manager those of both
+- `folder rebalance`: a sub-folder's manager gets a `rebalance` line that names its own tasks alone, and the root's manager none on a worker of that team
 - `session-killed`, `session-unsignalled`: a heartbeat ends with its killed `claude`, and polls on beside a living one it may not signal"""
 import json
 import os
@@ -223,7 +223,10 @@ def sub_folder(work, cases):
     target = decide()
     twice = [decide("--supersedes", target) for _ in range(2)]
     keys = (f"answer #{asked}:", f"question #{owned} ", f"feed #{asked} ", f"route #{loose} ", "superseded twice ", f"route #{rooted} ", f"route #{busy} ", "error ", f"route #{asked} ", f"route #{far} ", f"route #{starting} ", f"idle i-worker: holds #{far};",
-            f"rebalance #{outside} ", f"rebalance #{inside} ", f"rebalance t-worker holds {' '.join(f'#{number}' for number in queued[::-1])}, ")
+            f"rebalance t-worker has {', '.join(f'#{number}' for number in [*queued[::-1], outside])} on ", f"rebalance t-worker has {', '.join(f'#{number}' for number in queued[::-1])} on ",
+            f"rebalance t-worker holds {' '.join(f'#{number}' for number in queued[::-1])}, ")
+
+    told = {}
 
     def heard(pane, log):
         with sandbox.monitor(pane, POLLS, work / log) as live:
@@ -231,6 +234,7 @@ def sub_folder(work, cases):
             sandbox.python(USE_BOARD, "comment", asked, "--reported", f"probe {log}", pane="w3:p9")
             live.until(lambda: f"feed #{asked} " in live.text())
             live.polls(3)
+            told[log] = [line for line in live.text().splitlines() if line.startswith("rebalance ")]
             return [sum(key in line for line in live.text().splitlines()) for key in keys]
 
     sandbox.herdr([boss, helper, folder, crew, resting])
@@ -241,7 +245,7 @@ def sub_folder(work, cases):
         above, below = heard("w3:p8", "root.log"), heard("w4:p10", "folder.log")
     cases.step("sub-folder question", above[:-3] == [1, 1, 1, 1, 0, 1, 0, 0, 0, 1, 0, 0] and below[:-3] == [1, 1, 1, 1, 0, 0, 0, 0, 1, 0, 0, 1] and twice[0] and not twice[1],
                {"twice": twice, "keys": keys, "root": above, "the folder's manager": below})
-    cases.step("folder rebalance", above[-3:] == [1, 1, 0] and below[-3:] == [0, 1, 1], {"keys": keys[-3:], "root": above[-3:], "the folder's manager": below[-3:]})
+    cases.step("folder rebalance", above[-3:] == [0, 0, 0] and not told["root.log"] and below[-3:] == [0, 1, 1], {"keys": keys[-3:], "root": above[-3:], "the folder's manager": below[-3:], "told": told})
 
 
 def session_killed(work, cases):

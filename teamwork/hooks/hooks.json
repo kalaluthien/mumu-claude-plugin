@@ -4,7 +4,8 @@
     "SessionStart": [{ "hooks": [{ "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/route-event.py", "timeout": 30 }] }],
     "PreToolUse": [{ "matcher": "Bash|SendMessage", "hooks": [{ "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/route-event.py" }] }],
     "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/route-event.py", "timeout": 30 }] }],
-    "PostToolUse": [{ "matcher": "Agent", "hooks": [{ "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/route-event.py", "timeout": 30 }] }],
+    "PostToolUse": [{ "matcher": "Agent", "hooks": [{ "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/route-event.py", "timeout": 30 }] },
+                    { "matcher": "Bash", "hooks": [{ "type": "command", "if": "Bash(*sleep*)", "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/route-event.py", "timeout": 30 }] }],
     "Stop": [{ "hooks": [{ "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/route-event.py", "timeout": 30 }] }]
   }
 }

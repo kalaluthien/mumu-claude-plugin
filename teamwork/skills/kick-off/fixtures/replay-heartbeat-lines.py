@@ -20,6 +20,7 @@ usage: replay-heartbeat-lines.py [--verbose] [--case <group>]   (a group: prompt
 - idle-agent: no `idle` line while an agent started or resumed has not ended
 - idle-agent-waits: nor while an agent waits on its own background work, until its last notice, a message or an hour
 - idle-monitor: nor while a monitor or workflow has not ended, whatever its output quotes
+- idle-monitor-newer: its end is heard in the words Claude Code 2.1.357 has for one too
 - feed-steps, feed-own: no `feed` line for a worker's routine report or the manager's own
 - parked-task-silent: a task the owner parked gets no `route`, `idle` or `rebalance` line until the owner unparks it"""
 import concurrent.futures
@@ -251,8 +252,11 @@ def notice_cases(cases):
     ended += [("Workflow", f"<status>{status}</status>\n<summary>ended</summary>") for status in ("completed", "failed", "killed", "stopped")]
     ended += [("Monitor", "<task-id>def</task-id>\n<task-id>__orphan_summary__:shell</task-id>\n<status>stopped</status>"),
               ("Monitor", told("tick") + "\n</task-notification>\n<task-notification>\n<task-id>abc</task-id>\n<status>completed</status>")]
-    heard = list(concurrent.futures.ThreadPoolExecutor(len(still + ended)).map(lambda call: notified(*call), still + ended))
-    busy, idle = [line for lines in heard[:len(still)] for line in lines], heard[len(still):]
+    newer = [("Monitor", event, told(f"[{end}]")) for end in ("WebSocket error: reset", "Subscription ended: done", "Subscription stopped: off")]
+    calls = still + ended + newer
+    heard = list(concurrent.futures.ThreadPoolExecutor(len(calls)).map(lambda call: notified(*call), calls))
+    busy, idle, idle_newer = [line for lines in heard[:len(still)] for line in lines], heard[len(still):-len(newer)], heard[-len(newer):]
+    cases.step("idle-monitor-newer", all(len(lines) == 1 for lines in idle_newer), idle_newer)
     cases.step("idle-monitor", not busy and all(len(lines) == 1 for lines in idle), "\n".join(busy + ["--"] + [str(lines) for lines in idle]))
 
 
@@ -277,6 +281,7 @@ def parked_cases(team, cases):
     covered = "Probe the heartbeat. covers: `probe/shared.py`\n"
     free = team.file("Probe a task nobody holds", text=covered)
     sharing = team.file("Probe a task sharing a file", holder="s-worker", depends=[free], text=covered)
+    other = team.file("Probe another task sharing it", holder="s-worker", text=covered)
     kept = team.file("Probe a task its worker keeps", holder="k-worker")
     first = team.file("Probe a first task", holder="o-worker")
     queue = [team.file(f"Probe a queued task {place}", holder="q-worker", depends=[first]) for place in range(policy.QUEUE)]
@@ -290,19 +295,19 @@ def parked_cases(team, cases):
     def seen():
         out = team.heartbeat(*agents)
         return [bool(about(out, f"route #{free} ")), bool(about(out, f"holds #{kept};")), bool(about(out, "rebalance q-worker")),
-                bool(about(out, f"rebalance #{sharing} waits"))], out
+                bool(about(out, "rebalance s-worker has"))], out
 
     def quiet(out):
         return not any(about(out, f"route #{task} ") for task in (sharing, first, waiting, asking)) and not about(out, "rebalance o-worker")
 
     before, first_out = seen()
-    for task, holders in ((free, "owner"), (kept, "owner"), (queue[0], "owner")):
+    for task, holders in ((free, "owner"), (other, "owner"), (kept, "owner"), (queue[0], "owner")):
         team.owner_holds(task, holders, "hold this, do not start")
     parked, parked_out = seen()
     team.owner_holds(queue[0], "q-worker", "start the queued one")
     team.owner_holds(first, "owner", "hold the one they wait on")
     behind = about(team.heartbeat(*agents), "rebalance q-worker")
-    for task, holders in ((free, ""), (kept, "k-worker"), (first, "o-worker")):
+    for task, holders in ((free, ""), (other, "s-worker"), (kept, "k-worker"), (first, "o-worker")):
         team.owner_holds(task, holders, "start it now")
     after, after_out = seen()
     cases.step("parked-task-silent", all(before) and not any(parked) and not behind and all(after) and all(map(quiet, (first_out, parked_out, after_out))),

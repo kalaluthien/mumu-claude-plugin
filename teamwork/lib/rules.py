@@ -1,6 +1,6 @@
 """The team's pure control, each rule a function of `model` values and of what a caller read, never reading anything itself:
 - the task board: `tree(nodes, live)` the open tasks in reading order, `layout` its rows laid out by display cells, `counts` the lines above them
-- the heartbeat: `manager_gaps` and `worker_gaps`, each gap a line naming the act that closes it, `goals`, `change_line`, `parent_lines`, `midway_line`, `rebalance_lines`, `uneven_line`, `order_lines`
+- the heartbeat: `manager_gaps` and `worker_gaps`, each gap a line naming the act that closes it, `goals`, `change_line`, `parent_lines`, `midway_line`, `rebalance_lines`, `fold_lines`, `uneven_line`, `order_lines`
 - the write gate `write_refusals`, by the one table `MAY` of which role may write which kind of record
 - the approval carry of a change: `approved`, `sent_back_after`, `cited`
 - the time estimate: `group`, `bounds`, `total_range`, `restart_hours`, `durations`
@@ -265,7 +265,7 @@ def covered_files(task):
 
 
 def rebalance_lines(team, found, open_tasks, blockers):
-    """`rebalance` lines for the manager's tasks FOUND: a worker with a queue of waiting tasks, and a task that waits on another only for a file both change."""
+    """`rebalance` lines for the manager's tasks FOUND: a worker with a queue of waiting tasks."""
     workers = list(team)
     parked = {number for number, task in open_tasks.items() if model.status(task).parked}
     # a parked task joins no queue, and a wait on it is none a rebalance can move
@@ -276,11 +276,65 @@ def rebalance_lines(team, found, open_tasks, blockers):
         if len(queue) >= policy.QUEUE:
             room = f"{len(workers)} of {policy.LIVE_WORKERS} live workers" if len(workers) < policy.LIVE_WORKERS else f"the team is at the cap of {policy.LIVE_WORKERS} live workers"
             lines.append(f"rebalance {name} holds {' '.join(f'#{number}' for number in queue)}, each waiting on a task; {room}: act as rebalancing.md says")
-    for number, held in waits.items():
-        for blocker in (blocker for blocker in held if blocker in open_tasks and not re.search(rf"#{blocker}\b", open_tasks[number]["body"])):
-            if shared := covered_files(open_tasks[number]) & covered_files(open_tasks[blocker]):
-                lines.append(f"rebalance #{number} waits on #{blocker} only for {', '.join(sorted(shared))}, which both change: act as rebalancing.md says")
     return lines
+
+
+def code_files(names):
+    """The code files among NAMES, paths or parts of a `covers:`, but for fixtures, which follow the code they replay."""
+    return {path for name in names if CODE_FILE.search(path := name.partition("#")[0]) and "fixtures" not in path.split("/")}
+
+
+def task_files(task):
+    """The code files the criteria of TASK cover."""
+    return code_files(part for detail in COVERS.finditer(task["body"]) for part in covered_parts(detail[0]))
+
+
+def works_on(entry, open_tasks):
+    """The tasks the change ENTRY is for: those it cites, without one that holds another of them among its parts at any depth."""
+    def below(number):
+        found, left = set(), [number]
+        while left:
+            parts = set(model.parts(open_tasks[at]["body"])) - found if (at := left.pop()) in open_tasks else set()
+            found |= parts
+            left += parts
+        return found
+    named = cited(entry)
+    return {number for number in named if not below(number) & named - {number}}
+
+
+def fold_lines(team, found, open_tasks, unlanded, changed, folded):
+    """A `rebalance` line per set of changes no judge gave a verdict on, of UNLANDED, and tasks not begun that one worker of TEAM has on the same code file, the tasks of the manager's FOUND alone. A task begun shows its files by its
+    change. FOLDED keeps the pairs named, a change under the task it is for, so a set prints again only with a new pair."""
+    lines, works = [], {f"change {entry['number']}": {f"#{number}" for number in works_on(entry, open_tasks)} for entry in unlanded}
+
+    def ways(one, other):  # the names a pair is kept by: each task of the one with each of the other, else their own
+        tasks = [works.get(item) or {item} for item in (one, other)]
+        return {frozenset((this, that)) for this in tasks[0] for that in tasks[1] if this != that} if tasks[0] != tasks[1] else {frozenset((one, other))}
+    for name in team:
+        files = {f"change {entry['number']}": entry["files"] for entry in unlanded if not entry["verdicts"] and model.owns(name, entry["headRefName"])}
+        files |= {f"#{task['number']}": task_files(task) for task in found if holds(task, name) and not begun(task, changed) and not model.status(task).parked
+                  and not any(part in open_tasks for part in model.parts(task["body"]))}
+        sets = {}
+        for file in sorted(set().union(*files.values())):
+            sets.setdefault(tuple(item for item in files if file in files[item]), []).append(file)
+        for items in sorted(sets, key=len, reverse=True):
+            pairs = [ways(one, other) for at, one in enumerate(items) for other in items[at + 1:]]
+            if any(not pair & folded for pair in pairs):
+                folded |= set().union(*pairs)
+                lines.append(f"rebalance {name} has {', '.join(items)} on {', '.join(sets[items])}, none with a verdict: they could be one change unless a judge is at work, as rebalancing.md says")
+    return lines
+
+
+def file_owners(files, open_tasks, unlanded):
+    """At most one line: the open tasks that cover one of FILES or whose change of UNLANDED holds one, so that a small ask goes there; not a task with an open part, nor one whose change has a verdict."""
+    named, shared = [], set()
+    for number, task in open_tasks.items():
+        its_changes = [entry for entry in unlanded if number in cited(entry)]
+        its = files & task_files(task).union(*(entry["files"] for entry in its_changes))
+        if its and not any(entry["verdicts"] for entry in its_changes) and not any(part in open_tasks for part in model.parts(task["body"])):
+            named.append(f"#{number} ({', '.join(model.status(task).holders or ()) or 'held by nobody'})")
+            shared |= its
+    return [f"{', '.join(named)} already on {', '.join(sorted(shared))}: a small ask goes there by `decide`, and this task is then resolved `--not-planned`"] if named else []
 
 
 def tier_refusals(said, last, test):
@@ -314,11 +368,12 @@ def begun(task, changed):
 @dataclasses.dataclass
 class Memory:
     """What one heartbeat keeps between its polls, so a line comes again only for news: a manager's `readings` of each run's CPU, the report urls `fed`, the workers and tasks `uneven` last named
-    and those `ordered` named; a worker's tasks seen waiting, what each last showed, the last record read of each parent, whether a read is the first and when it was `told` to look midway."""
+    and those `ordered` named, the pairs `folded` named; a worker's tasks seen waiting, what each last showed, the last record read of each parent, whether a read is the first and when it was `told` to look midway."""
     readings: dict = dataclasses.field(default_factory=dict)
     fed: set = dataclasses.field(default_factory=set)
     uneven: tuple = (None, None)
     ordered: dict = dataclasses.field(default_factory=dict)
+    folded: set = dataclasses.field(default_factory=set)
     waited: set = dataclasses.field(default_factory=set)
     read_of: dict = dataclasses.field(default_factory=dict)
     above: dict = dataclasses.field(default_factory=dict)
@@ -430,6 +485,7 @@ def manager_gaps(me, listed, data, live, clock, epoch, limits, memory=None):
                 and (not held or any(not waiting(task, open_tasks, blockers) and not model.status(task).asking for task in held)):
             lines.append(f"idle {name}: holds {' '.join(f'#{task['number']}' for task in held) or 'nothing open'}; give it its next step, answer what it waits on, or close it when it holds nothing open")
     lines += rebalance_lines(team, found, open_tasks, blockers)
+    lines += fold_lines(team, found, open_tasks, data["unlanded"], data["changed"], memory.folded)
     lines += uneven_line(team, found, open_tasks, blockers, data["changed"], live.get("hours", {}), memory)
     lines += order_lines(team, found, open_tasks, blockers, memory.ordered)
     session_of = {agent.get("name"): (agent.get("agent_session") or {}).get("value") for agent in listed}
@@ -727,6 +783,7 @@ PAID = re.compile(r"\bpaid:\s*(\S*)")
 SLOT = re.compile(r"\bslot:\s*(`+)\s?(.+?)\s?(?<!`)\1(?!`)")
 # a line a project's tool prints when it could not judge, such as a scarce resource held by someone else
 UNCLEAR = "UNCLEAR:"
+CODE_FILE = re.compile(r"\.(?:py|js|cjs|tsx?|sh)$")
 COVERS = re.compile(r"\bcovers:\s*((?:`[^`]+`\s*,?\s*)+)")
 # programs that only read or reshape text, so a check made of them alone runs nothing of the system it judges
 SCANS = {"grep", "egrep", "fgrep", "rg", "awk", "sed", "cat", "head", "tail", "wc", "sort", "uniq", "cut", "tr", "test", "[", "diff", "cmp", "jq", "echo", "printf", "true", "false"}

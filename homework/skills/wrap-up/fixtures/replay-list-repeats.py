@@ -52,8 +52,9 @@ def main(args):
         gate = "PreToolUse:Bash hook error: the gate is shut"
         refusals = ("<tool_use_error>Blocked", "denied by auto mode", "denied by the Claude Code auto mode", "denied by a built-in", "requested permissions", "contains multiple operations", "requires approval",
                     "nothing in this command ran", "nothing posted")
+        newer = "the auto mode classifier gave no verdict on this call"
         for number in range(3):
-            session(f"s{number}", f"Exit code 1\nno barn at /a/b{number}/c, row {number}\nok", gate, *(f"door {chr(97 + n)}: {phrase}" for n, phrase in enumerate(refusals)))
+            session(f"s{number}", f"Exit code 1\nno barn at /a/b{number}/c, row {number}\nok", gate, *(f"door {chr(97 + n)}: {phrase}" for n, phrase in enumerate(refusals)), f"gate newer: {newer}")
         session("s3", "Exit code 1\nonly twice", said="Never paint the barn, token ghp_" + "a1" * 18)
         session("s4", "Exit code 1\nonly twice", said="Run the farm:kick-off skill with these arguments: x", answers={"Which barn?": "The red one"})
         session("s6", said="<command-message>farm:tend</command-message>\n<command-name>/farm:tend</command-name>\n<command-args>water the old pear</command-args>")
@@ -72,6 +73,7 @@ def main(args):
         step("its sightings are named", all(f"s{number}.jsonl:3" in text for number in range(3)), text)
         step("one that code refused each time says so", any(line.startswith("refused 3 sessions") and "the gate is shut" in line for line in text.splitlines()), text)
         step("each refusal's words say so", all(any(line.startswith("refused 3 sessions") and f"Bash: door {chr(97 + n)}" in line for line in text.splitlines()) for n in range(len(refusals))), text)
+        step("a call auto mode gave no verdict on is a refusal", any(line.startswith("refused 3 sessions") and "gate newer" in line for line in text.splitlines()), text)
         step("one of two sessions, a headless one's and another repository's are left out", not any(word in text for word in ("only twice", "headless", "elsewhere")), text)
         step("the owner's words are listed, a credential masked", "Never paint the barn" in text and "ghp_" not in text, text)
         step("an answer is listed with its question", "Which barn? -> The red one" in text, text)

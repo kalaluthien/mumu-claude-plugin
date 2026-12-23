@@ -13,7 +13,8 @@ Limits, each `TEAMWORK_<NAME>_SECONDS`: a team run with no CPU for STUCK ({stuck
 resource past TURN ({turn}) `overlong`, a worker
 whose every task waits on the owner for CLOSE_WAIT ({close_wait}) `close`, one with no look at its work for MIDWAY ({midway})
 `midway`, though not while its background work runs, and a report or event waits up to BATCH ({batch}) so changes inside it share one `changed` line.
-One `rebalance` line at most names a worker that worked most of its last hours and holds tasks it has not begun, and one with time, both by their transcripts, read every 15 minutes.
+One `rebalance` line at most names a worker that worked most of its last hours and holds tasks it has not begun, and one with time, both by their transcripts, read every 15 minutes;
+one per set names the changes with no verdict and the tasks not begun that one worker has on the same code file, again only when one more joins.
 A failed host or board read prints nothing and keeps what was shown; an unexpected error prints one `error heartbeat:` line per message and polling goes on.
 The lines say what each gap is and the act that closes it; confirm a line before a costly act, since a read may lag a write."""
 import os

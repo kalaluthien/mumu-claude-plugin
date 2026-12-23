@@ -59,12 +59,12 @@ def voice(entry):
         return "report", HANDED_FRAME.sub("", text)
     if "<cross-session-message" in text[:300]:
         return "peer", PEER.sub("", text)
-    if entry.get("isMeta") or not text or text.startswith(NOT_SAID):
+    if entry.get("isMeta") or not text or text.startswith(NOT_SAID):  # relies on claude: `isMeta`
         return None
     if text.startswith("<task-notification"):
         found = SUMMARY.search(text)
         return "task", found.group(1) if found else text
-    if entry.get("isCompactSummary"):
+    if entry.get("isCompactSummary"):  # relies on claude
         return "compaction", ""
     return "owner" if origin == "human" else "message", text
 
@@ -204,7 +204,7 @@ def last_total(path):
                 except json.JSONDecodeError:
                     continue
                 if "totalCostUSD" in record:
-                    found = record.get("sessionId"), record["totalCostUSD"]
+                    found = record.get("sessionId"), record["totalCostUSD"]  # relies on claude: `totalCostUSD`
     return found
 
 

@@ -201,6 +201,32 @@ def changed_files(start, ref, tree):
     return {file for argv in listed if start for file in git(*argv, cwd=tree, errors="surrogateescape").stdout.split("\0")} - {""}
 
 
+@functools.cache
+def files_between(start, sha):
+    """The code files that differ between two commits, which never change."""
+    return rules.code_files(changed_files(start, sha, None))
+
+
+def unlanded():
+    """Every open change with its `files`, the code files it changes itself, without those of the changes it stands on."""
+    every = records(skip=True) or []
+    tips = {entry["number"]: tip(f"refs/heads/{entry['headRefName']}") for entry in every if entry["state"] == "OPEN"}
+    heads = {}  # each commit a change was at when it was filed, judged or read now
+    for entry in every:
+        if entry["state"] != "OPEN" and not entry.get("mergeOid"):  # an abandoned one's branch may be filed again as another change
+            continue
+        for sha in {entry.get("headRefOid"), tips.get(entry["number"]), *(kept["sha"] for kept in entry["verdicts"])} - {None}:
+            heads.setdefault(sha, set()).add(entry["number"])
+    found = []
+    for entry in every:
+        if sha := tips.get(entry["number"]):
+            fork = left_base(entry["base"], sha, ())
+            below = git("rev-list", f"{fork}..{sha}").stdout.split() if fork else []
+            start = next((commit for commit in below if commit != sha and heads.get(commit, set()) - {entry["number"]}), fork)
+            found.append({**entry, "files": files_between(start, sha) & files_between(fork, sha) if fork else set()})  # both, since a branch may have merged the base in after that head
+    return found
+
+
 def unfiled_conflicts(owned):
     """`(branch, base, files)` per branch in a worktree that OWNED says yes to and no open change holds, whose merge into the main checkout's branch, the base a change
     of it would take, `merge` would refuse for conflicts in FILES; none for one whose every commit landed."""

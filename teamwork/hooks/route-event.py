@@ -2,20 +2,21 @@
 # /// script
 # requires-python = ">=3.14"
 # ///
-"""Route each hook event to its role's timing-bound steps, and serve the task pane's reads and the background wait wrapper.
+"""Route each hook event to its role's timing-bound steps, and serve the task pane's reads and the watcher of a background wait loop.
 
 usage: route-event.py
-usage: route-event.py watch <command>
+usage: route-event.py watch <output> <owner> <folder>...
 usage: route-event.py rows (<project> | --nodes <file>) [--json [--pane]] [--width <n>] [--repository <folder>]
 usage: route-event.py wait
 usage: route-event.py name
 
-With no verb it answers one hook event read as JSON on stdin. `watch` runs a background wait loop and ends its process group once its session's process,
-or a folder it runs in or names, is gone for GRACE seconds. `rows` prints the open tasks as text, or with `--json` the pane's rows, `--pane` adding the shape
+With no verb it answers one hook event read as JSON on stdin. `watch` ends the background wait loop that writes to `<output>` once its session's
+process `<owner>`, or a `<folder>`, is gone for GRACE seconds. `rows` prints the open tasks as text, or with `--json` the pane's rows, `--pane` adding the shape
 and counts; `--nodes` reads nodes from a file. `wait` prints `changed` at start and once per burst of board writes. `name` prints this session's
 name, or nothing for one without."""
-# kept watch as a seam: the hook itself wraps a background wait loop in this verb
+# kept watch as a seam: the hook itself starts this verb beside a background wait loop
 # kept --nodes as a seam: a replay feeds the pane's reads from a file of task nodes
+import contextlib
 import json
 import os
 import pathlib
@@ -232,18 +233,23 @@ def live_change_directory(rows, cwd, text):
 def only_reads(rows, text):
     """Whether each command of ROWS, the simple commands of TEXT, is one of READS with no option that writes a file or runs a program. What it cannot tell, such as a redirect, a
     substitution or a loop, counts as a write."""
-    if re.search(r"[<>`]|\$\(", UNHEARD.sub("", text)):
+    def plain(found):  # what the shell reads as text goes; a comment it would join to the next line, one `commands` would hide, stays a doubt
+        span = found[0]
+        return "`" if span[0] in "\"$`" and re.search(r"`|\$\(", span) or span[0] == "#" and span.endswith("\\") else "_"
+    if re.search(r"[<>`'\"]|\$\(", UNHEARD.sub("", SPANS.sub(plain, text))):
         return False
     for name, *args in rows:
         if PATH_NAMED.fullmatch(name) and not args:
             continue
         if name == "git":
-            args = args[2:] if args[:1] == ["-C"] else args
+            while args[:1] and args[0] in ("-C", "--git-dir", "--no-pager"):
+                args = args[1 + (args[0] != "--no-pager"):]
             if not args or args[0] not in GIT_READS or any(re.match(r"--(?:ou|op|ext)|-\w*O", word, re.A) for word in args):
                 return False
         elif name == "sed":
-            options, rest = [word for word in args if word.startswith("-")], [word for word in args if not word.startswith("-")]
-            if options not in (["-n"], ["-n", "-E"], ["-nE"]) or not rest or not PRINTED.fullmatch(rest[0]):
+            options, rest = {word for word in args if word.startswith("-")}, [word for word in args if not word.startswith("-")]
+            scripts = [script for option, script in zip(args, args[1:]) if option == "-e"] or rest[:1]
+            if not {"-n", "-nE"} & options or options - {"-n", "-E", "-nE", "-e"} or scripts[:1] != rest[:1] or not scripts or not all(PRINTED.fullmatch(script) for script in scripts):
                 return False
         elif name not in READS or name == "rg" and any(word.startswith(("--pre", "--hostname-bin")) for word in args):
             return False
@@ -286,10 +292,10 @@ def route(kind, event, role, me, listed, rows):
                 if role == "worker" and event.get("source") == "startup" else f"follow {PLAYBOOKS / (role + '.md')} and the files its first paragraph names")
         return {"hookSpecificOutput": {"hookEventName": kind, "additionalContext": "\n".join([f"You are {me['name']}, a teamwork {role}: {step}.", *(gaps or [])])}}
     # once, so a real wait still stops; never while background work it waits on still runs
-    if kind == "Stop" and role == "worker" and not event.get("stop_hook_active") and not agent.running_work(event.get("transcript_path") or ""):
+    if kind == "Stop" and role == "worker" and not event.get("stop_hook_active") and not agent.running_work(event.get("transcript_path") or ""):  # relies on claude: `stop_hook_active`, `transcript_path`
         held, open_ones, blockers = board.goal_read(me)
         goal = [rules.goal_line(task, state) for task, state in rules.goals(held, open_ones, blockers) if state == "open"]
-        return goal and {"decision": "block", "reason": "\n".join(["Your goal still waits on you:", *goal, *earlier_decisions(event.get("last_assistant_message"), held),
+        return goal and {"decision": "block", "reason": "\n".join(["Your goal still waits on you:", *goal, *earlier_decisions(event.get("last_assistant_message"), held),  # relies on claude: `last_assistant_message`
                                                                   policy.GO_ON])}
     if kind in ("UserPromptSubmit", "PostToolUse"):
         return {"hookSpecificOutput": {"hookEventName": kind, "additionalContext": policy.CLAIMS}}
@@ -320,6 +326,9 @@ def brings_claim(kind, event):
 def hook():
     event = json.load(sys.stdin)
     kind, tool_input = event.get("hook_event_name"), event.get("tool_input") or {}
+    if kind == "PostToolUse" and event.get("tool_name") == "Bash":  # any session, since an orphan wait outlives whoever started it
+        keep_watch(event)
+        return 0
     claim = brings_claim(kind, event)
     shell.ceiling = 3 if claim else 10  # hooks.json gives this hook 30 s, so a hung call must end well inside it, and sooner where a person waits on their prompt
     if kind == "PreToolUse" and event.get("tool_name") == "SendMessage":
@@ -344,36 +353,54 @@ def hook():
         if role and agent.named(me.get("name"), event.get("transcript_path")) and (out := route(kind, event, role, me, listed, rows)):
             print(json.dumps(out))
             return 0
-    # last, so a guard's denial wins; any session, since an orphan wait outlives whoever started it
-    if kind == "PreToolUse" and tool_input.get("run_in_background") and WAIT_LOOP.search(tool_input.get("command") or ""):
-        command = f"{shlex.quote(BARE_PYTHON)} {shlex.quote(str(pathlib.Path(__file__).resolve()))} watch {shlex.quote(tool_input['command'])}"
-        print(json.dumps({"hookSpecificOutput": {"hookEventName": kind, "updatedInput": {**tool_input, "command": command}}}))
     return 0
 
 
+def keep_watch(event):
+    """Start `watch` beside the background wait loop that EVENT says has started, apart from this hook, which ends at once. The call itself runs as written: one a hook rewrites costs
+    the other calls of its response the verdict auto mode had on them."""
+    command, output, owner = event["tool_input"].get("command") or "", (event.get("tool_response") or {}).get("backgroundOutputPath"), os.environ.get("CLAUDE_PID", "")  # relies on claude: `tool_response`, `backgroundOutputPath`
+    if output and owner.isdigit() and WAIT_LOOP.search(command):
+        # its roots: the folder it runs in and the folder holding each absolute path it names, as they are now; a named path may come or go, so it is no root
+        roots = {event["cwd"]} | {str(path.parent) for path in map(pathlib.Path, re.findall(r"(?<![\w.$}-])/[^\s'\"`;|&<>(){}$*?]+", command)) if path.parent.is_dir()}
+        subprocess.Popen([BARE_PYTHON, str(pathlib.Path(__file__).resolve()), "watch", output, owner, *sorted(roots)], start_new_session=True,
+                         cwd="/", stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def alive(send, number):
+    """Whether the process, or with `os.killpg` the group, NUMBER still runs."""
+    try:
+        send(number, 0)
+    except OSError as e:  # a process of another user still lives
+        return isinstance(e, PermissionError)
+    return True
+
+
 def watch(options):
-    # its roots: the folder it runs in and the folder holding each absolute path it names, as they are now; a named path may come or go, so it is no root
-    roots = {pathlib.Path.cwd()} | {path.parent for path in map(pathlib.Path, re.findall(r"(?<![\w.$}-])/[^\s'\"`;|&<>(){}$*?]+", options.command)) if path.parent.is_dir()}
-    owner = int(os.environ["CLAUDE_PID"]) if os.environ.get("CLAUDE_PID", "").isdigit() else None
-    job = subprocess.Popen([caller if os.path.isfile(caller := os.environ.get("SHELL") or "") else "bash", "-c", options.command])  # a loop written for zsh fails under bash
+    # Claude Code runs a background call as a process group of its own that writes to its output file; whoever only reads that file, as the session or a `tail -f` may, is no part of the loop
+    groups, group = set(), None
+    for line in shell.run(["lsof", "-Fgfa", options.output], capture_output=True, text=True).stdout.splitlines():
+        group = int(line[1:]) if line[0] == "g" else group
+        groups |= {group} if line in ("aw", "au") else set()
+    with contextlib.suppress(OSError):
+        groups.discard(os.getpgid(options.owner))
     missing = {}
-    while job.poll() is None:
+    while groups := {group for group in groups if alive(os.killpg, group)}:
         time.sleep(1)
         now = time.monotonic()
-        missing = {root: None if root.exists() else missing.get(root) or now for root in roots}
+        missing = {root: None if os.path.exists(root) else missing.get(root) or now for root in options.folder}
         gone = [root for root, since in missing.items() if since is not None and now - since >= GRACE]
-        try:
-            alive = owner is None or os.kill(owner, 0) is None
-        except OSError as e:  # a process of another user still lives
-            alive = isinstance(e, PermissionError)
-        why = f"its session's process {owner} is gone" if not alive else f"{gone[0]} is gone" if gone else None
-        if why and job.poll() is None:
-            print(f"route-event watch: ended this wait loop, since {why}, so nothing can still want what it waits for", file=sys.stderr, flush=True)
-            signal.signal(signal.SIGTERM, signal.SIG_IGN)  # the watcher outlives its own signal, so it exits as its group did
-            os.killpg(os.getpgid(0), signal.SIGTERM)
-            job.wait()
-            return 128 + signal.SIGTERM
-    return job.returncode
+        why = f"its session's process {options.owner} is gone" if not alive(os.kill, options.owner) else f"{gone[0]} is gone" if gone else None
+        if why:
+            try:
+                with open(options.output, "a") as told:  # what the session reads when it hears of the end
+                    told.write(f"route-event watch: ended this wait loop, since {why}, so nothing can still want what it waits for\n")
+            except OSError:  # its folder went too, and with it whoever would read it
+                pass
+            for group in groups:
+                if alive(os.killpg, group):
+                    os.killpg(group, signal.SIGTERM)
+            return
 
 
 def rows(options):
@@ -421,5 +448,5 @@ def number(text):
 if __name__ == "__main__":
     if not sys.argv[1:]:
         sys.exit(hook())
-    shell.command(__doc__, {"watch": (watch, "<command>"), "rows": (rows, "<project>? --nodes= --json --pane --width="), "wait": (wait, ""), "name": (name, "")},
-                  types={"width": number})  # with no `require_values`, since a session's wait loop and its pane go on past a broken policy file
+    shell.command(__doc__, {"watch": (watch, "<output> <owner> <folder>+"), "rows": (rows, "<project>? --nodes= --json --pane --width="), "wait": (wait, ""), "name": (name, "")},
+                  types={"width": number, "owner": number})  # with no `require_values`, since a session's wait loop and its pane go on past a broken policy file

@@ -19,7 +19,8 @@ or `fail <case>: <detail>` per case, then `PASS` or `FAIL`, and exit 1 on any fa
 - `failure-runs`: a failing runner runs on every call, and its `fixture` line is printed each time;
 - `only-named-runs`: `--only <runner>...` runs those runners afresh and nothing else, names one that fails, also one that fails only beside a copy of itself and while a script fails to list its steps, keeps no pass and leaves out a runner the root lacks;
 - `left-behind-passes`: a check whose runner leaves a process that still writes in the check's temporary folder ends with its summary and exit 0, and with exit 1 once that runner fails;
-- `case-lines-shown`: the check prints the `fail <case>` line of a runner that failed a case and the error line of one that crashed after a case line.
+- `case-lines-shown`: the check prints the `fail <case>` line of a runner that failed a case and the error line of one that crashed after a case line;
+- `skip-noted`: the `skip` line of a runner that passed is a `note` line of the check, which it does not fail, also when the pass is replayed, and none once the runner skips nothing, replayed or not.
 
 usage: replay-runner-cache.py"""
 import os
@@ -197,6 +198,14 @@ def main(args):
     leaver.write_text(leaver.read_text() + "sys.exit(1)\n")
     failed = subprocess.run([sys.executable, str(CHECK), str(left)], capture_output=True, text=True)
     step("left-behind-passes", (passed.returncode, failed.returncode) == (0, 1) and "1 fixture runners passed (0 replayed)" in passed.stdout and ", 0 failures" in passed.stdout and "fixture p/fixtures/replay-leaver.py: exit 1" in failed.stdout, (passed, failed))
+    said = []
+    for text in ("print('ok walls\\nskip: live: claude may not run here')\n", None, "print('ok walls')\n", None):
+        if text:
+            leaver.write_text(text)
+        done = subprocess.run([sys.executable, str(CHECK), str(left)], capture_output=True, text=True)
+        said.append((done.returncode, [line for line in done.stdout.splitlines() if line.startswith("note p/")], "(1 replayed)" in done.stdout))
+    noted = ["note p/fixtures/replay-leaver.py: skip: live: claude may not run here"]
+    step("skip-noted", said == [(0, noted, False), (0, noted, True), (0, [], False), (0, [], True)], said)
     print("PASS" if all(results.values()) else "FAIL")
     return 0 if all(results.values()) else 1
 

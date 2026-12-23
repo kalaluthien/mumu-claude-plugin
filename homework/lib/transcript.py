@@ -8,7 +8,7 @@ import claude_config
 
 SIGNAL = "Wrap-up signal:"
 # what Claude Code, its auto mode classifier and the hooks and scripts here print when they refuse a step
-REFUSED_BY_CODE = re.compile(r"hook error|<tool_use_error>Blocked|denied by (?:the )?(?:Claude Code )?auto mode|denied by a built-in|requested permissions|contains multiple operations|requires approval|nothing in this command ran|nothing posted")
+REFUSED_BY_CODE = re.compile(r"hook error|<tool_use_error>Blocked|denied by (?:the )?(?:Claude Code )?auto mode|denied by a built-in|gave no verdict|requested permissions|contains multiple operations|requires approval|nothing in this command ran|nothing posted")  # relies on claude: `hook error`, `denied by the Claude Code auto mode`, `denied by a built-in`, `requested permissions`, `contains multiple operations`, `requires approval`, `gave no verdict`
 
 # no word boundary before a prefix, since a token glued to Hangul has none
 SECRET = re.compile(r"(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}|github_pat_\w{20,}|glpat-[\w-]{20,}|npm_[A-Za-z0-9]{30,}"
@@ -98,7 +98,7 @@ def starts_turn(entry):
 
 
 def is_stop(entry):
-    return entry.get("subtype") == "stop_hook_summary"
+    return entry.get("subtype") == "stop_hook_summary"  # relies on claude
 
 
 def asked_at(entry, source):

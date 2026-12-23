@@ -5,6 +5,7 @@ Write a test so that its pass and its fail mean what they say.
 ## Cases
 
 - **Vary the kind**: fuzz with a fixed seed over kinds of input, not values alone: a moved file, a nested copy, CRLF, a missing key, an edit that leaves nothing else changed. Print how many runs reached the case you fuzz for.
+- **Recorded calls**: a change that answers calls a log holds is run on that log's own lines, whole, since a call you write yourself is the tidy form; the commonest shape, such as a leading `--repository`, is the one left out.
 - **First sight**: a watcher that tells news by what it last saw meets an item that leaves, changes and comes back between two reads, and one that arrives already changed; `SIGSTOP` it to put both writes into one read.
 - **Every form of a setting**: change it in each form its reader accepts, optional parts left out.
 - **Stop between writes**: a step of several writes is ended before and after each one, then undone and compared, what the probe itself changes left out.

@@ -5,13 +5,11 @@
 """Send a worker's Bash commands through route-event.py and print `ok <case>` or `fail <case>: <what differed>` per case, then `PASS hook guards` as the last line when every
 case holds, else `FAIL hook guards`, and exit 1 on any failure.
 
-usage: replay-hook-guards.py
-- zsh-loop: a background wait loop written for zsh, run by a session whose shell is zsh, waits as written and runs to its end, and one run by a session whose
-  shell is missing runs under bash
-- orphan: a background wait loop, waiting on a file in a folder that is then removed or under a session process already gone, or by a relative path in a folder then removed, ends within seconds naming what is gone,
-  leaving no child, while one whose session lives, or that has none, runs to its end with its own exit status, as does one whose folder is made again within two seconds or
-  made only after it starts, or that waits for a folder to go; a plain background command and a foreground loop run as written, and a guard's denial of a background loop wins
-- uv-free: a background wait loop the hook rewrote runs with no `uv` process beside it, so `uv cache clean` on its uv cache ends while the loop runs, and the loop runs to its end
+usage: replay-hook-guards.py [--case <name>]   (no argument: every one in turn)
+- orphan: a background wait loop runs as written, and one that waits on a file in a folder that is then removed, or by a relative path in one, or whose session's process is killed, ends within seconds
+  naming in its output what is gone, leaving no child, whatever quotes and lines it has; one whose session lives, or that has none, or whose watcher finds nothing to watch, runs to its end with its own exit status, as does one whose folder
+  is made again within two seconds or made only after it starts, or that waits for a folder to go; a plain background command and a foreground loop get no watcher
+- uv-free: beside a background wait loop runs a watcher and no `uv` process, so `uv cache clean` on the hook's uv cache ends while the loop runs, and the loop runs to its end
 - github: each spelling of a `gh` issue write, with `gh` quoted, escaped or by its path, or a bundled `-fbody=x` or `-iXPOST`, is denied; reads, a quoted `gh` that is only an
   argument, an empty word, and a write to a pull request pass, with no error on stderr
 - cd: a worker's `cd` into the live checkout outside its worktrees, by an absolute or relative path, after `&&`, in a subshell or behind a variable, is denied, and one into a worktree, inside quotes, a heredoc or a comment passes
@@ -148,11 +146,16 @@ def reading(sandbox, work):
     tree = work / ".claude" / "worktrees" / "t-worker"
     tree.mkdir(parents=True, exist_ok=True)
     reads = ["ls", "cat a b | head -3", "sed -n 1,9p a", "sed -n '/x/,/y/p' a", "sed -nE '3p; 5,$p' a", "grep -rn 'x' . 2>/dev/null | wc -l", "git log --oneline -3 && git status -s", "git -C sub show HEAD:a", "git diff main 2>&1 | tail -4",
-             f"J={work}/j; cat $J/a", "rg -n x; pwd", "jq . a", "cd sub && ls"]
+             f"J={work}/j; cat $J/a", "rg -n x; pwd", "jq . a", "cd sub && ls",
+             "grep -n '<change>' a", 'grep -n "a -> b" a', "ls  # log -> diff\npwd", "grep -n \\> a", "git --no-pager log -3", "git --git-dir .git -C sub --no-pager show HEAD", "sed -E -n 1p a", "sed -n -e 1p -e '$p' a"]
     writes = ["touch a", "echo x > a", "cat a >> b", "sed -i '' s/a/b/ c", "sed -n 'w b' a", "sed -n -i 1p a", "sed 1d a", "git commit -m x", "git diff --output=a", "git diff --outpu=a", "git grep -Ovi x", "git grep -nOvi x", "git log --ext-diff", "git -c alias.log='!touch a' log", "git",
-              "git branch x", "rg --pre ./run x", "python3 a.py", "./cat a", "ls $(touch a)", "ls `touch a`", "cat <(touch a)", "for f in a; do cat $f; done", "PATH=/tmp; ls", "J=/tmp/x ls", "GIT_DIR=/tmp git log", "ls | xargs rm", "ls & rm a", "ls\nrm a", "tee a"]
+              "git branch x", "rg --pre ./run x", "python3 a.py", "./cat a", "ls $(touch a)", "ls `touch a`", "cat <(touch a)", "for f in a; do cat $f; done", "PATH=/tmp; ls", "J=/tmp/x ls", "GIT_DIR=/tmp git log", "ls | xargs rm", "ls & rm a", "ls\nrm a", "tee a",
+              "ls # note \\\nrm a", "grep \"$(touch a)\" b", "grep \"`touch a`\" b", "echo \"'$(touch a)'\"", "echo x > 'a'", "echo x >/dev/null'a'", "sed -n '1p;w f' a", "sed -n -e 1p -e 'w f' a", "sed -n 'w f' -e 1p", "sed -E 1p a",
+              "ls $(pwd)", "git log $(echo --output=a)", "git log `echo --output=a`", "git grep --open-files-in-pager x", "git grep --op x", "rg --hostname-bin ./run x", "git --no-pager commit -m x", "git --exec-path=/tmp log"]
     cases = [(f"cd {work} && {command}", denied, caller) for caller, few in (({"agent_id": "a1"}, reads), ({}, [])) for denied, commands in ((False, few), (True, writes if caller else reads)) for command in commands]
-    return first(lambda entry: verdict(sandbox, *entry[:2], tree, mention="live checkout" if entry[1] else None, **entry[2]), cases)
+    told = [(f"cd {work} && rm a", True, "a plain read", {"agent_id": "a1"}), (f"cd {work} && ls", True, "is read by its path", {})]
+    return first(lambda entry: verdict(sandbox, *entry[:2], tree, mention="live checkout" if entry[1] else None, **entry[2]), cases) or \
+        first(lambda entry: verdict(sandbox, *entry[:2], tree, mention=entry[2], **entry[3]), told)
 
 
 def github(sandbox, work):
@@ -242,8 +245,8 @@ def claims(sandbox, work):
     (sandbox.bin / "herdr").unlink()
     # the router answers only the events Claude Code is told to send it
     listed = json.loads((PLUGIN / "hooks" / "hooks.json").read_text())["hooks"]
-    sent = {kind: [(entry.get("matcher"), "route-event.py" in entry["hooks"][0]["command"]) for entry in listed.get(kind, [])] for kind in ("UserPromptSubmit", "PostToolUse")}
-    wrong += [f"hooks.json sends {sent}"] if sent != {"UserPromptSubmit": [(None, True)], "PostToolUse": [("Agent", True)]} else []
+    sent = {kind: [(entry.get("matcher"), entry["hooks"][0].get("if"), "route-event.py" in entry["hooks"][0]["command"]) for entry in listed.get(kind, [])] for kind in ("UserPromptSubmit", "PostToolUse")}
+    wrong += [f"hooks.json sends {sent}"] if sent != {"UserPromptSubmit": [(None, None, True)], "PostToolUse": [("Agent", None, True), ("Bash", "Bash(*sleep*)", True)]} else []
     sandbox.herdr([replay_probe.agent("t-worker", 1)])
     return "; ".join(wrong) or None
 
@@ -329,38 +332,57 @@ def install(sandbox, work):
     return None if "`herdr` is not installed" in said[0] and not said[1] else f"with no herdr and with herdr on PATH the SessionStart said {said}"
 
 
-def background(sandbox, work, command, run_in_background=True):
-    """The hook's answer to COMMAND as a Bash call, background unless RUN_IN_BACKGROUND is false."""
-    event = {"hook_event_name": "PreToolUse", "cwd": str(work), "tool_input": {"command": command, "run_in_background": run_in_background, "description": "wait"}}
-    return ask(sandbox, command, work, event)[0]
+# a session's process, which also holds its loop's output open to write: it runs its background loop as Claude Code does, a process group of its own whose output is a file, prints that group and exits as the loop did
+SESSION = """import subprocess, sys
+job = subprocess.Popen(["/bin/zsh", "-c", sys.argv[2]], stdin=subprocess.DEVNULL, stdout=open(sys.argv[1], "w"), stderr=subprocess.STDOUT, start_new_session=True)
+held = open(sys.argv[1], "r+")
+print(job.pid, flush=True)
+code = job.wait()
+sys.exit(code if code >= 0 else 128 - code)"""
 
 
-def rewritten(sandbox, work, command, run_in_background=True):
-    """The command the hook has Bash run for COMMAND, the same when the hook leaves it be."""
-    return (background(sandbox, work, command, run_in_background).get("updatedInput") or {}).get("command", command)
+def started(sandbox, command, cwd, output, owner, run_in_background=True, **variables):
+    """The hook's (answer, exit status, stderr) to a Bash call of COMMAND that Claude Code has started in the background under the session process OWNER, with its output in OUTPUT."""
+    event = {"hook_event_name": "PostToolUse", "tool_name": "Bash", "cwd": str(cwd), "tool_input": {"command": command, "run_in_background": run_in_background},
+             "tool_response": {"backgroundTaskId": "b1", "backgroundOutputPath": str(output)} if output else {"stdout": ""}}
+    return ask(sandbox, command, cwd, event, CLAUDE_PID=str(owner or ""), **variables)
 
 
-def ended(command, owner, seconds, change=None, cwd=None, shell="/bin/zsh"):
-    """(exit status or None when still running after SECONDS, output and stderr) of COMMAND run under the session process OWNER, none when OWNER is None,
-    and SHELL, zsh by default as Claude Code's background shell on macOS, with CHANGE called once the watcher has begun its loop, for a COMMAND the hook rewrote."""
-    environment = {name: value for name, value in os.environ.items() if name != "CLAUDE_PID"} | {"SHELL": shell} | ({"CLAUDE_PID": str(owner)} if owner else {})
-    with tempfile.TemporaryDirectory() as told:
-        begun = pathlib.Path(told, "begun")
-        if change:  # the watcher notes which folders stand and only then starts SHELL, however long a loaded machine takes to get there
-            environment["SHELL"] = str(pathlib.Path(told, "shell"))
-            replay_probe.write_text(pathlib.Path(told), "shell", f'#!/bin/sh\n: > "{begun}"\nexec {shell} "$@"\n').chmod(0o755)
-        job = subprocess.Popen(["bash", "-c", command], cwd=cwd, env=environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
+def watchers(output):
+    return subprocess.run(["pgrep", "-f", f"route-event.py watch {output} "], capture_output=True, text=True).stdout.split()
+
+
+def ended(sandbox, command, seconds, change=None, cwd=None, named=True, **variables):
+    """(exit status, None when still running after SECONDS and -9 when its session was killed, output) of COMMAND as a session's background loop in CWD that the hook hears of,
+    of no session when not NAMED, the hook run with VARIABLES, with CHANGE called with the session's process after a second."""
+    cwd = cwd or sandbox.work
+    handle, output = tempfile.mkstemp(dir=sandbox.work)
+    os.close(handle)
+    session = subprocess.Popen([sys.executable, "-c", SESSION, output, command], cwd=cwd, stdout=subprocess.PIPE, text=True, start_new_session=True)
+    group = int(session.stdout.readline())
+    follower = subprocess.Popen(["tail", "-f", output], stdout=subprocess.DEVNULL, start_new_session=True)  # another's reader of that output, which no end of the loop may reach
+    try:
+        told = started(sandbox, command, cwd, output, session.pid if named else None, **variables)
+        if told != ({}, 0, ""):
+            return told[1], f"the hook said {told}"
         if change:
-            end = time.monotonic() + TIMEOUT
-            while not begun.exists() and job.poll() is None and time.monotonic() < end:
-                time.sleep(0.05)
-            time.sleep(1)  # so the watcher has looked once before
-            change()
-        try:
-            return job.wait(seconds), job.stdout.read()
-        except subprocess.TimeoutExpired:
-            os.killpg(job.pid, signal.SIGKILL)
-            return None, job.communicate()[0]
+            time.sleep(1)
+            change(session)
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            code = session.poll()
+            try:
+                os.killpg(group, 0)
+            except OSError:
+                if code is not None:
+                    return code if follower.poll() is None else "a reader of the output was ended too", pathlib.Path(output).read_text()
+            time.sleep(0.2)
+        os.killpg(group, signal.SIGKILL)
+        session.kill()
+        return None, pathlib.Path(output).read_text()
+    finally:
+        follower.kill()
+        follower.wait()
 
 
 def orphan(sandbox, work):
@@ -370,17 +392,15 @@ def orphan(sandbox, work):
     # a pause no other process sleeps, not even another run of this case, so a child the ended loop left is found by it
     pause = f"1.{os.getpid()}"
     loop = f"until grep -q '^real' {judge}/sweep.log 2>/dev/null; do sleep {pause}; done"
-    left = subprocess.Popen(["true"])
-    left.wait()
 
-    def remade():
+    def remade(_):
         shutil.rmtree(fresh)
         # as long as a `git worktree add` takes to make it again
         time.sleep(2)
         fresh.mkdir()
         (fresh / "done").touch()
 
-    def made_later():
+    def made_later(_):
         # past the grace a folder missing from the start would get
         time.sleep(6)
         later.mkdir()
@@ -388,66 +408,69 @@ def orphan(sandbox, work):
         (later / "x").touch()
 
     beat = "n=0; while [ $n -lt 3 ]; do n=$((n+1)); sleep 1; done; echo beat; exit 3"
-    # (command, session process, seconds, change, exit status, words its output holds), None for still running
-    runs = {"gone folder": (rewritten(sandbox, work, loop), os.getpid(), 12, lambda: shutil.rmtree(judge), 128 + signal.SIGTERM, f"{judge} is gone"),
-            "gone session": (rewritten(sandbox, work, f"while true; do sleep 1; done; echo {work}"), left.pid, 6, None, 128 + signal.SIGTERM, "is gone"),
-            "made again": (rewritten(sandbox, work, f"until test -e {fresh}/done; do sleep 1; done"), os.getpid(), 12, remade, 0, ""),
-            "made later": (rewritten(sandbox, work, f"until test -e {later}/x; do sleep 1; done"), os.getpid(), 14, made_later, 0, ""),
-            "awaited going": (rewritten(sandbox, work, f"while [ -d {leaving} ]; do sleep 1; done; sleep 6; echo reached"), os.getpid(), 14, lambda: shutil.rmtree(leaving), 0, "reached"),
-            "gone folder it runs in": (rewritten(sandbox, work, "until test -e done; do sleep 1; done"), os.getpid(), 12, lambda: shutil.rmtree(here), 128 + signal.SIGTERM, "is gone", here),
-            "live owner": (rewritten(sandbox, work, beat), os.getpid(), 12, None, 3, "beat"),
-            "no session": (rewritten(sandbox, work, beat), None, 12, None, 3, "beat")}
+    silent = work / "silent"
+    silent.mkdir()
+    replay_probe.write_text(silent, "lsof", "#!/bin/sh\nexit 1\n").chmod(0o755)
+    # (command, seconds, change, exit status, words its output holds), None for still running
+    runs = {"gone folder": (loop, 60, lambda _: shutil.rmtree(judge), 128 + signal.SIGTERM, f"{judge} is gone"),
+            "gone session": (f"while true; do sleep 1; done; echo {work}", 60, lambda session: session.kill(), -signal.SIGKILL, "is gone"),
+            "made again": (f"until test -e {fresh}/done; do sleep 1; done", 60, remade, 0, ""),
+            "made later": (f"until test -e {later}/x; do sleep 1; done", 60, made_later, 0, ""),
+            "awaited going": (f"while [ -d {leaving} ]; do sleep 1; done; sleep 6; echo reached", 60, lambda _: shutil.rmtree(leaving), 0, "reached"),
+            "gone folder it runs in": ("until test -e done; do sleep 1; done", 60, lambda _: shutil.rmtree(here), 128 + signal.SIGTERM, "is gone", here),
+            "quotes and lines": (f"until test -e \"it's {judge}x\"\ndo sleep 1\ndone", 60, lambda session: session.kill(), -signal.SIGKILL, "is gone"),
+            "no watcher": (beat, 60, None, 3, "beat", None, True, {"PATH": f"{silent}{os.pathsep}{sandbox.environment['PATH']}"}),
+            "live owner": (beat, 60, None, 3, "beat"),
+            "no session": (beat, 60, None, 3, "beat", None, False)}
     # side by side, since each waits seconds on its own folder
     with concurrent.futures.ThreadPoolExecutor(len(runs)) as pool:
-        got = dict(zip(runs, pool.map(lambda run: ended(*run[:4], cwd=run[6] if len(run) > 6 else None), runs.values())))
-    wrong = [f"{name}: {got[name][0]}, {got[name][1].strip()[-160:]!r}" for name, run in runs.items() if got[name][0] != run[4] or run[5] not in got[name][1]]
+        got = dict(zip(runs, pool.map(lambda run: ended(sandbox, *run[:3], *run[5:7], **dict(*run[7:])), runs.values())))
+    wrong = [f"{name}: {got[name][0]}, {got[name][1].strip()[-160:]!r}" for name, run in runs.items() if got[name][0] != run[3] or run[4] not in got[name][1]]
     stray = subprocess.run(["pgrep", "-fx", f"sleep {pause}"], capture_output=True, text=True).stdout.split()
     wrong += [f"the ended loop left its child {stray}"] if stray else []
-    kept = {"plain": (rewritten(sandbox, work, "sleep 1"), "sleep 1"), "foreground": (rewritten(sandbox, work, loop, run_in_background=False), loop)}
-    wrong += [f"{name} was rewritten to {got!r}" for name, (got, want) in kept.items() if got != want]
-    guarded = background(sandbox, work, f"{loop}; gh issue create --title t")
-    wrong += [f"a background wait loop that writes an issue got {guarded}"] if guarded.get("permissionDecision") != "deny" else []
+    # a call no watcher belongs to, and one that has none left once its loop ended
+    note = work / "quiet"
+    note.touch()
+    for name, command, output, more in (("a plain command", "sleep 1", note, {}), ("a foreground loop", loop, None, {"run_in_background": False})):
+        if (told := started(sandbox, command, work, output, os.getpid(), **more)) != ({}, 0, "") or watchers(output or ""):
+            wrong.append(f"{name} got {told} and the watchers {watchers(output or '')}")
+    before = ask(sandbox, loop, work, {"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": str(work), "tool_input": {"command": loop, "run_in_background": True}})
+    wrong += [f"before a background loop starts the hook said {before}"] if before != ({}, 0, "") else []
     return "; ".join(wrong) or None
 
 
 def uv_free(sandbox, work):
-    cache, stop = work / "uv-cache", work / "uv-free-stop"
-    hooked = rewritten(sandbox, work, f"until test -e {stop}; do sleep 1; done; echo stopped")
-    environment = {**sandbox.environment, "UV_CACHE_DIR": str(cache), "SHELL": "/bin/bash"}
-    job = subprocess.Popen(["bash", "-c", hooked], cwd=work, env=environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
+    cache, stop, output = work / "uv-cache", work / "uv-free-stop", work / "uv-free-output"
+    command = f"until test -e {stop}; do sleep 1; done; echo stopped"
+    session = subprocess.Popen([sys.executable, "-c", SESSION, str(output), command], cwd=work, stdout=subprocess.PIPE, text=True)
+    group = int(session.stdout.readline())
+    environment = {**sandbox.environment, "UV_CACHE_DIR": str(cache)}
     try:
+        told = started(sandbox, command, work, output, session.pid, UV_CACHE_DIR=str(cache))
         time.sleep(2)  # as long as a `uv run` takes to take the cache's lock
+        beside = watchers(output)
         try:
             cleaned = subprocess.run(["uv", "cache", "clean"], env=environment, capture_output=True, text=True, timeout=15).returncode
         except subprocess.TimeoutExpired:
             cleaned = "still waiting on the cache lock after 15 s"
         stop.touch()
-        out = job.communicate(timeout=30)[0]
+        session.wait(30)
     finally:
-        if job.poll() is None:
-            os.killpg(job.pid, signal.SIGKILL)
-    return None if cleaned == 0 and "stopped" in out else f"`uv cache clean` beside {hooked!r}: {cleaned}; the loop printed {out.strip()[-200:]!r}"
+        if session.poll() is None:
+            os.killpg(group, signal.SIGKILL)
+    return None if cleaned == 0 and beside and "stopped" in output.read_text() else f"`uv cache clean` beside the watcher {beside}: {cleaned}; the hook said {told}; the loop printed {output.read_text()[-200:]!r}"
 
 
-def zsh_loop(sandbox, work):
-    note = work / "zsh" / "note"
-    note.parent.mkdir()
-    status, out = ended(rewritten(sandbox, work, f"until [[ -n ${{(f)\"$(cat {note} 2>/dev/null)\"}} ]]; do sleep 1; done; echo zsh"), os.getpid(), 12,
-                        lambda: (time.sleep(1), note.write_text("x\n")))
-    if status != 0 or "zsh" not in out:
-        return f"the zsh loop ended {status}: {out.strip()[-200:]!r}"
-    # a shell that is gone, as after an uninstall, falls back to bash rather than failing the loop
-    status, out = ended(rewritten(sandbox, work, f"until [ -n \"$BASH_VERSION\" ]; do sleep 1; done; echo bash"), os.getpid(), 12, shell=str(work / "no-shell"))
-    return None if status == 0 and "bash" in out else f"the loop under a missing shell ended {status}: {out.strip()[-200:]!r}"
+CASES = {"cd": change_directory, "cd-named": named, "cd-read": reading, "cd-keyword": keyword, "github": github, "quotes": quotes, "order": order, "claims": claims, "settled": settled, "install": install, "orphan": orphan, "uv-free": uv_free}
 
 
 def main():
-    replay_probe.no_words(__doc__)
+    names = [replay_probe.one_case(__doc__, CASES)] if sys.argv[1:] else CASES
     cases = replay_probe.Cases("hook guards")
     with replay_probe.scratch("hook-guards-") as work:
         sandbox = setup(work)
-        for name, case in (("cd", change_directory), ("cd-named", named), ("cd-read", reading), ("cd-keyword", keyword), ("github", github), ("quotes", quotes), ("order", order), ("claims", claims), ("settled", settled), ("install", install), ("orphan", orphan), ("uv-free", uv_free), ("zsh-loop", zsh_loop)):
-            problem = case(sandbox, work)
+        for name in names:
+            problem = CASES[name](sandbox, work)
             cases.step(name, not problem, problem)
     return cases.finish()
 

@@ -151,7 +151,7 @@ def close(session):
         return ""
     others = [pane for pane in listed if pane.get("workspace_id") == target["workspace_id"] and pane.get("pane_id") != target["pane_id"]]
     kind = "pane" if any(pane.get("tab_id") == target["tab_id"] for pane in others) else "tab" if others else "workspace"
-    return None if shell.run_json("herdr", kind, "close", target[f"{kind}_id"]) is None else kind
+    return None if shell.run_json("herdr", kind, "close", target[f"{kind}_id"]) is None else kind  # relies on herdr: `pane close`, `tab close`, `workspace close`
 
 
 def own():

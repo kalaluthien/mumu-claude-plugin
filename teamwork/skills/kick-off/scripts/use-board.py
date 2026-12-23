@@ -28,7 +28,7 @@ A write prints its url; a refused one posts nothing, exits 2 and names the fix b
 `decide --tier` records the tier a worker of the task runs at, for `use-session.py start`, with the reason that answers the test of references/policy-manager.md; it goes up one tier at a time.
 `decide --typed-in` names the session, by name or id, of the manager or worker where the owner typed or picked the words, when it is not this one; its transcript is held to the same test.
 `resolve --not-planned` names each open task that waits on what it stopped, with the call that frees it.
-`file` puts a task in `--scope`, in the parent's folder with `--parent`, else in the manager's project folder or the root; numbers are unique across the repository, and `read` opens a url without `teamwork/store.git/` too.
+`file` puts a task in `--scope`, in the parent's folder with `--parent`, else in the manager's project folder or the root; numbers are unique across the repository, and `read` opens a url without `teamwork/store.git/` too. It also names, on stderr, the open tasks already on a code file the new criteria cover, where a small ask goes by `decide`.
 `status` prints the open tasks, in a manager's session its project's alone, as a tree, each under the last task it waits on; then the live workers. A clone, fetch or push leaves the board behind: `status` elsewhere needs `refs/teamwork-blackboard` of `<git common dir>/teamwork/store.git` pushed to a remote's `refs/boards/teamwork` and fetched back into a bare `store.git`.
 `recall` prints the 10 earlier tasks most related to the words and to each path's history, best first, with their first records.
 `additions` prints the owner's decisions no body edit folded in yet, and the body sha.
@@ -45,6 +45,7 @@ import sys
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "lib"))
 import agent  # noqa: E402
 import board  # noqa: E402
+import landing  # noqa: E402
 import model  # noqa: E402
 import policy  # noqa: E402
 import rules  # noqa: E402
@@ -301,7 +302,9 @@ def file(options):
         number = board.atomic(land)
         hold_new_parts(options.parent, [number])
     print(url_of(number))
-    warn(rules.body_refusals(text, warned=True))
+    files = rules.task_files({"body": text})
+    others = {task["number"]: task for task in (board.open_tasks() or [] if files else []) if task["number"] not in (number, options.parent)}
+    warn(rules.body_refusals(text, warned=True) + rules.file_owners(files, others, landing.unlanded() if files else []))
     return 0
 
 

@@ -12,16 +12,19 @@ The policy is `lib/policy.py`, `references/policy.md`, its parts for one role an
 - guards: under those values a text scan, an early-exiting grep, an indented criterion, an owner's decision with no typed words, a merge no judge approved and a merge of another's branch and a criterion running the costly whole check are refused
 - points: the hook sends a resumed worker to its playbook, whose first paragraph names `policy.md`, a `rebalance` line of two tasks that change one file names `rebalancing.md`, and `use-session.py policy` marks each value the owner set with the task that keeps their word
 - cues: under a whole policy the hook ends the block of a stopping worker by `GO_ON` and a prompt that brings a claim by `CLAIMS`
-- broken: with `lib/policy.py` empty, short of one value, holding a syntax error or gone, the hook still denies a worker's `cd` into the live checkout and a GitHub issue write, holds a worker that stops, on a question too, to its open task, and runs a background wait loop
+- broken: with `lib/policy.py` empty, short of one value, holding a syntax error or gone, the hook still denies a worker's `cd` into the live checkout and a GitHub issue write, holds a worker that stops, on a question too, to its open task, and ends a background wait loop whose session is gone
 - lacking: with one value gone a command refuses naming it and calls no herdr; so does each whose usage text holds a value that is gone, in one line
 - core-alone: with every prose module removed, the protocol, playbooks, adapters and scripts still name the same operations
 - ignored: a file git ignores counts as no core file, and one git would add does
 - untouched: every core file of the copy is the plugin's own"""
 import ast
 import json
+import os
 import pathlib
 import re
 import shutil
+import signal
+import subprocess
 import sys
 
 PLUGIN = pathlib.Path(__file__).resolve().parents[3]
@@ -161,12 +164,13 @@ def follows_case(cases, swap):
     shared = "Probe the policy. covers: `probe/shared.py`\n"
     free = swap.file("Probe a shared file", shared).stdout.strip().rsplit("/", 1)[-1]
     sharing = swap.file("Probe the same file", shared, "--depends", free).stdout.strip().rsplit("/", 1)[-1]
-    swap.use("use-board.py", "hold", sharing, "--holders", "q-worker")
+    for number in (free, sharing):
+        swap.use("use-board.py", "hold", number, "--holders", "q-worker")
     swap.box.herdr([MANAGER, replay_probe.agent("q-worker", 2, "working")])
     beat = swap.box.python(swap.plugin / "monitors/print-team-gaps.py", "--polls", 1, pane="w1:p1", TEAMWORK_MONITOR_POLL="0.1").stdout
     cases.step("follows-team", "the team is at the cap of 1 live workers" in beat, beat)
-    same = [line for line in beat.splitlines() if line.startswith(f"rebalance #{sharing} waits on #{free}")]
-    cases.step("points-rebalance", len(same) == 1 and len(told := [line for line in beat.splitlines() if line.startswith("rebalance ")]) > 1 and all("act as rebalancing.md says" in line for line in told), beat)
+    same = [line for line in beat.splitlines() if line.startswith("rebalance q-worker has ") and f"#{sharing}" in line and f"#{free}" in line]
+    cases.step("points-rebalance", len(same) == 1 and len(told := [line for line in beat.splitlines() if line.startswith("rebalance ")]) > 1 and all("as rebalancing.md says" in line for line in told), beat)
     marked = [line for line in swap.use("use-session.py", "policy").stdout.splitlines() if "the owner's word" in line]
     cases.step("points-owner", [re.sub(r" = .*  # the owner's word, kept in task (\d+) of the plugin's own repository$", r" \1", line) for line in marked] == ["MANAGER 1522", "LIVE_WORKERS 1582"], marked)
 
@@ -231,8 +235,8 @@ def broken_case(cases, swap, policy):
     swap.box.herdr([replay_probe.agent("probe-worker", 1)])
     tree = swap.box.worktree()
 
-    def hook(**event):
-        return swap.box.python(swap.plugin / "hooks/route-event.py", pane="w1:p1", cwd=tree, input=json.dumps({"cwd": str(tree), **event})).stdout
+    def hook(environment={}, **event):
+        return swap.box.python(swap.plugin / "hooks/route-event.py", pane="w1:p1", cwd=tree, input=json.dumps({"cwd": str(tree), **event}), **environment).stdout
 
     values.write_text(held)
     swap.use("use-board.py", "hold", 1, "--holders", "probe-worker")
@@ -241,17 +245,26 @@ def broken_case(cases, swap, policy):
     asks = {"hook_event_name": "Stop", "session_id": "", "transcript_path": "", "last_assistant_message": "Shall I go on?"}
     ends, brought = json.loads(hook(**asks) or "{}").get("reason", ""), hook(hook_event_name="UserPromptSubmit", prompt="A peer says it landed.")
     cases.step("cues", ends.endswith(policy.GO_ON) and "You stopped on a question" in ends and json.dumps(policy.CLAIMS) in brought, [ends, brought])
-    wait = "until test -d .; do sleep 1; done; echo WAITED"
+    ended = subprocess.Popen(["true"])  # a session's process that is gone, so the watcher ends its loop at once
+    ended.wait()
+    wait, output = "while true; do sleep 1; done", swap.box.work / "waited"
     for way, text in (("empty", ""), ("short", re.sub(r"^CRITERIA = .*$", "", held, flags=re.M)), ("syntax", "TIERS = {"), ("gone", None)):
         values.unlink() if text is None else values.write_text(text)
         denied = ['"permissionDecision": "deny"' in hook(hook_event_name="PreToolUse", tool_name="Bash", tool_input={"command": command})
                   for command in (f"cd {swap.box.repository} && ls", "gh issue create -t x", "ls")]
         stopped = hook(**asks)
-        looped = json.loads(hook(hook_event_name="PreToolUse", tool_name="Bash", tool_input={"command": wait, "run_in_background": True}))["hookSpecificOutput"]["updatedInput"]["command"]
+        with open(output, "w") as written:
+            loop = subprocess.Popen(["bash", "-c", wait], stdout=written, start_new_session=True)
+        hook({"CLAUDE_PID": str(ended.pid)}, hook_event_name="PostToolUse", tool_name="Bash", tool_input={"command": wait, "run_in_background": True},
+             tool_response={"backgroundTaskId": "b1", "backgroundOutputPath": str(output)})
+        try:
+            loop.wait(60)
+        except subprocess.TimeoutExpired:
+            os.killpg(loop.pid, signal.SIGKILL)
+            loop.wait()
         named = swap.box.python(swap.plugin / "hooks/route-event.py", "name", pane="w1:p1").stdout
-        ran = replay_probe.sh("bash", "-c", looped, cwd=tree, environment=swap.box.environment, check=False)
-        cases.step(f"broken {way}", denied == [True, True, False] and '"decision": "block"' in stopped and "#1 " in stopped and "You stopped on a question" in stopped and ran.stdout == "WAITED\n" and named == "probe-worker\n",
-                   [denied, stopped, ran.stdout, ran.stderr, named])
+        cases.step(f"broken {way}", denied == [True, True, False] and '"decision": "block"' in stopped and "#1 " in stopped and "You stopped on a question" in stopped and loop.returncode == -signal.SIGTERM and "is gone" in output.read_text() and named == "probe-worker\n",
+                   [denied, stopped, loop.returncode, output.read_text(), named])
 
 
 def alone_case(cases, plugin):
