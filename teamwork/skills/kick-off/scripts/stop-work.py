@@ -350,7 +350,7 @@ def fold(options):
         merges = [f"`git merge {place.start()}`" for place in taken(plan)]
         found = holder or "that worker"
         return (("once the owner lets that task go on, " if model.status(into).parked else "")
-                + ("" if holder else f"the manager gives {into['url']} a worker by `use-board.py decide {options.into} --decision <why> --holders <name>`, then starts it by `use-session.py start` with the arguments"
+                + ("" if holder else f"the manager gives {into['url']} a worker by `use-board.py decide {options.into} --decision <why> --holders <name> --tier \"<tier>: <reason>\"`, then starts it by `use-session.py start` with the arguments"
                                      f" `worker <name> manager {agent.writer().name} {into['url']}`; then ")
                 + (f"{found} runs {' and '.join(merges)} in its own worktree, which brings the kept work there, and " if merges else f"{found} ") + f"does that next step as part of {into['url']}.")
     way = "folded into another task"

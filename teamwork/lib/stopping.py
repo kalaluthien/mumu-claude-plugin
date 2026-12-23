@@ -36,6 +36,7 @@ class Place:
     unfinished: typing.Optional[str] = None
     apart: typing.Optional[str] = None  # why a stop leaves it alone, in words
     snapshot: bool = False  # a branch a stop kept of a worktree
+    before: typing.Optional[str] = None  # on a snapshot of an unfinished merge or rebase, the commit the work before it ends at
     stale: bool = False  # a branch an earlier stop kept of a worktree that a later one kept anew
     kept: typing.Optional[str] = None  # the branch holding all that stands there, once `keep` or an earlier stop made it
     commit: typing.Optional[str] = None
@@ -43,7 +44,7 @@ class Place:
 
     def start(self):
         """What a successor starts from: all of it, or below an unfinished merge or rebase the committed work, since what stands there has conflicts or lacks commits."""
-        return (self.branch or self.head) if self.unfinished else self.kept or self.branch or self.head
+        return self.before or (None if self.unfinished else self.kept) or self.branch or self.head
 
 
 def entry_of(tree):
@@ -102,8 +103,9 @@ def places(name, number):
             unfinished, (branch, head) = "rebase", began
         found.append(Place(name, tree, branch, head, dirty, unfinished))
     trees, own, newest, kept = list(found), {place.branch for place in found}, {}, []
-    for line in git("for-each-ref", "--sort=version:refname", "--sort=creatordate", "--format=%(refname:lstrip=2)%09%(objectname) %(tree) %(parent)%09%(contents:subject)", "refs/heads", cwd=shell.main_checkout()).stdout.splitlines():
-        branch, commits, title = line.split("\t", 2)
+    for line in git("for-each-ref", "--sort=version:refname", "--sort=creatordate", "--format=%(refname:lstrip=2)%09%(objectname) %(tree) %(parent)%09%(contents:subject)%09%(trailers:key=Before,valueonly,separator=)", "refs/heads", cwd=shell.main_checkout()).stdout.splitlines():
+        branch, commits, rest = line.split("\t", 2)
+        title, before = rest.rsplit("\t", 1)
         head, held, *parents = commits.split()
         task = re.search(r"-kept-(\d+)", branch)
         if branch in own or not model.owns(name, branch) or model.role_of(branch) and branch != name or task and int(task[1]) != number:
@@ -113,7 +115,7 @@ def places(name, number):
             found.append(place)
         elif title.startswith(TITLE):
             newest[title] = branch
-            place.snapshot = True
+            place.snapshot, place.before = True, before or None
             kept.append((title, (held, parents[0]), place))
         elif head not in unfinished_there:
             place.apart = "it is a commit only an earlier unfinished merge or rebase named"
@@ -164,8 +166,9 @@ def keep(place, name):
     tree, entry = place.tree, entry_of(place.tree)
     head = ask(tree, "rev-parse", "--verify", "HEAD^{commit}")
     lone = [one for one in closing.unfinished_commits(entry) if not landing.holds(one, head, tree)
-            and not ask(tree, "for-each-ref", "--count=1", "--contains", one, f"--exclude=refs/heads/{name}*", "refs/heads")]
+            and not ask(tree, "for-each-ref", "--count=1", "--contains", one, f"--exclude=refs/heads/{name}*",
+                    *([f"--exclude=refs/heads/{place.branch}"] if place.unfinished == "rebase" else []), "refs/heads")]  # the rebase's own branch leaves its commits once it ends
     # a branch each and never a parent, since a successor's merge would take a parent's work for done
     place.lone = tuple(new_branch(tree, f"{name}-unfinished", one) for one in (ask(tree, "merge-base", "--independent", *lone).split() if lone else ()))
-    place.kept = place.kept or new_branch(tree, name, ask(tree, "commit-tree", snapshot(tree), "-p", head, "-m", snapshot_title(tree)))
+    place.kept = place.kept or new_branch(tree, name, ask(tree, "commit-tree", snapshot(tree), "-p", head, "-m", snapshot_title(tree), *(["-m", f"Before: {place.head}"] if place.unfinished else [])))
     place.commit = landing.tip(f"refs/heads/{place.kept}", tree)

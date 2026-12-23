@@ -153,6 +153,7 @@ def stopped_by_hand(team):
 def fold(team):
     code, said = team.stop("fold", team.task, "--into", team.other)
     return (not code and not team.live() and team.untouched() and team.kept(team.read(team.other)) and team.box.change(1)["state"] == "CLOSED" and "state: stopped" in team.head(team.task)
+            and "--holders <name> --tier" in team.read(team.other)  # a `start` refuses a task with no tier
             and f"depends: #{team.other}" in team.head(team.waiter)), said + team.head(team.task) + team.head(team.waiter)
 
 
@@ -504,6 +505,38 @@ def went_on(team):
     return True, ""
 
 
+def resolved(team):
+    """A task paused in a conflicted merge, or rebase, whose worker ends it for the other task it holds, is handed on from the work before it, also by the branch kept of a worktree gone since."""
+    for way, gone in (("merge", False), ("rebase", False), ("merge", True)):
+        one = Team(team.box.work / f"{way}-{gone}")
+        git = lambda *args: one.box.git("-c", "core.editor=true", *args, cwd=one.tree)
+        if not gone:
+            one.script("use-board.py", "hold", one.other, "--holders", NAME)
+        for branch, text in ((NAME, "mine"), ("side", "theirs")):
+            git("checkout", "-q", *(["-b", branch, "main"] if branch == "side" else [branch]))
+            replay_probe.write_text(one.tree, "both.txt", f"{text}\n")
+            git("add", "-A")
+            git("commit", "-q", "-m", text)
+        git("checkout", "-q", NAME)
+        before = one.box.git("rev-parse", NAME)
+        subprocess.run(["git", way, "side"], cwd=one.tree, capture_output=True)  # it stops at the conflict
+        one.stop("pause", one.task)
+        kept = one.box.git("show", f"{NAME}-kept-{one.task}:both.txt")
+        if gone:
+            one.box.git("worktree", "remove", "--force", one.tree)
+        else:
+            replay_probe.write_text(one.tree, "both.txt", "both\n")
+            git("add", "-A")
+            git(*(("commit", "-q", "-m", "end it") if way == "merge" else ("rebase", "--continue")))
+        if way == "rebase" and not one.box.git("for-each-ref", "--contains", before.strip(), "refs/heads"):
+            return False, "no branch holds the work from before the rebase"
+        options, words = one.box.decider("owner", "hand it on", MANAGER)
+        code, said = one.stop("hand", one.task, "--to", "probe-opus-worker", *(["--from", f"{NAME}-kept-{one.task}"] if gone else []), *words[words.index("--owner-said"):], pane=None, **options)
+        if code or "<<<<" not in kept or one.box.git("rev-parse", "probe-opus-worker") != before:
+            return False, f"{way}, gone {gone}: {said}"
+    return True, ""
+
+
 def left_alone(team):
     """A hand that would start without work left alone is refused, and starts from the base only when told."""
     team.script("use-board.py", "hold", team.other, "--holders", NAME)
@@ -619,7 +652,7 @@ def worker(team):
 
 
 CASES = {"pause": parked, "until": until, "drop": drop, "by-hand": stopped_by_hand, "fold": fold, "hand": hand, "running": running, "working": working, "waiting": waiting, "queue": queue, "parts": parts, "rebase": rebase, "merging": merging, "several": several, "refused": refused, "into-waiter": into_waiter, "parked-first": parked_first, "shared": shared, "ended": ended, "owners-park": owners_park,
-         "taken-tree": taken_tree, "two-forms": two_forms, "other-change": other_change, "taken-up": taken_up, "second-rebase": second_rebase, "picked": picked, "broken-tree": broken_tree, "closed-other": closed_other, "resumed": resumed, "brought-back": brought_back, "went-on": went_on,
+         "taken-tree": taken_tree, "two-forms": two_forms, "other-change": other_change, "taken-up": taken_up, "second-rebase": second_rebase, "picked": picked, "broken-tree": broken_tree, "closed-other": closed_other, "resumed": resumed, "brought-back": brought_back, "went-on": went_on, "resolved": resolved,
          "left-alone": left_alone, "two-trees": two_trees,
          "part-only": part_only, "stash-only": stash_only, "answered": answered,
          "closed-before": closed_before, "half": half, "other-work": other_work, "worker": worker}
