@@ -497,7 +497,8 @@ def heartbeat_read(me, manager, since=None):
     waits = wait_blockers(every if manager else [task["number"] for task in found if rules.holds(task, me["name"])], every)
     for pull in [] if manager else (pull for pull in pulls if model.owns(me["name"], pull["headRefName"])):
         pull["conflicts"] = landing.conflicts(pull["number"])  # the list read lacks mergeability
-    return None if waits is None else {"found": found, "everything": everything, "prs": [pull for pull in pulls if not manager or pull["mergedAt"]],
+    unfiled = [] if manager else landing.unfiled_conflicts(lambda branch: model.owns(me["name"], branch))
+    return None if waits is None else {"found": found, "unfiled": unfiled, "everything": everything, "prs": [pull for pull in pulls if not manager or pull["mergedAt"]],
                                        "feed": feed, "posted": [comment for _, comment in posted], "blockers": waits, "scoped": scope is not None,
                                        "changed": {number for entry in landing.records(skip=True) or [] for number in rules.cited(entry)} if manager else set()}
 

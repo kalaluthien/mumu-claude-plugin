@@ -64,7 +64,7 @@ def main(options):
     while (polls is None or polls > 0) and (claude is None or shell.alive(claude)):
         polls = polls and polls - 1
         if fresh:  # a team with no worker is waited out here; the next worker's first read shows every open gap
-            waited, read_of, above, fed, readings, named, hours, hours_at, data, read_at, signal, awake, fresh, first = set(), {}, {}, set(), {}, {}, {}, 0.0, None, 0.0, 0, False, False, True
+            waited, read_of, above, fed, readings, named, ordered, hours, hours_at, data, read_at, signal, awake, fresh, first = set(), {}, {}, set(), {}, {}, {}, {}, 0.0, None, 0.0, 0, False, False, True
         try:
             listed, me = session.own()
             hosted = session.live_names() is not None  # herdr gave no list: a team that looks empty may not be
@@ -100,7 +100,7 @@ def main(options):
                         if time.time() - hours_at >= HOURS_REFRESH:
                             hours, hours_at = session.hours_spent(listed, rules.members(me, listed), policy.UNEVEN["hours"]), time.time()
                         live = {**session.team_live(me, listed, data["scoped"], data["feed"]), "hours": hours, "lost": seats.lost(data["everything"], listed, shell.main_checkout())}
-                        lines = rules.manager_gaps(me, listed, data, live, time.monotonic(), time.time(), limits, readings, fed, named)
+                        lines = rules.manager_gaps(me, listed, data, live, time.monotonic(), time.time(), limits, readings, fed, named, ordered)
                     elif data is not None:
                         lines = rules.worker_gaps(me, data, time.monotonic(), time.time(), waited, read_of, above, first, limits)
                         first = False

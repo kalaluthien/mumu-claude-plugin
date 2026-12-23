@@ -12,7 +12,7 @@ with a limit of a few seconds, and print `ok <case>` or `fail <case>: <what it s
   nothing off, nor does a comment of another kind; `closed`: the worker's own look on a task closed since still does;
 - `waits`, `waits-parts`: no line for a task whose question is open, nor for one with no criterion of its own whose only open part another worker
   holds or asks about, or has a part below that waits on a task (`deep`), and one again for a part nobody holds, or for a criterion of its own (`own`);
-- `running`: no line while the worker's transcript shows a background command running, and one once it ended; `landing`: none while a change of the worker's own, not another's, is approved, and one again after a later `fix`;
+- `running`: no line while the worker's transcript shows a background command running, and one once it ended; `landing`: none while a change of the worker's own, not another's, is approved, and one again once its text changed or after a later `fix`;
 - `news`: the manager's heartbeat prints a `feed` line for a pivot recorded on a part, and none for a `go on`, on a root either; `closing`: a split still comes when the part closes before the manager's next poll;
 - `stop`: a recorded stop reaches the manager and leaves the task open and held, and the worker's `BLOCKED:` gives the manager the `answer` line it then waits on.
 
@@ -69,9 +69,9 @@ def within(live, count, seconds, word="midway "):
     return lines(live, word)
 
 
-# the line the rule gives W-WORKER at each number of seconds after the stamp argv[1], read from the board as it is
+# the line the rule gives W-WORKER at each number of seconds after the epoch argv[1], read from the board as it is
 ASKED = """import json, sys, board, model, rules
-me, start, limit = {"name": "w-worker"}, model.seconds(sys.argv[1]), float(sys.argv[2])
+me, start, limit = {"name": "w-worker"}, float(sys.argv[1]), float(sys.argv[2])
 data = board.heartbeat_read(me, False, "1970-01-01T00:00:00Z")
 print(json.dumps([rules.midway_line(me, data, start + float(after), 0.0, {"midway": limit}) for after in sys.argv[3:]]))"""
 HELD_AT = """import json, sys, board, model, rules
@@ -191,13 +191,16 @@ def quiet_cases(team, cases):
     with team.heartbeat("approved", 1) as live:
         live.polls(8)
         approved = within(live, 1, 2)
+    team.use("w1:p2", "change", "w-worker", "Look midway", replay_probe.write_text(team.work, "change.md", "Look again.\n"), script="use-landing.py")
+    with team.heartbeat("reworded", 1) as live:
+        reworded = within(live, 1, WAIT)
     sandbox.git("switch", "-q", "w-worker")
     sandbox.git("commit", "-q", "--allow-empty", "-m", "one more commit")
     sandbox.git("switch", "-q", "main")
-    approve("w-worker", change, "code-fault")
+    approve("w-worker", change, "code-fault", "--text", "2")
     with team.heartbeat("sent-back", 1) as live:
         fixing = within(live, 1, WAIT)
-    cases.step("landing", unread and not approved and fixing, f"open: {unread}; approved: {approved}; sent back: {fixing}")
+    cases.step("landing", unread and not approved and reworded and fixing, f"open: {unread}; approved: {approved}; reworded: {reworded}; sent back: {fixing}")
 
 
 def news_cases(team, cases):

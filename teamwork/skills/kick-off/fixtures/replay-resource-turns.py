@@ -12,7 +12,9 @@
 - `lost`: the turn of a holder killed, and of one asked to stop, goes to the next, the stopped one's command ended with it (`lost`), also when the signal lands as
   the command starts and comes a second time, to the whole group, while the first is answered (`twice`), or is a Ctrl-C, which a caller may have
   ignored, or reaches only a turn taken inside another (`signals`);
-  a turn that SIGKILL parted from its command keeps its place until the command ends too (`parted`), but one whose command ended keeps none for a server it left behind (`server`); a holder past the limit is named to
+  a turn that SIGKILL parted from its command keeps its place until the command ends too (`parted`), as does one asked to stop
+  while `ps` fails, so that it cannot tell what to end (`unread`), but one whose command ended keeps none for a server it left behind (`server`), also when the
+  holder then ends by an error, as a merge its check refused (`refused`); a holder past the limit is named to
   the manager by one line and still runs, and one of another team is not (`overlong`);
 - `limit`: a command past the turn's limit is stopped with exit 124, marked in the log, and the next one runs (`stopped`), a turn whose process is frozen is passed (`frozen`),
   and one that runs two commands keeps its place between them (`between`), but once passed runs no other (`passed`), nor
@@ -20,7 +22,7 @@
 - `cost`: a command `take-turn` starts from another repository runs at nice 10, and the log keeps its resource, repository, program name, the seconds it waited, ran and used and the load, but none of its arguments;
   a command finds the Python and the VIRTUAL_ENV its caller had, with one active and with none (`caller`);
 - `merge`: the check of a merge waits for a whole check of another repository, saying whose, `queue` showing it as waiting meanwhile, runs in a turn of its own at nice 10, which outlasts
-  the check's own limit, takes in a merge that asked meanwhile, and is logged (`waits`); a merge started
+  the check's own limit, takes in a merge that asked meanwhile, and is logged (`waits`), and no merge behind passes it while it waits (`unpassed`); a merge started
   inside a turn is refused (`inside`); one asked to stop ends its check with it, and the next turn runs (`ended`);
   one killed by SIGKILL keeps the turn until its check ends (`kept`).
 
@@ -223,11 +225,42 @@ with turns.hold("machine", "c-worker", ["sleep"], 600) as turn:
     turns.release("next")
     turns.until(lambda: "next end" in turns.notes())
     cases.step("parted", held and freed, f"{held} {freed}; {turns.notes()}")
+    pids.unlink()
+    (turns.work / "failing").mkdir()
+    ps = replay_probe.write_text(turns.work / "failing", "ps", "#!/bin/sh\nexit 1\n")
+    ps.chmod(0o755)
+    unread = turns.sandbox.start([USE_LANDING, "turn", "machine", "--", "sh", "-c", f'sleep 600 & echo "$! $PPID" > "{pids}.new"; mv "{pids}.new" "{pids}"; wait'], turns.work / "unread.log",
+                                 pane=turns.pane("c-worker"), PATH=f"{ps.parent}{os.pathsep}{turns.sandbox.environment['PATH']}")
+    turns.started.append(unread)
+    turns.until(pids.exists)
+    child, turn = map(int, pids.read_text().split())
+    turns.ask("d-worker", "machine", label="later")
+    os.kill(turn, signal.SIGTERM)
+    time.sleep(2)  # four looks of the one waiting
+    held = lives(child) and "later start" not in turns.notes()
+    with contextlib.suppress(ProcessLookupError):
+        os.kill(child, signal.SIGKILL)
+    freed = turns.until(lambda: "later start" in turns.notes())
+    turns.release("later")
+    turns.until(lambda: "later end" in turns.notes())
+    cases.step("unread", held and freed, f"{held} {freed}; {turns.notes()}; {turns.said('unread')}")
     server = turns.sandbox.python(USE_LANDING, "turn", "machine", "--", "sh", "-c", 'sleep 30 > /dev/null 2>&1 & echo $!', pane=turns.pane("c-worker"))
     began = time.monotonic()
     after = turns.sandbox.python(USE_LANDING, "turn", "machine", "--", "true", pane=turns.pane("c-worker"))
     stays = lives(int(server.stdout))
-    os.kill(int(server.stdout), signal.SIGKILL)
+    with contextlib.suppress(ProcessLookupError):
+        os.kill(int(server.stdout), signal.SIGKILL)
+    code = """import subprocess, sys, turns
+with turns.hold("machine", "c-worker", ["sh"], 600) as turn:
+    print(turn.run(["sh", "-c", "sleep 30 > /dev/null 2>&1 & echo $!"], lambda argv, environment: subprocess.run(argv, env=environment, close_fds=False, capture_output=True, text=True)).stdout)
+    raise LookupError("refused, as a merge whose check failed")"""
+    refused = turns.sandbox.python("-c", code, pane=turns.pane("c-worker"), PYTHONPATH=ROOT / "lib")
+    asked = time.monotonic()
+    next_one = turns.sandbox.python(USE_LANDING, "turn", "machine", "--alone", "--", "true", pane=turns.pane("c-worker"))
+    stays_too, waited = lives(int(refused.stdout)), time.monotonic() - asked
+    with contextlib.suppress(ProcessLookupError):  # gone when the turn was kept until it ended
+        os.kill(int(refused.stdout), signal.SIGKILL)
+    cases.step("refused", refused.returncode == 1 and next_one.returncode == 0 and stays_too and waited < 20, f"{refused}; {next_one}; {waited:.1f}s")
     cases.step("server", after.returncode == 0 and stays and time.monotonic() - began < 20, f"{server}; {after}")
     turns.ask("e-worker", "machine", label="long")
     turns.ask("f-worker", "machine")
@@ -361,6 +394,9 @@ def merge_case(turns, cases):
         change = use("change", f"{name}-worker", "Probe", replay_probe.write_text(turns.work, "body.md", "Probe change. Closes #1.\n"), cwd=tree).rsplit("/", 1)[-1]
         use("verdict", "--change", change, "--head", head, "--base", base, cwd=tree)
         return tree, change, head
+
+    def merges(change, head):
+        return [int(pid) for pid in replay_probe.sh("pgrep", "-f", f"use-landing.py merge {change} {head}", cwd=turns.work, environment=sandbox.environment, check=False).stdout.split()]
     (tree, change, head), (beside, second, tip), (last, third, end) = approved("part"), approved("beside"), approved("last")
     commit(turns.here, "moved.txt", "moved\n")  # so the merge runs the check
     turns.ask("a-worker", "machine", cwd=turns.there)
@@ -373,6 +409,17 @@ def merge_case(turns, cases):
     time.sleep(1)
     line = [line for line in turns.queue() if line.startswith(f"change {change}")]
     waited = len(line) == 1 and ": waiting, asked" in line[0] and merge.poll() is None and turns.notes() == ["a-worker start"]
+    # one whose limit for a check is a second would pass the first by now, were its wait for the machine counted
+    impatient = sandbox.start([USE_LANDING, "merge", third, end], turns.work / "impatient.log", cwd=last, TEAMWORK_CHECK_SECONDS=1)
+    turns.started.append(impatient)
+    behind = turns.until(lambda: f"waits to land after change {change}" in turns.said("impatient"))
+    time.sleep(3)
+    behind = behind and "turn at machine" not in turns.said("impatient") and impatient.poll() is None
+    for pid in merges(third, end):
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(pid, signal.SIGTERM)
+    impatient.wait(WAIT)
+    cases.step("unpassed", behind, turns.said("impatient"))
     companion = sandbox.start([USE_LANDING, "merge", second, tip], turns.work / "beside.log", cwd=beside)
     turns.started.append(companion)
     turns.until(lambda: any(line.startswith(f"change {second}") for line in turns.queue()))
@@ -386,10 +433,10 @@ def merge_case(turns, cases):
     turns.started.append(stopped)
     turns.until(lambda: len(turns.notes()) == 4)
     check = replay_probe.sh("pgrep", "-f", f"check-merge.py {sandbox.git('rev-parse', 'main').strip()}", cwd=turns.work, environment=sandbox.environment, check=False).stdout.split()
-    merging = [pid for pid in replay_probe.sh("pgrep", "-f", f"use-landing.py merge {third} {end}", cwd=turns.work, environment=sandbox.environment, check=False).stdout.split()]
+    merging = merges(third, end)
     for pid in merging:
         with contextlib.suppress(ProcessLookupError):
-            os.kill(int(pid), signal.SIGTERM)
+            os.kill(pid, signal.SIGTERM)
     turns.ask("b-worker", "machine")
     ran = turns.until(lambda: "b-worker start" in turns.notes())
     alive = [pid for pid in check if lives(int(pid))]
@@ -401,9 +448,9 @@ def merge_case(turns, cases):
     killed = sandbox.start([USE_LANDING, "merge", third, end], turns.work / "killed.log", cwd=last)
     turns.started.append(killed)
     turns.until(lambda: sum(line.startswith("check nice") for line in turns.notes()) > checks)
-    for pid in replay_probe.sh("pgrep", "-f", f"use-landing.py merge {third} {end}", cwd=turns.work, environment=sandbox.environment, check=False).stdout.split():
+    for pid in merges(third, end):
         with contextlib.suppress(ProcessLookupError):
-            os.kill(int(pid), signal.SIGKILL)
+            os.kill(pid, signal.SIGKILL)
     turns.ask("b-worker", "machine", label="behind")
     time.sleep(2)  # four looks of the one waiting
     held = "behind start" not in turns.notes()

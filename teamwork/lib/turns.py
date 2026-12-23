@@ -57,9 +57,9 @@ def write(handle, ticket):
 
 
 @contextlib.contextmanager
-def ticket(folder, fields, inherited=False):
+def ticket(folder, fields, cut=None):
     """Takes a ticket holding FIELDS in the line FOLDER and keeps the place inside; yields its path and, before it, a function that starts the turn's time anew, writes the fields it is
-    given and returns the ticket. INHERITED lets a child started with `close_fds=False` keep the place too, until the inside ends without an exception."""
+    given and returns the ticket. With CUT, a child started with `close_fds=False` holds the place too, and keeps it past the inside when CUT says that its command was cut off."""
     def start(**changed):
         held = {**json.loads(path.read_text()), "turn": time.time(), **changed}  # read anew, since another process may have marked it
         write(handle, held)
@@ -76,15 +76,18 @@ def ticket(folder, fields, inherited=False):
         write(handle, {**fields, "at": shell.stamp(), "turn": None})
         draft.rename(path)
     with handle:  # closing it ends the ticket, unless a child holds it
-        os.set_inheritable(handle.fileno(), inherited)
-        yield start, path
-        fcntl.flock(handle, fcntl.LOCK_UN)  # so what a finished command left behind, such as a build's server, keeps no place
+        os.set_inheritable(handle.fileno(), cut is not None)
+        try:
+            yield start, path
+        finally:
+            if not (cut and cut()):
+                fcntl.flock(handle, fcntl.LOCK_UN)  # so what a finished command left behind, such as a build's server, keeps no place
 
 
 @contextlib.contextmanager
-def wait(folder, fields, bars, say):
-    """A `ticket` its command inherits, held inside once no earlier one BARS it, telling SAY each new list of those; yields the function that starts its time."""
-    with ticket(folder, fields, inherited=True) as (start, path):
+def wait(folder, fields, bars, say, cut):
+    """A `ticket` with CUT, held inside once no earlier one BARS it, telling SAY each new list of those; yields the function that starts its time."""
+    with ticket(folder, fields, cut) as (start, path):
         shown = []
         while ahead := [one for one in tickets(folder) if one["path"] < path and bars(one)]:
             if (seen := [one["path"] for one in ahead]) != shown:
@@ -135,7 +138,7 @@ class Turn:
     """A turn at RESOURCE held by this process: `run` hands a command, given way to the person's own work, and the environment that says so to a caller's function, which starts it with `close_fds=False`, and logs what it cost."""
 
     def __init__(self, resource, alone, limit, begin):
-        self.resource, self.limit, self.begin, self.asked, self.begun = resource, limit, begin, time.time(), None
+        self.resource, self.limit, self.begin, self.asked, self.begun, self.cut = resource, limit, begin, time.time(), None, False
         self.environment = {**os.environ, HELD: f"{ALONE if alone else SHARED} {folder_of(resource)}"} | ({PLACE: "1", "MACHINE_HELD": "1"} if resource == policy.WHOLE_MACHINE else {})
 
     def lost(self):
@@ -152,8 +155,11 @@ class Turn:
         self.mark()
         began, used, load, stopped = time.time(), cpu_seconds(), os.getloadavg()[0], False
         try:
+            self.cut = True  # until its command is seen to end
             with shell.stoppable():
-                return started(["nice", "-n", str(policy.TURN_NICE), *command], self.environment)
+                done = started(["nice", "-n", str(policy.TURN_NICE), *command], self.environment)
+            self.cut = False
+            return done
         except shell.NoAnswer:
             stopped = True
             raise
@@ -238,8 +244,12 @@ def hold(resource, by, command, limit, alone=False):
 
     def say(ahead):
         print(f"turn at {resource} waits for {', '.join(map(name_of, ahead))}", file=sys.stderr, flush=True)
-    with wait(folder_of(resource), fields, lambda one: not outlasted(one), say) as begin, \
-         wait(machine_folder() / MACHINE, fields, lambda one: (alone or one["alone"]) and not outlasted(one), say) as begin_machine:
+    turn = None
+
+    def cut():
+        return turn is not None and turn.cut
+    with wait(folder_of(resource), fields, lambda one: not outlasted(one), say, cut) as begin, \
+         wait(machine_folder() / MACHINE, fields, lambda one: (alone or one["alone"]) and not outlasted(one), say, cut) as begin_machine:
         def start():
             begin()
             begin_machine()

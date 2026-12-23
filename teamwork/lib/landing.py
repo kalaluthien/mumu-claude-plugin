@@ -197,18 +197,38 @@ def changed_files(start, ref, tree):
     return {file for argv in listed if start for file in git(*argv, cwd=tree, errors="surrogateescape").stdout.split("\0")} - {""}
 
 
+def unfiled_conflicts(owned):
+    """`(branch, base, files)` per branch in a worktree that OWNED says yes to and no open change holds, whose merge into the main checkout's branch, the base a change
+    of it would take, `merge` would refuse for conflicts in FILES; none for one whose every commit landed."""
+    main = shell.main_checkout()
+    base, found = git("symbolic-ref", "--quiet", "--short", "HEAD", cwd=main).stdout.strip(), []
+    filed = {entry["headRefName"] for entry in records(skip=True) or [] if entry["state"] == "OPEN"}
+    for branch in sorted(branch for branch in worktree_branches() if base and branch != base and branch not in filed and owned(branch)):
+        into, ref = f"refs/heads/{base}", f"refs/heads/{branch}"
+        # a squash leaves the commits it landed in conflict with the base; asked last, since it may read GitHub
+        if merged_tree(into, ref) is None and not any(holds(ref, head) for head in merged_heads([branch])):
+            found.append((branch, base, sorted(merged(into, ref, main)[1])))
+    return found
+
+
+def worktree_branches():
+    """{branch: its worktree's folder} for each worktree whose folder is there."""
+    found, path = {}, None
+    for line in git("worktree", "list", "--porcelain").stdout.splitlines():
+        if line.startswith("worktree "):
+            path = line[9:]
+        elif line.startswith("branch refs/heads/") and os.path.isdir(path):
+            found[line.removeprefix("branch refs/heads/")] = path
+    return found
+
+
 def overlaps(base, named=()):
     """A line for BASE when the head conflicts with it, then one per other branch, in a worktree or an open change and not landed, that changes a file the
     head's branch changes or NAMED holds; a conflict is read from commits alone."""
     root = git("rev-parse", "--show-toplevel").stdout.strip()
     if not root or not tip(base):
         raise LookupError(f"no branch {base} in this repository" if root else "run it inside the repository")
-    trees, landed, path = {}, {}, None
-    for line in git("worktree", "list", "--porcelain").stdout.splitlines():
-        if line.startswith("worktree "):
-            path = line[9:]
-        elif line.startswith("branch refs/heads/") and os.path.isdir(path):
-            trees[line.removeprefix("branch refs/heads/")] = path
+    trees, landed = worktree_branches(), {}
     for entry in reversed(records(skip=True)):
         if entry["state"] == "OPEN":
             trees.setdefault(entry["headRefName"], None)
@@ -1016,13 +1036,13 @@ def approved_once(entry):
 
 
 def pulls(state="open", limit=None, branch=None):
-    """Changes as `number`, `headRefName`, `headRefOid`, `mergedAt` and, for a record, `approved`, true too once the owner accepted it, and `ready`, whether its newest verdict approves, newest first, with merged pull requests whose branch this repository still holds at
+    """Changes as `number`, `headRefName`, `headRefOid`, `mergedAt` and, for a record, `approved`, true too once the owner accepted it, and `ready`, whether its newest verdict approves the text it has now, newest first, with merged pull requests whose branch this repository still holds at
     that head unless STATE is open; None outside a repository."""
     found = records(skip=True)
     if found is None:
         return None
     local = [{"number": entry["number"], "headRefName": entry["headRefName"], "mergedAt": entry.get("mergedAt"), "approved": approved_once(entry) or "accepted" in entry,
-              "ready": [kept["verdict"] for kept in entry["verdicts"]][-1:] == [model.Verdict.APPROVE],
+              "ready": any(rules.approved(entry, kept["sha"]) for kept in entry["verdicts"][-1:]),
               "headRefOid": entry.get("headRefOid") or tip(f"refs/heads/{entry['headRefName']}")}
              for entry in sorted(found, key=lambda entry: (entry["updatedAt"], entry["number"]), reverse=True)
              if state in ("all", entry["state"].lower()) and branch in (None, entry["headRefName"])]

@@ -1,6 +1,6 @@
 """The team's pure control, each rule a function of `model` values and of what a caller read, never reading anything itself:
 - the task board: `tree(nodes, live)` the open tasks in reading order, `layout` its rows laid out by display cells, `counts` the lines above them
-- the heartbeat: `manager_gaps` and `worker_gaps`, each gap a line naming the act that closes it, `goals`, `change_line`, `parent_lines`, `midway_line`, `rebalance_lines`, `uneven_line`
+- the heartbeat: `manager_gaps` and `worker_gaps`, each gap a line naming the act that closes it, `goals`, `change_line`, `parent_lines`, `midway_line`, `rebalance_lines`, `uneven_line`, `order_lines`
 - the write gate `write_refusals`, by the one table `MAY` of which role may write which kind of record
 - the approval carry of a change: `approved`, `sent_back_after`, `cited`
 - the time estimate: `group`, `bounds`, `total_range`, `restart_hours`, `durations`
@@ -300,10 +300,14 @@ def share(spent):
     return {state: round(100 * part / (sum(spent.values()) or 1)) for state, part in spent.items()}
 
 
+def is_work(record):
+    """Whether RECORD shows its author at work on the task: a report or question, but for the report that it was filed and a midway look, which may name a task not begun."""
+    return record["kind"] in ("report", "question") and not model.first_line(record).startswith(("task filed", model.MIDWAY))
+
+
 def begun(task, changed):
-    """Whether TASK shows a start: a change in CHANGED cites it, or a holder posted a report or question on it, but for the report that it was filed."""
-    return task["number"] in changed or any(holds(task, record["author"]) and record["kind"] in ("report", "question")
-                                            and not model.first_line(record).startswith("task filed") for record in task["comments"])
+    """Whether TASK shows a start: a change in CHANGED cites it, or a holder's record on it `is_work`."""
+    return task["number"] in changed or any(holds(task, record["author"]) and is_work(record) for record in task["comments"])
 
 
 def uneven_line(team, found, open_tasks, blockers, changed, hours, named):
@@ -335,9 +339,45 @@ def uneven_line(team, found, open_tasks, blockers, changed, hours, named):
             f"it could begin now; ask {full} which it has not begun, and decide what moves to {free}, as policy.md's Rebalance says"]
 
 
-def manager_gaps(me, listed, data, live, clock, epoch, limits, readings=None, fed=None, named=None):
+def order_lines(team, found, open_tasks, blockers, ordered):
+    """An `order` line per task of the manager's FOUND that others wait on and that can run, while the worker of TEAM who holds it is on one that fewer wait on, or, when
+    nobody holds it, while some worker is; a task that waits on both counts for neither. A part takes its parents' holder and the tasks that wait on them. ORDERED keeps the waiting tasks each line
+    named, so only one more prints again; the manager decides."""
+    waiters = {}
+    for number, task in open_tasks.items():
+        for blocker in blockers.get(number, []) if not model.status(task).parked else ():
+            waiters.setdefault(blocker, set()).add(number)
+
+    def holders(number):
+        return next((values for one in model.chain(number, open_tasks) if (values := model.status(open_tasks[one]).holders)), ())
+
+    def behind(number):
+        return set().union(*(waiters.get(one, ()) for one in model.chain(number, open_tasks)))
+    ready = [number for number, task in open_tasks.items() if not any(part in open_tasks for part in model.parts(task["body"])) and not waiting(task, open_tasks, blockers)
+             and not (status := model.status(task)).asking and status.owner_since is None
+             and not any(blockers.get(one) or model.status(open_tasks[one]).parked for one in model.chain(number, open_tasks)[1:])]
+    on = {}  # the task each worker last worked on, by its records
+    for name in team:
+        written = [(record["created"], number) for number in ready if name in holders(number) for record in open_tasks[number]["comments"]
+                   if record["author"] == name and is_work(record)]
+        if written:
+            on[name] = max(written)[1]
+    lines = []
+    for number in sorted({task["number"] for task in found} & set(ready)):
+        held = holders(number)
+        ahead = {name: one for name, one in on.items() if (name in held or not held) and behind(one) < behind(number)}
+        alone = behind(number).difference(*map(behind, ahead.values()))
+        if ahead and number not in on.values() and alone - ordered.setdefault(number, set()):
+            ordered[number] |= alone
+            lines.append(f"order #{number}: {len(alone)} open task{'s wait' if len(alone) > 1 else ' waits'} on it ({' '.join(f'#{one}' for one in sorted(alone))}), and "
+                         f"{'its worker' if held else 'nobody holds it, while'} {', '.join(f'{name} is on #{one}' for name, one in ahead.items())}, which none of them waits on; "
+                         "decide whether it goes first, as the manager playbook's Order rule says")
+    return lines
+
+
+def manager_gaps(me, listed, data, live, clock, epoch, limits, readings=None, fed=None, named=None, ordered=None):
     """A manager's gaps between DATA and its team LISTED and LIVE; READINGS keeps each run's CPU reading (none: no run is stuck), FED the report urls fed,
-    NAMED what `uneven_line` last named."""
+    NAMED what `uneven_line` last named, ORDERED the tasks `order_lines` named."""
     team, found, blockers = members(me, listed), data["found"], data["blockers"]
     open_tasks = {task["number"]: task for task in [*data["everything"], *found]}
     near = set(team) | set(live["labels"].get(me.get("workspace_id", ""), ()))
@@ -374,6 +414,7 @@ def manager_gaps(me, listed, data, live, clock, epoch, limits, readings=None, fe
             lines.append(f"idle {name}: holds {' '.join(f'#{task['number']}' for task in held) or 'nothing open'}; give it its next step, answer what it waits on, or close it when it holds nothing open")
     lines += rebalance_lines(team, found, open_tasks, blockers)
     lines += uneven_line(team, found, open_tasks, blockers, data["changed"], live.get("hours", {}), {} if named is None else named)
+    lines += order_lines(team, found, open_tasks, blockers, {} if ordered is None else ordered)
     session_of = {agent.get("name"): (agent.get("agent_session") or {}).get("value") for agent in listed}
     readings = {} if readings is None else readings
     for name in team:
@@ -438,16 +479,17 @@ def worker_gaps(me, data, clock, epoch, waited, read_of, above, first, limits):
         lines.append(f"close {name}: #{min(waits)[1]} has waited on the owner since {min(waits)[0]} and every task you hold waits on the owner; "
                      "commit your work, post `REPORTED:` with where it stands and what the answer decides, then close yourself as worker.md's Long wait says; "
                      "your manager starts a fresh worker once the owner answers")
+    lines += [f"rebase {branch}: it conflicts with {base} in {', '.join(files)}" for branch, base, files in data["unfiled"]]
     return lines + [f"rebase #{pull['number']}: it conflicts with its base" for pull in data["prs"] if model.owns(name, pull["headRefName"]) and pull.get("conflicts")]
 
 
 def held_since(task, name):
-    """When NAME came to hold TASK, by the first of the latest holders records that all name it."""
+    """When the hold of TASK that names NAME today began, in seconds; None when NAME does not hold it."""
     since = None
     for _, fields, comment in model.records(task):
         if "holders" in fields:
             since = (since or comment["created"]) if name in fields["holders"] else None
-    return since
+    return since and model.seconds(since)
 
 
 def midway_line(me, data, epoch, told, limits):
@@ -465,7 +507,7 @@ def midway_line(me, data, epoch, told, limits):
         return None
     # read from every task, since a look on a task closed since still counts
     looks = [comment["created"] for comment in data["posted"] if comment["kind"] == "report" and comment["author"] == name and comment["line"].startswith(model.MIDWAY)]
-    since = max(min(model.seconds(held_since(task, name)) for task in held), told, *map(model.seconds, looks))
+    since = max(min(held_since(task, name) for task in held), told, *map(model.seconds, looks))
     if epoch - since < limits["midway"]:
         return None
     numbers = " ".join(f"#{task['number']}" for task in held)

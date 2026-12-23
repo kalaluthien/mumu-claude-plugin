@@ -28,15 +28,6 @@ class Seat:
     signs: tuple = ()
 
 
-def held_since(task, name):
-    """When the hold of TASK that names NAME today began, in seconds; None when NAME does not hold it."""
-    since = None
-    for _, fields, comment in model.records(task):
-        if "holders" in fields:
-            since = (since or comment["created"]) if name in fields["holders"] else None
-    return since and model.seconds(since)
-
-
 def role(name):
     return model.role_of((name or "").removesuffix("-next"))
 
@@ -110,7 +101,7 @@ class Team:
             if row.get("name") == name or not row.get("name") and process:
                 return dataclasses.replace(seat, state="back" if row.get("name") else "unnamed", row=row, last=ids.get(runs_now) or agent.session(runs_now) or last, bare=bool(process and agent.bare(process.words)))
         if not rows and not runs:
-            if last is None or held and all(held_since(task, name) > last.wrote for task in held):  # the hold is for a session yet to start, not the one that ended before it
+            if last is None or held and all(rules.held_since(task, name) > last.wrote for task in held):  # the hold is for a session yet to start, not the one that ended before it
                 return dataclasses.replace(seat, state="awaited")
             return dataclasses.replace(seat, state="ended" if unresumable(name, last) else "missing")
         signs = [f"herdr lists {stranger or 'it'} in pane {row.get('pane_id')} {'as ' + row['name'] if row.get('name') else 'with no name'}" for row, stranger in rows]
