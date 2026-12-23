@@ -9,7 +9,7 @@ usage: check-repository.py --only <runner>... [root]   (no other check: each run
 With MACHINE_HELD set, as a turn at the machine sets it, runners start as fast as the machine's job slots let them, whatever the load of others.
 
 Prints one failure per line as `<kind> <path>: <detail>`, `unreached` lines being list-unreached.py's, `shared` lines
-list-cross-plugin-names.py's, `unreleased` lines list-unreleased.py's, `unpublished` lines list-unpublished.py's and `misplaced` lines list-misplaced-references.py's, `misnamed` lines list-misnamed.py's, `python` lines a file that names the old interpreter, `call` lines a file that runs a script through the python3 command, `mode` lines a shebang script that is not executable, `header` lines a script that lacks the uv header, `lone` lines list-lone-parts.py's, `invalid` lines list-invalid-plugins.py's, which runs Claude Code's own `claude plugin validate` on each plugin, `option` lines a plugin's `fixtures/replay-option-calls.py`'s, and `fixture <path>: exit <n>, <last line>` a runner's that failed, each of its other `FAIL` lines indented beneath, then a summary line, and exits 0 only when nothing failed. A fixture runner, other than a step, runs offline: its home a new empty folder, no Claude config named, each proxy a closed local port with the loopback address left direct, `git` taking only `file` urls, and a `curl`, `wget`, `gh`, `claude` and `herdr` first on PATH that refuse. A Python fixture runner that passed is not run again by any session of the repository while each file under the root it, or a Python process it started, opened or imported has the same bytes and mode, each folder it listed or opened the same names of the same kind and each path it statted, entered or changed the same kind, size and mode, none of them now a link, as a `sitecustomize` the check puts first on `PYTHONPATH` traces, the import system's own listings aside, so a module an import failed to find, a file's times, a read by C code that raises no audit event, such as `sqlite3`'s or the `stat` of a listing's entry, or a read a process made before it replaced itself with a traced Python, as a version manager's wrapper named `python…` or a Python run with `-I` may, is not seen; a read whose note the trace cannot write fails with that error; a run whose read path changed after it began keeps no record, and a record another version of this check wrote is not read; a run the trace cannot see whole (a process that wrote no start line of its own, as a Python one does without the trace, with `-I` or behind another `sitecustomize`, any program other than Python, such as a shell, `git`, `nice` or `cat`, or a script whose first line passes Python an option, an `os` call the trace does not know, such as `os.system`, a read through a link of the root, a listing given no path, a path relative to a folder since removed or to a `dir_fd` that `os.open` did not give) and a TypeScript runner are not run again while their files stay the same: their plugin's folder, `.github/`, `.claude-plugin/` and the root files (every file for one in `.github/` or whose source names `.github`). The summary counts each as replayed; a failed runner always runs. While it goes, a file in `check-repository-passes/runs/` of the git common dir says what it did, one JSON record a line, each with its time `at`: `run`, what runs, with its `root` and `pid`; `left`, the parts it will do, `more` when others may follow; `start` and `done`, a part, with what it `said` and its failure as `detail`. The run alone holds the file's lock, no child of it does, and removes the file at its end, so a file no process locks is what a stopped check left, a partial one, whose passes the next check replays; one a day old goes. Standard library only, Python 3.14.
+list-cross-plugin-names.py's, `unreleased` lines list-unreleased.py's, `unpublished` lines list-unpublished.py's and `misplaced` lines list-misplaced-references.py's, `misnamed` lines list-misnamed.py's, `python` lines a file that names the old interpreter, `call` lines a file that runs a script through the python3 command, `mode` lines a shebang script that is not executable, `header` lines a script that lacks the uv header, `lone` lines list-lone-parts.py's, `invalid` lines list-invalid-plugins.py's, which runs Claude Code's own `claude plugin validate` on each plugin, and `fixture <path>: exit <n>, <last line>` a runner's that failed, each of its other `FAIL` and `option` lines indented beneath, the runners that took longest at their last pass started first, then a summary line, and exits 0 only when nothing failed. A fixture runner, other than a step, runs offline: its home a new empty folder, no Claude config named, each proxy a closed local port with the loopback address left direct, `git` taking only `file` urls, and a `curl`, `wget`, `gh`, `claude` and `herdr` first on PATH that refuse. A Python fixture runner that passed is not run again by any session of the repository while each file under the root it, or a Python process it started, opened or imported has the same bytes and mode, each folder it listed or opened the same names of the same kind and each path it statted, entered or changed the same kind, size and mode, none of them now a link, as a `sitecustomize` the check puts first on `PYTHONPATH` traces, the import system's own listings aside, so a module an import failed to find, a file's times, a read by C code that raises no audit event, such as `sqlite3`'s or the `stat` of a listing's entry, or a read a process made before it replaced itself with a traced Python, as a version manager's wrapper named `python…` or a Python run with `-I` may, is not seen; a read whose note the trace cannot write fails with that error; a run whose read path changed after it began keeps no record, and a record another version of this check wrote is not read; a run the trace cannot see whole (a process that wrote no start line of its own, as a Python one does without the trace, with `-I` or behind another `sitecustomize`, any program other than Python, such as a shell, `git`, `nice` or `cat`, or a script whose first line passes Python an option, an `os` call the trace does not know, such as `os.system`, a read through a link of the root, a listing given no path, a path relative to a folder since removed or to a `dir_fd` that `os.open` did not give) and a TypeScript runner are not run again while their files stay the same: their plugin's folder, `.github/`, `.claude-plugin/` and the root files (every file for one in `.github/` or whose source names `.github`). The summary counts each as replayed; a failed runner always runs. While it goes, a file in `check-repository-passes/runs/` of the git common dir says what it did, one JSON record a line, each with its time `at`: `run`, what runs, with its `root` and `pid`; `left`, the parts it will do, `more` when others may follow; `start` and `done`, a part, with what it `said` and its failure as `detail`. The run alone holds the file's lock, no child of it does, and removes the file at its end, so a file no process locks is what a stopped check left, a partial one, whose passes the next check replays; one a day old goes. Standard library only, Python 3.14.
 """
 
 import collections
@@ -51,8 +51,6 @@ LINE_ANCHOR = re.compile(r"L\d+(?:-L\d+)?")
 ROOT_PATH = re.compile(r"\$\{CLAUDE_PLUGIN_ROOT\}/([A-Za-z0-9_./-]+)")
 SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
 PLACEHOLDER = set("<*{")
-OPTION_REPLAY = "replay-option-calls.py"  # a plugin keeps beside its scripts the replay that calls each with an unknown option
-OPTION_SUMMARY = re.compile(r"^\d+ scripts, \d+ calls, \d+ not answered$", re.M)
 RUNNER = re.compile(r"(?:^|/)fixtures/replay-[^/]+\.(?:py|ts)$")
 FIXTURES_CALL = re.compile(r"^(?:usage:)? *\S+\.py fixtures\b", re.M)  # a skill script that checks the fixtures beside it
 STEPS_CALL = re.compile(r"^(?://|#)? *usage: *\S+ steps\b", re.M)  # a skill script whose steps run one by one, each on its skill's files
@@ -872,9 +870,12 @@ def run_fixtures(root, files, failures, fresh, only=None, progress=None, own=Fal
     """Run each fixture runner from ROOT, one at a time and more while the machine's 1-minute load is below its CPU count, each start waiting for a fixture job's end on the machine, as LoadGate says, with stand-in `claude` and `herdr` first on PATH so none starts a live session, each but a step offline as the module's text says, and
     fail each that exits non-zero or runs past RUNNER_SECONDS, each step a skill script lists as its own runner, unless it passed on the same files before, unless FRESH is True (every runner) or holds its path; with ONLY, a list of labels, just these, once per mention, no pass kept or replayed; with OWN, the caller holds the machine, so only the job slots bound them; told to PROGRESS when given; returns (how many, how many replayed)."""
     calls, stepped = [], []
+
+    def label_of(path, step):
+        return path + " " + step if step else path
     note = progress.note if progress else lambda **_: None
     for path in files:
-        if RUNNER.search(path) and not path.endswith("/" + OPTION_REPLAY):
+        if RUNNER.search(path):
             calls.append((path, [*INTERPRETERS[os.path.splitext(path)[1]], path], None))
         elif re.search(r"(?:^|/)skills/[^/]+/scripts/[^/]+$", path) and os.path.splitext(path)[1] in INTERPRETERS:
             with open(os.path.join(root, path), encoding="utf-8", errors="replace") as handle:
@@ -913,6 +914,18 @@ def run_fixtures(root, files, failures, fresh, only=None, progress=None, own=Fal
         if only is not None:
             named = {" ".join(filter(None, [path, step])): (path, argv, step) for path, argv, step in calls}
             calls = [named[label] for label in only if label in named]
+
+        def seconds_file(label):
+            return folder / "seconds" / hashlib.sha256(label.encode()).hexdigest()[:32]
+
+        def seconds_of(call):
+            """What the runner of CALL took at its last pass; endless without one, since a new runner may be the longest."""
+            try:
+                return float(seconds_file(label_of(call[0], call[2])).read_text())
+            except (OSError, ValueError):
+                return float("inf")
+        if folder:
+            calls.sort(key=seconds_of, reverse=True)  # else one that starts late keeps the whole check waiting for it alone
         crowd = only is not None and len(only) > 1  # its copies are the load, so none waits for the machine's
         replayed = []
         # a runner reads the folder as it is, so a file not yet added counts
@@ -933,9 +946,6 @@ def run_fixtures(root, files, failures, fresh, only=None, progress=None, own=Fal
             home = os.path.join(stand_ins, "home-{}".format(index))
             os.mkdir(home)
             return {**offline, "HOME": home}
-
-        def label_of(path, step):
-            return path + " " + step if step else path
 
         def run(index_call):
             index, (path, argv, step) = index_call
@@ -964,20 +974,26 @@ def run_fixtures(root, files, failures, fresh, only=None, progress=None, own=Fal
             try:
                 with contextlib.nullcontext() if crowd else job_slot():
                     note(start=label)
+                    under_way[index].set()
                     if folder:
                         marker = runner_marker(root, readable, folder, path, argv, bool(step))  # of the files as they are once the wait ends
+                    began = time.monotonic()
                     done = subprocess.run(argv, cwd=root, env=own, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=RUNNER_SECONDS)
             except (OSError, subprocess.TimeoutExpired) as error:
                 return "fixture {}: {}".format(label, error)
             lines = (done.stdout.strip() or done.stderr.strip()).splitlines() or [""]
             # a runner's last line is only its verdict, so the lines naming each fault, and the error a crash ended with, go with it, for a reader of the check's output
-            faults = ["    " + line[:200] for line in lines[:-1] if line.startswith(("FAIL", "fail "))]
+            faults = ["    " + line[:200] for line in lines[:-1] if line.startswith(("FAIL", "fail ", "option "))]
             if done.returncode:
                 errors = done.stderr.strip().splitlines() if done.stdout.strip() else []  # a crash after a case line leaves its error on stderr
                 faults += ["    " + errors[-1][:200]] if errors else []
                 return "\n".join(["fixture {}: exit {}, {}".format(label, done.returncode, lines[-1][:200])] + faults)
+            took = time.monotonic() - began
             reads = traced_reads(root, log) if records else None
             try:
+                if folder:
+                    seconds_file(label).parent.mkdir(parents=True, exist_ok=True)
+                    seconds_file(label).write_text(f"{took:.1f}")
                 # a path changed since the run began may hold other bytes than the run read, so such a run keeps no record
                 if reads and not any(changed_since(os.path.join(root, read), started) for read in reads):
                     record = {read: [kind, read_digest(root, read, kind)] for read, kind in reads.items()}
@@ -993,8 +1009,19 @@ def run_fixtures(root, files, failures, fresh, only=None, progress=None, own=Fal
                 pass  # a git dir the run cannot write is no reason to lose the verdict
             return None
 
+        paced = run if crowd or own else functools.partial(LoadGate().run, run)
+        under_way = [threading.Event() for _ in calls]
+
+        def start(index_call):
+            index = index_call[0]
+            if index:  # so the pool's threads ask for a slot in the order of CALLS, not in a race for it
+                under_way[index - 1].wait()
+            try:
+                return paced(index_call)
+            finally:
+                under_way[index].set()  # one that was replayed, too
+
         with concurrent.futures.ThreadPoolExecutor(os.cpu_count() or 1) as pool:
-            start = run if crowd or own else functools.partial(LoadGate().run, run)
             note(left=[label_of(path, step) for path, _, step in calls])
             failures += [line for line in pool.map(start, enumerate(calls)) if line]
     return len(calls), len(replayed)
@@ -1047,8 +1074,7 @@ def main(args):
     compiled = manifests = links = docs = 0
     files = list_files(root)
     owners = {".github"} | {path.split("/")[0] for path in files if path.endswith("/.claude-plugin/plugin.json")}  # a script of a plugin or of this repository's checks
-    replays = [(path, "option ", OPTION_SUMMARY, job_slot) for path in files if path.endswith("/fixtures/" + OPTION_REPLAY) and not skip_fixtures]
-    listers = [(str(pathlib.Path(__file__).with_name(name)), kind, summary, contextlib.nullcontext) for name, kind, summary in LISTERS] + [(os.path.join(root, path), kind, summary, slot) for path, kind, summary, slot in replays]
+    listers = [(str(pathlib.Path(__file__).with_name(name)), kind, summary) for name, kind, summary in LISTERS]
     progress.note(left=["each file", "script calls", *(os.path.relpath(script, root) for script, *_ in listers)], more=not skip_fixtures)
     progress.turn("each file", failures)
     for path in files:
@@ -1085,11 +1111,10 @@ def main(args):
     paths = check_plugins(root, files, failures)
     progress.turn("script calls", failures)
     scripts = check_scripts(root, files, failures)
-    for script, kind, summary, slot in listers:
+    for script, kind, summary in listers:
         progress.turn(os.path.relpath(script, root), failures)
-        # no bytecode, since list-cross-plugin-names.py loads list-unreached.py and a replay imports its plugin's modules, which would leave __pycache__ in a checked root
-        with slot():  # a replay calls every script of its part, which is a heavy job, and a lister only reads
-            listed = subprocess.run([sys.executable, script, root], capture_output=True, text=True, errors="replace", env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
+        # no bytecode, since list-cross-plugin-names.py loads list-unreached.py, which would leave __pycache__ in a checked root
+        listed = subprocess.run([sys.executable, script, root], capture_output=True, text=True, errors="replace", env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
         if listed.returncode or not summary.search(listed.stdout):
             lines = [line for line in listed.stdout.splitlines() if line.startswith(kind)]
             failures += lines or ["{}{}: exit {}, no summary line: {}".format(kind, os.path.basename(script), listed.returncode, listed.stderr.strip())]

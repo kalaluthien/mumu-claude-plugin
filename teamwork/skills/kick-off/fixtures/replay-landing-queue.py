@@ -79,7 +79,7 @@ for name in failed:
     print("fixture " + name + ".py: exit 1, FAIL")
     print("    fail first: seen")
     if name == "sick" and pathlib.Path("more.txt").exists():
-        print("    fail second: seen")
+        print("    option second: seen")
 if pathlib.Path("loose.txt").exists() and not sys.argv[3:]:
     print("unreached loose.txt")
     failed.append("loose")

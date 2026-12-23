@@ -5,9 +5,10 @@
 """Run `.github/check-repository.py` on throwaway roots whose fixture runners record when they start and end, with a Claude config of its own, so a folder
 of job slots of its own, and print `ok <case>` or `FAIL <case>: <detail>` per case, then `PASS` or `FAIL`, the seconds the run took:
 - `whole`: while other processes hold both of 2 slots the check starts no runner, and starts one within 5 s of one holder being killed;
-- `options`: while another process holds the 1 slot the check runs no `fixtures/replay-option-calls.py`, and runs it once that holder is killed, naming its `option` line with a byte that is no UTF-8 replaced;
+- `options`: while another process holds the 1 slot the check runs no `fixtures/replay-option-calls.py`, and runs it once that holder is killed, naming its `option` line beneath its failure, with a byte that is no UTF-8 replaced;
 - `skipped`: with the slot held, a `--skip-fixtures` check of a root with an option replay ends without running it;
 - `calls`: while another process holds the 1 slot a skill script's `fixtures` call and its step run nothing, and both run once it is killed;
+- `longest`: with 1 slot, a check starts a runner with no pass on record first, then each by the seconds of its last pass, the longest first;
 - `crowded`: with 1 slot, the three runners of one check on an idle machine run one at a time;
 - `busy`: with 2 slots, on a machine whose load is far above its CPU count, the three runners of a check given `MACHINE_HELD` run two at a time, and those of any other check one at a time; each runner sees `CHECK_RUNNER` and no `MACHINE_HELD`;
 - `deep`: with 1 slot, a runner that checks a root whose runner checks a third root sees that check pass;
@@ -30,6 +31,7 @@ usage: replay-job-slots.py [--case <name>]...
 With no case named, the cases run CASES_AT_ONCE at a time, each a call of its own, since each keeps its own Claude config and so its own slots. Exits 0 on `PASS`, 1 on `FAIL`, 2 with this text for another argument. Standard library only, Python 3.14."""
 
 import concurrent.futures
+import hashlib
 import os
 import pathlib
 import resource
@@ -260,6 +262,33 @@ def crowded(slots):
     return "3 fixture runners passed" in out and kinds == "se" * 3, (kinds, out)
 
 
+def longest(slots):
+    slots.count("1")
+    said = slots.work / "order"
+    names = "abcdefgh"
+    root = slots.root("root", [f"import time\nopen({str(said)!r}, 'a').write({name!r})\ntime.sleep(0.3)\n" for name in names])
+    # read as idle, so all of the pool's threads want the one slot at once
+    site = slots.work / "site"
+    site.mkdir()
+    (site / "sitecustomize.py").write_text(IDLE)
+    environment = {**{key: value for key, value in os.environ.items() if key != "MACHINE_HELD"}, "CLAUDE_CONFIG_DIR": str(slots.config), "PYTHONPATH": str(site)}
+    slots.start([sys.executable, str(CHECK), str(root)], env=environment).communicate(timeout=60)
+    kept = {name: root / ".git" / "check-repository-passes" / "seconds" / hashlib.sha256(f"plugin/fixtures/replay-{number}.py".encode()).hexdigest()[:32] for number, name in enumerate(names)}
+    took = [float(path.read_text()) for path in kept.values()]
+    for name, seconds in zip(names, (3, 8, 1, None, 6, 2, 7, 5)):
+        kept[name].unlink() if seconds is None else kept[name].write_text(str(seconds))
+    orders = []
+    for held in ({}, {"MACHINE_HELD": "1"}):
+        said.unlink()
+        slots.start([sys.executable, str(CHECK), "--fresh", str(root)], env={**environment, **held}).communicate(timeout=60)
+        orders.append(said.read_text())
+        kept["d"].unlink()
+        for name, seconds in zip(names, (3, 8, 1, None, 6, 2, 7, 5)):
+            if seconds:
+                kept[name].write_text(str(seconds))
+    return min(took) >= 0.3 and orders == ["dbgehafc"] * 2, (took, orders)
+
+
 def deep(slots):
     slots.count("1")
     root = slots.root("inner", [RUNNER % str(slots.log)])
@@ -409,7 +438,7 @@ def unwritable(slots):
 
 
 CASES_AT_ONCE = 4  # more cases at once on a loaded machine start a check too late for the waits a case times
-CASES = {"whole": whole, "together": together, "fresh": fresh, "small": small, "waiting": waiting, "bytes": bytes_replaced, "options": options, "skipped": skipped, "calls": calls, "crowded": crowded, "busy": busy, "deep": deep, "queued": queued, "turn": turn, "ordered": ordered, "siblings": siblings, "stale": stale, "default": default, "nested": nested, "unwritable": unwritable}
+CASES = {"whole": whole, "together": together, "fresh": fresh, "small": small, "waiting": waiting, "bytes": bytes_replaced, "options": options, "skipped": skipped, "calls": calls, "crowded": crowded, "longest": longest, "busy": busy, "deep": deep, "queued": queued, "turn": turn, "ordered": ordered, "siblings": siblings, "stale": stale, "default": default, "nested": nested, "unwritable": unwritable}
 
 
 def main(args):
