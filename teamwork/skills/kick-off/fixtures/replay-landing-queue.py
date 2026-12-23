@@ -7,9 +7,19 @@
 
 usage: replay-landing-queue.py [--case <name>]   (no argument: every one in turn)
 - together: of four merges, one is killed in its turn, one stalls, one conflicts with the base and one is fine; the fine one lands, the stalled and the
-  conflicting one say why not, no other check runs, `queue` shows the order, and the killed one lands when merged again
+  conflicting one say why not, no check is lost to another landing, `queue` shows the order, and the killed one lands when merged again
 - asked: a merge that waits is refused at its turn when its task meanwhile asked the owner a question, naming it
-- turns: four merges started at once, on a base that moved, all land, one check each and no two at once, so none is lost to another landing
+- shared: of four merges that wait while another checks, three of two plugins land as a commit each, in the order asked, with their own versions and tags, after one check of the very commit
+  the base then moves to, at once; the one that conflicts with the first of them waits its own turn, and `queue` shows who shares
+- shared-failure: when that check fails, each is checked alone, and the one at fault alone is refused, with its cause; a merge killed while it checks others lands nothing, and they land after it
+- withdrawn: of four merges in one check, one is killed and one sent back by a judge meanwhile; neither lands, and the other two land after a check without them
+- mended: a change that passes the check only with a later one of the same check lands with it; when that later one is withdrawn meanwhile, the first is checked anew and refused
+- left-out: a change that asks twice lands once, one whose file the base's checkout holds untracked shares no check, one whose file appears there during the check is refused by itself, and
+  one that removes the check does not spare the one before it
+- unmoved: when `origin` took the merges checked together but the base here did not move, the first one's worker is told to read the base and nothing is checked again
+- newer: a change merged again at a newer approved head while a shared check holds its older one lands that older one alone, and the second call says the change is closed
+- untagged: with no `origin`, when the base does not move to merges checked together, no tag of theirs stays, and each lands when merged again
+- turns: four merges started at once, on a base that moved, all land, no two checks at once, so none is lost to another landing
 - order: while one merges and two wait, `use-landing.py queue` prints the three changes in the order they land, and none once all have landed, and each that waits says after which
 - conflict: of three merges started at once, the one that conflicts with what landed before it exits 1 naming the conflict and runs no check, and the others land; one that
   conflicts with the base already is told so while another still checks
@@ -18,6 +28,7 @@ usage: replay-landing-queue.py [--case <name>]   (no argument: every one in turn
 - frozen: a merge stopped by a signal past the limit is passed by the next one, and once it goes on it lands nothing over what landed
 - merged-base: a head that merged the moved base in, with an approval for the merge, still has the whole check run on it, and a failing check refuses it
 - older-code: a push to `origin` and the base by code that knows no queue, while a merge has the turn, refuses that merge, which lands when merged again, and loses no commit"""
+import json
 import os
 import pathlib
 import signal
@@ -32,13 +43,25 @@ LANDING = pathlib.Path(__file__).resolve().parents[1] / "scripts" / "use-landing
 BOARD = LANDING.with_name("use-board.py")
 CHECK = """import os, pathlib, sys, time
 log = open({log!r}, "a", buffering=1)
-log.write("start %d\\n" % os.getpid())
+log.write("start %d %s\\n" % (os.getpid(), sys.argv[2]))
 time.sleep(60 if pathlib.Path("hang.txt").exists() else 1.5)
 while pathlib.Path({log!r}).with_name("hold").exists():
     time.sleep(0.1)
-bad = pathlib.Path("bad.txt").exists() and pathlib.Path("moved.txt").exists()
+bad = pathlib.Path("bad.txt").exists() and pathlib.Path("moved.txt").exists() and not pathlib.Path("mend.txt").exists()
 log.write("end %d\\n" % os.getpid())
 sys.exit("bad beside moved" if bad else 0)
+"""
+RELEASE = """import json, pathlib, subprocess, sys
+base, merge, out = sys.argv[1:]
+def git(*argv):
+    return subprocess.run(["git", *argv], capture_output=True, text=True, check=True).stdout
+for name in ("one", "two"):
+    path = name + "/.claude-plugin/plugin.json"
+    if git("diff", "--name-only", base, merge, "--", ":(top)" + name):
+        version = "1.0.%d" % (int(json.loads(git("show", base + ":" + path))["version"].split(".")[2]) + 1)
+        pathlib.Path(out, path).parent.mkdir(parents=True)
+        pathlib.Path(out, path).write_text(json.dumps({"name": name, "version": version}))
+        print(name + "-v" + version)
 """
 LIMIT = "6"  # seconds a turn may take in a case that outlasts it
 
@@ -57,6 +80,9 @@ class Team:
 
     def commit(self, tree, files, message):
         for name, text in files.items():
+            if text is None:
+                (tree / name).unlink()
+                continue
             (tree / name).parent.mkdir(parents=True, exist_ok=True)
             replay_probe.write_text(tree, name, text)
         self.sandbox.git("add", "-A", cwd=tree)
@@ -91,6 +117,22 @@ class Team:
         """The merge of change NUMBER, started and not waited for, in a process group of its own."""
         argv = replay_probe.as_claude([LANDING, "merge", number, self.heads[number]], [], self.work / "stand-in")
         return replay_probe.Group(argv, cwd=self.trees[number], env={**self.sandbox.environment, **variables}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+
+    def behind(self, numbers):
+        """The merges of NUMBERS: the first checked alone while the others asked in that order, and these now share a check that goes on until `hold` goes."""
+        hold = self.work / "hold"
+        hold.touch()
+        ended = self.checks()[2]
+        runs = [self.merge(numbers[0])]
+        self.until(lambda: self.checks()[0] == ended + 1)
+        for number in numbers[1:]:
+            runs.append(self.merge(number))
+            self.until(lambda: f"change {number}" in self.use("queue"))
+        hold.unlink()
+        self.until(lambda: self.checks()[2] == ended + 1)
+        hold.touch()  # the next check sleeps before it looks
+        self.until(lambda: self.checks()[0] == ended + 2)
+        return runs
 
     def checks(self):
         """(checks started, the most that ran at once, checks ended)."""
@@ -127,7 +169,7 @@ def turns(team, cases):
     numbers = [team.ready({f"new{n}.txt": "new\n"}) for n in range(4)]
     team.move()
     said = ends([team.merge(number) for number in numbers])
-    cases.step("turns", all(code == 0 for _, code in said) and sorted(team.landed()) == numbers and team.checks() == (4, 1, 4), f"{said} {team.landed()} {team.checks()}")
+    cases.step("turns", all(code == 0 for _, code in said) and sorted(team.landed()) == numbers and team.checks()[1] == 1, f"{said} {team.landed()} {team.checks()}")
 
 
 def order(team, cases):
@@ -233,8 +275,8 @@ def asked(team, cases):
         if done.returncode:
             raise RuntimeError(f"use-board.py {argv[0]}: {done.stdout}{done.stderr}")
         return done.stdout.strip()
-    task = board("file", "--title", "Probe the queue", "--body", replay_probe.write_text(team.work, "task.md", replay_probe.BODY))
-    first, waiting = team.ready({"b.txt": "first\n"}, task), team.ready({"c.txt": "waiting\n"}, task)
+    task, other = [board("file", "--title", title, "--body", replay_probe.write_text(team.work, "task.md", replay_probe.BODY)) for title in ("Probe the queue", "Probe a turn")]
+    first, waiting = team.ready({"b.txt": "first\n"}, other), team.ready({"c.txt": "waiting\n"}, task)
     team.move()
     hold = team.work / "hold"
     hold.touch()
@@ -268,13 +310,164 @@ def together(team, cases):
     again = ends([team.merge(dead)])
     wrong = [name for name, right in {
         "each lands or its worker learns why": slow_code == clash_code == 1 and "check-merge.py" in slowed and "conflicts with main" in clashed and good_code == 0 and first == [good],
-        "no check is lost to another landing": checks == 3,
+        "no check is lost to another landing": checks == 4,  # the killed one's, the stalled one's with the fine one and alone, and the fine one's
         "a killed merge frees its place": again[0][1] == 0 and team.landed() == [good, dead],
         "the order can be read": -1 < shown.find(f"change {dead}") < shown.find(f"change {slow}") < shown.find(f"change {good}")}.items() if not right]
     cases.step("together", not wrong, f"{wrong}: {shown} | {said} {first} {checks} | {again} {team.landed()}")
 
 
-CASES = {"asked": asked, "together": together, "turns": turns, "order": order, "conflict": conflict, "killed": killed, "stalled": stalled, "frozen": frozen, "merged-base": merged_base, "older-code": older_code}
+def shared(team, cases):
+    plugins = {f"{name}/.claude-plugin/plugin.json": json.dumps({"name": name, "version": "1.0.0"}) for name in ("one", "two")}
+    team.move({".github/plan-release.py": RELEASE, **plugins})
+    head, one, clash, again, two = [team.ready(files) for files in ({"b.txt": "head\n"}, {"one/a.txt": "a\n"}, {"one/a.txt": "clash\n"}, {"one/b.txt": "b\n"}, {"two/a.txt": "a\n"})]
+    team.move()
+    runs = team.behind([head, one, clash, again, two])
+    shown = team.use("queue")
+    before = team.landed()
+    moves = len(team.sandbox.git("reflog", "main").splitlines())
+    (team.work / "hold").unlink()
+    said = ends(runs)
+    moved = len(team.sandbox.git("reflog", "main").splitlines()) - moves
+    log = dict(reversed(line.split(" ", 1)) for line in team.sandbox.git("log", "--format=%H %s", "main").splitlines())
+    commits = [log.get(f"Probe {number} (change {number})") for number in (one, again, two)]
+    tags = [team.sandbox.git("rev-parse", f"refs/tags/{tag}", cwd=team.origin).strip() for tag in ("one-v1.0.1", "one-v1.0.2", "two-v1.0.1")]
+    versions = [json.loads(team.sandbox.git("show", f"main:{name}/.claude-plugin/plugin.json"))["version"] for name in ("one", "two")]
+    last = team.log.read_text().splitlines()[-1 - 1].split()[-1]
+    wrong = [name for name, right in {
+        "three land in the order asked": team.landed() == [*before, one, again, two] and [code for _, code in said] == [0, 0, 1, 0, 0],
+        "each worker reads its own commit": [said[at][0].splitlines()[-1] for at in (1, 3, 4)] == commits,
+        "the conflicting one waits its turn": "conflicts with main" in said[2][0],
+        "one check, of the commit the base moves to": team.checks() == (2, 1, 2) and moved == 1 and last == commits[-1],
+        "each has its version and tag": tags == commits and versions == ["1.0.2", "1.0.1"],
+        "the queue shows who shares": f"one check shared with change {again}, {two}" in shown}.items() if not right]
+    cases.step("shared", not wrong, f"{wrong}: {shown} | {said} {before} {team.landed()} {team.checks()} {moved} {tags} {commits} {versions}")
+
+
+def shared_failure(team, cases):
+    head, good, bad, last = team.ready({"a1.txt": "head\n"}), team.ready({"b.txt": "good\n"}), team.ready({"bad.txt": "bad\n"}), team.ready({"c.txt": "last\n"})
+    joined, front, lead, next_one = team.ready({"f.txt": "joined\n"}), team.ready({"a2.txt": "front\n"}), team.ready({"d.txt": "lead\n"}), team.ready({"e.txt": "next\n"})
+    team.move()
+    hold = team.work / "hold"
+    runs = team.behind([head, good, bad, last])
+    runs.append(team.merge(joined))  # it asks while the check that will fail runs
+    team.until(lambda: f"change {joined}:" in team.use("queue"))
+    hold.unlink()
+    said = ends(runs)
+    first, checks = team.landed(), team.checks()
+    runs = team.behind([front, lead, next_one])
+    before = team.landed()
+    os.killpg(runs[1].pid, signal.SIGKILL)
+    runs[1].wait()
+    after = team.landed()
+    hold.unlink()
+    late = ends([runs[0], runs[2]])
+    again = ends([team.merge(lead)])
+    wrong = [name for name, right in {
+        "the one at fault alone is refused": [code for _, code in said] == [0, 0, 1, 0, 0] and first[1:] == [good, last, joined] and "bad beside moved" in said[2][0] and "bad beside" not in said[1][0],
+        "each is checked alone after the failure": checks == (6, 1, 6),
+        "a killed merge lands nothing": before == after and before[-1] != lead,
+        "those it checked land": late[1][1] == 0 and team.landed() == [*before, next_one, lead] and again[0][1] == 0}.items() if not right]
+    cases.step("shared-failure", not wrong, f"{wrong}: {said} {first} {checks} | {before} {after} {late} {again} {team.landed()}")
+
+
+def withdrawn(team, cases):
+    head, first, stopped, returned, last = [team.ready({f"new{n}.txt": "new\n"}) for n in range(5)]
+    team.move()
+    runs = team.behind([head, first, stopped, returned, last])
+    before = team.landed()
+    os.killpg(runs[2].pid, signal.SIGKILL)
+    runs[2].wait()
+    team.use("verdict", "code-fault", "--change", returned, "--head", team.heads[returned], "--base", team.sandbox.git("rev-parse", "main").strip(), cwd=team.trees[returned])
+    (team.work / "hold").unlink()
+    said = ends([runs[1], runs[3], runs[4]])
+    cases.step("withdrawn", [code for _, code in said] == [0, 1, 0] and team.landed() == [*before, first, last] and team.checks()[0] == 3, f"{said} {before} {team.landed()} {team.checks()}")
+
+
+def left_out(team, cases):
+    head, lead, twin, dirty, late = [team.ready({f"{name}.txt": f"{name}\n"}) for name in ("head", "lead", "twin", "dirty", "late")]
+    front, bad, unhook = team.ready({"front.txt": "front\n"}), team.ready({"bad.txt": "bad\n"}), team.ready({".github/check-merge.py": None})
+    team.move()
+    hold = team.work / "hold"
+    replay_probe.write_text(team.repository, "dirty.txt", "a person's\n")
+    runs = team.behind([head, lead, twin, twin, dirty, late])
+    replay_probe.write_text(team.repository, "late.txt", "a person's\n")
+    hold.unlink()
+    said = ends(runs)
+    first = team.landed()
+    entry = team.sandbox.change(int(twin))
+    runs = team.behind([front, bad, unhook])
+    hold.unlink()
+    last = ends(runs)
+    wrong = [name for name, right in {
+        "a change lands once, with its own commit": first == [head, lead, twin] and said[2][0].splitlines()[-1] == said[3][0].splitlines()[-1] == entry["mergeOid"],
+        "a file a person holds keeps out its change alone": f"shares one check with change {twin}, {late}\n" in said[1][0] and [code for _, code in said] == [0, 0, 0, 0, 1, 1],
+        "each hears of its own file": "dirty.txt" in said[4][0] and "late.txt" in said[5][0] and ".txt" not in said[1][0] + said[2][0],
+        "no change removes another's check": [code for _, code in last] == [0, 1, 0] and "bad beside moved" in last[1][0] and team.landed() == [*first, front, unhook]}.items() if not right]
+    cases.step("left-out", not wrong, f"{wrong}: {said} {first} {entry} | {last} {team.landed()} {team.checks()}")
+
+
+def newer(team, cases):
+    head, lead, twin = [team.ready({f"{name}.txt": f"{name}\n"}) for name in ("head", "lead", "twin")]
+    team.move()
+    runs = team.behind([head, lead, twin])
+    team.commit(team.trees[twin], {"newer.txt": "newer\n"}, "more work")
+    team.approve(twin)
+    runs.append(team.merge(twin))
+    team.until(lambda: team.use("queue").count(f"change {twin}:") == 2)
+    (team.work / "hold").unlink()
+    said = ends(runs)
+    held = team.sandbox.git("ls-tree", "--name-only", "main").split()
+    cases.step("newer", [code for _, code in said] == [0, 0, 0, 1] and f"change {twin} is closed" in said[3][0] and team.landed() == [head, lead, twin] and "newer.txt" not in held, f"{said} {team.landed()} {held}")
+
+
+def untagged(team, cases):
+    team.move({".github/plan-release.py": RELEASE, **{f"{name}/.claude-plugin/plugin.json": json.dumps({"name": name, "version": "1.0.0"}) for name in ("one", "two")}})
+    head, lead, other = [team.ready({name: "work\n"}) for name in ("head.txt", "one/a.txt", "one/b.txt")]
+    team.move()
+    team.sandbox.git("remote", "remove", "origin")
+    runs = team.behind([head, lead, other])
+    lock = team.repository / ".git" / "index.lock"
+    lock.touch()
+    (team.work / "hold").unlink()
+    first = ends(runs[:2])
+    lock.unlink()  # while the other checks alone
+    said = [*first, *ends(runs[2:]), *ends([team.merge(lead)])]
+    tags = {tag: team.sandbox.git("rev-parse", f"refs/tags/{tag}").strip() for tag in team.sandbox.git("tag").split()}
+    cases.step("untagged", [code for _, code in said] == [0, 1, 0, 0] and "before you retry" in said[1][0]
+               and tags == {f"one-v1.0.{k}": team.sandbox.change(int(number))["mergeOid"] for k, number in ((1, other), (2, lead))}, f"{said} {tags} {team.checks()}")
+
+
+def unmoved(team, cases):
+    head, lead, other = [team.ready({f"{name}.txt": f"{name}\n"}) for name in ("head", "lead", "other")]
+    team.move()
+    runs = team.behind([head, lead, other])
+    lock = team.repository / ".git" / "index.lock"
+    lock.touch()  # as another git call in the base's checkout holds it
+    (team.work / "hold").unlink()
+    said = ends(runs)
+    lock.unlink()
+    pushed = team.sandbox.git("rev-parse", "refs/heads/main", cwd=team.origin).strip()
+    cases.step("unmoved", [code for _, code in said] == [0, 1, 0] and "before you retry" in said[1][0] and said[2][0].splitlines()[-1] == pushed == team.sandbox.change(int(other))["mergeOid"]
+               and team.checks() == (2, 1, 2), f"{said} {pushed} {team.checks()}")
+
+
+def mended(team, cases):
+    head, front, bad, mend = team.ready({"b.txt": "head\n"}), team.ready({"c.txt": "front\n"}), team.ready({"bad.txt": "bad\n"}), team.ready({"mend.txt": "mend\n"})
+    team.move()
+    hold = team.work / "hold"
+    runs = team.behind([head, bad, mend])
+    os.killpg(runs[2].pid, signal.SIGKILL)
+    runs[2].wait()
+    hold.unlink()
+    alone, first = ends(runs[:2]), team.landed()
+    runs = team.behind([front, bad, mend])
+    hold.unlink()
+    both = ends(runs)
+    cases.step("mended", [code for _, code in alone] == [0, 1] and "bad beside moved" in alone[1][0] and first == [head] and [code for _, code in both] == [0, 0, 0]
+               and team.landed() == [head, front, bad, mend] and team.checks() == (5, 1, 5), f"{alone} {first} | {both} {team.landed()} {team.checks()}")
+
+
+CASES = {"newer": newer, "untagged": untagged, "left-out": left_out, "unmoved": unmoved, "mended": mended, "shared": shared, "shared-failure": shared_failure, "withdrawn": withdrawn, "asked": asked, "together": together, "turns": turns, "order": order, "conflict": conflict, "killed": killed, "stalled": stalled, "frozen": frozen, "merged-base": merged_base, "older-code": older_code}
 
 
 def main(args):

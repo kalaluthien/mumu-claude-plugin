@@ -399,13 +399,18 @@ def passed(ticket):
 
 
 @contextlib.contextmanager
-def turn(number, name):
-    """Waits until every merge that asked before this one of change NUMBER by session NAME landed, gave up, died or was passed, and holds the turn inside."""
+def turn(number, sha, name):
+    """Waits until every merge that asked before this one of change NUMBER at SHA by session NAME landed, gave up, died or was passed, and holds the turn inside,
+    as a function that starts its time anew, writes the fields it is given and returns the ticket."""
     folder = store.data_folder(QUEUE)
-    ticket = {"change": number, "by": name, "at": shell.stamp(), "turn": None}
 
-    def write():  # in one call, since another session may read it now
-        os.pwrite(handle.fileno(), json.dumps(ticket).encode(), 0)
+    def write(ticket):  # in one call, since another session may read it now, and no shorter than what it covers
+        os.pwrite(handle.fileno(), json.dumps(ticket).ljust(1000).encode(), 0)
+
+    def start(**fields):
+        ticket = {**json.loads(path.read_text()), "turn": time.time(), **fields}  # read anew, since the merge before may have marked it `alone`
+        write(ticket)
+        return {**ticket, "path": path}
     with store.alone(folder):  # one at a time, so no ticket appears ahead of one that already looked, and no number is taken while its old ticket goes
         for old in list(folder.iterdir()):
             with old.open() as handle:
@@ -415,7 +420,7 @@ def turn(number, name):
         draft = path.with_suffix(".new")
         handle = draft.open("w")
         fcntl.flock(handle, fcntl.LOCK_EX)
-        write()
+        write({"change": number, "sha": sha, "by": name, "at": shell.stamp(), "turn": None})
         draft.rename(path)
     with handle:  # closing it ends the ticket
         shown = None
@@ -424,9 +429,7 @@ def turn(number, name):
                 print(f"change {number} waits to land after change {', '.join(map(str, ahead))}", file=sys.stderr, flush=True)
                 shown = ahead
             time.sleep(0.5)
-        ticket["turn"] = time.time()
-        write()
-        yield
+        yield start
 
 
 # --- merge
@@ -489,11 +492,20 @@ def with_files(ref, files):
         return shell.run(["git", "write-tree"], env=index, capture_output=True, text=True, check=True).stdout.strip()
 
 
-def checked(number, base, entry, commit):
-    """Runs CHECK_HOOK as `check-merge.py <base sha> <merge sha>` in a scratch worktree of COMMIT when BASE moved since a judge first read ENTRY's change, also
-    when the head took the move in, since two changes that each passed can break together; LookupError with its last lines when it fails."""
-    if entry["verdicts"][0].get("forks") == [base] or git("cat-file", "-e", f"{commit}:{CHECK_HOOK}").returncode:
-        return
+def due(base, entry, commit):
+    """Whether CHECK_HOOK runs before COMMIT lands on BASE: where BASE moved since a judge first read ENTRY's change, also when the head took the move in, since
+    two changes that each passed can break together."""
+    return entry["verdicts"][0].get("forks") != [base] and bool(hook(commit))
+
+
+def hook(commit):
+    """The blob of CHECK_HOOK at COMMIT; empty where it tracks none."""
+    found = git("rev-parse", "--verify", "--quiet", f"{commit}:{CHECK_HOOK}")
+    return "" if found.returncode else found.stdout.strip()
+
+
+def check(number, base, commit):
+    """Runs CHECK_HOOK as `check-merge.py <base sha> <merge sha>` in a scratch worktree of COMMIT; LookupError with its last lines when it fails."""
     with tempfile.TemporaryDirectory() as scratch:
         tree = pathlib.Path(scratch, "merged")
         if (added := git("worktree", "add", "-q", "--detach", str(tree), commit)).returncode:
@@ -586,7 +598,7 @@ def worktree_of(branch):
 def ready(number, sha, writer, holds_now):
     """(record, base tip, head to squash, approved commit, merged tree) of change NUMBER as they are now; LookupError naming what keeps it from landing."""
     entry = opened(number)
-    if refusals := rules.write_refusals("merge", number, {**entry, "held": holds_now(entry)}, writer):
+    if refusals := rules.write_refusals("merge", number, {**entry, "held": holds_now(entry, writer)}, writer):
         raise LookupError(f"change {number} stays open: " + "; ".join(refusals))
     head, base = tip(f"refs/heads/{entry['headRefName']}"), tip(f"refs/heads/{entry['base']}")
     if not head or not base:
@@ -607,42 +619,138 @@ def ready(number, sha, writer, holds_now):
 
 def merge(number, sha, writer, holds_now):
     """Squashes the approved SHA's change onto its base as one commit, released and checked as the repository asks, pushes it and moves the local base, in turn with the other merges,
-    when `rules.write_refusals` lets WRITER, who holds the open tasks HOLDS_NOW lists for the record, asked again at the turn; the new commit. A change whose commit the base already holds is recorded as merged, by a LookupError that says so."""
+    when `rules.write_refusals` lets WRITER, who holds the open tasks HOLDS_NOW lists for the record and the writer, asked again at the turn; the new commit. A merge that needs the check
+    takes in those waiting behind it, so one check serves all. A change whose commit the base already holds is recorded as merged, by a LookupError that says so."""
     ready(number, sha, writer, holds_now)  # told before the wait, not after it
-    with turn(number, writer.name):
-        return land(number, *ready(number, sha, writer, holds_now))
+    with turn(number, sha, writer.name) as start:
+        if (commit := record(number).get("mergeOid")) and tip(sha) in git("log", "-1", "--format=%B", commit).stdout.split()[-2:]:  # a merge before it took this one in
+            return commit
+        own = start()
+        while True:
+            stack = stacked(own, holds_now, not own.get("alone"))
+            base, last = stack[0]["base"], stack[-1]["commit"]
+            others = [one["change"] for one in stack[1:]]
+            if others:
+                print(f"change {number} shares one check with change {', '.join(map(str, others))}", file=sys.stderr, flush=True)
+            start(**{"with": others})
+            try:
+                if due(base, stack[0]["entry"], last):
+                    check(number, base, last)
+                refused = None
+            except LookupError as e:
+                refused = e
+            if not refused:
+                if not unchanged(stack, holds_now):
+                    continue
+                try:
+                    land(stack)
+                    return stack[0]["commit"]
+                except Unmoved:
+                    raise
+                except LookupError as e:
+                    refused = e
+            if not others:  # else it may be another's fault, which this one's worker need not hear of
+                raise refused
+            print(f"change {number}: the changes checked together do not land together, so each is checked alone now", file=sys.stderr, flush=True)
+            for one in stack[1:]:
+                mark_alone(one["path"])
+            own["alone"] = True
 
 
-def land(number, entry, base, head, named, tree):
-    """The new commit on ENTRY's base, at BASE, of the merged TREE of HEAD, which merges for the approved NAMED; run inside a `turn`."""
-    made = git("commit-tree", tree, "-p", base, "-F", "-", stdin=f"{entry['title']} (change {number})\n\n{entry['body'].rstrip()}\n\n{MERGE_LINE} {number} {head} {named}\n")
-    if made.returncode:
-        raise LookupError(f"change {number}: no commit made: {made.stderr.strip()}")
-    checked(number, base, entry, made.stdout.strip())
-    if tip(f"refs/heads/{entry['base']}") != base:
-        raise LookupError(f"change {number}: {entry['base']} moved while the merge was checked, so nothing was merged; merge it again")
-    commit, tags = release(number, base, made.stdout.strip())
-    holder = worktree_of(entry["base"])
+class Unmoved(LookupError):
+    """The base here did not move to the merges, whatever `origin` took, so its worker reads the base before anything is tried again."""
+
+
+def mark_alone(path):
+    """Notes on the waiting ticket at PATH that its merge shares no check, as it was in one that failed."""
+    with contextlib.suppress(FileNotFoundError), path.open("r+") as handle:
+        os.pwrite(handle.fileno(), json.dumps({**json.load(handle), "alone": True}).ljust(1000).encode(), 0)
+
+
+def asked(ticket, holds_now):
+    """`ready` for the merge TICKET stands for, under the name of the session that asked."""
+    return ready(ticket["change"], ticket["sha"], model.Writer(ticket["by"], model.strict_role(ticket["by"]), ()), holds_now)
+
+
+def stacked(own, holds_now, shared):
+    """The merge of the ticket OWN and, when SHARED and it needs the check, of each ticket behind it that merges cleanly over those before, first to land first, a change once: each its ticket
+    with the `entry`, `head` and `named` it was made of, its `base`, the commit before it, its `commit`, released, and its `tags`. Only OWN's failure is raised."""
+    found = [made(own, *asked(own, holds_now))]
+    first = found[0]
+    if not shared or not due(first["base"], first["entry"], first["commit"]):
+        return found
+    holder = worktree_of(first["entry"]["base"])
+    for ticket in tickets():
+        # code from before checks were shared writes no `sha`
+        if ticket["path"] <= own["path"] or "sha" not in ticket or ticket.get("alone") or ticket["change"] in [one["change"] for one in found]:
+            continue
+        with contextlib.suppress(LookupError, shell.NoAnswer):  # it learns why at its own turn
+            entry, base, head, named, _ = asked(ticket, holds_now)
+            if entry["base"] == first["entry"]["base"] and base == first["base"] and (tree := merged_tree(found[-1]["commit"], head)):
+                one = made(ticket, entry, found[-1]["commit"], head, named, tree)
+                # one that changes the hook would have those before it checked by another hook or by none
+                if hook(one["commit"]) == hook(first["commit"]) and not (holder and clobbered(holder, one["base"], one["commit"])):
+                    found.append(one)
+    return found
+
+
+def made(ticket, entry, base, head, named, tree):
+    """TICKET with the released commit on BASE of the merged TREE of HEAD, which merges for the approved NAMED, as `stacked` returns it."""
+    number = ticket["change"]
+    squashed = git("commit-tree", tree, "-p", base, "-F", "-", stdin=f"{entry['title']} (change {number})\n\n{entry['body'].rstrip()}\n\n{MERGE_LINE} {number} {head} {named}\n")
+    if squashed.returncode:
+        raise LookupError(f"change {number}: no commit made: {squashed.stderr.strip()}")
+    commit, tags = release(number, base, squashed.stdout.strip())
+    return {**ticket, "entry": entry, "base": base, "head": head, "named": named, "commit": commit, "tags": tags}
+
+
+def unchanged(stack, holds_now):
+    """Whether each merge of STACK may still land as it was made, since the check takes minutes; a LookupError when the first may not."""
+    first, waiting = stack[0], {ticket["path"] for ticket in tickets()}
+    for one in stack:
+        try:
+            entry, base, head, named, _ = asked(one, holds_now)
+        except LookupError:
+            if one is first:
+                raise
+            return False
+        if base != first["base"]:
+            raise LookupError(f"change {first['change']}: {entry['base']} moved while the merge was checked, so nothing was merged; merge it again")
+        if one["path"] not in waiting or (head, named, entry["title"], entry["body"]) != (one["head"], one["named"], one["entry"]["title"], one["entry"]["body"]):
+            return False
+    return True
+
+
+def land(stack):
+    """Moves the base at once to the last commit of STACK, with every tag, here and on `origin`, and records each change as merged; run inside a `turn`."""
+    number, name, base, commit = stack[0]["change"], stack[0]["entry"]["base"], stack[0]["base"], stack[-1]["commit"]
+    tags = {tag: one["commit"] for one in stack for tag in one["tags"]}
+    holder = worktree_of(name)
     if holder and (files := clobbered(holder, base, commit)):
         raise LookupError(f"change {number}: {holder} holds uncommitted or untracked files, {', '.join(files[:5])}, which the merge would overwrite; move them aside")
-    try:
-        for tag in tags:
-            if (made := shown("tag", tag, commit)).returncode:
-                raise LookupError(f"change {number}: tag {tag} was not made, so nothing was merged: {made.stderr.strip()}")
-        pushed = push(number, entry["base"], commit, tags)
-    except (LookupError, RuntimeError):
-        for tag in tags:  # only this merge names COMMIT, so a tag on it is its own
-            if tip(f"refs/tags/{tag}") == commit:
+    def untag():
+        for tag, tagged in tags.items():  # only this merge names its commits, so a tag on one is its own
+            if tip(f"refs/tags/{tag}") == tagged:
                 shown("tag", "-d", tag)
+    try:
+        for tag, tagged in tags.items():
+            if (done := shown("tag", tag, tagged)).returncode:
+                raise LookupError(f"change {number}: tag {tag} was not made, so nothing was merged: {done.stderr.strip()}")
+        pushed = push(number, name, commit, tags)
+    except (LookupError, RuntimeError):
+        untag()
         raise
     # an autostash would put the person's changes back without what they had staged
-    moved = shown("merge", "--ff-only", "--no-autostash", "--quiet", commit, cwd=holder) if holder else shown("update-ref", f"refs/heads/{entry['base']}", commit, base)
-    landed = tip(f"refs/heads/{entry['base']}") == commit
+    moved = shown("merge", "--ff-only", "--no-autostash", "--quiet", commit, cwd=holder) if holder else shown("update-ref", f"refs/heads/{name}", commit, base)
+    landed = tip(f"refs/heads/{name}") == commit
     if pushed or landed:
-        save(number, lambda now: {**now, "state": "CLOSED", "headRefOid": head, "baseOid": base, "mergeOid": commit, "tags": tags, "mergedAt": shell.stamp()})
+        for one in stack:
+            fields = {"state": "CLOSED", "headRefOid": one["head"], "baseOid": one["base"], "mergeOid": one["commit"], "tags": one["tags"], "mergedAt": shell.stamp()}
+            save(one["change"], lambda now, fields=fields: {**now, **fields})
+    else:
+        untag()
     if not landed:
-        raise LookupError(f"change {number}: {moved.stderr.strip()}; read {entry['base']} before you retry" + (f"; {holder} may hold the merge's files, so commit none of them" if holder else ""))
-    return commit
+        raise Unmoved(f"change {number}: {moved.stderr.strip()}; read {name} before you retry" + (f"; {holder} may hold the merge's files, so commit none of them" if holder else ""))
 
 
 # --- merged changes and pull requests, for cleanup and the heartbeat

@@ -25,6 +25,10 @@ nothing, exit 2. `change` takes a branch no open change holds, and with `merge` 
 manager, though a worker holding a task the change cites merges it too, as on a handoff. `merge` takes a sha whose newest kept verdict is `approve`,
 and refuses while a task the change cites has an open question to the owner; merges started
 together land one after another, and `queue` prints them in the order they land.
+A merge that needs the whole check takes in those waiting behind it that merge cleanly. Each lands as a commit of its own, and the one check runs on the last,
+whose tree the base then has: a commit between, with its tag, is not checked by itself, and of two changes to one plugin the earlier version is released and
+replaced in the same push. When that check fails or stalls, or the base refuses
+them, each is checked alone, so a stall costs its time limit twice.
 `read` prints a change's record: its branch, base, verdicts and body. `<change>` is a number or the url `change` printed.
 `accept` keeps the owner's words that a merge with no `approve` verdict stands, so the heartbeat stops naming it; only a manager runs it, with words the owner typed
 or picked in its session.
@@ -120,15 +124,13 @@ def verdict(options):
 
 
 def merge(options):
-    writer = agent.writer()
-
-    def holds_now(entry):
+    def holds_now(entry, writer):
         """The open tasks WRITER holds; LookupError while a task the change ENTRY cites waits on the owner."""
         if waits := [question["ask"]["url"] for number in sorted(rules.cited(entry)) if (task := board.fresh(number))
                      for question in model.open_questions(task) if question["fields"].get("asks") == "owner"]:
-            raise LookupError(f"change {options.change} stays open: its task asks the owner at {', '.join(waits)}; merge once `decide --by owner --answers <that url>` records the answer")
+            raise LookupError(f"change {entry['number']} stays open: its task asks the owner at {', '.join(waits)}; merge once `decide --by owner --answers <that url>` records the answer")
         return [task["number"] for task in board.tasks("open") or [] if rules.holds(task, writer.name)]
-    print(landing.merge(options.change, options.sha, writer, holds_now))
+    print(landing.merge(options.change, options.sha, agent.writer(), holds_now))
 
 
 def queue(_options):
@@ -137,6 +139,7 @@ def queue(_options):
         print("no merge is under way")
     for ticket in found:
         state = "past its limit, so the next one passes it" if landing.passed(ticket) else f"landing since {shell.stamp(ticket['turn'])}" if ticket["turn"] else "waiting"
+        state += f", one check shared with change {', '.join(map(str, ticket['with']))}" if ticket.get("with") else ""
         print(f"change {ticket['change']}{' by ' + ticket['by'] if ticket['by'] else ''}: {state}, asked {ticket['at']}")
 
 
