@@ -114,7 +114,6 @@ const GROUPS: Record<BoardTask['group'], { head: string; word: string; mark: str
   ready: { head: 'READY', word: 'ready', mark: '○', kind: 'free' }, waiting: { head: 'WAITING', word: 'waiting', mark: '⊘', kind: 'dim' },
   parked: { head: 'PARKED', word: 'parked', mark: '‖', kind: 'park' } }
 const ORDER = Object.keys(GROUPS) as BoardTask['group'][]
-const LIVELY = ORDER.slice(0, 3)  // the groups always shown; the rest fold
 const SHOWN_WAITS = 3
 const BLANK: Line = { spans: [[' ']] }
 const WIDE = /[\p{Emoji_Presentation}\u1100-\u115f\u20e3\u2329\u232a\u2630-\u2637\u268a-\u268f\u2e80-\ua4cf\ua960-\ua97c\uac00-\ud7a3\uf900-\ufaff\ufe10-\ufe19\ufe30-\ufe6f\uff00-\uff60\uffe0-\uffe6\u{16fe0}-\u{18dff}\u{1aff0}-\u{1b2ff}\u{1d300}-\u{1d376}\u{1f200}-\u{1faff}\u{20000}-\u{3fffd}]/u
@@ -170,16 +169,13 @@ function waitsOf(task: BoardTask): string {
   return `waits on ${task.waits.length ? task.waits.slice(0, SHOWN_WAITS).map(([number, state]) => `#${number}${state && ` ${state}`}`).join(' ') + (more > 0 ? ` +${more}` : '') : 'its parts'}`
 }
 
-// a group folds unless the person said otherwise, but one opens by itself when no task runs, is ready or needs the owner, so the tab is never only folded lines
-function opensAlone(tasks: BoardTask[]): BoardTask['group'] | undefined {
-  return tasks.some(task => LIVELY.includes(task.group)) ? undefined : tasks.find(task => !LIVELY.includes(task.group))?.group
-}
+// only the waiting tasks fold, unless the person said otherwise or no task runs, is ready or needs the owner
+const FOLDED = 'group:waiting'
+const startsOpen = (key: string, tasks: BoardTask[]) => key.startsWith('goal:') || key === FOLDED && tasks.every(task => task.group === 'waiting' || task.group === 'parked')
 
-const startsOpen = (key: string, tasks: BoardTask[]) => key.startsWith('goal:') || key === `group:${opensAlone(tasks)}`
-
-// the marks still worth keeping: a closed task's is forgotten, a group's stays while the group is empty
+// the marks still worth keeping: a closed task's is forgotten, the waiting group's stays while the group is empty
 export function keepMarks(old: Record<string, boolean>, tasks: BoardTask[]): Record<string, boolean> {
-  return Object.fromEntries(Object.entries(old).filter(([key]) => key.startsWith('group:') || tasks.some(task => key.endsWith(`:${task.number}`))))
+  return Object.fromEntries(Object.entries(old).filter(([key]) => key === FOLDED || tasks.some(task => key.endsWith(`:${task.number}`))))
 }
 
 // the marks after a press: a press back to how the line starts leaves no mark, so a group folded again still opens by itself later
@@ -206,7 +202,7 @@ function details({ tasks, width }: View, task: BoardTask): Line[] {
 
 function inboxTask(view: View, task: BoardTask): Line[] {
   const { tasks, width } = view
-  const fold = task.parent !== null || task.waits.length ? view.fold(`task:${task.number}`) : undefined
+  const fold = task.group !== 'parked' && (task.parent !== null || task.waits.length) ? view.fold(`task:${task.number}`) : undefined
   const large = task.group === 'owner' || task.group === 'working'
   const lead: Span[] = [['  '], [fold ? mark(fold.open) : '  ', 'dim'], [`#${task.number} `, GROUPS[task.group].kind]]
   const more = task.asks.length - 1
@@ -218,9 +214,8 @@ function inboxTask(view: View, task: BoardTask): Line[] {
   return [...lines, ...join(6, pieces, width, large ? 1 : 2), ...(fold?.open ? details(view, task) : []), ...(large ? [BLANK] : [])]
 }
 
-// why the tasks of a folded group wait: the tasks that hold the most of them, as many as the line has room for
-function why(tasks: BoardTask[], group: BoardTask['group'], room: number): string {
-  if (group === 'parked') return 'until your word'
+// why the waiting tasks wait: the tasks that hold the most of them, as many as the line has room for
+function why(tasks: BoardTask[], room: number): string {
   const asked = new Map(inGroup(tasks, 'waiting').flatMap(task => task.waits))
   const held = [...asked].map(([number, state]) => ({ number, state, count: tasks.filter(task => task.waits.some(([on]) => on === number)).length })).sort((a, b) => b.count - a.count || a.number - b.number)
   if (!held.length) return 'on their parts'
@@ -235,12 +230,14 @@ export function layInbox(view: View): Line[] {
   const { tasks, width } = view
   return ORDER.filter(group => inGroup(tasks, group).length).flatMap(group => {
     const [found, { head, kind }] = [inGroup(tasks, group), GROUPS[group]]
-    if (LIVELY.includes(group)) return [{ spans: [[`${head} ${found.length}`, kind]] } as Line, ...found.flatMap(task => inboxTask(view, task)), ...(group === 'ready' ? [BLANK] : [])]
-    const fold = view.fold(`group:${group}`)
+    const drawn = found.flatMap(task => inboxTask(view, task))
+    if (group === 'parked') return [...lay([[`${head} ${found.length}  `, kind]], 'until your word', 'dim', width), ...drawn]
+    if (group !== 'waiting') return [{ spans: [[`${head} ${found.length}`, kind]] } as Line, ...drawn, ...(group === 'ready' ? [BLANK] : [])]
+    const fold = view.fold(FOLDED)
     const lead: Span[] = [[`${mark(fold.open)}${head} ${found.length}  `, kind]]
-    const [reason, room] = [why(tasks, group, width - spanCells(lead)), width - spanCells(lead)]
+    const [reason, room] = [why(tasks, width - spanCells(lead)), width - spanCells(lead)]
     const top: Line[] = cells(reason) <= room ? [{ spans: [...lead, [reason, 'dim']], fold }] : [{ spans: lead, fold }, ...lay([['  ']], reason, 'dim', width)]
-    return fold.open ? [...top, ...found.flatMap(task => inboxTask(view, task)), BLANK] : top
+    return [...top, ...(fold.open ? drawn : []), BLANK]
   })
 }
 
@@ -257,8 +254,8 @@ export function layGoals(view: View): Line[] {
   return goals.sort((a, b) => need(a) - need(b) || a.goal.number - b.goal.number).flatMap(({ goal, below }) => {
     const [fold, more] = [view.fold(`goal:${goal.number}`), view.fold(`more:${goal.number}`)]
     const done = [goal, ...below].reduce((sum, task) => sum + task.done, 0)
-    const rest = below.filter(task => !LIVELY.includes(task.group))
-    const shown = fold.open ? [...below.filter(task => LIVELY.includes(task.group)), ...(more.open ? rest : [])] : []
+    const rest = inGroup(below, 'waiting')
+    const shown = fold.open ? [...below.filter(task => task.group !== 'waiting' && task.group !== 'parked'), ...inGroup(below, 'parked'), ...(more.open ? rest : [])] : []
     const head = (task: BoardTask): Span[] => [[task === goal ? below.length ? mark(fold.open) : '  ' : '    ', 'dim'], [`${GROUPS[task.group].mark} #${task.number} `, GROUPS[task.group].kind]]
     // the notes of one goal share a column where every row of it holds its own, else each stands under its title
     const column = Math.max(...[goal, ...shown].map(task => spanCells(head(task)) + cells(task.title))) + 2
@@ -269,7 +266,7 @@ export function layGoals(view: View): Line[] {
       return [...lay(lead, task.title, kind, width, press), ...lay([[task === goal ? '    ' : '      ']], ...note(task), width)]
     }
     return [...row(goal), ...lay([['    ']], [done ? `${done} done` : '', summary(below)].filter(Boolean).join(' · '), 'dim', width).filter(() => done || below.length), ...shown.flatMap(row),
-      ...(fold.open && rest.length ? lay([['    '], [mark(more.open), 'dim']], more.open ? 'fold these' : `${rest.length} more: ${summary(rest)}`, 'dim', width, more) : []), BLANK]
+      ...(fold.open && rest.length ? lay([['    '], [mark(more.open), 'dim']], more.open ? 'fold these' : `${rest.length} more waiting`, 'dim', width, more) : []), BLANK]
   })
 }
 

@@ -116,7 +116,7 @@ def parked_cases(cases):
             drawn = box.run(["bun", str(PANE), str(file), "--styled"])
             orange = [line.removeprefix(ORANGE) for line in drawn.stdout.splitlines() if line.startswith(ORANGE)]
             own = f"#{number('parked')}"
-            ok = (not drawn.returncode and orange == ["▸ PARKED 1", f"‖ {own}", "parked"])
+            ok = (not drawn.returncode and orange == ["PARKED 1", own, f"‖ {own}", "parked"])
             cases.step("orange", ok, f"orange {orange} exit {drawn.returncode} {drawn.stdout[-300:]} {drawn.stderr[-200:]}")
 
 

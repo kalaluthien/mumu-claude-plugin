@@ -4,14 +4,15 @@
 // tab press reads the board, and a read is planned after one that worked: `same`, else `differ: <the first difference>`, exit 1.
 // With `--styled`, once that holds, it prints instead each colored piece of both tabs as first drawn, one per line, as `color:<name> <text>`.
 // With `--stale`, the lister's stated row shape is one higher than its own, as a lister newer than the pane module states it, and it prints the drawn lines.
+// With `--parked` in place of the file, it draws a board with parked tasks and checks that both tabs show each on a line of its own, with no press to show or open it.
 // With `--odd` in place of the file, it draws a small board per unhappy case, such as a gone worker, an unread session list or a read that moves a task under a press, and prints each miss.
 // A lister that exits non-zero, or runs past 20 s, ends the run, exit 1, since the pane would retry its read for good; so does one that lists no task.
 // With no argument, it checks deep-task-nodes.json beside it, whose text rows must be the ones written here, and prints `PASS` when all of these hold: that is `same` (`ok known-rows`),
-// the same file drawn `--stale` shows the one line naming `/reload-plugins` and no task (`ok newer-lister`), `--odd` misses nothing (`ok odd-boards`), a run on a failing lister fails the
+// the same file drawn `--stale` shows the one line naming `/reload-plugins` and no task (`ok newer-lister`), `--odd` and `--parked` miss nothing (`ok odd-boards`, `ok parked-shown`), a run on a failing lister fails the
 // known rows so (`ok failed-lister`), a hung lister is ended with every process under it and one printing `[]` fails, even while a child it left holds its output open (`ok lister-gaps`), and no
 // hook file exports a function expression that takes `$`, else `FAIL <file or case>: <the failed run's error output, on one line>` for each, exit 1.
 // TEAMWORK_REPLAY_LISTER names a lister to run in place of `route-event.py rows`, as the broken ones are, which leaves their cases and the odd boards out.
-// usage: bun teamwork/hooks/fixtures/replay-task-pane.ts [--odd | <nodes-file> [--styled | --stale]]
+// usage: bun teamwork/hooks/fixtures/replay-task-pane.ts [--odd | --parked | <nodes-file> [--styled | --stale]]
 import { drawPane, handlers, on, store } from './stand-in-modules.ts'
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -71,7 +72,7 @@ if (process.argv.length === 2) {
   }
   const runs = [judge('known-rows', [`${import.meta.dir}/deep-task-nodes.json`, '--known']),
     judge('newer-lister', [`${import.meta.dir}/deep-task-nodes.json`, '--stale'], out => out === 'This pane is older than the board it reads: run /reload-plugins to draw it.')]
-  if (!standIn) runs.push(judge('odd-boards', ['--odd']), judgeBroken())
+  if (!standIn) runs.push(judge('odd-boards', ['--odd']), judge('parked-shown', ['--parked']), judgeBroken())
   await Promise.all(runs)
   // a stricter Claude Code follows `$` past an import only into a function declaration, and refuses to load the mod otherwise
   for (const file of new Bun.Glob('*.ts{,x}').scanSync(`${import.meta.dir}/..`))
@@ -90,10 +91,11 @@ const KNOWN = `! #17 Note a root with no sections                               
 └ ⊘ #16 Draw the graph in the tasks pane at narrow widths                 pane-worker working  ← #12 #13 #14 +1
 ○ #18 Say why a task waits                                                gone-worker gone
 ⊘ #19 Keep a long title readable when the pane wraps it                   unassigned  ← #15`
-const odd = process.argv[2] === '--odd'
+const parked = process.argv[2] === '--parked'
+const odd = parked || process.argv[2] === '--odd'
 let nodes = odd ? '' : process.argv[2]
 if (nodes.startsWith('-')) {
-  console.error('usage: bun teamwork/hooks/fixtures/replay-task-pane.ts [--odd | <nodes-file> [--styled | --stale]]')
+  console.error('usage: bun teamwork/hooks/fixtures/replay-task-pane.ts [--odd | --parked | <nodes-file> [--styled | --stale]]')
   process.exit(2)
 }
 const lister = standIn ?? `${import.meta.dir}/../route-event.py`
@@ -204,6 +206,21 @@ if (odd) {
   const says = (said: string[], piece: string) => said.some(line => line.includes(piece))
   const fresh = () => { store.delete('marks'); store.delete('tab') }
 
+  if (parked) {
+    listSessions({ 'a-worker': 'working' })
+    board(task(9, 'Root', { parts: [1, 2, 3, 4] }), task(1, 'One', { by: ['owner'], on: [3] }), task(2, 'Two', { by: ['owner'] }), task(3, 'Three', { by: ['a-worker'] }), task(4, 'Four', { on: [3] }))
+    await handlers['session.start']($, { cwd: '/repo' }, async () => ({}))
+    await settle(1)
+    const keys = async () => nodesOf(await show(), 'Button').map(button => button.key).join()
+    expect('Inbox', (await seen()).join('\n').endsWith('\n \nPARKED 2  until your word\n    #1 One\n    #2 Two') && await keys() === 'tab-inbox,tab-goals,task:3,group:waiting', await seen())
+    for (const width of [18, 24]) expect(`Inbox at ${width}`, (await seen(width)).every(line => Bun.stringWidth(line) <= width) && glued(await seen(width)).includes('PARKED2untilyourword#1One#2Two'), await seen(width))
+    await press(await show(), 'tab-goals')
+    const goals = await seen()
+    expect('Goals', goals.flatMap(line => line.match(/. #\d/) ?? []).join() === '⊘ #9,● #3,‖ #1,‖ #2' && says(goals, '▸ 1 more waiting') && await keys() === 'tab-inbox,tab-goals,goal:9,more:9', goals)
+    if (missed.length) differ(missed.join(' | '))
+    console.log('same')
+    process.exit(0)
+  }
   let said = await seen()
   expect('not read yet', said.join() === 'No board read yet.', said)
   failing = 'boom'
@@ -275,7 +292,7 @@ if (odd) {
   board(task(1, 'One', { by: ['owner'] }), task(2, 'Two', { on: [1] }))
   await read()
   said = await seen()
-  expect('only folded groups left', says(said, '▾ WAITING 1') && says(said, '#2 Two') && says(said, 'waits on #1') && says(said, '▸ PARKED 1'), said)
+  expect('only folded groups left', says(said, '▾ WAITING 1') && says(said, '#2 Two') && says(said, 'waits on #1') && says(said, 'PARKED 1  until your word'), said)
 
   // a choice outlives the group's own opening and the group itself, but a group opened and folded again still opens alone
   const [idle, busy, none] = [[task(1, 'One', { by: ['owner'] }), task(2, 'Two', { on: [1] })], [task(1, 'One', { by: ['owner'] }), task(2, 'Two', { on: [1] }), task(3, 'Three')], [task(3, 'Three')]]
@@ -386,7 +403,7 @@ if (odd) {
   expect('an opened task still waits on its parts', mid > 0 && says(said.slice(mid, mid + 3), 'waits on its parts') && says(said.slice(mid, mid + 3), 'in #2 Root'), said)
   await press(await show(), 'tab-goals')
   said = await seen()
-  expect('parts of parts', says(said, '    3 done · 1 working · 2 waiting') && said[said.findIndex(line => line.includes('#11 Near')) + 1] === '    1 done' && says(said, '▸ 2 more: 2 waiting') && !says(said, '0 done') && said.filter(line => line.includes('#')).length === 5 && says(said, '#13 Solo  working · a-worker') && says(said, '#4 Leaf  a-worker') && says(said, '  ○ #1 Alone') && !says(said, '#6'), said)
+  expect('parts of parts', says(said, '    3 done · 1 working · 2 waiting') && said[said.findIndex(line => line.includes('#11 Near')) + 1] === '    1 done' && says(said, '▸ 2 more waiting') && !says(said, '0 done') && said.filter(line => line.includes('#')).length === 5 && says(said, '#13 Solo  working · a-worker') && says(said, '#4 Leaf  a-worker') && says(said, '  ○ #1 Alone') && !says(said, '#6'), said)
   await press(await show(), 'more:2')
   said = await seen()
   expect('more opened', says(said, '#3 Mid') && says(said, '#5 Deep') && says(said, '▾ fold these'), said)
@@ -395,7 +412,7 @@ if (odd) {
   board(...Array.from({ length: 60 }, (_, k) => task(k + 1, `Task ${k + 1}`, k < 12 ? { by: ['a-worker'] } : k < 50 ? { on: [1] } : { by: ['owner'] })))
   await read()
   said = await seen()
-  expect('a long board', under(said, 'WORKING 12').filter(line => line.includes('#')).length === 12 && says(said, '▸ WAITING 38  #1 holds 38') && says(said, '▸ PARKED 10') && said.length < 45, said)
+  expect('a long board', under(said, 'WORKING 12').filter(line => line.includes('#')).length === 12 && says(said, '▸ WAITING 38  #1 holds 38') && says(said, 'PARKED 10') && said.length < 56, said)
 
   if (opened.some(asked => 'focus' in asked)) missed.push('the pane was opened with focus')
   if (missed.length) differ(missed.join(' | '))
@@ -415,7 +432,7 @@ const styled = async () => nodesOf(await drawPane($, { bodyColumns: 120 }), 'Tex
 const colors = await styled()
 await press(await drawPane($, { bodyColumns: 120 }), 'tab-goals')
 colors.push(...await styled())
-store.set('marks', Object.fromEntries(['group:waiting', 'group:parked', ...board.tasks!.map(task => `more:${task.number}`)].map(key => [key, true])))
+store.set('marks', Object.fromEntries(['group:waiting', ...board.tasks!.map(task => `more:${task.number}`)].map(key => [key, true])))
 for (const width of [24, 30, 40, 48, 60, 88, 100, 120]) for (const tab of ['tab-inbox', 'tab-goals']) {
   await press(await drawPane($, { bodyColumns: width }), tab)
   const said = lines(await drawPane($, { bodyColumns: width }))
