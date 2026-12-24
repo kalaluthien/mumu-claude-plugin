@@ -211,4 +211,6 @@ def main(args):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    with tempfile.TemporaryDirectory(prefix="runner-cache-", ignore_cleanup_errors=True) as scratch:
+        os.environ["TMPDIR"] = tempfile.tempdir = scratch  # so all this run and its checks make goes with it
+        sys.exit(main(sys.argv[1:]))

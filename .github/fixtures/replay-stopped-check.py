@@ -82,7 +82,7 @@ def replay(folder):
     slots = folder / "claude" / "check-job-slots"
     slots.mkdir(parents=True)
     (slots / "count").write_text("4")
-    environment = {**os.environ, "PROBE_STATE": str(state), "CLAUDE_CONFIG_DIR": str(folder / "claude")}
+    environment = {**os.environ, "PROBE_STATE": str(state), "CLAUDE_CONFIG_DIR": str(folder / "claude"), "TMPDIR": str(folder)}  # the killed check leaves its temporary folder
     runs, runner = work / ".git" / "check-repository-passes" / "runs", "{0}/fixtures/replay-{0}.py".format
     call = [sys.executable, "-c", IDLE, str(CHECK), str(work)]
 

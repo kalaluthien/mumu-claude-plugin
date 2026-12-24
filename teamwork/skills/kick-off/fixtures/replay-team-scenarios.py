@@ -366,8 +366,9 @@ def close_unread_board(box):
     refused, own = close(names[0]), close(names[0], pane="w1:p2")
     kept = bool(listed(box, names[0]))
     forced, outside = close(names[0], "--force"), close(names[1], cwd=box.work)
-    left, end = close(names[2], "--force", pane="w1:p4"), time.monotonic() + 120
-    while listed(box, names[2]) and time.monotonic() < end:  # its close runs on after the call
+    left, end = close(names[2], "--force", pane="w1:p4", TEAMWORK_CLOSE_SESSION_TIMEOUT=120), time.monotonic() + 120
+    log = store.parent / "close-session" / "closed.log"
+    while f"use-landing.py remove {names[2]}" not in (log.read_text() if log.exists() else "") and time.monotonic() < end:  # its close runs on after the call, up to these last words
         time.sleep(0.2)
     ok = all(code == 0 for code, _ in set_up) and kept and left[0] == 0 and not listed(box, names[2]) and all(code == 1 and "is damaged" in out and "nothing closed" in out for code, out in (*damaged, refused, own)) and tree.exists() \
         and forced[0] == 0 and not listed(box, names[0]) and outside[0] == 0 and not listed(box, names[1])

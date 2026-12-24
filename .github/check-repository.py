@@ -25,6 +25,7 @@ import pathlib
 import pwd
 import re
 import select
+import signal
 import socket
 import subprocess
 import sys
@@ -58,7 +59,8 @@ INTERPRETERS = {".py": [sys.executable], ".ts": ["bun"], ".cjs": ["node"]}
 # `uv run --script` starts the check from a new temporary environment each run, so a pass is kept under the interpreter behind it
 INTERPRETER = "{} {}".format(os.path.realpath(sys.executable), sys.version)
 STEPS_SECONDS = 60  # a `steps` call only prints its words
-RUNNER_SECONDS = 1200
+RUNNER_SECONDS = 1200  # how long a runner may start and end no process, not how long it runs, since on a busy machine a sound one runs for hours
+LOOK_SECONDS = 5  # between two looks at the processes below a runner
 STAND_IN = "#!/bin/sh\necho 'a fixture runner may not start a live session' >&2\nexit 1\n"
 NETWORK_STAND_IN = "#!/bin/sh\necho 'a fixture runner may not reach the network' >&2\nexit 1\n"
 PROXIES = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy")
@@ -715,14 +717,52 @@ def slot_count():
         return max(1, os.cpu_count() // 2)
 
 
+def parents():
+    """{pid: its parent's} of every process on the machine."""
+    listed = subprocess.run(["ps", "-A", "-o", "pid=,ppid="], capture_output=True, text=True, check=True).stdout
+    return dict(tuple(map(int, line.split())) for line in listed.splitlines())
+
+
+def tree_of(process):
+    """The pids of PROCESS and of every process below it; PROCESS alone where the system lists none."""
+    children = collections.defaultdict(list)
+    with contextlib.suppress(OSError, subprocess.SubprocessError):
+        for pid, parent in parents().items():
+            children[parent].append(pid)
+    found = [process]
+    for pid in found:
+        found += children[pid]
+    return found
+
+
+def run_watched(argv, **options):
+    """`subprocess.run` of ARGV with its output kept, ended with all below it by a TimeoutExpired once RUNNER_SECONDS passed in which no process below it started or ended."""
+    with subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **options) as process:
+        tree, moved = [], time.monotonic()
+        while True:
+            try:
+                out, err = process.communicate(timeout=LOOK_SECONDS)
+                return subprocess.CompletedProcess(argv, process.returncode, out, err)
+            except subprocess.TimeoutExpired:
+                if (now := sorted(tree_of(process.pid))) != tree:
+                    tree, moved = now, time.monotonic()
+                elif time.monotonic() - moved >= RUNNER_SECONDS:
+                    for pid in tree:
+                        with contextlib.suppress(ProcessLookupError, PermissionError):
+                            os.kill(pid, signal.SIGKILL)
+                    raise subprocess.TimeoutExpired(argv, RUNNER_SECONDS) from None
+            except BaseException:  # a stopped check ends its runner, as `subprocess.run` does
+                process.kill()
+                raise
+
+
 @functools.cache
 def ancestors():
     """The pid of every process above this one."""
-    listed = subprocess.run(["ps", "-A", "-o", "pid=,ppid="], capture_output=True, text=True, check=True).stdout
-    parents = dict(tuple(map(int, line.split())) for line in listed.splitlines())
+    above = parents()
     found, process = set(), os.getpid()
-    while process in parents:
-        process = parents[process]
+    while process in above:
+        process = above[process]
         found.add(str(process).encode())
     return found
 
@@ -868,7 +908,7 @@ def wait_for_job_end(seconds, seen):
 
 def run_fixtures(root, files, failures, fresh, only=None, progress=None, own=False, notes=None):
     """Run each fixture runner from ROOT, one at a time and more while the machine's 1-minute load is below its CPU count, each start waiting for a fixture job's end on the machine, as LoadGate says, with stand-in `claude` and `herdr` first on PATH so none starts a live session, each but a step offline as the module's text says, and
-    fail each that exits non-zero or runs past RUNNER_SECONDS, each step a skill script lists as its own runner, unless it passed on the same files before, unless FRESH is True (every runner) or holds its path; with ONLY, a list of labels, just these, once per mention, no pass kept or replayed; with OWN, the caller holds the machine, so only the job slots bound them; told to PROGRESS when given; returns (how many, how many replayed)."""
+    fail each that exits non-zero or that `run_watched` ends, each step a skill script lists as its own runner, unless it passed on the same files before, unless FRESH is True (every runner) or holds its path; with ONLY, a list of labels, just these, once per mention, no pass kept or replayed; with OWN, the caller holds the machine, so only the job slots bound them; told to PROGRESS when given; returns (how many, how many replayed)."""
     calls, stepped = [], []
 
     def label_of(path, step):
@@ -986,8 +1026,10 @@ def run_fixtures(root, files, failures, fresh, only=None, progress=None, own=Fal
                     if folder:
                         marker = runner_marker(root, readable, folder, path, argv, bool(step))  # of the files as they are once the wait ends
                     began = time.monotonic()
-                    done = subprocess.run(argv, cwd=root, env=own, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=RUNNER_SECONDS)
-            except (OSError, subprocess.TimeoutExpired) as error:
+                    done = run_watched(argv, cwd=root, env=own, text=True, errors="replace")
+            except subprocess.TimeoutExpired as error:
+                return "fixture {}: ended after {:g} s in which it started and ended no process".format(label, error.timeout)
+            except OSError as error:
                 return "fixture {}: {}".format(label, error)
             lines = (done.stdout.strip() or done.stderr.strip()).splitlines() or [""]
             # a runner's last line is only its verdict, so the lines naming each fault, and the error a crash ended with, go with it, for a reader of the check's output

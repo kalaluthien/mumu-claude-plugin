@@ -99,6 +99,10 @@ def scratch(prefix="replay-"):
         yield folder
     finally:
         collect_refusals()
+        for path, names, _ in os.walk(folder):  # a folder a case made read-only would stay, with all above it
+            for inner in (pathlib.Path(path, name) for name in names):
+                with contextlib.suppress(OSError):
+                    inner.is_symlink() or inner.chmod(0o700)
         shutil.rmtree(folder, ignore_errors=True)
 
 
@@ -353,15 +357,16 @@ def kick_off(name, manager, task):
 
 
 class ClaudeProcess:
-    """A process in SANDBOX that reads as `claude` with WORDS, which Claude Code's own record names as the session SESSION_ID; ended on exit."""
+    """A process in SANDBOX that reads as `claude` with WORDS, which Claude Code's own record names as the session SESSION_ID; ended on exit, or with this process, and never by a time, since a case may take minutes on a loaded machine."""
 
     def __init__(self, sandbox, session_id, *words, folder=None):
-        self.process = subprocess.Popen(["bash", "-c", 'exec -a claude /bin/sh -c "sleep 60; :" sh "$@"', "bash", *words], start_new_session=True)
+        self.process = subprocess.Popen(["bash", "-c", 'exec -a claude /bin/sh -c "read held; :" sh "$@"', "bash", *words], stdin=subprocess.PIPE, start_new_session=True)
         (records := sandbox.config / "sessions").mkdir(parents=True, exist_ok=True)
         write_text(records, f"{self.process.pid}.json", json.dumps({"pid": self.process.pid, "cwd": str(folder or sandbox.repository), **({"sessionId": session_id} if session_id else {})}))
 
     def __enter__(self):
-        time.sleep(0.3)  # the shell's exec
+        while self.process.poll() is None and not subprocess.run(["ps", "-o", "command=", "-p", str(self.process.pid)], capture_output=True, text=True).stdout.startswith("claude "):
+            time.sleep(0.05)  # until the shell's exec
         return self
 
     def __exit__(self, *_):

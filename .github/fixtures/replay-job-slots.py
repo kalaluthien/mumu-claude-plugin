@@ -4,7 +4,7 @@
 # ///
 """Run `.github/check-repository.py` on throwaway roots whose fixture runners record when they start and end, with a Claude config of its own, so a folder
 of job slots of its own, and print `ok <case>` or `FAIL <case>: <detail>` per case, then `PASS` or `FAIL`, the seconds the run took:
-- `whole`: while other processes hold both of 2 slots the check starts no runner, and starts one within 5 s of one holder being killed;
+- `whole`: while other processes hold both of 2 slots the check starts no runner, and starts one once a holder is killed, at most 5 s later than a check started at that moment with a slot free starts its own;
 - `options`: while another process holds the 1 slot the check runs no `fixtures/replay-option-calls.py`, and runs it once that holder is killed, naming its `option` line beneath its failure, with a byte that is no UTF-8 replaced;
 - `skipped`: with the slot held, a `--skip-fixtures` check of a root with an option replay ends without running it;
 - `calls`: while another process holds the 1 slot a skill script's `fixtures` call and its step run nothing, and both run once it is killed;
@@ -25,6 +25,7 @@ of job slots of its own, and print `ok <case>` or `FAIL <case>: <detail>` per ca
 - `default`: with no count file, or one holding no number, a runner waits while half the CPU count of slots is held and runs while one fewer is;
   with `0` it waits while the first is held;
 - `nested`: with 1 slot, a runner that runs the check on a root of its own sees that check pass;
+- `at-work`: a runner whose child works for twice the limit, a process at a time, passes, one that hangs is ended, and so is one whose child waits for a hung child of its own, with both;
 - `unwritable`: a check that cannot make the slot folder, or may not write in it, runs its runner.
 
 usage: replay-job-slots.py [--case <name>]...
@@ -42,6 +43,7 @@ import sys
 import tempfile
 import time
 
+WAIT = 300  # seconds a case waits for what must come, only so that one that hangs is named; what a case times it times against another check beside it
 CHECK = pathlib.Path(__file__).resolve().parents[1] / "check-repository.py"
 # a runner appending `s <time>`, then after a while `e <time>`, to LOG
 RUNNER = """import time
@@ -53,7 +55,7 @@ time.sleep(0.5)
 note("e")
 """
 NESTED = """import os, subprocess, sys
-done = subprocess.run([sys.executable, %r, %r], env={**os.environ, "CLAUDE_CONFIG_DIR": %r}, capture_output=True, text=True, timeout=30)
+done = subprocess.run([sys.executable, %r, %r], env={**os.environ, "CLAUDE_CONFIG_DIR": %r}, capture_output=True, text=True)
 sys.exit(0 if "1 fixture runners passed" in done.stdout else done.stdout + done.stderr)
 """
 # a `sitecustomize` that notes each lock a process takes or tries in the file LOCKS names
@@ -66,7 +68,7 @@ sys.addaudithook(hook)
 """
 SIBLINGS = """import os, subprocess, sys
 checks = [subprocess.Popen([sys.executable, %r, root], env={**os.environ, "CLAUDE_CONFIG_DIR": %r}, stdout=subprocess.PIPE, text=True) for root in %r]
-said = [check.communicate(timeout=40)[0] for check in checks]
+said = [check.communicate()[0] for check in checks]
 sys.exit(0 if all("1 fixture runners passed" in out for out in said) else "".join(said))
 """
 # a skill script whose `fixtures` call, and one whose one step, runs the runner put after it
@@ -90,11 +92,20 @@ IDLE = """import os
 os.getloadavg = lambda: (0.0, 0.0, 0.0)
 """
 BUSY = IDLE.replace("0.0", "99.0")
+# runs the check on a root with LIMIT seconds as its runners' limit
+LIMIT = 20
+LIMITED = """import importlib.util, sys
+spec = importlib.util.spec_from_file_location("check", sys.argv[1])
+check = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(check)
+check.RUNNER_SECONDS, check.LOOK_SECONDS = %d, 0.2
+sys.exit(check.main(sys.argv[2:]))
+""" % LIMIT
 HOLD = """import fcntl, os, sys, time
 handle = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT, 0o600)
 fcntl.flock(handle, fcntl.LOCK_EX)
-print("held", flush=True)
-time.sleep(120)
+print("held", flush=True)  # until it is killed, or the runner that started it ends
+sys.stdin.read()
 """
 
 
@@ -122,7 +133,7 @@ class Slots:
         (self.folder / "count").write_text(text)
 
     def start(self, argv, **options):
-        process = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True, **options)
+        process = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True, **options)
         self.started.append(process)
         return process
 
@@ -137,6 +148,13 @@ class Slots:
 
     def notes(self):
         return sorted((line.split() for line in self.log.read_text().splitlines()), key=lambda note: float(note[1])) if self.log.exists() else []
+
+    def kept_waiting(self, check):
+        """Whether CHECK, once it stands in the queue for a slot, starts no runner and does not end for 3 s."""
+        def ticket():
+            queue = self.folder / "queue"
+            return queue.is_dir() and any(f"-{check.pid}-" in name and not name.startswith(".") for name in os.listdir(queue))
+        return self.wait(lambda: ticket() or check.poll() is not None, WAIT) and not self.wait(lambda: self.notes() or check.poll() is not None, 3)
 
     def wait(self, holds, seconds):
         until = time.monotonic() + seconds
@@ -153,7 +171,20 @@ class Slots:
                     os.killpg(process.pid, signal.SIGKILL)
                 except (ProcessLookupError, PermissionError):  # macOS refuses the signal to a group that is ending
                     pass
+                process.communicate()
+                self.wait(lambda: not alive(process.pid), WAIT)  # so nothing writes into the folder about to go
             process.communicate()
+
+
+def alive(group):
+    """Whether a process of GROUP is left."""
+    try:
+        os.killpg(group, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:  # as in `close`
+        pass
+    return True
 
 
 def most_at_once(notes):
@@ -174,28 +205,37 @@ def busy(slots):
     told = f"import os\nopen({str(names)!r}, 'a').write(' '.join(sorted({{'CHECK_RUNNER', 'MACHINE_HELD'}} & set(os.environ))) + '\\n')\n"
     for name, held in (("landing", {"MACHINE_HELD": "1"}), ("hand", {})):
         slots.log.unlink(missing_ok=True)
-        root = slots.root(name, [told + RUNNER.replace("0.5", "2") % str(slots.log)] * 3)
-        out = slots.start([sys.executable, str(CHECK), str(root)], env={**{key: value for key, value in os.environ.items() if key != "MACHINE_HELD"}, "CLAUDE_CONFIG_DIR": str(slots.config), "PYTHONPATH": str(site), **held}).communicate(timeout=60)
+        # two at a time is seen by a runner that waits for a second to start, one at a time by none starting beside one for 2 s
+        gate = f"until = time.time() + {WAIT}\nwhile open({str(slots.log)!r}).read().count('s') < 2 and time.time() < until:\n    time.sleep(0.05)" if held else "time.sleep(2)"
+        root = slots.root(name, [told + (RUNNER % str(slots.log)).replace("time.sleep(0.5)", gate)] * 3)
+        out = slots.start([sys.executable, str(CHECK), str(root)], env={**{key: value for key, value in os.environ.items() if key != "MACHINE_HELD"}, "CLAUDE_CONFIG_DIR": str(slots.config), "PYTHONPATH": str(site), **held}).communicate(timeout=WAIT)
         seen.append((most_at_once(slots.notes()), len(slots.notes()), out))
     said = names.read_text().splitlines()
     return [one[:2] for one in seen] == [(2, 6), (1, 6)] and said == ["CHECK_RUNNER"] * 6, (seen, said)
 
 
 def blocked_until_freed(slots, name, held):
-    """(whether a check starts no runner while slots 0 to HELD - 1 are held, and runs it within 5 s of the last holder being killed; what was seen)."""
+    """(whether a check starts no runner while slots 0 to HELD - 1 are held, and runs it once the last holder is killed, at most 5 s after a check started then with a slot free runs its own; what was seen)."""
     return blocked_until_freed_by(slots, name, [slots.hold(number) for number in range(held)])
 
 
 def blocked_until_freed_by(slots, name, holders):
     """As `blocked_until_freed`, for the HOLDERS started."""
     slots.log.unlink(missing_ok=True)
-    check = slots.check(slots.root(name, [RUNNER % str(slots.log)]))
-    if slots.wait(lambda: slots.notes() or check.poll() is not None, 3):
+    beside = slots.work / f"beside-{name}.log"
+    check, free = slots.check(slots.root(name, [RUNNER % str(slots.log)])), slots.root(f"beside-{name}", [RUNNER % str(beside)])
+    if not slots.kept_waiting(check):
         return False, f"a runner started, or the check ended, with {len(holders)} files held"
     holders[-1].kill()
-    if not slots.wait(slots.notes, 5):
-        return False, "no runner within 5 s of a slot being freed"
-    out = check.communicate(timeout=30)[0]
+    holders[-1].wait()
+    # it has all of a check's work before its runner to do, and the one that waited none, so the machine's load slows it the more
+    slots.check(free, {"CLAUDE_CONFIG_DIR": str(slots.work / f"free-{name}")}).communicate(timeout=WAIT)
+    if not slots.wait(slots.notes, WAIT):
+        return False, "no runner once a slot was freed"
+    late = float(slots.notes()[0][1]) - float(beside.read_text().split()[1])
+    if late > 5:
+        return False, f"the runner started {late:.0f} s after that of a check started once the slot was freed"
+    out = check.communicate(timeout=WAIT)[0]
     for holder in holders:
         holder.kill()
     return "1 fixture runners passed" in out, out
@@ -213,10 +253,10 @@ def options(slots):
     subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
     holder = slots.hold(0)
     check = slots.check(root)
-    if slots.wait(lambda: slots.notes() or check.poll() is not None, 3):
+    if not slots.kept_waiting(check):
         return False, "the replay ran, or the check ended, with the slot held"
     holder.kill()
-    out = check.communicate(timeout=30)[0]
+    out = check.communicate(timeout=WAIT)[0]
     return len(slots.notes()) == 2 and "option x \ufffd" in out, out
 
 
@@ -233,7 +273,7 @@ def skipped(slots):
     subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
     slots.hold(0)
     check = slots.start([sys.executable, str(CHECK), "--skip-fixtures", str(root)], env={**os.environ, "CLAUDE_CONFIG_DIR": str(slots.config)})
-    out = check.communicate(timeout=20)[0]
+    out = check.communicate(timeout=WAIT)[0]
     return "0 fixture runners passed" in out and not slots.notes(), out
 
 
@@ -247,17 +287,17 @@ def calls(slots):
     subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
     holder = slots.hold(0)
     check = slots.check(root)
-    if slots.wait(lambda: slots.notes() or check.poll() is not None, 3):
+    if not slots.kept_waiting(check):
         return False, "a call ran, or the check ended, with the slot held"
     holder.kill()
-    out = check.communicate(timeout=30)[0]
+    out = check.communicate(timeout=WAIT)[0]
     return "2 fixture runners passed" in out and len(slots.notes()) == 4, out
 
 
 def crowded(slots):
     slots.count("1")
     (slots.work / "sitecustomize.py").write_text(IDLE)
-    out = slots.check(slots.root("root", [RUNNER % str(slots.log)] * 3), {"PYTHONPATH": str(slots.work)}).communicate(timeout=40)[0]
+    out = slots.check(slots.root("root", [RUNNER % str(slots.log)] * 3), {"PYTHONPATH": str(slots.work)}).communicate(timeout=WAIT)[0]
     kinds = "".join(kind for kind, _ in slots.notes())
     return "3 fixture runners passed" in out and kinds == "se" * 3, (kinds, out)
 
@@ -272,7 +312,7 @@ def longest(slots):
     site.mkdir()
     (site / "sitecustomize.py").write_text(IDLE)
     environment = {**{key: value for key, value in os.environ.items() if key != "MACHINE_HELD"}, "CLAUDE_CONFIG_DIR": str(slots.config), "PYTHONPATH": str(site)}
-    slots.start([sys.executable, str(CHECK), str(root)], env=environment).communicate(timeout=60)
+    slots.start([sys.executable, str(CHECK), str(root)], env=environment).communicate(timeout=WAIT)
     kept = {name: root / ".git" / "check-repository-passes" / "seconds" / hashlib.sha256(f"plugin/fixtures/replay-{number}.py".encode()).hexdigest()[:32] for number, name in enumerate(names)}
     took = [float(path.read_text()) for path in kept.values()]
     for name, seconds in zip(names, (3, 8, 1, None, 6, 2, 7, 5)):
@@ -280,7 +320,7 @@ def longest(slots):
     orders = []
     for held in ({}, {"MACHINE_HELD": "1"}):
         said.unlink()
-        slots.start([sys.executable, str(CHECK), "--fresh", str(root)], env={**environment, **held}).communicate(timeout=60)
+        slots.start([sys.executable, str(CHECK), "--fresh", str(root)], env={**environment, **held}).communicate(timeout=WAIT)
         orders.append(said.read_text())
         kept["d"].unlink()
         for name, seconds in zip(names, (3, 8, 1, None, 6, 2, 7, 5)):
@@ -294,14 +334,14 @@ def deep(slots):
     root = slots.root("inner", [RUNNER % str(slots.log)])
     for name in ("middle", "outer"):
         root = slots.root(name, [NESTED % (str(CHECK), str(root), str(slots.config))])
-    out = slots.check(root).communicate(timeout=45)[0]
+    out = slots.check(root).communicate(timeout=WAIT)[0]
     return "1 fixture runners passed" in out and len(slots.notes()) == 2, out
 
 
 def one_at_a_time(slots, checks, environment={}):
     """(whether the runners of CHECKS checks started at once all pass, no two running at one moment; what was seen)."""
     started = [slots.check(slots.root(f"root-{number}", [RUNNER % str(slots.log)]), environment) for number in range(checks)]
-    said = [check.communicate(timeout=50)[0] for check in started]
+    said = [check.communicate(timeout=WAIT)[0] for check in started]
     kinds = "".join(kind for kind, _ in slots.notes())
     return all("1 fixture runners passed" in out for out in said) and kinds == "se" * checks, (kinds, said)
 
@@ -332,7 +372,7 @@ def waiting(slots):
     check = slots.check(slots.root("root", [RUNNER % str(slots.log)]), {"PATH": f"{stand_ins}{os.pathsep}{os.environ['PATH']}", "PYTHONPATH": str(stand_ins), "LOCKS": str(locks)},
                         preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_NOFILE, (40, 40)))
     # the 6 s count from the check's first lock, since a loaded machine may take seconds to start it
-    if not slots.wait(locks.exists, 60) or slots.wait(lambda: slots.notes() or check.poll() is not None, 6):
+    if not slots.wait(locks.exists, WAIT) or slots.wait(lambda: slots.notes() or check.poll() is not None, 6):
         return False, "the check took no lock, or a runner started, or the check ended, while every slot was held"
     taken, calls = len(locks.read_text()), len(listed.read_text().splitlines())
     return 0 < taken < 300 and calls == 1, (taken, calls)
@@ -342,16 +382,16 @@ def turn(slots):
     slots.count("1")
     long_log, short_log, queued = slots.work / "long.log", slots.work / "short.log", slots.work / "queued"
     # the first runner keeps the slot until the short check stands in the queue, however slowly a loaded machine starts that check
-    gated = (RUNNER % str(long_log)).replace('note("s")\n', f'note("s")\nimport os\nuntil = time.time() + 90\nwhile time.time() < until and not os.path.exists({str(queued)!r}):\n    time.sleep(0.05)\n')
+    gated = (RUNNER % str(long_log)).replace('note("s")\n', f'note("s")\nimport os\nuntil = time.time() + {WAIT}\nwhile time.time() < until and not os.path.exists({str(queued)!r}):\n    time.sleep(0.05)\n')
     (slots.work / "sitecustomize.py").write_text(IDLE)
     long = slots.check(slots.root("long", [gated] * 8), {"PYTHONPATH": str(slots.work)})
-    if not slots.wait(long_log.exists, 20):
+    if not slots.wait(long_log.exists, WAIT):
         return False, "the long check never started"
     short = slots.check(slots.root("short", [RUNNER % str(short_log)]))
-    if not slots.wait(lambda: any(f"-{short.pid}-" in ticket and not ticket.startswith(".") for ticket in os.listdir(slots.folder / "queue")), 40):
+    if not slots.wait(lambda: any(f"-{short.pid}-" in ticket and not ticket.startswith(".") for ticket in os.listdir(slots.folder / "queue")), WAIT):
         return False, "the short check took no ticket"
     queued.touch()
-    said = short.communicate(timeout=40)[0], long.communicate(timeout=40)[0]
+    said = short.communicate(timeout=WAIT)[0], long.communicate(timeout=WAIT)[0]
     moment = float(short_log.read_text().split()[1])
     before = sum(line.startswith("s") and float(line.split()[1]) < moment for line in long_log.read_text().splitlines())
     return "1 fixture runners passed" in said[0] and "8 fixture runners passed" in said[1] and before < 4, (before, said)
@@ -367,10 +407,10 @@ def ordered(slots):
     for name in ("a", "b", "c"):
         logs.append(slots.work / f"{name}.log")
         checks.append(slots.check(slots.root(name, [RUNNER % str(logs[-1])])))
-        if not slots.wait(lambda: sum(not ticket.startswith(".") for ticket in os.listdir(draft.parent)) >= len(checks), 10):
+        if not slots.wait(lambda: sum(not ticket.startswith(".") for ticket in os.listdir(draft.parent)) >= len(checks), WAIT):
             return False, f"check {name} took no ticket"
     holder.kill()
-    said = [check.communicate(timeout=40)[0] for check in checks]
+    said = [check.communicate(timeout=WAIT)[0] for check in checks]
     starts = [float(log.read_text().split()[1]) if log.exists() else float("inf") for log in logs]
     return all("1 fixture runners passed" in out for out in said) and starts == sorted(starts) and draft.exists(), (starts, draft.exists(), said)
 
@@ -378,7 +418,7 @@ def ordered(slots):
 def siblings(slots):
     slots.count("1")
     inner = [str(slots.root(f"inner-{number}", [RUNNER.replace("0.5", "1.5") % str(slots.log)])) for number in range(2)]
-    out = slots.check(slots.root("outer", [SIBLINGS % (str(CHECK), str(slots.config), inner)])).communicate(timeout=50)[0]
+    out = slots.check(slots.root("outer", [SIBLINGS % (str(CHECK), str(slots.config), inner)])).communicate(timeout=WAIT)[0]
     kinds = "".join(kind for kind, _ in slots.notes())
     return "1 fixture runners passed" in out and kinds == "sese", (kinds, out)
 
@@ -390,18 +430,18 @@ def stale(slots):
     data.write_text("bad\n")
     holder = slots.hold(0)
     check = slots.check(root)
-    if slots.wait(lambda: check.poll() is not None, 3):
+    if not slots.kept_waiting(check):
         return False, "the check ended while the slot was held"
     data.write_text("good\n")
     holder.kill()
-    first = check.communicate(timeout=30)[0]
+    first = check.communicate(timeout=WAIT)[0]
     data.write_text("bad\n")
-    second = slots.check(root).communicate(timeout=30)[0]
+    second = slots.check(root).communicate(timeout=WAIT)[0]
     return "1 fixture runners passed (0 replayed)" in first and "0 fixture runners passed (0 replayed)" in second, (first, second)
 
 
 def bytes_replaced(slots):
-    out = slots.check(slots.root("root", ["import sys\nsys.stdout.buffer.write(b'bad \\xff byte\\n')\nsys.exit(1)\n"])).communicate(timeout=30)[0]
+    out = slots.check(slots.root("root", ["import sys\nsys.stdout.buffer.write(b'bad \\xff byte\\n')\nsys.exit(1)\n"])).communicate(timeout=WAIT)[0]
     return "bad \ufffd byte" in out, out
 
 
@@ -418,8 +458,31 @@ def default(slots):
 def nested(slots):
     slots.count("1")
     inner = slots.root("inner", [RUNNER % str(slots.log)])
-    out = slots.check(slots.root("outer", [NESTED % (str(CHECK), str(inner), str(slots.config))])).communicate(timeout=45)[0]
+    out = slots.check(slots.root("outer", [NESTED % (str(CHECK), str(inner), str(slots.config))])).communicate(timeout=WAIT)[0]
     return "1 fixture runners passed" in out and len(slots.notes()) == 2, out
+
+
+def at_work(slots):
+    slots.count("3")
+    (slots.work / "sitecustomize.py").write_text(IDLE)
+    child = slots.work / "child"
+    hang = "import time\nwhile True:\n    time.sleep(0.05)\n"
+    below = "import subprocess, sys\nsubprocess.run([sys.executable, '-c', {!r}])\n".format  # so that what works or hangs stands two levels below the runner
+    works = f"import subprocess, sys, time\nuntil = time.monotonic() + {2 * LIMIT}\nwhile time.monotonic() < until:\n    subprocess.run(['sleep', '0.3'])\n"
+    waits = f"import subprocess, sys\nchild = subprocess.Popen([sys.executable, '-c', {hang!r}])\nopen({str(child)!r}, 'w').write(str(child.pid))\nchild.wait()\n"
+    root = slots.root("root", [below(works), hang, below(waits)])
+    out = slots.start([sys.executable, "-c", LIMITED, str(CHECK), str(root)], env={**os.environ, "CLAUDE_CONFIG_DIR": str(slots.config), "PYTHONPATH": str(slots.work)}).communicate(timeout=WAIT)[0]
+
+    def gone():
+        try:
+            os.kill(int(child.read_text()), 0)
+        except ProcessLookupError:
+            return True
+        return False
+    if not (went := slots.wait(gone, 60)):
+        os.kill(int(child.read_text()), signal.SIGKILL)
+    ended = [f"fixture plugin/fixtures/replay-{number}.py: ended after {LIMIT} s" in out for number in range(3)]
+    return ended == [False, True, True] and "1 fixture runners passed" in out and went, (f"the hung child is gone: {went}", out)
 
 
 def unwritable(slots):
@@ -431,14 +494,14 @@ def unwritable(slots):
             slots.folder.unlink()
             slots.folder.mkdir(mode=0o500)
         slots.log.unlink(missing_ok=True)
-        out = slots.check(slots.root(name, [RUNNER % str(slots.log)])).communicate(timeout=30)[0]
+        out = slots.check(slots.root(name, [RUNNER % str(slots.log)])).communicate(timeout=WAIT)[0]
         seen.append(("1 fixture runners passed" in out and len(slots.notes()) == 2, out))
     slots.folder.chmod(0o700)
     return all(holds for holds, _ in seen), seen
 
 
 CASES_AT_ONCE = 4  # more cases at once on a loaded machine start a check too late for the waits a case times
-CASES = {"whole": whole, "together": together, "fresh": fresh, "small": small, "waiting": waiting, "bytes": bytes_replaced, "options": options, "skipped": skipped, "calls": calls, "crowded": crowded, "longest": longest, "busy": busy, "deep": deep, "queued": queued, "turn": turn, "ordered": ordered, "siblings": siblings, "stale": stale, "default": default, "nested": nested, "unwritable": unwritable}
+CASES = {"whole": whole, "together": together, "fresh": fresh, "small": small, "waiting": waiting, "bytes": bytes_replaced, "options": options, "skipped": skipped, "calls": calls, "crowded": crowded, "longest": longest, "busy": busy, "deep": deep, "queued": queued, "turn": turn, "ordered": ordered, "siblings": siblings, "stale": stale, "default": default, "nested": nested, "at-work": at_work, "unwritable": unwritable}
 
 
 def main(args):
@@ -456,6 +519,7 @@ def main(args):
             failed += [] if done.returncode == 0 else [name]
     for name in args[1::2]:
         with tempfile.TemporaryDirectory() as work:
+            os.environ["TMPDIR"] = work  # so what a killed check leaves goes with it
             slots = Slots(pathlib.Path(work).resolve())
             try:
                 holds, seen = CASES[name](slots) if name in CASES else (False, "no case of this name")

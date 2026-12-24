@@ -147,7 +147,7 @@ def main(args):
 
     with tempfile.TemporaryDirectory() as scratch:
         work, log = pathlib.Path(scratch, "root"), pathlib.Path(scratch, "runs.log")
-        environment = {**os.environ, "RUNNERS_LOG": str(log), "HOME": scratch}
+        environment = {**os.environ, "RUNNERS_LOG": str(log), "HOME": scratch, "TMPDIR": scratch}  # each probe leaves a temporary folder of its own
         environment.pop("PYTHONPATH", None)
         for name, body in RUNNERS.items():
             path = work / "alpha" / "fixtures" / f"replay-{name}.py"

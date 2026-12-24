@@ -267,8 +267,8 @@ class Uneven:
 
     def worked(self, shares, since=240):
         for name, percent in shares.items():
-            # in rounds of 20 minutes, so any span of hours holds the same share
-            self.write(name, [record for start in range(since, 0, -20) for record in turn(start, start - 20 * percent / 100)])
+            # in rounds of 20 minutes, an hour ahead of now too, so any span of hours holds the same share however late a heartbeat reads it
+            self.write(name, [record for start in range(since, -60, -20) for record in turn(start, start - 20 * percent / 100)])
 
     def file(self, title, holder=None, body="Do it.\n", parent=None):
         return self.sandbox.task(title, *(("--parent", parent) if parent else ("--scope", "w")), holders=holder, body=body, pane=self.panes["w-manager"])
@@ -327,8 +327,8 @@ def uneven_case(work, cases):
     team.worked({name: 45 for name in names})
     with team.heartbeat("even") as live:
         uneven_lines(live)
-        # own-tasks not after all-free: a poll between two writes would see flow-worker busy and the others still free
-        for label, shares in (("even", {name: 45 for name in names}), ("own-tasks", {**{name: 45 for name in names}, "flow-worker": 80, "own-worker": 5}), ("all-busy", {name: 80 for name in names}), ("all-free", {name: 10 for name in names})):
+        # a poll between two writes sees some workers as before and some as after, so no two neighbours here may hold a busy worker and a free one between them
+        for label, shares in (("even", {name: 45 for name in names}), ("own-tasks", {**{name: 45 for name in names}, "flow-worker": 80, "own-worker": 5}), ("all-busy", {name: 80 for name in names}), ("even-again", {name: 45 for name in names}), ("all-free", {name: 10 for name in names})):
             team.worked(shares)
             even[label] = uneven_lines(live)
         team.worked({name: 45 for name in names})

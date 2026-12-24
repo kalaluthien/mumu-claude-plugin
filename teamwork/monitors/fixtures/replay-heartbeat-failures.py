@@ -263,16 +263,16 @@ def session_killed(work, cases):
     polled, beat = lists() >= 4, int(pid.read_text())
     os.kill(claude.pid, signal.SIGKILL)
     claude.wait()
-    end = time.monotonic() + 10
+    end = time.monotonic() + 120
     while shell.send(beat, 0) and time.monotonic() < end:
         time.sleep(0.05)
     stayed = shell.send(beat, signal.SIGKILL)
-    cases.step("session-killed", polled and not stayed, f"polled before the kill: {polled}; still running 10 s after it: {stayed}")
+    cases.step("session-killed", polled and not stayed, f"polled before the kill: {polled}; still running 120 s after it: {stayed}")
     if shutil.which("sandbox-exec"):
         began = lists()
         wall = '(version 1)(allow default)(deny signal)(allow process-exec (with no-sandbox) (literal "/bin/ps"))'
         barred = shlex.join(["sandbox-exec", "-p", wall, sys.executable, str(replay_probe.MONITOR), "--polls", "3"])
-        subprocess.run([str(work / "stand-in" / "claude"), "-c", f"{barred}; true"], cwd=sandbox.repository, timeout=60,
+        subprocess.run([str(work / "stand-in" / "claude"), "-c", f"{barred}; true"], cwd=sandbox.repository, timeout=120,
                        env={**sandbox.environment, "HERDR_PANE_ID": "w1:p1", "TEAMWORK_MONITOR_POLL": "0.1"}, stdout=subprocess.DEVNULL)
         cases.step("session-unsignalled", lists() - began >= 3, f"{lists() - began} lists in 3 polls")
 

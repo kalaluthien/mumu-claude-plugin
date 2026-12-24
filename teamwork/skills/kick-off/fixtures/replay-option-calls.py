@@ -67,7 +67,7 @@ def build_sandbox(root, work):
     sandbox = replay_probe.Sandbox(work)
     for name, text in (("body", "A body.\n"), ("diff", "--- a\n+++ b\n@@ -1 +1 @@\n-A\n+B\n"), ("file", "x\n"), ("history", "{}\n"), ("empty", '{"history": [], "tasks": []}\n'), ("list", "[1]\n"), ("columns", "x\ny\n"), ("nothing", ""), ("nobody", "[]\n"), ("repos", '{"o/r": []}\n')):
         replay_probe.write_text(sandbox.repository, name, text)
-    seeded = sandbox.python(root / PLUGIN / "skills/kick-off/scripts/use-board.py", "file", "--title", "Seed the board", "--body", "body", timeout=30)
+    seeded = sandbox.python(root / PLUGIN / "skills/kick-off/scripts/use-board.py", "file", "--title", "Seed the board", "--body", "body")
     if seeded.returncode:
         sys.exit(f"replay-option-calls: the throwaway board did not start: {seeded.stderr.strip()}")
     return sandbox
@@ -168,13 +168,13 @@ def replay_named(root):
         sandbox = build_sandbox(root, work)
         (sandbox.repository / "binary").write_bytes(b"\xff")
         sandbox.herdr([replay_probe.agent("probe-codex", 2)])  # a live receiver `use-session.py tell` takes, so it reaches the text file
-        answers = [(path, words, expected, word, sandbox.python(root / PLUGIN / path, *words, timeout=30)) for expected, calls in ((2, NAMED), (1, ENDED)) for path, words, word in calls]
-        taken = [(path, words, sandbox.python(root / PLUGIN / path, *words, timeout=30)) for path, words in TAKEN]
-        read = [(path, words, word, sandbox.python(root / PLUGIN / path, *words, timeout=30)) for path, words, word in READ]
-        sandbox.python(root / PLUGIN / "skills/kick-off/scripts/use-board.py", "decide", "1", "--decision", "a worker takes this", "--tier", "mid: probe.py and its check are named here", claude=["--name", "a-manager"], timeout=30)
+        answers = [(path, words, expected, word, sandbox.python(root / PLUGIN / path, *words)) for expected, calls in ((2, NAMED), (1, ENDED)) for path, words, word in calls]
+        taken = [(path, words, sandbox.python(root / PLUGIN / path, *words)) for path, words in TAKEN]
+        read = [(path, words, word, sandbox.python(root / PLUGIN / path, *words)) for path, words, word in READ]
+        sandbox.python(root / PLUGIN / "skills/kick-off/scripts/use-board.py", "decide", "1", "--decision", "a worker takes this", "--tier", "mid: probe.py and its check are named here", claude=["--name", "a-manager"])
         for name, args, model, effort, *launched in STARTS:
             before = len(sandbox.herdr_calls())
-            started = sandbox.python(root / PLUGIN / "skills/kick-off/scripts/use-session.py", "start", name, sandbox.worktree(name) if args.startswith("worker ") else ".", args, "--model", model, "--effort", effort, timeout=30)
+            started = sandbox.python(root / PLUGIN / "skills/kick-off/scripts/use-session.py", "start", name, sandbox.worktree(name) if args.startswith("worker ") else ".", args, "--model", model, "--effort", effort)
             calls = " ".join(str(call) for call in sandbox.herdr_calls()[before:])
             told = f"a manager runs at {', '.join(policy.MANAGER)}" in started.stderr
             if started.returncode or told != ([model, effort] != launched) or not all(re.search(rf"--{flag}\W+{value}\b", calls) for flag, value in zip(("model", "effort"), launched)):
@@ -200,7 +200,7 @@ def replay_failures(root):
         # a bare call of a script that acts on a repository
         needing = ("hooks/route-event.py",)
         runs += [(path, ["wait"], "bare", None) for path in needing]
-        answers = [(path, said, text, sandbox.python(root / PLUGIN / path, *words, cwd=outside, timeout=30, **({} if text is None else {"input": text}))) for path, words, said, text in runs]
+        answers = [(path, said, text, sandbox.python(root / PLUGIN / path, *words, cwd=outside, **({} if text is None else {"input": text}))) for path, words, said, text in runs]
     return [f"option {PLUGIN}/{path}: {said} outside a repository gave exit {answered.returncode}, {answered.stderr[-200:]!r}" for path, said, text, answered in answers
             if answered.returncode is None or "Traceback" in answered.stderr or (text is not None and not answered.returncode)
             or (said == "bare" and path in needing and (answered.returncode != 1 or "git repository" not in answered.stderr))
@@ -215,8 +215,8 @@ def replay_call(root, path, words):
         for call in calls_with_option(words):
             before = snapshot(sandbox)
             called += 1
-            answered = sandbox.python(root / PLUGIN / path, *call, timeout=30)
-            answer = ("no answer in 30 s" if answered.returncode is None
+            answered = sandbox.python(root / PLUGIN / path, *call)
+            answer = ("no answer in 120 s" if answered.returncode is None
                       else f"exit {answered.returncode}, stdout {answered.stdout[:60]!r}" if wrong_answer(call, answered)
                       else "a change to the folder, refs or herdr calls" if snapshot(sandbox) != before else "")
             if answer:

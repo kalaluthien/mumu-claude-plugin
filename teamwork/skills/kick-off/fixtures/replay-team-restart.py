@@ -459,7 +459,7 @@ def bare(box):
             set_state(box, *agents)
             done, seen = restore(box, *argv)
             results.append((not done.starts and not typed(box) and "bare a-worker: " in done.stdout and words in done.stdout, seen))
-    with running_as(box, "a-worker"), subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], env={**os.environ, "CLAUDE_CODE_SESSION_ID": ID["a-worker"]}) as work:
+    with running_as(box, "a-worker"), subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()"], stdin=subprocess.PIPE, env={**os.environ, "CLAUDE_CODE_SESSION_ID": ID["a-worker"]}) as work:
         set_state(box, manager, worker)
         done, seen = restore(box, "a-worker")
         work.kill()
