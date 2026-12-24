@@ -43,6 +43,8 @@ usage: replay-local-landing.py [--case <name>]   (no argument: every one in turn
   another base, another worker, a merge under way or about to take its ticket, a landed change whose record says open, and a merged one are refused; its branch is filed into another base, and an abandoned one's branch is filed anew
 - text-approval: a head approved before its text changed neither merges nor carries its approval, whatever the fix changed, a verdict lands on the newest text alone, by its number, and one
   kept before texts were numbered counts for the first
+- verdict-gaps: the lines of `verdict --gaps <file>` give the verdict by their classes and `read` prints them, after a rebase, a new text and a carried approval too, until the next judge's verdict; a file with a line of no class or no line, or beside a class,
+  exits 2 keeping nothing, and a verdict from before gaps were kept reads with none
 - draft: an approved change is refused while the second of two tasks its title cites, or the one its body cites, has an open question to the owner, naming it, after a manager's answer too, and lands once the owner's decision answers it, a question to the manager still open
 - pull-request: on a repository landing by GitHub, `verdict --since <sha> --change <n>`, `<n>` a pull request the `gh` stand-in knows, prints `merge` after a document fix
   and `judge again` after a code fix, and `verdict <class> --change <n> --head <sha> --base <sha>` prints its verdict, keeping no record, while a number neither names exits 1"""
@@ -1020,7 +1022,51 @@ def case_text_approval(work):
     return 0
 
 
-CASES = {"new-text": case_new_text, "text-approval": case_text_approval, "version-line": case_version_line, "version-trees": case_version_trees, "draft": case_draft, "release": case_release, "hook-timeout": case_hook_timeout, "finder": case_finder, "fix-count": case_fix_count, "pushes": case_pushes, "heard": case_heard, "race": case_race, "push-refused": case_push_refused, "no-gh": case_no_gh, "no-origin": case_no_origin, "swap-retired": case_swap_retired, "rebased": case_rebased, "merged-base": case_merged_base,
+def case_verdict_gaps(work):
+    """The gaps a judge names stay on the change for the next judge."""
+    sandbox = setup(work)
+    tree, _ = worker(sandbox)
+    first = sandbox.change(1)
+    del first["verdicts"][0]["gaps"]  # as a verdict was kept before gaps were
+    sandbox.put_change(1, first)
+
+    def shown():
+        said = script(sandbox, LANDING, "read", "1", cwd=tree, check=True).stdout.splitlines()
+        return [line for line in said[:said.index("")] if line.startswith(("gaps", "- "))]
+
+    def told(text, *more):
+        return judge(sandbox, tree, "1", *more, "--gaps", replay_probe.write_text(sandbox.work, "gaps.md", text), check=False)
+    if shown():
+        return replay_probe.fail(f"an old verdict read with gaps: {shown()}")
+    for text, more in (("form: a\nno class here\n", ()), ("a broken form: b\n", ()), ("otherwise: c\n", ()), ("\n", ()), ("form: a\n", ("form",))):
+        if (run := told(text, *more)).returncode != 2 or run.stdout or sandbox.change(1) != first:
+            return replay_probe.fail(f"the gaps {text!r} beside {more} exited {run.returncode}: {run.stdout}{run.stderr}")
+    lines = ["form, criterion 1: `a` isn't \"b\" | $c", "code-fault: 둘째 틈"]
+    run, head = told(f"- {lines[0].replace('form', '`form`', 1)}\n\n2. **{lines[1].replace(':', '**:')}\n"), rev(sandbox, tree, "HEAD")
+    want = [f"gaps the last judge listed, at {head}:", *(f"- {line}" for line in lines)]
+    if run.returncode or not run.stdout.startswith("fix\n") or shown() != want:
+        return replay_probe.fail(f"two gaps exited {run.returncode}, printing {run.stdout}{run.stderr}; `read` shows {shown()}")
+    commit_in(sandbox, sandbox.repository, "c.txt", "base\n", "the base moves")
+    sandbox.git("rebase", "-q", "main", cwd=tree)
+    retell(sandbox, tree, "True title", "True claim.\n")
+    if rev(sandbox, tree, "HEAD") == head or shown() != want:
+        return replay_probe.fail(f"after a rebase and a new text `read` shows {shown()}")
+    run, head = told("document: a wrong path\n", "--text", "2"), rev(sandbox, tree, "HEAD")
+    want = [f"gaps the last judge listed, at {head}:", "- document: a wrong path"]
+    commit_in(sandbox, tree, "note.md", "note\n", "note")
+    carried = script(sandbox, LANDING, "verdict", "--since", head, "--change", "1", cwd=tree)
+    if not run.stdout.startswith("approve\n") or not carried.stdout.startswith("merge\n") or shown() != want:
+        return replay_probe.fail(f"a listed gap printed {run.stdout}{run.stderr}, its carry {carried.stdout}{carried.stderr}; `read` shows {shown()}")
+    judge(sandbox, tree, "1", "form", "--text", "2")
+    if shown()[1:] != ["- form"]:
+        return replay_probe.fail(f"after a bare class `read` shows {shown()}")
+    judge(sandbox, tree, "1", "--text", "2")
+    if shown():
+        return replay_probe.fail(f"after a verdict with no gap `read` shows {shown()}")
+    return 0
+
+
+CASES = {"verdict-gaps": case_verdict_gaps, "new-text": case_new_text, "text-approval": case_text_approval, "version-line": case_version_line, "version-trees": case_version_trees, "draft": case_draft, "release": case_release, "hook-timeout": case_hook_timeout, "finder": case_finder, "fix-count": case_fix_count, "pushes": case_pushes, "heard": case_heard, "race": case_race, "push-refused": case_push_refused, "no-gh": case_no_gh, "no-origin": case_no_origin, "swap-retired": case_swap_retired, "rebased": case_rebased, "merged-base": case_merged_base,
          "dirty-base": case_dirty_base, "owned-branches": case_owned_branches,
          "moved-base-breaks": case_moved_base_breaks, "closed": case_closed, "gathered": case_gathered, "strategy": case_strategy, "approved": case_approved, "pull-request": case_pull_request, "old-record": case_old_record}
 

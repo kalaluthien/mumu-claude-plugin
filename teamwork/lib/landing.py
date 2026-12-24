@@ -404,8 +404,8 @@ def check_held(number, entry, sha):
         raise LookupError(f"change {number}: {entry['base']} was moved back or rewritten since the verdict at {sha[:9]}, no longer holding {lost[:9]}; judge the tip")
 
 
-def verdict(number, said, read_at, base=None, since=None, text=1):
-    """Keeps SAID on change NUMBER at READ_AT, which must be its branch tip, read against BASE, the sha the base was at, with TEXT, the number of the text read;
+def verdict(number, said, read_at, base=None, since=None, text=1, gaps=()):
+    """Keeps SAID on change NUMBER at READ_AT, which must be its branch tip, read against BASE, the sha the base was at, with TEXT, the number of the text read, and GAPS, the judge's lines;
     or with SINCE, an approved head, the approval carried to the tip. The tip's sha; LookupError, nothing kept, naming why not."""
     said, entry = model.Verdict(said), opened(number)
     text = rules.text_number(entry) if since else text
@@ -427,7 +427,7 @@ def verdict(number, said, read_at, base=None, since=None, text=1):
             check_held(number, entry, kept)
         if rejected := rules.sent_back_after(entry, approved):
             raise LookupError(f"change {number}: a judge returned fix at {rejected} after approving {since}; judge the tip")
-    kept = {"sha": head, "verdict": said, "at": shell.stamp(), "forks": left or forks(f"refs/heads/{entry['base']}", head), "text": text}
+    kept = {"sha": head, "verdict": said, "at": shell.stamp(), "forks": left or forks(f"refs/heads/{entry['base']}", head), "text": text, **({} if since else {"gaps": list(gaps)})}
 
     def judged(now):
         if text != (now_at := rules.text_number(opened(number, now))):
@@ -1046,7 +1046,7 @@ def landed_head(number, entry, base, sha, head):
     """The commit a merge of the approved SHA squashes: HEAD, the tip, when it is SHA's change rebased, else SHA when the tip's later commits follow it."""
     if not rules.approved(entry, sha):
         raise LookupError(f"change {number}: {unapproved(entry, sha)}, and a worker merges only a head and a text a judge approved;"
-                          " the judge keeps its verdict by `use-landing.py verdict <class>... --change <n> --head <head> --base <base>`")
+                          " the judge keeps its verdict by `use-landing.py verdict [--gaps <file>] --change <n> --head <head> --base <base>`")
     check_held(number, entry, sha)
     made = replay(base, sha, head)
     if made is not None and made.returncode == 0 and made.stdout.split("\0")[0] == git("rev-parse", f"{head}^{{tree}}").stdout.strip():
