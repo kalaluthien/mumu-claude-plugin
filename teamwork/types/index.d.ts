@@ -1,8 +1,11 @@
-export type BoardLine = [text: string, kind: string][]
-export type BoardTask = { number: number; state: 'owner' | 'parked' | 'blocked' | 'held' | 'ready'; ancestors: number[]; parts: boolean; lines: BoardLine[] }
+export type BoardTask = {
+  number: number; title: string; group: 'owner' | 'working' | 'ready' | 'waiting' | 'parked'; asks: string[]; workers: [name: string, doing: string][]
+  parent: number | null; root: number; done: number; waits: [number: number, state: string][]
+}
+export type Board = { read: string; listed: boolean; tasks: BoardTask[] }
 
 declare module 'claude-code' {
   interface PluginState {
-    teamwork: { board: BoardTask[]; counts: BoardLine[]; folded: number[]; failure: string; loaded: boolean; folder: string; dismissed: boolean }
+    teamwork: { board: Shaped<Board>; failure: string; folder: string; dismissed: boolean; tab: 'inbox' | 'goals'; marks: Record<string, boolean> }
   }
 }

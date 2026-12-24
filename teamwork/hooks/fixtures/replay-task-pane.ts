@@ -1,19 +1,19 @@
 #!/usr/bin/env bun
-// Render a manager's task pane from the board in a nodes file at body widths 30, 40, 60, 88 and 120, through stand-ins for `claude-code` and the JSX
-// runtime, and check it line for line against `route-event.py rows` laid out for that width less the fold mark: each line fits the body, and each row shows
-// its mark, whole title and each worker's whole name, with what that worker does now, or `unassigned`. A press on a task
-// with parts folds them and no other away, and a second press brings them back; a read is planned after one that worked: `same`, else `differ: <the first difference>`, exit 1.
-// With `--styled`, once that holds, it prints instead each colored piece of the last draw, one per line, as `color:<name> <text>`.
+// Render a manager's task pane from the board in a nodes file at body widths 24 to 120, through stand-ins for `claude-code` and the JSX runtime and through
+// `route-event.py rows`: in each tab, all of it opened, each line fits the body and each open task stands with its whole title and each worker's whole name; no resize or
+// tab press reads the board, and a read is planned after one that worked: `same`, else `differ: <the first difference>`, exit 1.
+// With `--styled`, once that holds, it prints instead each colored piece of both tabs as first drawn, one per line, as `color:<name> <text>`.
 // With `--stale`, the lister's stated row shape is one higher than its own, as a lister newer than the pane module states it, and it prints the drawn lines.
-// A lister that exits non-zero, or runs past 20 s, ends the run, exit 1, since the pane would retry its read for good; so does one that lists no row to compare.
-// With no argument, it checks deep-task-nodes.json beside it, whose rows at 120 columns must also be the ones written here, and prints `PASS` when that is `same` (`ok known-rows`),
-// the same file drawn `--stale` shows the one line naming `/reload-plugins` and no row (`ok newer-lister`), a run on a failing lister fails each of those so (`ok failed-lister`), a hung lister is
-// ended with every process under it and one printing `[]` fails, even while a child it left holds its output open (`ok lister-gaps`), and no hook file
-// exports a function expression that takes `$`, else `FAIL <file or case>: <the failed run's error output, on one line>` for each, exit 1.
-// TEAMWORK_REPLAY_LISTER names a lister to run in place of `route-event.py rows`, as the broken ones are, which leaves their cases out.
-// usage: bun teamwork/hooks/fixtures/replay-task-pane.ts [<nodes-file> [--styled | --stale]]
+// With `--odd` in place of the file, it draws a small board per unhappy case, such as a gone worker, an unread session list or a read that moves a task under a press, and prints each miss.
+// A lister that exits non-zero, or runs past 20 s, ends the run, exit 1, since the pane would retry its read for good; so does one that lists no task.
+// With no argument, it checks deep-task-nodes.json beside it, whose text rows must be the ones written here, and prints `PASS` when all of these hold: that is `same` (`ok known-rows`),
+// the same file drawn `--stale` shows the one line naming `/reload-plugins` and no task (`ok newer-lister`), `--odd` misses nothing (`ok odd-boards`), a run on a failing lister fails the
+// known rows so (`ok failed-lister`), a hung lister is ended with every process under it and one printing `[]` fails, even while a child it left holds its output open (`ok lister-gaps`), and no
+// hook file exports a function expression that takes `$`, else `FAIL <file or case>: <the failed run's error output, on one line>` for each, exit 1.
+// TEAMWORK_REPLAY_LISTER names a lister to run in place of `route-event.py rows`, as the broken ones are, which leaves their cases and the odd boards out.
+// usage: bun teamwork/hooks/fixtures/replay-task-pane.ts [--odd | <nodes-file> [--styled | --stale]]
 import { drawPane, handlers, on, store } from './stand-in-modules.ts'
-import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 
 const standIn = process.env.TEAMWORK_REPLAY_LISTER
@@ -26,83 +26,91 @@ const BOUNDED = 'my $limit = shift; my $child = fork // die; if (!$child) { exec
 const SECONDS = 20  // a lister's call takes a few seconds at most
 
 // a run of this replay, its cause being its error output, else the last line printed, on one line
-const replay = (args: string[], env: Record<string, string> = {}, timeout?: number) => {
-  const run = Bun.spawnSync(['bun', import.meta.path, ...args], { env: { ...process.env, ...env }, timeout })
-  const out = run.stdout.toString().trim()
-  return { ok: run.exitCode === 0, out, cause: (run.stderr.toString().trim() || out.split('\n').pop()!).replace(/\s*\n\s*/g, ' ') }
+const replay = async (args: string[], env: Record<string, string> = {}, timeout?: number) => {
+  const run = Bun.spawn(['bun', import.meta.path, ...args], { env: { ...process.env, ...env }, timeout, stdout: 'pipe', stderr: 'pipe' })
+  const [said, failed] = await Promise.all([new Response(run.stdout).text(), new Response(run.stderr).text()])
+  await run.exited
+  const out = said.trim()
+  return { ok: run.exitCode === 0, out, cause: (failed.trim() || out.split('\n').pop()!).replace(/\s*\n\s*/g, ' ') }
 }
 
 if (process.argv.length === 2) {
   const failed: string[] = []
   const fail = (name: string, cause: string) => failed.push(`${name}: ${cause}`)
   // a child run fails on its exit, and on output other than the expected where one is given
-  const judge = (name: string, args: string[], expected?: (out: string) => boolean) => {
-    const run = replay(args)
+  const judge = async (name: string, args: string[], expected?: (out: string) => boolean) => {
+    const run = await replay(args)
     if (!run.ok || expected?.(run.out) === false) fail(name, run.cause)
     else console.log(`ok ${name}`)
   }
-  judge('known-rows', [`${import.meta.dir}/deep-task-nodes.json`, '--known'])
-  judge('newer-lister', [`${import.meta.dir}/deep-task-nodes.json`, '--stale'],
-    out => out === 'This pane is older than the board it reads: run /reload-plugins to draw it.')
-  if (!standIn) {
+  const judgeBroken = async () => {
     const broken = mkdtempSync(`${tmpdir()}/task-pane-broken-`)
     writeFileSync(`${broken}/lister`, '#!/bin/sh\necho boom >&2\nexit 3\n', { mode: 0o755 })
-    // the whole run carries each failed run's error on its `FAIL` line, of which the repository check shows the first 200 characters
-    const run = replay([], { TEAMWORK_REPLAY_LISTER: `${broken}/lister` })
-    const named = ['known-rows', 'newer-lister']
-      .every(name => run.out.split('\n').some(line => line.startsWith(`FAIL ${name}: error: `) && line.includes('rows probe --json --pane exited 3: boom')))
-    if (!run.ok && named) console.log('ok failed-lister')
-    else fail('failed-lister', run.out.replace(/\n/g, ' '))
     // a lister that hangs with a grandchild in a session of its own, and one that answers every call with nothing and leaves a child holding its output
     writeFileSync(`${broken}/hung`, `#!/bin/sh\n(perl -MPOSIX -e 'setsid; exec "sleep", "600"' &\necho $! > '${broken}/hung.pid'\nwait) &\nwait\n`, { mode: 0o755 })
     writeFileSync(`${broken}/empty`, `#!/bin/sh\nsleep 600 &\necho $! >> '${broken}/empty.pid'\necho '[]'\n`, { mode: 0o755 })
     const nodesFile = `${import.meta.dir}/deep-task-nodes.json`
-    const hung = replay([nodesFile], { TEAMWORK_REPLAY_LISTER: `${broken}/hung` }, 40000)
+    const [run, hung, empty] = await Promise.all([replay([], { TEAMWORK_REPLAY_LISTER: `${broken}/lister` }),
+      ...['hung', 'empty'].map(name => replay([nodesFile], { TEAMWORK_REPLAY_LISTER: `${broken}/${name}` }, 40000))])
+    // the whole run carries each failed run's error on its `FAIL` line, of which the repository check shows the first 200 characters
+    const named = ['known-rows', 'newer-lister']
+      .every(name => run.out.split('\n').some(line => line.startsWith(`FAIL ${name}: error: `) && line.includes('rows probe --json exited 3: boom')))
+    if (!run.ok && named) console.log('ok failed-lister')
+    else fail('failed-lister', run.out.replace(/\n/g, ' '))
     const ended = (pid: string) => { try { process.kill(Number(pid), 'SIGKILL'); return false } catch { return true } }
     const left = !ended(readFileSync(`${broken}/hung.pid`, 'utf8'))
-    const empty = replay([nodesFile], { TEAMWORK_REPLAY_LISTER: `${broken}/empty` }, 40000)
     readFileSync(`${broken}/empty.pid`, 'utf8').trim().split('\n').forEach(ended)
     rmSync(broken, { recursive: true, force: true })
     const gaps = [
-      ...(!hung.ok && hung.cause.includes('rows probe --json --pane exited 124: ran past 20 s') ? [] : [`a hung lister: ${hung.cause}`]),
+      ...(!hung.ok && hung.cause.includes('rows probe --json exited 124: ran past 20 s') ? [] : [`a hung lister: ${hung.cause}`]),
       ...(left ? ["a hung lister's child outlived the run"] : []),
-      ...(!empty.ok && empty.out === 'differ: width 30: the lister lists no row' ? [] : [`a lister printing []: ${empty.cause}`]),
+      ...(!empty.ok && empty.out === 'differ: the lister lists no task' ? [] : [`a lister printing []: ${empty.cause}`]),
     ]
     if (gaps.length) fail('lister-gaps', gaps.join('; '))
     else console.log('ok lister-gaps')
   }
+  const runs = [judge('known-rows', [`${import.meta.dir}/deep-task-nodes.json`, '--known']),
+    judge('newer-lister', [`${import.meta.dir}/deep-task-nodes.json`, '--stale'], out => out === 'This pane is older than the board it reads: run /reload-plugins to draw it.')]
+  if (!standIn) runs.push(judge('odd-boards', ['--odd']), judgeBroken())
+  await Promise.all(runs)
   // a stricter Claude Code follows `$` past an import only into a function declaration, and refuses to load the mod otherwise
   for (const file of new Bun.Glob('*.ts{,x}').scanSync(`${import.meta.dir}/..`))
     for (const [, name] of readFileSync(`${import.meta.dir}/../${file}`, 'utf8').matchAll(/export const (\w+)\s*=\s*(?:async\s+)?(?:function\s*\w*\s*)?(?:\([^)]*\$[\s:,)][^)]*\)|\$\s*=>)/g)) fail(file, `exports ${name}, taking $, as a function expression`)
   console.log([...failed.map(file => `FAIL ${file}`), failed.length ? 'FAIL' : 'PASS'].join('\n'))
   process.exit(failed.length ? 1 : 0)
 }
-// the rows of deep-task-nodes.json at 120 columns: every state, a worker in each status and one gone, a task held while it waits, and more waits than a row names
-const KNOWN = `! 1 asks you  ● 2 held  ⊘ 4 waits  ○ 3 free
-! #17 Note a root with no sections                                        unassigned
-● #10 Let the owner steer the team from one pane                          pane-worker working ▾
-├ ● #11 Define the task graph and its two links                           graph-worker idle ▾
-│ └ ⊘ #12 Write the link sync script that reads Definition of done lines  unassigned ▾
-│   └ ⊘ #13 Refuse a cycle before any link is written                     unassigned  ← #14 ▾
-│     └ ○ #14 Probe GitHub's dependency API for cycle refusal             unassigned ▾
+// the rows of deep-task-nodes.json as text: every state, a worker in each status and one gone, a task held while it waits, and more waits than a row names
+const KNOWN = `! #17 Note a root with no sections                                        unassigned
+● #10 Let the owner steer the team from one pane                          pane-worker working
+├ ● #11 Define the task graph and its two links                           graph-worker idle
+│ └ ⊘ #12 Write the link sync script that reads Definition of done lines  unassigned
+│   └ ⊘ #13 Refuse a cycle before any link is written                     unassigned  ← #14
+│     └ ○ #14 Probe GitHub's dependency API for cycle refusal             unassigned
 │       └ ○ #15 Record the probe's raw responses as fixtures              unassigned
 └ ⊘ #16 Draw the graph in the tasks pane at narrow widths                 pane-worker working  ← #12 #13 #14 +1
 ○ #18 Say why a task waits                                                gone-worker gone
 ⊘ #19 Keep a long title readable when the pane wraps it                   unassigned  ← #15`
-const nodes = process.argv[2]
+const odd = process.argv[2] === '--odd'
+let nodes = odd ? '' : process.argv[2]
 if (nodes.startsWith('-')) {
-  console.error('usage: bun teamwork/hooks/fixtures/replay-task-pane.ts [<nodes-file> [--styled | --stale]]')
+  console.error('usage: bun teamwork/hooks/fixtures/replay-task-pane.ts [--odd | <nodes-file> [--styled | --stale]]')
   process.exit(2)
 }
 const lister = standIn ?? `${import.meta.dir}/../route-event.py`
 // the lister keeps a recorded holder only while herdr lists it, so it runs with a home of its own and the fake herdr listing every holder the nodes record but `gone-worker`, never this machine's sessions
 const work = mkdtempSync(`${tmpdir()}/task-pane-`)
 process.on('exit', () => rmSync(work, { recursive: true, force: true }))
-const holders = [...new Set((JSON.parse(readFileSync(nodes, 'utf8')) as { comments: { nodes: { fields?: { holders?: string[] } }[] } }[])
-  .flatMap(node => node.comments.nodes.flatMap(comment => comment.fields?.holders ?? [])))].filter(name => name !== 'gone-worker')
+type Node = { number: number; title: string; body: string; state?: string; depends?: number[]; comments: { nodes: { kind: string; line: string; text: string; ref: string; url: string; author: string; created: string; fields: object }[] } }
+const heldBy = (node: Node) => node.comments.nodes.flatMap(comment => (comment.fields as { holders?: string[] })?.holders ? [(comment.fields as { holders: string[] }).holders] : []).at(-1) ?? []
 const STATUSES = ['working', 'done', 'blocked', 'idle']
-const agents = holders.map((name, k) => ({ name, pane_id: `w1:p${k + 2}`, tab_id: `w1:t${k + 2}`, workspace_id: 'w1', agent: 'claude', agent_status: STATUSES[k % STATUSES.length], interactive_ready: true }))
-writeFileSync(`${work}/herdr.json`, JSON.stringify({ n: 20, agents, tabs: agents.map(agent => ({ tab_id: agent.tab_id, workspace_id: 'w1', label: agent.name })) }))
+let statuses: Record<string, string> = {}  // what herdr says each live session does
+const listSessions = (found: Record<string, string>) => {
+  statuses = found
+  const agents = Object.entries(found).map(([name, agent_status], k) => ({ name, pane_id: `w1:p${k + 2}`, tab_id: `w1:t${k + 2}`, workspace_id: 'w1', agent: 'claude', agent_status, interactive_ready: true }))
+  writeFileSync(`${work}/herdr.json`, JSON.stringify({ n: 20, agents, tabs: agents.map(agent => ({ tab_id: agent.tab_id, workspace_id: 'w1', label: agent.name })) }))
+}
+const tasks = odd ? [] : JSON.parse(readFileSync(nodes, 'utf8')) as Node[]
+listSessions(Object.fromEntries([...new Set(tasks.flatMap(heldBy))].filter(name => name !== 'gone-worker').map((name, k) => [name, STATUSES[k % STATUSES.length]])))
 const env = { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(HERDR_|CLAUDE|TEAMWORK_|GH_|GIT_)/.test(key))), HOME: work, CLAUDE_CONFIG_DIR: `${work}/.claude`,
   PATH: `${import.meta.dir}/../../skills/kick-off/fixtures/fake-herdr:${process.env.PATH}`, TEAMWORK_FAKE_HERDR_STATE: `${work}/herdr.json`,
   TEAMWORK_FAKE_HERDR_REFUSED: `${work}/refused.log`, PYTHONDONTWRITEBYTECODE: '1' }
@@ -120,23 +128,25 @@ const listed = (...args: string[]) => {
   return readFileSync(out, 'utf8')
 }
 
-type Node = { type?: string; props?: { children?: unknown; color?: string; onPress?: () => void } }
+type Drawn = { type?: string; key?: string; props?: { children?: unknown; color?: string; columnGap?: number; flexDirection?: string; onPress?: () => void } }
 const text = (node: unknown): string =>
   node == null || typeof node === 'boolean' ? '' : typeof node === 'string' || typeof node === 'number' ? String(node)
-    : Array.isArray(node) ? node.map(text).join('') : text((node as Node).props?.children)
-const children = (node: unknown): unknown[] => [(node as Node).props?.children].flat(Infinity).filter(child => child != null && typeof child !== 'boolean')
+    : Array.isArray(node) ? node.map(text).join('') : text((node as Drawn).props?.children)
+const children = (node: unknown): unknown[] => [(node as Drawn).props?.children].flat(Infinity).filter(child => child != null && typeof child !== 'boolean')
 
 let reads = 0
+const opened: object[] = []
+let failing = ''  // what the board read says as it fails
 let again: (() => void) | undefined  // the read the pane plans after one that worked
 const $ = {
   plugin: { root: '/plugin' },
   session: { id: async () => 'probe-session' },
-  ui: { open: async () => undefined, close: async () => undefined, panes: async () => [],
+  ui: { open: async (asked: object) => void opened.push(asked), close: async () => undefined, panes: async () => [],
         resolve: () => ({ Box: 'Box', Text: 'Text', Button: 'Button' }) },
   tool: { register: async () => undefined },
   clock: { after: (ms: number, tick: () => void) => {
     // the pane waits a minute or more only to retry a failed read
-    if (ms >= 60000) { console.error(`error: ${store.get('failure')}`); process.exit(1) }
+    if (ms >= 60000 && !odd) { console.error(`error: ${store.get('failure')}`); process.exit(1) }
     if (ms > 1000) { again = tick; return { cancel: () => { again = undefined } } }
     const timer = setTimeout(tick, ms)
     return { cancel: () => clearTimeout(timer) }
@@ -146,6 +156,7 @@ const $ = {
       if (argv[0] === 'git') return { exitCode: 0, stdout: '' }  // the start folder holds no board
       if (argv[1] === 'name') return { exitCode: 0, stdout: 'probe-manager\n' }
       reads++
+      if (odd && failing) return { exitCode: 1, stdout: '', stderr: failing }
       const stdout = listed(...argv.slice(2))  // after the verb `rows`
       if (!process.argv.includes('--stale')) return { exitCode: 0, stdout, stderr: '' }
       const pane = JSON.parse(stdout)
@@ -158,73 +169,269 @@ const draw = (props: object) => drawPane($, props)
 // a read's atoms change just after its run returns, so the render waits a little past it
 const settle = async (count: number) => { while (reads < count) await new Promise(done => setTimeout(done, 5)); await new Promise(done => setTimeout(done, 50)) }
 
-const { register } = await import('../draw-task-pane.tsx')
+const nodesOf = (node: unknown, type: string): Drawn[] => node == null || typeof node !== 'object' ? [] : Array.isArray(node) ? node.flatMap(child => nodesOf(child, type))
+  : [...((node as Drawn).type === type ? [node as Drawn] : []), ...nodesOf((node as Drawn).props?.children, type)]
+const lines = (node: unknown): string[] => (node as Drawn).type !== 'Box' ? [text(node)] : (node as Drawn).props!.flexDirection === 'column' ? children(node).flatMap(lines)
+  : [children(node).map(text).join(' '.repeat((node as Drawn).props!.columnGap ?? 0))]
+const differ = (what: string) => { console.log(`differ: ${what}`); process.exit(1) }
+const { register, session } = await import('../draw-task-pane.tsx')
 register(on as any)
+const press = async (pane: unknown, key: string) => {
+  const found = nodesOf(pane, 'Button').find(button => button.key === key)
+  if (!found) return false
+  found.props!.onPress!()
+  await Bun.sleep(0)
+  return true
+}
+const glued = (said: string[]) => said.join('').replace(/\s+/g, '')  // wrapping moves only blanks
+
+if (odd) {
+  const missed: string[] = []
+  const board = (...found: Node[]) => writeFileSync(nodes = `${work}/odd.json`, JSON.stringify(found))
+  const task = (number: number, title: string, more: { by?: string[]; on?: number[]; parts?: number[]; asks?: string; state?: string } = {}): Node => ({
+    number, title, state: more.state ?? 'open', depends: more.on ?? [], body: `## Goal\n\nx\n\n## Definition of done\n\n${(more.parts ?? []).map((part, k) => `${k + 1}. [task] #${part} x\n`).join('')}`,
+    comments: { nodes: [...(more.by ? [{ kind: 'event', line: 'x', fields: { holders: more.by } }] : []), ...(more.asks ? [{ kind: 'question', line: more.asks, fields: { asks: 'owner' } }] : [])]
+      .map((comment, k) => ({ text: '', author: 'o', created: '2026-11-01T00:00:00Z', ref: `${number}#comment-${k + 1}`, url: `u/${number}#comment-${k + 1}`, ...comment })) } })
+  const read = async () => { const before = reads; again!(); await settle(before + 1) }
+  const show = async (width = 60, isFocused = false) => drawPane($, { bodyColumns: width, isFocused })
+  const seen = async (width = 60) => lines(await show(width))
+  const expect = (name: string, ok: boolean, said: string[]) => { if (!ok) missed.push(`${name}: ${said.join(' / ')}`) }
+  const under = (said: string[], head: string) => {  // the lines of a group, from its head to the next
+    const at = said.findIndex(line => line.replace(/^[▸▾] /, '').startsWith(head))
+    const end = said.findIndex((line, k) => k > at && /^([▸▾] )?(NEEDS YOU|WORKING|READY|WAITING|PARKED) \d/.test(line))
+    return at < 0 ? [] : said.slice(at, end < 0 ? undefined : end)
+  }
+  const says = (said: string[], piece: string) => said.some(line => line.includes(piece))
+  const fresh = () => { store.delete('marks'); store.delete('tab') }
+
+  let said = await seen()
+  expect('not read yet', said.join() === 'No board read yet.', said)
+  failing = 'boom'
+  board(task(1, 'One'))
+  await handlers['session.start']($, { cwd: '/repo' }, async () => ({}))
+  await settle(1)
+  said = await seen()
+  expect('first read failed', said.length === 1 && said[0] === 'Board read failed: boom', said)
+  failing = ''
+  listSessions({ 'a-worker': 'working', 'b-worker': 'done' })
+  board(task(1, 'One', { by: ['a-worker'] }), task(2, 'Two'))
+  await read()
+  said = await seen()
+  expect('nothing asks', said[0].startsWith('[ Inbox ]  Goals') && said[1] === 'Nothing needs you.' && !says(said, 'NEEDS YOU') && says(said, 'WORKING 1') && says(said, 'READY 1'), said)
+  failing = 'boom'
+  await read()
+  said = await seen()
+  expect('a failed read keeps the board', /^Board read failed, so this is the board of \d\d:\d\d: boom$/.test(said[0]) && says(said, '#1 One'), said)
+  failing = ''
+
+  await press(await show(), 'tab-goals')
+  const [before, opens] = [reads, opened.length]
+  board(task(1, 'One', { by: ['a-worker'], asks: 'Which one?' }), task(2, 'Two'))
+  await read()
+  said = await seen()
+  expect('a question while Goals is shown', !says(said, 'Nothing needs you') && said[0].startsWith('Inbox (1)  [ Goals ]') && opened.length === opens && reads === before + 1, said)
+  await press(await show(), 'tab-inbox')
+  said = await seen()
+  expect('a question and a worker', said.filter(line => line.includes('#1 ')).length === 1 && says(under(said, 'NEEDS YOU 1'), '#1 Which one?') && says(under(said, 'NEEDS YOU 1'), 'One')
+    && says(under(said, 'NEEDS YOU 1'), 'a-worker') && !says(said, 'WORKING'), said)
+
+  board(task(1, 'One', { by: ['a-worker'], on: [2] }), task(2, 'Two'), task(3, 'Three', { by: ['owner'], on: [2] }))
+  await read()
+  said = await seen()
+  expect('fits two groups', says(under(said, 'WORKING 1'), '#1 One') && !says(said, 'WAITING') && says(said, 'PARKED 1') && says(said, 'until your word'), said)
+
+  listSessions({ 'a-worker': 'blocked', 'b-worker': 'working' })
+  board(task(1, 'One', { by: ['a-worker'] }), task(2, 'Two', { by: ['b-worker'] }))
+  await read()
+  said = await seen()
+  expect('a session stopped on a prompt', says(under(said, 'NEEDS YOU 1'), '#1 One') && says(under(said, 'NEEDS YOU 1'), 'a-worker stopped on a prompt') && says(under(said, 'WORKING 1'), '#2 Two'), said)
+
+  listSessions({ 'b-worker': 'done' })
+  board(task(1, 'One', { by: ['a-worker'] }), task(2, 'Two', { by: ['b-worker'] }), task(3, 'Three', { by: ['c-worker', 'b-worker'] }), task(4, 'Four', { by: ['b-worker'] }), task(5, 'Five', { by: ['c-worker'], on: [1] }))
+  await read()
+  said = await seen()
+  expect('every worker gone', says(under(said, 'READY 1'), '#1 One') && says(under(said, 'READY 1'), 'a-worker gone'), said)
+  expect('one worker gone', says(under(said, 'WORKING 3'), 'c-worker gone, b-worker idle'), said)
+  expect('a worker idle', says(under(said, 'WORKING 3'), 'b-worker idle'), said)
+  await press(await show(), 'group:waiting')
+  said = await seen()
+  expect('gone and waiting', says(under(said, 'WAITING 1'), '#5 Five') && says(under(said, 'WAITING 1'), 'c-worker gone · waits on #1'), said)
+  fresh()
+
+  listSessions({ 'a-worker': 'working', 'b-worker': 'done' })
+  board(...[1, 2, 3, 4].map(number => task(number, `Task ${number}`, { by: [number % 2 ? 'a-worker' : 'b-worker'] })))
+  await read()
+  said = await seen()
+  expect("a worker's tasks together", said.flatMap(line => line.match(/#\d/) ?? []).join() === '#1,#3,#2,#4', said)
+  const herdr = `${work}/no-herdr`
+  mkdirSync(herdr)
+  writeFileSync(`${herdr}/herdr`, '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+  env.PATH = `${herdr}:${env.PATH}`
+  await read()
+  said = await seen()
+  env.PATH = env.PATH.slice(herdr.length + 1)
+  expect('the session list unread', says(said, 'The session list could not be read') && says(said, 'WORKING 4') && says(said, '      a-worker') && !/gone|idle/.test(said.join()), said)
+
+  board(task(1, 'One', { by: ['owner'] }), task(2, 'Two', { on: [1] }))
+  await read()
+  said = await seen()
+  expect('only folded groups left', says(said, '▾ WAITING 1') && says(said, '#2 Two') && says(said, 'waits on #1') && says(said, '▸ PARKED 1'), said)
+
+  // a choice outlives the group's own opening and the group itself, but a group opened and folded again still opens alone
+  const [idle, busy, none] = [[task(1, 'One', { by: ['owner'] }), task(2, 'Two', { on: [1] })], [task(1, 'One', { by: ['owner'] }), task(2, 'Two', { on: [1] }), task(3, 'Three')], [task(3, 'Three')]]
+  const over = async (...boards: Node[][]) => { for (const found of boards) { board(...found); await read() } return seen() }
+  await over(busy)
+  await press(await show(), 'group:waiting')
+  expect('an opened group stays open', says(await over(idle, busy), '▾ WAITING 1') && says(await over(none, busy), '▾ WAITING 1'), await seen())
+  await press(await show(), 'group:waiting')
+  expect('a group folded again opens alone', says(await over(busy), '▸ WAITING 1') && says(await over(idle), '▾ WAITING 1'), await seen())
+  await press(await show(), 'group:waiting')
+  expect('a folded group stays folded', says(await over(busy, idle), '▸ WAITING 1'), await seen())
+  fresh()
+
+  board(task(1, 'One', { state: 'completed' }))
+  await read()
+  said = await seen()
+  expect('all closed', said.join() === 'The board has no open tasks.', said)
+
+  listSessions({ 'a-worker': 'working' })
+  listSessions({ 'a-worker': 'working', 'b-worker': 'working' })
+  const order = (found: string[]) => under(found, 'WORKING').flatMap(line => line.match(/#\d/) ?? []).join()
+  const trio = (asks?: string) => [task(7, 'Seven', { by: ['b-worker'], asks }), task(8, 'Eight', { by: ['a-worker'] }), task(9, 'Nine', { by: ['b-worker'] })]
+  const orders = [order(await over(trio())), order(await over(trio('Which?'))), order(await over(trio().slice(1)))]
+  expect('a steady order', orders.join(' ') === '#8,#7,#9 #8,#9 #8,#9', orders)
+  said = await over([task(1, 'One', { by: ['b-worker'], asks: 'Which?' }), task(2, 'Two', { by: ['a-worker'], asks: 'Which?' }), task(7, 'Seven', { by: ['a-worker'] }), task(6, 'Six', { by: ['a-gone-worker', 'b-worker'] })])
+  expect('only the running stand by a live worker', said.flatMap(line => line.match(/#\d/) ?? []).join() === '#1,#2,#7,#6', said)
+  const marked = '✅ 📝 ⭐ 完了 한글 ✅✅✅✅✅✅✅✅✅✅✅✅✅✅✅✅ ⏰⏰⏰⏰⏰⏰⏰⏰⏰⏰⏰⏰⏰ 🟢🟢🟢🟢🟢🟢🟢🟢🟢🟢'
+  await over([task(1, marked)])
+  for (const width of [20, 24, 31, 48]) expect(`emoji at ${width}`, (await seen(width)).every(line => Bun.stringWidth(line) <= width) && glued(await seen(width)).includes(glued([marked])), await seen(width))
+
+  board(task(9, 'Root', { parts: [1, 2] }), task(1, 'One', { by: ['a-worker'] }), task(2, 'Two', { by: ['a-worker'] }), task(3, 'Three', { by: ['a-worker'] }))
+  await read()
+  await press(await show(), 'group:waiting')
+  const drawn = await show()
+  board(task(9, 'Root', { parts: [1, 2] }), task(1, 'One', { by: ['a-worker'] }), task(2, 'Two'), task(3, 'Three', { by: ['a-worker'] }))
+  await read()
+  await press(drawn, 'task:2')
+  said = await seen()
+  expect('a press after a read moved its task', says(under(said, 'READY 1'), '▾ #2 Two') && says(under(said, 'READY 1'), 'in #9 Root (waiting)') && says(said, '▸ #1 One') && says(said, '▾ WAITING 1'), said)
+
+  await press(await show(), 'tab-goals')
+  await press(await show(), 'goal:9')
+  const kept = await seen()
+  expect('a folded goal', says(kept, '▸ ⊘ #9 Root') && says(kept, '1 working · 1 ready') && !says(kept, '#1 '), kept)
+  Object.assign(session, { startFolder: undefined, asked: false, watching: false })
+  const count = reads
+  await handlers['session.compact']($, {}, async () => ({}))
+  await settle(count + 1)
+  said = await seen()
+  expect('a reload', said.join('\n') === kept.join('\n'), said)
+
+  board(task(1, 'One', { by: ['a-worker'] }))
+  await read()
+  expect('a closed task is forgotten', Object.keys(store.get('marks') as object).join() === 'group:waiting', [JSON.stringify(store.get('marks'))])
+  fresh()
+
+  const korean = '작업 창을 탭 두 개로 나누어 지금 답할 일과 목표의 진행을 한눈에 보이게 합니다'
+  board(task(9, 'Root', { parts: [1] }), task(1, korean, { by: ['a-worker'] }), task(2, 'Averyveryverylongwordwithnospaceatallinitanywhere', { on: [1] }))
+  await read()
+  await press(await show(), 'group:waiting')
+  for (const width of [20, 24, 30, 36, 48, 60, 100]) for (const focused of [false, true]) for (const name of ['tab-goals', 'tab-inbox']) {
+    await press(await show(width), name)
+    said = lines(await show(width, focused))
+    const wide = said.find(line => Bun.stringWidth(line) > width)
+    expect(`width ${width}`, wide === undefined && glued(said).includes(glued([korean])) && said.some(line => line.includes('Goals')) && said.some(line => line.includes('Inbox')) && says(said, 'a-worker'), [wide ?? '', ...said])
+  }
+  const [wide, narrow, tight] = [await seen(60), await seen(36), await seen(24)]
+  expect('a narrow pane drops the counts first', wide[0].endsWith('1 working · 2 waiting') && !says([narrow[0]], 'working') && says(narrow, 'a-worker · in #9 · unblocks 1') && says(tight, 'a-worker · in #9') && !says(tight, 'unblocks') && !says(await seen(20), 'in #9') && says(await seen(20), 'a-worker'), [...narrow, ...tight, ...await seen(20)])
+  fresh()
+
+  const asking = task(1, 'One', { asks: 'First?' })
+  asking.comments.nodes.push(...['Second?', 'Third?'].map((line, k) => ({ ...asking.comments.nodes[0], line, ref: `1#comment-${k + 2}`, url: `u/1#comment-${k + 2}`, fields: k ? {} : { asks: 'owner' } })))
+  const manager = task(2, 'Two')
+  manager.comments.nodes.push({ ...asking.comments.nodes[0], ref: '2#comment-1', url: 'u/2#comment-1', fields: {} })
+  board(asking, manager, task(3, 'Three', { by: ['far-away-gone-worker'], on: [2, 4, 5] }), task(4, 'Four', { state: 'stopped' }), task(5, 'Five'), task(6, 'Six', { on: [5] }), task(7, 'Goal', { parts: [8] }), task(8, 'Part', { by: ['b-worker'] }))
+  await read()
+  said = await seen()
+  expect('several questions, one of them the manager\'s', says(said, '#1 First? (+1 more)') && says(under(said, 'READY 2'), '#2 Two') && says(said, 'NEEDS YOU 1'), said)
+  expect('what holds the most first', says(said, '▸ WAITING 3  #5 holds 2 · #2 holds 1 · #4 stopped holds 1'), said)
+  await press(await show(), 'group:waiting')
+  for (const width of [24, 30, 48]) expect(`the waits kept at ${width}`, (await seen(width)).every(line => Bun.stringWidth(line) <= width) && glued(await seen(width)).includes('waitson#2#4stopped#5') && glued(await seen(width)).includes('far-away-gone-workergone'), await seen(width))
+  await press(await show(), 'task:3')
+  for (const width of [18, 20, 21, 24]) expect(`details at ${width}`, (await seen(width)).every(line => Bun.stringWidth(line) <= width) && glued(await seen(width)).includes('waitson#5Five(ready)'), await seen(width))
+  const letters = nodesOf(await show(60, true), 'Button').map(button => (button.props as { hotkey?: string }).hotkey).filter(Boolean)
+  expect('the letters of the tabs', letters.join() === 'i,g' && nodesOf(await show(), 'Button').every(button => !(button.props as { hotkey?: string }).hotkey), letters as string[])
+  await press(await show(), 'tab-goals')
+  said = await seen()
+  expect('goals by need', said.filter(line => /^(  |▾ )[!●○⊘‖] #/.test(line)).flatMap(line => line.match(/#\d/) ?? []).join() === '#1,#7,#2,#5,#3,#6', said)
+  fresh()
+
+  board(task(1, 'One', { on: [2, 3, 4, 5, 6, 7] }), task(2, 'Two', { on: [1] }), task(3, 'Three', { state: 'completed' }), task(4, 'Four'), task(5, 'Five'), task(6, 'Six'), task(7, 'Seven', { state: 'stopped' }), task(8, 'Eight', { on: [7] }))
+  await read()
+  await press(await show(), 'group:waiting')
+  said = await seen()
+  expect('waits on many, a closed one, a circle', says(said, 'waits on #2 #4 #5 +2') && says(said, 'waits on #1') && !says(said, '#3') && says(said, 'waits on #7 stopped'), said)
+  await press(await show(), 'task:1')
+  said = await seen()
+  expect('the waits opened', says(said, 'waits on #2 Two (waiting)') && says(said, 'and 2 more'), said)
+  fresh()
+
+  board(task(1, 'Alone'), task(2, 'Root', { parts: [3, 4, 6, 7] }), task(3, 'Mid', { parts: [5, 8] }), task(4, 'Leaf', { by: ['a-worker'] }), task(5, 'Deep', { on: [4] }), task(6, 'Done', { state: 'completed', parts: [9] }),
+    task(7, 'Dropped', { state: 'stopped', parts: [10] }), ...[8, 9, 10].map(number => task(number, 'Done', { state: 'completed' })), task(11, 'Near', { parts: [12] }), task(12, 'Done', { state: 'completed' }), task(13, 'Solo', { by: ['a-worker'] }))
+  await read()
+  await press(await show(), 'group:waiting')
+  await press(await show(), 'task:3')
+  said = await seen()
+  const mid = said.findIndex(line => line.includes('▾ #3 Mid'))
+  expect('an opened task still waits on its parts', mid > 0 && says(said.slice(mid, mid + 3), 'waits on its parts') && says(said.slice(mid, mid + 3), 'in #2 Root'), said)
+  await press(await show(), 'tab-goals')
+  said = await seen()
+  expect('parts of parts', says(said, '    3 done · 1 working · 2 waiting') && said[said.findIndex(line => line.includes('#11 Near')) + 1] === '    1 done' && says(said, '▸ 2 more: 2 waiting') && !says(said, '0 done') && said.filter(line => line.includes('#')).length === 5 && says(said, '#13 Solo  working · a-worker') && says(said, '#4 Leaf  a-worker') && says(said, '  ○ #1 Alone') && !says(said, '#6'), said)
+  await press(await show(), 'more:2')
+  said = await seen()
+  expect('more opened', says(said, '#3 Mid') && says(said, '#5 Deep') && says(said, '▾ fold these'), said)
+  fresh()
+
+  board(...Array.from({ length: 60 }, (_, k) => task(k + 1, `Task ${k + 1}`, k < 12 ? { by: ['a-worker'] } : k < 50 ? { on: [1] } : { by: ['owner'] })))
+  await read()
+  said = await seen()
+  expect('a long board', under(said, 'WORKING 12').filter(line => line.includes('#')).length === 12 && says(said, '▸ WAITING 38  #1 holds 38') && says(said, '▸ PARKED 10') && said.length < 45, said)
+
+  if (opened.some(asked => 'focus' in asked)) missed.push('the pane was opened with focus')
+  if (missed.length) differ(missed.join(' | '))
+  console.log('same')
+  process.exit(0)
+}
+
 await handlers['session.start']($, { cwd: '/repo' }, async () => ({}))
 await settle(1)
-type Row = { number: number; ancestors: number[]; parts: boolean; lines: [string, string][][] }
-const nodesOf = (node: unknown, type: string): Node[] => node == null || typeof node !== 'object' ? [] : Array.isArray(node) ? node.flatMap(child => nodesOf(child, type))
-  : [...((node as Node).type === type ? [node as Node] : []), ...nodesOf((node as Node).props?.children, type)]
-const lines = (pane: unknown) => children(pane).flatMap(child => (child as Node).type === 'Box' ? children(child).map(text) : [text(child)])
-const differ = (what: string) => { console.log(`differ: ${what}`); process.exit(1) }
-const FOLD = 2  // the pane's ` ▾` or ` ▸` at a row's first line's end
-const flat = (line: [string, string][]) => line.map(([piece]) => piece).join('')
-const stale = process.argv.includes('--stale')
-const tasks = JSON.parse(readFileSync(nodes, 'utf8')) as { number: number; title: string; comments: { nodes: { fields?: { holders?: string[] } }[] } }[]
-let lastPane: unknown
-for (const width of stale ? [] : [30, 40, 60, 88, 120]) {
-  const laid = String(width - FOLD)
-  const { rows, counts } = JSON.parse(listed('--json', '--pane', '--width', laid)) as { rows?: Row[]; counts: Row['lines'] }
-  if (!rows?.length) differ(`width ${width}: the lister lists no row`)
-  // the first draw at a new width reads the board again for it, and the draw after that read shows the rows
-  const before = reads
-  await drawPane($, { bodyColumns: width })
-  await settle(before + 1)
-  const pane = lastPane = await drawPane($, { bodyColumns: width })
-  const wanted = (folded?: number) => [...counts.map(flat), ...rows!.filter(row => folded === undefined || !row.ancestors.includes(folded))
-    .flatMap(row => row.lines.map((line, k) => flat(line) + (k || !row.parts ? '' : row.number === folded ? ' ▸' : ' ▾')))]
-  const same = (drawn: string[], expected: string[], when: string) => {
-    const at = Array.from({ length: Math.max(drawn.length, expected.length) }, (_, k) => k).find(k => drawn[k] !== expected[k])
-    if (at !== undefined) differ(`width ${width}${when}, line ${at + 1}: drew ${JSON.stringify(drawn[at])}, listed ${JSON.stringify(expected[at])}`)
-  }
-  same(lines(pane), wanted(), '')
-  const wide = lines(pane).find(line => Bun.stringWidth(line) > width)
-  if (wide !== undefined) differ(`width ${width}: a line is wider than the body: ${JSON.stringify(wide)}`)
-  for (const row of rows!) {
-    const task = tasks.find(node => node.number === row.number)!
-    const said = row.lines.map(line => line.filter(([, kind]) => kind !== 'guide').map(([piece]) => piece).join('')).join(' ').replace(/\s+/g, ' ')
-    const holders = task.comments.nodes.flatMap(comment => comment.fields?.holders ? [comment.fields.holders] : []).at(-1) ?? []
-    const known = holders.map(name => name === 'owner' ? name : `${name} ${{ done: 'idle' }[agents.find(agent => agent.name === name)?.agent_status ?? 'gone'] ?? agents.find(agent => agent.name === name)?.agent_status ?? 'gone'}`)
-    const missing = [`#${task.number} ${task.title}`, ...(known.length ? known : ['unassigned'])].find(piece => !said.includes(piece))
-    if (missing !== undefined) differ(`width ${width}: #${row.number} lacks ${JSON.stringify(missing)}: ${JSON.stringify(said)}`)
-  }
-  const uncolored = nodesOf(pane, 'Text').find(piece => /^\S+-worker$/.test(text(piece)) && piece.props!.color !== 'cyan')
-  if (uncolored) differ(`width ${width}: ${text(uncolored)} is not in the workers' own color`)
-  const folding = rows!.filter(row => row.parts)
-  if (nodesOf(pane, 'Button').length !== folding.length) differ(`width ${width}: ${nodesOf(pane, 'Button').length} rows fold, ${folding.length} have parts`)
-  for (const [k, row] of folding.entries()) {
-    nodesOf(pane, 'Button')[k].props!.onPress!()
-    await Bun.sleep(0)
-    const folded = await drawPane($, { bodyColumns: width })
-    same(lines(folded), wanted(row.number), ` with #${row.number} folded`)
-    nodesOf(folded, 'Button')[k].props!.onPress!()
-    await Bun.sleep(0)
-    same(lines(await drawPane($, { bodyColumns: width })), wanted(), ` with #${row.number} unfolded again`)
-  }
-}
-if (!stale) {
-  // a worker's turn starts and ends with no board change, so the pane reads again unasked
-  const before = reads
-  again?.()
-  await Bun.sleep(0)
-  if (reads === before) differ('no read is planned after one that worked')
-}
-if (stale) {
-  await drawPane($, { bodyColumns: 88 })
-  await settle(reads)
+if (process.argv.includes('--stale')) {
   console.log(lines(await drawPane($, { bodyColumns: 88 })).join('\n'))
-} else if (process.argv[3] === '--styled') nodesOf(lastPane, 'Text').filter(piece => piece.props?.color).forEach(piece => console.log(`color:${piece.props!.color} ${text(piece).trim()}`))
-else if (existsSync(`${work}/refused.log`)) differ(`the fake herdr refused ${readFileSync(`${work}/refused.log`, 'utf8').trim()}`)
-else if (process.argv[3] === '--known' && lines(lastPane).join('\n') !== KNOWN) differ(`the rows are not the ones written here:\n${lines(lastPane).join('\n')}`)
-else console.log('same')
+  process.exit(0)
+}
+const board = store.get('board') as { tasks?: { number: number }[] }
+if (!board?.tasks?.length) differ('the lister lists no task')
+const styled = async () => nodesOf(await drawPane($, { bodyColumns: 120 }), 'Text').filter(piece => piece.props?.color).map(piece => `color:${piece.props!.color} ${text(piece).trim()}`)
+const colors = await styled()
+await press(await drawPane($, { bodyColumns: 120 }), 'tab-goals')
+colors.push(...await styled())
+store.set('marks', Object.fromEntries(['group:waiting', 'group:parked', ...board.tasks!.map(task => `more:${task.number}`)].map(key => [key, true])))
+for (const width of [24, 30, 40, 48, 60, 88, 100, 120]) for (const tab of ['tab-inbox', 'tab-goals']) {
+  await press(await drawPane($, { bodyColumns: width }), tab)
+  const said = lines(await drawPane($, { bodyColumns: width }))
+  const wide = said.find(line => Bun.stringWidth(line) > width)
+  if (wide !== undefined) differ(`${tab} at width ${width}: a line is wider than the body: ${JSON.stringify(wide)}`)
+  for (const task of tasks.filter(task => board.tasks!.some(open => open.number === task.number))) {
+    if (!said.some(line => line.includes(`#${task.number} `))) differ(`${tab} at width ${width}: no #${task.number}`)
+    for (const piece of [task.title, ...heldBy(task).filter(name => name !== 'owner')]) if (!glued(said).includes(glued([piece]))) differ(`${tab} at width ${width}: #${task.number} lacks ${JSON.stringify(piece)}`)
+  }
+}
+if (reads !== 1) differ(`a resize or a tab press read the board: ${reads} reads`)
+again?.()
+await Bun.sleep(0)
+if (reads !== 2) differ('no read is planned after one that worked')  // a worker's turn starts and ends with no board change, so the pane reads again unasked
+const rows = standIn ? '' : listed().trimEnd().split('\n').map(line => line.trimEnd()).join('\n')
+if (existsSync(`${work}/refused.log`)) differ(`the fake herdr refused ${readFileSync(`${work}/refused.log`, 'utf8').trim()}`)
+if (process.argv[3] === '--known' && rows !== KNOWN) differ(`the text rows are not the ones written here:\n${rows}`)
+console.log(process.argv[3] === '--styled' ? colors.join('\n') : 'same')
 process.exit(0)

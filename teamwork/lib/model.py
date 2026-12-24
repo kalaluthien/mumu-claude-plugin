@@ -200,12 +200,19 @@ def cycle(number, targets, read):
 
 
 def derive_tree(nodes, read):
-    """The open NODES in the shape the task pane draws, with `parent`, `parts` and `blockedBy` from their bodies; READ(n) gives a task the nodes lack."""
+    """The open NODES in the shape the task pane draws, with `parent`, `parts` and `blockedBy` from their bodies, and `done`, how many completed parts stand below it
+    with no open task between, so that a tree's sum counts each once; READ(n) gives a task the nodes lack."""
     by_number = {node["number"]: node for node in nodes}
     lookup = lambda n: by_number.get(n) or read(n)
     owner = {part: node["number"] for node in nodes for part in parts(node["body"])}
     state = lambda record: record.get("state", "open")
+
+    def done(record, seen):
+        found = [part for number in parts(record["body"]) if number not in seen and (part := lookup(number)) and completed(part)]
+        seen |= {part["number"] for part in found}
+        return len(found) + sum(done(part, seen) for part in found)
     for node in nodes:
+        node["done"] = done(node, set())
         node["parent"] = {"number": owner[node["number"]]} if node["number"] in owner else None
         node["blockedBy"] = {"nodes": [{"number": record["number"], "state": state(record)} for record in map(lookup, depends(node)) if record]}
         found = [record for record in map(lookup, parts(node["body"])) if record]

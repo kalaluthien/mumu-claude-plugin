@@ -45,11 +45,11 @@ CASES = ("owner", "orange")
 ORANGE = "color:#ff8700 "
 
 
-def board_rows(*options):
-    done = box.python(LIST, "rows", "probe", "--json", *options)
+def board_tasks():
+    done = box.python(LIST, "rows", "probe", "--json")
     if done.returncode:
         sys.exit(f"replay-parked-task: route-event.py rows: {done.stderr.strip()}")
-    return json.loads(done.stdout)
+    return json.loads(done.stdout)["tasks"]
 
 
 def parked_cases(cases):
@@ -72,18 +72,15 @@ def parked_cases(cases):
         seen = {}
 
         def row():
-            listed = board_rows("--pane")
-            found = next(task for task in listed["rows"] if task["number"] == number("parked"))
-            others = {name: next(task for task in listed["rows"] if task["number"] == number(name)) for name in ("held", "asked", "waits")}
-            said = lambda lines: " ".join(text.strip() for line in lines for text, kind in line if kind not in ("guide", "gap", "title") and "#" not in text.split("←")[0])
-            seen.update({name: (task["state"], said(task["lines"])) for name, task in others.items()})
-            return {"state": found["state"], "said": said(found["lines"])}, said(listed["counts"]), use("read", number("parked"))
+            listed = {names[task["number"]]: (task["group"], [" ".join(worker).strip() for worker in task["workers"]], task["waits"]) for task in board_tasks()}
+            seen.update({name: listed[name] for name in ("held", "asked", "waits")})
+            return listed["parked"], use("read", number("parked"))
 
         decide("owner", "hold this, do not start")
         if cases.wanted("owner"):
-            parked, summary, read = row()
+            parked, read = row()
             decide("", "start it now")
-            started, unparked, _ = row()
+            started, unparked = row()
             decide("owner", "hold it again")
             target = str(number("parked"))
             refused = [box.python(USE, "hold", target, "--holders", "probe-worker"), box.python(USE, "hold", target, "--holders", "owner probe-worker"), box.python(USE, "hold", str(number("held")), "--holders", "owner probe-worker"),
@@ -92,10 +89,10 @@ def parked_cases(cases):
             for kept, asker in (("owner", "gone-worker"), ("", "gone-worker"), ("", "probe-worker")):
                 asked = box.python(USE, "comment", target, "--blocked", "start now", "--asks", "owner", "--option", "ok: yes", "--option", "no: later",
                                    claude=["--name", asker]).stdout.strip()
-                open_state = row()[0]["state"]
+                open_state = row()[0][0]
                 owner, words = box.decider("owner", "my answer")
                 printed = use("decide", target, "--decision", "set who holds this task", "--holders", kept, "--answers", asked, *words, **owner)
-                answered.append((open_state, "start #" in printed, row()[0]["state"]))
+                answered.append((open_state, "start #" in printed, row()[0][0]))
             asked = box.python(USE, "comment", target, "--blocked", "start now", "--asks", "owner", "--option", "ok: yes", "--option", "no: later",
                                claude=["--name", "gone-worker"]).stdout.strip()
             herdr = replay_probe.write_text(box.bin, "herdr", "#!/bin/sh\nexit 1\n")
@@ -104,13 +101,13 @@ def parked_cases(cases):
             unlisted = use("decide", target, "--decision", "set who holds this task", "--holders", "", "--answers", asked, *words, **owner)
             herdr.unlink()
             decide("owner", "hold it once more")
-            ok = (parked["state"] == "parked" and parked["said"] == "owner"
+            ok = (parked == ("parked", ["owner"], [])
                   and "state: open, held by the owner, waits on their word\nholders: owner\n" in read
-                  and "start #" not in unlisted and summary == "! 1 asks you ● 1 held ⊘ 1 waits ‖ 1 parked"
+                  and "start #" not in unlisted
                   and all(done.returncode for done in refused) and answered == [("owner", False, "parked"), ("owner", True, "ready"), ("owner", False, "ready")]
-                  and started == {"state": "ready", "said": "unassigned"} and "parked" not in unparked
-                  and seen == {"held": ("held", " ".join([*(f"{name} idle" for name in team), "gone-worker gone"])), "asked": ("owner", "unassigned"), "waits": ("blocked", f"unassigned ← #{number('held')}")})
-            cases.step("owner", ok, f"{parked} {summary} {read[:200]!r} started {started} {unparked} {seen} {[done.returncode for done in refused]} {answered}")
+                  and started == ("ready", [], []) and "held by the owner" not in unparked
+                  and seen == {"held": ("working", [*(f"{name} idle" for name in team), "gone-worker gone"], []), "asked": ("owner", [], []), "waits": ("waiting", [], [[number("held"), ""]])})
+            cases.step("owner", ok, f"{parked} {read[:200]!r} started {started} {unparked} {seen} {[done.returncode for done in refused]} {answered}")
         if cases.wanted("orange"):
             nodes = box.run([sys.executable, "-c", f"import json, sys; sys.path.insert(0, {str(HERE.parents[2] / 'lib')!r}); import board; print(json.dumps(board.tree(None)))"])
             if nodes.returncode:
@@ -119,8 +116,8 @@ def parked_cases(cases):
             drawn = box.run(["bun", str(PANE), str(file), "--styled"])
             orange = [line.removeprefix(ORANGE) for line in drawn.stdout.splitlines() if line.startswith(ORANGE)]
             own = f"#{number('parked')}"
-            ok = (not drawn.returncode and orange == ["‖ 1 parked", f"‖ {own}"])
-            cases.step("orange", ok, f"orange {orange} exit {drawn.returncode} {drawn.stderr[-200:]}")
+            ok = (not drawn.returncode and orange == ["▸ PARKED 1", f"‖ {own}", "parked"])
+            cases.step("orange", ok, f"orange {orange} exit {drawn.returncode} {drawn.stdout[-300:]} {drawn.stderr[-200:]}")
 
 
 def main(args):

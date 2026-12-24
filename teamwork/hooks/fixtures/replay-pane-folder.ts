@@ -26,7 +26,7 @@ const $ = {
     run: async (argv: string[], options: { cwd?: string } = {}) => {
       if (argv[1] === 'name') return { exitCode: 0, stdout: 'probe-manager\n', stderr: '' }
       reads.push(options.cwd ?? '')
-      return { exitCode: 0, stdout: '{"shape":3,"counts":[],"rows":[]}', stderr: '' }
+      return { exitCode: 0, stdout: '{"shape":4,"read":"09:00","listed":true,"tasks":[]}', stderr: '' }
     },
     spawn: ({ cwd }: { cwd: string }) => {
       waits.push(cwd)

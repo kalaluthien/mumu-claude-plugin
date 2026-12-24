@@ -181,7 +181,7 @@ def case_layout(sandbox):
         return replay_probe.fail(f"read gives {read['1'][:80]!r} and {read['2'][:80]!r}")
     for project, wanted in (("probe", {1}), ("nofolder", {1, 2})):
         pane = sandbox.python(HOOKS / "route-event.py", "rows", project, "--json")
-        shown = {row["number"] for row in json.loads(pane.stdout)} if pane.returncode == 0 else None
+        shown = {task["number"] for task in json.loads(pane.stdout)["tasks"]} if pane.returncode == 0 else None
         if shown != wanted:
             return replay_probe.fail(f"the pane of {project} shows {shown}, wanted {wanted}: {pane.stderr[-200:]}")
     folders = [use(sandbox, "use-board.py", "scope", name).stdout for name in ("probe-manager", "nofolder-manager")]

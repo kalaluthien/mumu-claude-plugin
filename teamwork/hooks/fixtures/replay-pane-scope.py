@@ -2,7 +2,7 @@
 # /// script
 # requires-python = ">=3.14"
 # ///
-"""Check which tasks the pane of a root project and of a sub-folder's project lists and counts.
+"""Check which tasks the pane of a root project and of a sub-folder's project lists.
 
 usage: replay-pane-scope.py
 
@@ -35,18 +35,15 @@ def main():
             sandbox.python(USE_BOARD, "hold", numbers[-1], "--holders", holder, pane="w1:p1")
 
         def pane(project):
-            run = sandbox.python(LISTER, "rows", project, "--json", "--pane", "--width", "88", pane="w1:p1")
-            if run.returncode:
-                return [run.stderr]
-            listed = json.loads(run.stdout)
-            return [" ".join("".join(text for text, _ in line).split()) for line in listed["counts"] + [line for row in listed["rows"] for line in row["lines"]]]
+            run = sandbox.python(LISTER, "rows", project, "--json", pane="w1:p1")
+            return [run.stderr] if run.returncode else [(task["number"], task["title"], task["group"], task["workers"]) for task in json.loads(run.stdout)["tasks"]]
 
-        root, folder = (f"● #{number} {title} {worker} working" for number, title, worker in
+        root, folder = ((int(number), title, "working", [[worker, "working"]]) for number, title, worker in
                         zip(numbers, ("Probe at the root", "Probe in the folder"), ("a-worker", "b-worker")))
         shown = pane("top")
-        cases.step("root-lists-all", shown[:1] == ["● 2 held"] and sorted(shown[1:]) == [root, folder], f"rows {shown}")
+        cases.step("root-lists-all", shown == [root, folder], f"rows {shown}")
         shown = pane("sub")
-        cases.step("folder-keeps-view", shown == ["● 1 held", folder], f"rows {shown}")
+        cases.step("folder-keeps-view", shown == [folder], f"rows {shown}")
     return cases.finish()
 
 

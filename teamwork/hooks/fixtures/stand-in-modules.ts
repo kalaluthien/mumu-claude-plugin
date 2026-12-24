@@ -17,7 +17,7 @@ plugin({
         },
       },
     }))
-    const jsx = (type: unknown, props: Record<string, unknown>) => ({ type, props })
+    const jsx = (type: unknown, props: Record<string, unknown>, key?: string) => ({ type, props, key })
     build.module('react/jsx-dev-runtime', () => ({ loader: 'object', exports: { jsxDEV: jsx, Fragment: 'Fragment' } }))
     build.module('react/jsx-runtime', () => ({ loader: 'object', exports: { jsx, jsxs: jsx, Fragment: 'Fragment' } }))
   },

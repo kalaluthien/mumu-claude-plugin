@@ -268,9 +268,9 @@ def parent_of(number):
     return owners().get(int(number))
 
 
-def exists(number, comments=False):
+def exists(number, comments=False, owners=None):
     try:
-        return record(int(number), comments)
+        return record(int(number), comments, owners)
     except (OSError, ValueError, KeyError):
         return None
 
@@ -294,7 +294,8 @@ def tree(project, nodes=None):
     STORE.view()
     nodes = nodes if nodes is not None else [
         {**{key: task[key] for key in ("number", "title", "body", "depends")}, "comments": {"nodes": task["comments"]}} for task in reversed(tasks("open", project))]
-    return model.derive_tree(nodes, exists)
+    parents = owners()  # one view for every part read, since a view asks git for the ref's tip
+    return model.derive_tree(nodes, lambda number: exists(number, owners=parents))
 
 
 def body(number):

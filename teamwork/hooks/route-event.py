@@ -6,15 +6,17 @@
 
 usage: route-event.py
 usage: route-event.py watch <output> <owner> <folder>...
-usage: route-event.py rows (<project> | --nodes <file>) [--json [--pane]] [--width <n>] [--repository <folder>]
+usage: route-event.py rows (<project> | --nodes <file>) [--json [--pane] [--width <n>]] [--repository <folder>]
 usage: route-event.py wait
 usage: route-event.py name
 
 With no verb it answers one hook event read as JSON on stdin. `watch` ends the background wait loop that writes to `<output>` once its session's
-process `<owner>`, or a `<folder>`, is gone for GRACE seconds. `rows` prints the open tasks as text, or with `--json` the pane's rows, `--pane` adding the shape
-and counts; `--nodes` reads nodes from a file. `wait` prints `changed` at start and once per burst of board writes. `name` prints this session's
+process `<owner>`, or a `<folder>`, is gone for GRACE seconds. `rows` prints the open tasks as text, or with `--json` what the pane draws; `--pane` and `--width`, which a
+session's older pane module still passes, change nothing; `--nodes` reads nodes from a file. `wait` prints `changed` at start and once per burst of board writes. `name` prints this session's
 name, or nothing for one without."""
 # kept watch as a seam: the hook itself starts this verb beside a background wait loop
+# kept --pane as a seam: a pane module loaded before shape 4 passes it, and must read the new shape to ask for a reload
+# kept --width as a seam: the same
 # kept --nodes as a seam: a replay feeds the pane's reads from a file of task nodes
 import contextlib
 import json
@@ -47,7 +49,7 @@ import shell  # noqa: E402
 
 PLAYBOOKS = ROOT / "skills" / "kick-off" / "references"
 WORKTREES = "/.claude/worktrees/"
-SHAPE = 3  # the pane's row shape; raise it with the pane's SHAPE when a field it reads changes, since a session keeps its pane module until /reload-plugins
+SHAPE = 4  # the pane's row shape; raise it with the pane's SHAPE when a field it reads changes, since a session keeps its pane module until /reload-plugins
 # a task as a reply names it, `#7` or a board's url, ended by its number, since a Korean particle, a mark or a period may follow at once
 NAMED = re.compile(r"git\+file://[!-~]*?/teamwork-blackboard/(?:[\w.%-]+/)*\d+(?:#comment-\d+)?(?!\d)|(?<![\w/&])#\d{1,6}(?!\d)", re.A)
 LOOKED_UP = 10  # names looked up, since each reads its task's whole tree and ten took 5 s of the hook's 30
@@ -410,13 +412,11 @@ def rows(options):
     read = board.tree(None, nodes) if nodes is not None else board.tree(options.project if board.scoped(options.project) else None)
     if read is None:
         sys.exit("route-event.py: the git board read failed, so no board is shown")
-    tree = rules.tree(read, session.live_names())
+    live = session.live_names()
     if options.json:
-        laid = options.width or rules.PANE_WIDTH
-        rows = rules.layout(tree, laid)
-        print(json.dumps({"shape": SHAPE, "counts": rules.counts(tree, laid), "rows": rows} if options.pane else rows))
+        print(json.dumps({"shape": SHAPE, "read": time.strftime("%H:%M"), "listed": live is not None, "tasks": rules.grouped(read, live)}))
     else:
-        print("\n".join(rules.plain(line) for row in rules.layout(tree, options.width) for line in row["lines"]))
+        print("\n".join(rules.layout(rules.tree(read, live))))
     return 0
 
 

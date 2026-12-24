@@ -1,28 +1,24 @@
 import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 
-import type { BoardLine, BoardTask } from '../types'
+import type { Board, BoardTask } from '../types'
 
 export const PANE = 'teamwork-tasks'
 const RETRY_MS = 120000
 const STATUS_MS = 30000  // a worker's turn starts and ends with no board change, so the rows are read again this often
-const FOLD = 2  // the ` ▾` or ` ▸` fold mark at a row's first line's end
 // the row shape `route-event.py rows` states; a lister of another shape is newer than this module, which a session keeps until /reload-plugins
-const SHAPE = 3
+const SHAPE = 4
 const STALE = 'This pane is older than the board it reads: run /reload-plugins to draw it.'
-const board = atom({ plugin: 'teamwork', key: 'board' } as const, [] as BoardTask[])
-const counts = atom({ plugin: 'teamwork', key: 'counts' } as const, [] as BoardLine[])
+// the board as last read, `read` its local time and '' before the first, so an empty board never looks like one not read; a shape stored by an older module is declined
+const board = atom({ plugin: 'teamwork', key: 'board' } as const, { read: '', listed: true, tasks: [] } as Board, { shape: `board-${SHAPE}` })
 const failure = atom({ plugin: 'teamwork', key: 'failure' } as const, '')  // why the last read failed, so a failed read never looks like an empty board
-const loaded = atom({ plugin: 'teamwork', key: 'loaded' } as const, false)  // whether a read has worked yet, so an empty board never looks like one not read
 const folder = atom({ plugin: 'teamwork', key: 'folder' } as const, '')  // the session's start folder, kept in state since a reload starts the module's variables over
 const dismissed = atom({ plugin: 'teamwork', key: 'dismissed' } as const, false)  // the person closed the pane; the next board change opens it again
-const folded = atom({ plugin: 'teamwork', key: 'folded' } as const, [] as number[])  // the tasks whose parts the person folded away; every other is open
-// one colour per kind of span the lister names: a task's state, its worker and what that worker does now
-const COLOR: Record<string, string | undefined> = { owner: 'yellow', parked: '#ff8700', blocked: 'red', held: 'green', ready: '#c8c8c8', worker: 'cyan', working: 'green', idle: 'yellow', gone: 'red' }
+const tab = atom({ plugin: 'teamwork', key: 'tab' } as const, 'inbox' as 'inbox' | 'goals')
+const marks = atom({ plugin: 'teamwork', key: 'marks' } as const, {} as Record<string, boolean>)  // what the person opened (true) or folded (false), by `<kind>:<task or group>`
 
-// a manager's watch, once per load, and the body width the rows are laid out for, kept outside state since a render may not write state
+// a manager's watch, once per load
 export const session = { startFolder: undefined as string | undefined, asked: false, watching: false }
-const layout = { width: 0, relayout: undefined as (() => void) | undefined }
 let starting: Promise<void> | undefined  // the name read in flight, which the raise waits for
 
 async function openPane($: any, force = false) {
@@ -60,15 +56,15 @@ function watch($: any, name: string) {
     retry?.cancel()
     const turn = ++started
     try {
-      const run = await $.process.run([`${$.plugin.root}/hooks/route-event.py`, 'rows', name.slice(0, -'-manager'.length), '--json', '--pane',
-        ...(layout.width > FOLD ? ['--width', String(layout.width - FOLD)] : [])], { cwd: session.startFolder, timeoutMs: 60000 })
+      const run = await $.process.run([`${$.plugin.root}/hooks/route-event.py`, 'rows', name.slice(0, -'-manager'.length), '--json'], { cwd: session.startFolder, timeoutMs: 60000 })
       if (turn !== started) return
       if (run.exitCode === 0) {
-        const listed = JSON.parse(run.stdout) as { shape?: number; counts: BoardLine[]; rows: BoardTask[] }
-        const known = listed.shape === SHAPE
-        await update($, board, () => known ? listed.rows : [])
-        await update($, counts, () => known ? listed.counts : [])
-        await update($, loaded, () => true)
+        const { shape, ...listed } = JSON.parse(run.stdout) as Board & { shape?: number }
+        const known = shape === SHAPE
+        if (known) {
+          await update($, board, () => listed)
+          await update($, marks, old => keepMarks(old, listed.tasks))
+        }
         await update($, failure, () => known ? '' : STALE)
         retry = $.clock.after(STATUS_MS, () => void load())
         return
@@ -79,7 +75,6 @@ function watch($: any, name: string) {
     }
     retry = $.clock.after(RETRY_MS, () => void load())
   }
-  layout.relayout = () => { retry?.cancel(); retry = $.clock.after(0, () => void load()) }
   // a waiter that ends is said in the pane and started again, since the pane would otherwise keep a board no change rereads
   const wait = async () => {
     try {
@@ -105,21 +100,177 @@ function first($: any, event: any, next: any) {
   return next(event)
 }
 
-type Context = { Box: any; Text: any; Button: any; folded: number[]; toggle: (n: number) => () => void }
+// --- the drawing: each tab is laid out as lines of styled spans no wider than the pane, a line with a `fold` being what a press opens or folds
 
-function drawLine(Text: any, line: BoardLine): JSX.Element {
-  return <Text>{line.map(([text, kind]) => <Text color={COLOR[kind]} dimColor={kind === 'guide' || kind === 'none'} weight={kind === 'title' ? 'semibold' : undefined}>{text}</Text>)}</Text>
+type Kind = 'ask' | 'run' | 'free' | 'park' | 'gone' | 'worker' | 'big' | 'dim'
+type Span = [text: string, kind?: Kind]
+type Fold = { mark: string; open: boolean }
+type Line = { spans: Span[]; fold?: Fold }
+const STYLE: Record<Kind, object> = { ask: { color: 'yellow', weight: 'bold' }, run: { color: 'green', weight: 'bold' }, free: { weight: 'bold' }, park: { color: '#ff8700' }, gone: { color: 'red' },
+  worker: { color: 'cyan' }, big: { weight: 'semibold' }, dim: { dimColor: true } }
+// each group's head in Inbox, its word in a count, and the mark its tasks carry in Goals, so that no state is told by color alone
+const GROUPS: Record<BoardTask['group'], { head: string; word: string; mark: string; kind: Kind }> = {
+  owner: { head: 'NEEDS YOU', word: 'needs you', mark: '!', kind: 'ask' }, working: { head: 'WORKING', word: 'working', mark: '●', kind: 'run' },
+  ready: { head: 'READY', word: 'ready', mark: '○', kind: 'free' }, waiting: { head: 'WAITING', word: 'waiting', mark: '⊘', kind: 'dim' },
+  parked: { head: 'PARKED', word: 'parked', mark: '‖', kind: 'park' } }
+const ORDER = Object.keys(GROUPS) as BoardTask['group'][]
+const LIVELY = ORDER.slice(0, 3)  // the groups always shown; the rest fold
+const SHOWN_WAITS = 3
+const BLANK: Line = { spans: [[' ']] }
+const WIDE = /[\p{Emoji_Presentation}\u1100-\u115f\u20e3\u2329\u232a\u2630-\u2637\u268a-\u268f\u2e80-\ua4cf\ua960-\ua97c\uac00-\ud7a3\uf900-\ufaff\ufe10-\ufe19\ufe30-\ufe6f\uff00-\uff60\uffe0-\uffe6\u{16fe0}-\u{18dff}\u{1aff0}-\u{1b2ff}\u{1d300}-\u{1d376}\u{1f200}-\u{1faff}\u{20000}-\u{3fffd}]/u
+
+const cells = (text: string) => [...text].reduce((sum, char) => sum + (WIDE.test(char) ? 2 : 1), 0)
+const spanCells = (spans: Span[]) => spans.reduce((sum, [text]) => sum + cells(text), 0)
+
+function wrap(text: string, room: number): string[] {
+  const lines = ['']
+  for (let word of text.split(/\s+/).filter(Boolean)) {
+    const last = lines.length - 1
+    if (lines[last] && cells(lines[last]) + 1 + cells(word) <= room) { lines[last] += ` ${word}`; continue }
+    if (lines[last]) lines.push('')
+    for (; cells(word) > room && [...word].length > 1; lines.push('')) {  // a word wider than a line is cut
+      let head = ''
+      for (const char of word) { if (head && cells(head + char) > room) break; head += char }
+      lines[lines.length - 1] = head
+      word = word.slice(head.length)
+    }
+    lines[lines.length - 1] = word
+  }
+  return lines
 }
 
-function drawRow({ Box, Text, Button, folded, toggle }: Context, task: BoardTask): JSX.Element {
-  const [first, ...rest] = task.lines.map((line, k) => drawLine(Text, k || !task.parts ? line : [...line, [folded.includes(task.number) ? ' ▸' : ' ▾', 'guide']]))
-  return (
-    <Box flexDirection="column">
-      {/* a press on a task with parts folds them away */}
-      {task.parts ? <Box flexDirection="row"><Button key={`fold-${task.number}`} plain onPress={toggle(task.number)}>{first}</Button></Box> : first}
-      {rest}
-    </Box>
-  )
+// TEXT after LEAD, wrapped whole under its own first letter
+function lay(lead: Span[], text: string, kind: Kind | undefined, width: number, fold?: Fold): Line[] {
+  const indent = spanCells(lead)
+  return wrap(text, Math.max(width - indent, 2)).map((piece, k) => ({ spans: k ? [[' '.repeat(indent)], [piece, kind]] : [...lead, [piece, kind]], fold: k ? undefined : fold }))
+}
+
+// PIECES on one line with ` · ` between, where the line is too narrow the last dropped first; the first HELD are never dropped, but stand on lines of their own
+function join(indent: number, pieces: Span[], width: number, held = 1): Line[] {
+  const kept = [...pieces]
+  const fits = () => indent + spanCells(kept) + 3 * (kept.length - 1) <= width
+  while (kept.length > held && !fits()) kept.pop()
+  if (kept.length < 2 || !fits()) return kept.flatMap(([text, kind]) => lay([[' '.repeat(indent)]], text, kind, width))
+  return [{ spans: [[' '.repeat(indent)], ...kept.flatMap((piece, k): Span[] => k ? [[' · ', 'dim'], piece] : [piece])] }]
+}
+
+const inGroup = (tasks: BoardTask[], group: BoardTask['group']) => tasks.filter(task => task.group === group)
+const summary = (tasks: BoardTask[], groups = ORDER) => groups.filter(group => inGroup(tasks, group).length).map(group => `${inGroup(tasks, group).length} ${GROUPS[group].word}`).join(' · ')
+const mark = (open: boolean) => open ? '▾ ' : '▸ '
+
+// what a worker does now: its name alone while it works, or while the session list could not be read
+const doing = ([name, does]: BoardTask['workers'][number]) => !does || does === 'working' ? name : does === 'blocked' ? `${name} stopped on a prompt` : `${name} ${does}`
+const workersOf = (task: BoardTask): Span[] => {
+  const named = task.workers.filter(([name]) => name !== 'owner')
+  return named.length ? [[named.map(doing).join(', '), named.every(([, does]) => does === 'gone') ? 'gone' : 'worker']] : []
+}
+
+function waitsOf(task: BoardTask): string {
+  const more = task.waits.length - SHOWN_WAITS
+  return `waits on ${task.waits.length ? task.waits.slice(0, SHOWN_WAITS).map(([number, state]) => `#${number}${state && ` ${state}`}`).join(' ') + (more > 0 ? ` +${more}` : '') : 'its parts'}`
+}
+
+// a group folds unless the person said otherwise, but one opens by itself when no task runs, is ready or needs the owner, so the tab is never only folded lines
+function opensAlone(tasks: BoardTask[]): BoardTask['group'] | undefined {
+  return tasks.some(task => LIVELY.includes(task.group)) ? undefined : tasks.find(task => !LIVELY.includes(task.group))?.group
+}
+
+const startsOpen = (key: string, tasks: BoardTask[]) => key.startsWith('goal:') || key === `group:${opensAlone(tasks)}`
+
+// the marks still worth keeping: a closed task's is forgotten, a group's stays while the group is empty
+export function keepMarks(old: Record<string, boolean>, tasks: BoardTask[]): Record<string, boolean> {
+  return Object.fromEntries(Object.entries(old).filter(([key]) => key.startsWith('group:') || tasks.some(task => key.endsWith(`:${task.number}`))))
+}
+
+// the marks after a press: a press back to how the line starts leaves no mark, so a group folded again still opens by itself later
+function pressed(old: Record<string, boolean>, { mark, open }: Fold, tasks: BoardTask[]): Record<string, boolean> {
+  const { [mark]: _, ...others } = old
+  return !open === startsOpen(mark, tasks) ? others : { ...others, [mark]: !open }
+}
+
+type View = { tasks: BoardTask[]; width: number; fold: (key: string) => Fold }
+
+// a task's parent and the tasks it waits on, in place under it
+function details({ tasks, width }: View, task: BoardTask): Line[] {
+  const named = (word: string, number: number, state = '') => {
+    const found = tasks.find(other => other.number === number)
+    const said = [found?.title, found ? `(${GROUPS[found.group].word})` : state && `(${state})`].filter(Boolean).join(' ')
+    const lead: Span[] = [['      '], [`${word} `, 'dim'], [`#${number} `]]
+    // a pane too narrow for a column beside the number wraps the whole under the word
+    return width - spanCells(lead) < 8 ? lay([['      ']], `${word} #${number} ${said}`, 'dim', width) : lay(lead, said, 'dim', width)
+  }
+  const more = task.waits.length - SHOWN_WAITS
+  return [...(task.parent === null ? [] : named('in', task.parent)), ...task.waits.slice(0, SHOWN_WAITS).flatMap(([number, state]) => named('waits on', number, state)),
+    ...(more > 0 ? lay([['      ']], `and ${more} more`, 'dim', width) : [])]
+}
+
+function inboxTask(view: View, task: BoardTask): Line[] {
+  const { tasks, width } = view
+  const fold = task.parent !== null || task.waits.length ? view.fold(`task:${task.number}`) : undefined
+  const large = task.group === 'owner' || task.group === 'working'
+  const lead: Span[] = [['  '], [fold ? mark(fold.open) : '  ', 'dim'], [`#${task.number} `, GROUPS[task.group].kind]]
+  const more = task.asks.length - 1
+  const lines = task.asks.length ? [...lay(lead, task.asks[0] + (more > 0 ? ` (+${more} more)` : ''), 'big', width, fold), ...lay([['      ']], task.title, 'dim', width)]
+    : lay(lead, task.title, large ? 'big' : undefined, width, fold)
+  const holds = tasks.filter(other => other.waits.some(([number]) => number === task.number)).length
+  const pieces: Span[] = [...workersOf(task), ...(task.group === 'waiting' && !(fold?.open && task.waits.length) ? [[waitsOf(task), 'dim'] as Span] : []),
+    ...(large && task.parent !== null && !fold?.open ? [[`in #${task.parent}`, 'dim'] as Span] : []), ...(large && holds ? [[`unblocks ${holds}`, 'dim'] as Span] : [])]
+  return [...lines, ...join(6, pieces, width, large ? 1 : 2), ...(fold?.open ? details(view, task) : []), ...(large ? [BLANK] : [])]
+}
+
+// why the tasks of a folded group wait: the tasks that hold the most of them, as many as the line has room for
+function why(tasks: BoardTask[], group: BoardTask['group'], room: number): string {
+  if (group === 'parked') return 'until your word'
+  const asked = new Map(inGroup(tasks, 'waiting').flatMap(task => task.waits))
+  const held = [...asked].map(([number, state]) => ({ number, state, count: tasks.filter(task => task.waits.some(([on]) => on === number)).length })).sort((a, b) => b.count - a.count || a.number - b.number)
+  if (!held.length) return 'on their parts'
+  const said = held.map(({ number, state, count }) => `#${number}${state && ` ${state}`} holds ${count}`)
+  let shown = said.length
+  const text = () => said.slice(0, shown).join(' · ') + (shown < said.length ? ' · …' : '')
+  while (shown > 1 && cells(text()) > room) shown--
+  return text()
+}
+
+export function layInbox(view: View): Line[] {
+  const { tasks, width } = view
+  return ORDER.filter(group => inGroup(tasks, group).length).flatMap(group => {
+    const [found, { head, kind }] = [inGroup(tasks, group), GROUPS[group]]
+    if (LIVELY.includes(group)) return [{ spans: [[`${head} ${found.length}`, kind]] } as Line, ...found.flatMap(task => inboxTask(view, task)), ...(group === 'ready' ? [BLANK] : [])]
+    const fold = view.fold(`group:${group}`)
+    const lead: Span[] = [[`${mark(fold.open)}${head} ${found.length}  `, kind]]
+    const [reason, room] = [why(tasks, group, width - spanCells(lead)), width - spanCells(lead)]
+    const top: Line[] = cells(reason) <= room ? [{ spans: [...lead, [reason, 'dim']], fold }] : [{ spans: lead, fold }, ...lay([['  ']], reason, 'dim', width)]
+    return fold.open ? [...top, ...found.flatMap(task => inboxTask(view, task)), BLANK] : top
+  })
+}
+
+export function layGoals(view: View): Line[] {
+  const { tasks, width } = view
+  const goals = tasks.filter(task => task.root === task.number).map(goal => ({ goal, below: tasks.filter(task => task.root === goal.number && task !== goal).sort((a, b) => a.number - b.number) }))
+  const need = ({ goal, below }: typeof goals[number]) => Math.min(...[goal, ...below].map(task => ORDER.indexOf(task.group)))
+  // what a row says beside its title: its state in a word, but a running part's worker says that alone; a goal says it too, since one with no parts has no summary
+  const note = (task: BoardTask): Span => {
+    const { word, kind } = GROUPS[task.group]
+    const said = task.group === 'waiting' ? waitsOf(task) : task.group === 'working' && task.root !== task.number ? '' : word
+    return [[said, ...workersOf(task).map(([text]) => text)].filter(Boolean).join(' · '), task.group === 'working' ? 'worker' : kind]
+  }
+  return goals.sort((a, b) => need(a) - need(b) || a.goal.number - b.goal.number).flatMap(({ goal, below }) => {
+    const [fold, more] = [view.fold(`goal:${goal.number}`), view.fold(`more:${goal.number}`)]
+    const done = [goal, ...below].reduce((sum, task) => sum + task.done, 0)
+    const rest = below.filter(task => !LIVELY.includes(task.group))
+    const shown = fold.open ? [...below.filter(task => LIVELY.includes(task.group)), ...(more.open ? rest : [])] : []
+    const head = (task: BoardTask): Span[] => [[task === goal ? below.length ? mark(fold.open) : '  ' : '    ', 'dim'], [`${GROUPS[task.group].mark} #${task.number} `, GROUPS[task.group].kind]]
+    // the notes of one goal share a column where every row of it holds its own, else each stands under its title
+    const column = Math.max(...[goal, ...shown].map(task => spanCells(head(task)) + cells(task.title))) + 2
+    const beside = [goal, ...shown].every(task => column + cells(note(task)[0]) <= width)
+    const row = (task: BoardTask): Line[] => {
+      const [lead, kind, press] = [head(task), task === goal ? 'big' as const : undefined, task === goal && below.length ? fold : undefined]
+      if (beside) return [{ spans: [...lead, [task.title, kind], [' '.repeat(column - spanCells(lead) - cells(task.title))], note(task)], fold: press }]
+      return [...lay(lead, task.title, kind, width, press), ...lay([[task === goal ? '    ' : '      ']], ...note(task), width)]
+    }
+    return [...row(goal), ...lay([['    ']], [done ? `${done} done` : '', summary(below)].filter(Boolean).join(' · '), 'dim', width).filter(() => done || below.length), ...shown.flatMap(row),
+      ...(fold.open && rest.length ? lay([['    '], [mark(more.open), 'dim']], more.open ? 'fold these' : `${rest.length} more: ${summary(rest)}`, 'dim', width, more) : []), BLANK]
+  })
 }
 
 export const register: Register = on => {
@@ -168,25 +319,45 @@ export const register: Register = on => {
   })
 
   on('ui.render', { component: 'Pane', requestId: 'teamwork-tasks' }, async ($, event) => {
-    const width = event.props.bodyColumns
-    if (width > 0 && width !== layout.width) {
-      layout.width = width
-      layout.relayout?.()
-    }
+    const { bodyColumns, isFocused } = event.props
     const { Box, Text, Button } = $.ui.resolve(event)
-    const hidden = await read($, folded)
-    const context = { Box, Text, Button, folded: hidden,
-      toggle: (id: number) => () => void update($, folded, old => old.includes(id) ? old.filter(item => item !== id) : [...old, id]) }
-    // a row an older module cannot draw says so instead of blanking the pane
-    const safely = (row: BoardTask) => { try { return drawRow(context, row) } catch (error) { return <Text wrap="wrap" color="error">{`#${row?.number ?? '?'} could not be drawn: ${error}`}</Text> } }
-    const [list, lines, error, done] = [await read($, board), await read($, counts), await read($, failure), await read($, loaded)]
+    const [{ read: at, listed, tasks }, error, shown, kept] = [await read($, board), await read($, failure), await read($, tab), await read($, marks)]
+    const width = Math.max(bodyColumns || 40, 12)
+    const fold = (key: string): Fold => ({ mark: key, open: kept[key] ?? startsOpen(key, tasks) })
+    const drawSpans = (spans: Span[]) => spans.map(([text, kind]) => <Text {...(kind ? STYLE[kind] : {})}>{text}</Text>)
+    const drawLine = ({ spans, fold }: Line) => fold
+      ? <Box flexDirection="row"><Button key={fold.mark} plain onPress={() => void update($, marks, old => pressed(old, fold, tasks))}>{drawSpans(spans)}</Button></Box>
+      : <Text>{drawSpans(spans)}</Text>
+    const asking = inGroup(tasks, 'owner').length
+    // the letters press a tab only while the pane holds the keyboard, so they are drawn only then
+    const drawTab = (name: 'inbox' | 'goals', label: string, hotkey: string) => {
+      const here = name === shown
+      return { size: cells(label) + (here ? 4 : 0) + (isFocused ? 3 : 0), drawn: (
+        <Box flexDirection="row" flexShrink={0}>
+          {here ? <Text weight="bold">{'[ '}</Text> : null}
+          <Button key={`tab-${name}`} plain hotkey={isFocused ? hotkey : undefined} onPress={() => void update($, tab, () => name)}><Text weight={here ? 'bold' : undefined} dimColor={!here}>{label}</Text></Button>
+          {here ? <Text weight="bold">{' ]'}</Text> : null}
+        </Box>) }
+    }
+    const [inbox, goals] = [drawTab('inbox', asking ? `Inbox (${asking})` : 'Inbox', 'i'), drawTab('goals', 'Goals', 'g')]
+    const used = inbox.size + 2 + goals.size
+    const said = summary(tasks, ['working', 'ready', 'waiting'])
+    // a layout that fails says so instead of blanking the pane
+    const body = () => { try { return (shown === 'goals' ? layGoals : layInbox)({ tasks, width, fold }).map(drawLine) } catch (failed) { return <Text wrap="wrap" color="error">{`The board could not be drawn: ${failed}`}</Text> } }
     return (
       <Box flexDirection="column">
         {error === STALE ? <Text wrap="wrap" color="error" weight="semibold">{STALE}</Text>
-          : error ? <Text wrap="wrap" color="error" weight="semibold">{`Board read failed${list.length > 0 ? ' (showing the last good board)' : ''}: ${error}`}</Text> : null}
-        {lines.map(line => drawLine(Text, line))}
-        {list.length === 0 && error ? null : list.length === 0 ? <Text dimColor>{done ? 'The board has no open tasks.' : 'No board read yet.'}</Text>
-          : list.filter(row => !row.ancestors.some(number => hidden.includes(number))).map(safely)}
+          : error ? <Text wrap="wrap" color="error" weight="semibold">{`Board read failed${at ? `, so this is the board of ${at}` : ''}: ${error}`}</Text> : null}
+        {error === STALE || !at && error ? null : !at ? <Text dimColor>No board read yet.</Text> : tasks.length === 0 ? <Text dimColor>The board has no open tasks.</Text> : [
+          <Box flexDirection={used <= width ? 'row' : 'column'} columnGap={2}>
+            {inbox.drawn}{goals.drawn}
+            {used + 3 + cells(said) <= width ? <Text dimColor>{' '.repeat(width - used - 2 - cells(said)) + said}</Text> : null}
+          </Box>,
+          listed ? null : <Text wrap="wrap" dimColor>The session list could not be read, so no worker's state is shown.</Text>,
+          asking ? null : <Text dimColor>Nothing needs you.</Text>,
+          <Text>{' '}</Text>,
+          ...[body()].flat(),
+        ]}
       </Box>
     )
   })
