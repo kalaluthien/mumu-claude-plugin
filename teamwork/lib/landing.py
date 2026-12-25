@@ -173,6 +173,13 @@ def starts():
     return found
 
 
+def committed(name):
+    """The task numbers cited by the subjects of the commits not on the main checkout's branch, on any branch NAME owns."""
+    main = shell.main_checkout()
+    owned = [ref for ref in git("for-each-ref", "--format=%(refname)", "refs/heads", cwd=main).stdout.split() if model.owns(name, ref)]
+    return {int(number) for number in rules.SUBJECT_CITES.findall(git("log", "--format=%s", *owned, "--not", "HEAD", cwd=main).stdout)} if owned else set()
+
+
 def conflicts(number):
     """Whether the change cannot merge cleanly into its base now; None when its branch or base is gone."""
     entry = record(number)

@@ -21,6 +21,8 @@ as each worker, and print `ok <case>` or `fail <case>: <what it saw>` per case, 
   named (`uneven-tasks`), one on which another worker reported, or its holder only looked midway, is,
   nor a worker with a task of its own to begin or live for minutes; other shares, and another worker freer than the last, print nothing more, and a task begun
   prints it again without that one (`uneven-again`); an even team, a team with no task to move and one whose every free worker has a task to begin get no line (`uneven-none`);
+- `begun`: that line leaves out a task cited by a commit on its holder's second branch, and names one cited only on another worker's branch or on the base, and the first once another worker holds it
+  (`begun-branch`); it leaves out a task that shares a file with one a commit began (`begun-shared`), and later polls read no commit again (`begun-reads`); with each cited on a branch of its holder there is no line (`begun-all`);
 - `hours`: `use-session.py hours <n>` prints each live worker's shares: a turn, one ended by an interrupt or by its Stop hooks, background work that ran after it until its notice, a pause, and a worker with no
   transcript; a `/compact`, a `!` command, a notice no reply answers, a subagent's record, a usage-limit error with no turn's end and a heartbeat the Monitor
   tool runs leave a pause a pause, a first reply that takes minutes counts from its message, a record stamped before the last counts
@@ -274,8 +276,8 @@ class Uneven:
         return self.sandbox.task(title, *(("--parent", parent) if parent else ("--scope", "w")), holders=holder, body=body, pane=self.panes["w-manager"])
 
     @contextlib.contextmanager
-    def heartbeat(self, label):
-        with self.sandbox.monitor(self.panes["w-manager"], POLLS, self.work / f"{label}.log", CLAUDE_CODE_SESSION_ID=f"{self.work.name}-w-manager", TEAMWORK_MONITOR_HOURS=0) as live:
+    def heartbeat(self, label, **variables):
+        with self.sandbox.monitor(self.panes["w-manager"], POLLS, self.work / f"{label}.log", CLAUDE_CODE_SESSION_ID=f"{self.work.name}-w-manager", TEAMWORK_MONITOR_HOURS=0, **variables) as live:
             yield live
 
 
@@ -338,6 +340,39 @@ def uneven_case(work, cases):
         team.worked(MEASURED)
         even["nothing-left"] = uneven_lines(live)
     cases.step("uneven-none", not any(even.values()), even)
+
+
+def begun_case(work, cases):
+    team = Uneven(work, ("flow-worker", "test-worker", "cleanup-worker"))
+    first, second, third = (team.file(f"Build the {word}", "flow-worker") for word in ("first", "second", "third"))
+    git = team.sandbox.git
+    commit = lambda tree, *numbers: git("commit", "-q", "--allow-empty", "-m", f"Build it ({', '.join(f'#{number}' for number in numbers)})", cwd=tree)
+    covering = lambda file: f"Do it.\n\n1. [check] **It prints**: `echo PASS` prints `PASS`; on base `FAIL`; covers: `{file}`\n"
+    built, beside = (team.file(f"Build the {word}", "flow-worker", covering(file)) for word, file in (("built", "lib/one.py"), ("beside", "lib/one.py")))
+    commit(team.sandbox.repository, third)  # before the branches, so each holds it
+    for branch in ("flow-worker", "flow-worker-next", "cleanup-worker"):
+        git("worktree", "add", "-q", "-b", branch, str(work / branch))
+    commit(work / "flow-worker-next", first, 9999)
+    git("commit", "-q", "--allow-empty", "-m", f"Build it (task {built})", cwd=work / "flow-worker-next")
+    commit(work / "cleanup-worker", second)
+    trace = work / "trace"
+    reads = lambda: sum("built-in: git log" in line and "--format=%s" in line for line in trace.read_text().splitlines())
+    team.worked({"flow-worker": 80, "test-worker": 45, "cleanup-worker": 5})
+    with team.heartbeat("begun", GIT_TRACE=str(trace)) as live:
+        shown = uneven_lines(live, 1)
+        read = reads()
+        team.use("w-manager", "hold", first, "--holders", "test-worker")
+        team.worked({"flow-worker": 45, "test-worker": 80})
+        handed = uneven_lines(live, 2)
+    cases.step("begun-branch", len(shown) == 1 and f"no start on #{second}, #{third}, while cleanup-worker" in shown[0] and len(handed) == 2 and handed[1].startswith("rebalance test-worker")
+               and f"no start on #{first}, while" in handed[1], handed or live.text())
+    cases.step("begun-shared", shown and not any(f"#{number}" in shown[0] for number in (built, beside)), shown)
+    cases.step("begun-reads", read == 2, f"{read} reads")  # one that finds a commit, one that finds no more
+    commit(work / "flow-worker", second, third, beside)
+    git("branch", "test-worker", "flow-worker-next")
+    team.worked({"flow-worker": 80})
+    with team.heartbeat("begun-all") as live:
+        cases.step("begun-all", not (said := uneven_lines(live)), said)
 
 
 def hours_case(work, cases):
@@ -563,7 +598,7 @@ def fold_case(team, cases):
 
 
 GROUPS = {"parent": parent_case, "again": again_case, "heard": heard_case, "unheard": unheard_case, "base": base_case, "order": order_case, "fold": fold_case}
-ALONE = {"uneven": uneven_case, "hours": hours_case}  # each on a team of its own
+ALONE = {"uneven": uneven_case, "begun": begun_case, "hours": hours_case}  # each on a team of its own
 JOINED = {"above": ["parent", "again"], "several": ["heard", "unheard"]}  # a criterion runs both, side by side
 
 

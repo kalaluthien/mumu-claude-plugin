@@ -99,7 +99,7 @@ def main(options):
                     if data is not None and manager:
                         if time.time() - hours_at >= HOURS_REFRESH:
                             hours, hours_at = session.hours_spent(listed, rules.members(me, listed), policy.UNEVEN["hours"]), time.time()
-                        live = {**session.team_live(me, listed, data["scoped"], data["feed"]), "hours": hours, "lost": seats.lost(data["everything"], listed, shell.main_checkout())}
+                        live = {**session.team_live(me, listed, data["scoped"], data["feed"]), "hours": hours, "committed": landing.committed, "lost": seats.lost(data["everything"], listed, shell.main_checkout())}
                         lines = rules.manager_gaps(me, listed, data, live, time.monotonic(), time.time(), limits, memory)
                     elif data is not None:
                         lines = rules.worker_gaps(me, data, time.monotonic(), time.time(), limits, memory)

@@ -335,12 +335,13 @@ def begun(task, changed):
 @dataclasses.dataclass
 class Memory:
     """What one heartbeat keeps between its polls, so a line comes again only for news: a manager's `readings` of each run's CPU, the report urls `fed`, the workers and tasks `uneven` last named
-    and those `ordered` named, the pairs `folded` named; a worker's tasks seen waiting, what each last showed, the last record read of each parent, whether a read is the first and when it was `told` to look midway."""
+    and those `ordered` named, the pairs `folded` named, each worker and task a commit showed `committed`; a worker's tasks seen waiting, what each last showed, the last record read of each parent, whether a read is the first and when it was `told` to look midway."""
     readings: dict = dataclasses.field(default_factory=dict)
     fed: set = dataclasses.field(default_factory=set)
     uneven: tuple = (None, None)
     ordered: dict = dataclasses.field(default_factory=dict)
     folded: set = dataclasses.field(default_factory=set)
+    committed: set = dataclasses.field(default_factory=set)
     waited: set = dataclasses.field(default_factory=set)
     read_of: dict = dataclasses.field(default_factory=dict)
     above: dict = dataclasses.field(default_factory=dict)
@@ -348,18 +349,20 @@ class Memory:
     told: float = 0.0
 
 
-def uneven_line(team, found, open_tasks, blockers, changed, hours, memory):
+def uneven_line(team, found, open_tasks, blockers, changed, hours, committed, memory):
     """At most one `rebalance` line: a worker of TEAM that by HOURS, {name: its seconds by state}, mostly worked and holds tasks of FOUND it has not begun, and one that worked
-    little and holds none; a task that changes a file of one the first has begun is left out, since it would wait on that. The line comes again only with other names, and the last pair stays while it fits."""
+    little and holds none; a task that changes a file of one the first has begun is left out, since it would wait on that. The line comes again only with other names, and the last pair stays while it fits.
+    COMMITTED gives the tasks a worker's unlanded commits cite, a start too; it reads git, so it is asked only of the worker a line is about to name."""
+    started = lambda task, name: begun(task, changed) or (name, task["number"]) in memory.committed
     waiting_for = {}
     for task in sorted(found, key=lambda task: task["number"]):
         status = model.status(task)
-        if not (status.asking or begun(task, changed) or waiting(task, open_tasks, blockers) or any(part in open_tasks for part in model.parts(task["body"]))):
+        if not (status.asking or waiting(task, open_tasks, blockers) or any(part in open_tasks for part in model.parts(task["body"]))):
             for name in set(status.holders or ()) & set(team):
-                waiting_for.setdefault(name, []).append(task["number"])
-    under_way = [task for task in open_tasks.values() if begun(task, changed)]
+                if not started(task, name):
+                    waiting_for.setdefault(name, []).append(task["number"])
     movable = {name: free for name, numbers in waiting_for.items() if (free := [number for number in numbers if not any(
-        holds(task, name) and covered_files(open_tasks[number]) & covered_files(task) for task in under_way)])}
+        holds(task, name) and started(task, name) and covered_files(open_tasks[number]) & covered_files(task) for task in open_tasks.values())])}
     # a session younger than half the span tells little
     worked = {name: share(spent)["worked"] for name, spent in hours.items() if name in team and sum(spent.values()) >= policy.UNEVEN["hours"] * 1800}
     busy = [name for name in movable if worked.get(name, 0) >= policy.UNEVEN["busy"]]
@@ -371,6 +374,9 @@ def uneven_line(team, found, open_tasks, blockers, changed, hours, memory):
     free = last[1] if last[1] in spare else min(spare, key=worked.get)
     if (names := (full, free, *movable[full])) == last:
         return []
+    if shown := committed(full) & set(movable[full]):
+        memory.committed |= {(full, number) for number in shown}
+        return uneven_line(team, found, open_tasks, blockers, changed, hours, committed, memory)
     memory.uneven = names
     tier = lambda number: (model.tier(open_tasks[number]) or "").partition(":")[0]
     return [f"rebalance {full} worked {worked[full]}% of the last {policy.UNEVEN['hours']} hours and shows no start on {', '.join(f'#{number}' + f' at {tier(number)}' * bool(tier(number)) for number in movable[full])}, while {free} worked {worked[free]}% and holds nothing "
@@ -453,7 +459,7 @@ def manager_gaps(me, listed, data, live, clock, epoch, limits, memory=None):
             lines.append(f"idle {name}: holds {' '.join(f'#{task['number']}' for task in held) or 'nothing open'}; give it its next step, answer what it waits on, or close it when it holds nothing open")
     lines += rebalance_lines(team, found, open_tasks, blockers)
     lines += fold_lines(team, found, open_tasks, data["unlanded"], data["changed"], memory.folded)
-    lines += uneven_line(team, found, open_tasks, blockers, data["changed"], live.get("hours", {}), memory)
+    lines += uneven_line(team, found, open_tasks, blockers, data["changed"], live.get("hours", {}), live.get("committed"), memory)
     lines += order_lines(team, found, open_tasks, blockers, memory.ordered)
     session_of = {agent.get("name"): (agent.get("agent_session") or {}).get("value") for agent in listed}
     for name in team:
@@ -628,6 +634,7 @@ def write_refusals(verb, number, fields, writer):
 
 # a task number holds at most 18 digits, since `int` refuses a very long one
 CITES = re.compile(r"\((?:#|task )(\d{1,18})\)")
+SUBJECT_CITES = re.compile(r"(?:#|\btask )(\d{1,18})\b")  # a commit's subject may cite several, as in `(#504, #513)`
 TASK_URL = re.compile(r"refs/teamwork-blackboard/(?:[^\s#);,]*/)?(\d{1,18})\b")
 
 
