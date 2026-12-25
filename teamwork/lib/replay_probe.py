@@ -127,6 +127,8 @@ def copy_template(key, folder, build):
 
 def write_text(folder, name, text):
     path = pathlib.Path(folder) / name
+    if path.is_symlink():  # a stand-in replaces a link to the real program, never writes through it
+        path.unlink()
     path.write_text(text)
     return path
 
@@ -190,6 +192,9 @@ class Sandbox:
         self.refused = self.work / "herdr-refused.log"
         self.bin.mkdir(parents=True, exist_ok=True)
         _refusal_logs.append(self.refused)
+        # Only the real `uv` goes ahead of the caller's PATH, as a link in `bin`: a shim of `uv` may reset the Ctrl-C a turn test relies on, and its folder holds other tools the stand-ins must shadow.
+        if "UV" in os.environ and not (self.bin / "uv").exists():
+            (self.bin / "uv").symlink_to(os.environ["UV"])
         self.environment = {**isolated(self.work), "PATH": f"{self.bin}{os.pathsep}{FAKE_HERDR}{os.pathsep}{os.environ['PATH']}",
                             "TEAMWORK_FAKE_HERDR_STATE": str(self.state), "TEAMWORK_FAKE_HERDR_LOG": str(self.calls),
                             "TEAMWORK_FAKE_HERDR_REFUSED": str(self.refused)}

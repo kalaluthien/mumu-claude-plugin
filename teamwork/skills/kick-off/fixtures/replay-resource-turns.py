@@ -29,7 +29,8 @@
   that turn did (`turn-ended`), a fifth waits for a place (`fifth`), one whose turn was killed keeps its place until its command ends (`killed`); none starts beside a command with `--alone`, nor that beside a light one (`quiet`), and those that wait for it hold no place that a runner needs (`no-place-idle`);
   the check's line in the log names its change (`logged`); of many sessions one waits for its own place alone and keeps no other behind it, and no two take the last place as the check ends (`crowd`);
   a run where the system tells no process takes a place too, and one past its limit goes to the next (`past-limit`);
-  a light command at another resource, or alone, is refused, as is a turn at another resource inside one, while one at the machine runs (`words`); `take-turn --help` says what light means (`help`).
+  a light command at another resource, or alone, is refused, as is a turn at another resource inside one, while one at the machine runs (`words`); `take-turn --help` says what light means (`help`);
+- `path`: the sandbox's stand-ins win over the real `uv`'s folder, `uv` being the link to the real one, and a stand-in written over that link replaces it rather than writing through it (`path`).
 
 usage: replay-resource-turns.py [--case <name>]"""
 import contextlib
@@ -626,7 +627,23 @@ def lives(pid):
     return True
 
 
-GROUPS = {"line": line_case, "lost": lost_case, "limit": limit_case, "cost": cost_case, "merge": merge_case, "light-beside": light_case}
+def path_case(turns, cases):
+    stand_in = replay_probe.write_text(turns.sandbox.bin, "claude", "#!/bin/sh\nexit 1\n")
+    stand_in.chmod(0o755)
+    claude = turns.sandbox.run(["sh", "-c", "command -v claude"]).stdout.strip()
+    uv = turns.sandbox.run(["sh", "-c", "command -v uv || true"]).stdout.strip()
+    linked = "UV" not in os.environ or uv == str(turns.sandbox.bin / "uv")
+    real = turns.work / "real-uv"  # a scratch file stands for the real uv, so a write through the link harms nothing
+    real.write_text("real\n")
+    folder = turns.work / "linked"
+    folder.mkdir()
+    (folder / "uv").symlink_to(real)
+    replay_probe.write_text(folder, "uv", "stand-in\n")
+    kept = real.read_text() == "real\n" and not (folder / "uv").is_symlink()
+    cases.step("path", claude == str(stand_in) and linked and kept, f"claude {claude!r}, uv {uv!r}, real kept {kept}")
+
+
+GROUPS = {"line": line_case, "lost": lost_case, "limit": limit_case, "cost": cost_case, "merge": merge_case, "light-beside": light_case, "path": path_case}
 
 
 if __name__ == "__main__":
