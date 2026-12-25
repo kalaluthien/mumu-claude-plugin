@@ -284,7 +284,7 @@ def elapsed_seconds(elapsed):
 
 def runs(session_ids):
     """Per session id, each process tree it runs as (root pid, command, CPU seconds of the tree and its group, its oldest `run-criteria.py` as (seconds, command)
-    or None); the heartbeat, a server Claude Code keeps (no process in its tree has a tool call's CLAUDE_CODE_EXECPATH) and an old daemon are no runs."""
+    or None, the root's age in seconds); the heartbeat, a server Claude Code keeps (no process in its tree has a tool call's CLAUDE_CODE_EXECPATH) and an old daemon are no runs."""
     listing = shell.run(["ps", "-E", "-ww", "-A", "-o", "pid=,ppid=,pgid=,etime=,time=,command="], capture_output=True).stdout.decode(errors="replace")
     processes, group_of, children = {}, {}, {}
     for fields in (line.split(None, 5) for line in listing.split("\n")):
@@ -313,7 +313,7 @@ def runs(session_ids):
         members = tree(pid)
         criteria = max(((processes[member][1], shown(processes[member][3])) for member in members if CRITERIA_RUN.match(processes[member][3])), default=None)
         if age < LIMIT_SECONDS or criteria:  # a pipeline's stages share their call's process group, so a stage waiting on a busy one is no stuck run
-            found[owner[pid]].append((pid, shown(command), sum(processes[member][2] for member in set(members) | {member for member, group in group_of.items() if group == group_of[pid]}), criteria))
+            found[owner[pid]].append((pid, shown(command), sum(processes[member][2] for member in set(members) | {member for member, group in group_of.items() if group == group_of[pid]}), criteria, age))
     return found
 
 

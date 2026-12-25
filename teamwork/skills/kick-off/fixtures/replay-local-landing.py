@@ -41,6 +41,7 @@ usage: replay-local-landing.py [--case <name>]   (no argument: every one in turn
   nothing; a tip whose hunk is the approved one at other lines is refused
 - new-text: `change` on a filed branch gives its change a new title and body, twice, and the number, the verdicts and each earlier text with its writer stay for `read`; the same text,
   another base, another worker, a merge under way or about to take its ticket, a landed change whose record says open, and a merged one are refused; its branch is filed into another base, and an abandoned one's branch is filed anew
+- empty-title: `change` refuses a title with no words, on a new branch and on a filed one, whose text stays
 - text-approval: a head approved before its text changed neither merges nor carries its approval, whatever the fix changed, a verdict lands on the newest text alone, by its number, and one
   kept before texts were numbered counts for the first
 - verdict-gaps: the lines of `verdict --gaps <file>` give the verdict by their classes and `read` prints them, after a rebase, a new text and a carried approval too, until the next judge's verdict; a file with a line of no class or no line, or beside a class,
@@ -979,6 +980,19 @@ def case_new_text(work):
     return 0
 
 
+def case_empty_title(work):
+    """A change is neither filed nor told anew under a title with no words."""
+    sandbox = setup(work)
+    tree, _ = worker(sandbox)
+    first = sandbox.change(1)
+    sandbox.git("branch", "probe-worker-new", "main")
+    for branch, title in (("probe-worker", ""), ("probe-worker", " "), ("probe-worker-new", "")):
+        done = script(sandbox, LANDING, "change", branch, title, replay_probe.write_text(sandbox.work, "new.md", "New.\n"), cwd=tree, claude=["--name", "probe-worker"])
+        if done.returncode != 1 or "the title is empty" not in done.stderr or sandbox.change(1) != first or sandbox.change(2):
+            return replay_probe.fail(f"the title {title!r} on {branch} exited {done.returncode}: {done.stdout}{done.stderr}")
+    return 0
+
+
 def case_text_approval(work):
     """A head approved before its text changed does not land, nor carry its approval, and a judge who read the earlier text keeps no verdict."""
     sandbox = setup(work)
@@ -1066,7 +1080,7 @@ def case_verdict_gaps(work):
     return 0
 
 
-CASES = {"verdict-gaps": case_verdict_gaps, "new-text": case_new_text, "text-approval": case_text_approval, "version-line": case_version_line, "version-trees": case_version_trees, "draft": case_draft, "release": case_release, "hook-timeout": case_hook_timeout, "finder": case_finder, "fix-count": case_fix_count, "pushes": case_pushes, "heard": case_heard, "race": case_race, "push-refused": case_push_refused, "no-gh": case_no_gh, "no-origin": case_no_origin, "swap-retired": case_swap_retired, "rebased": case_rebased, "merged-base": case_merged_base,
+CASES = {"verdict-gaps": case_verdict_gaps, "new-text": case_new_text, "empty-title": case_empty_title, "text-approval": case_text_approval, "version-line": case_version_line, "version-trees": case_version_trees, "draft": case_draft, "release": case_release, "hook-timeout": case_hook_timeout, "finder": case_finder, "fix-count": case_fix_count, "pushes": case_pushes, "heard": case_heard, "race": case_race, "push-refused": case_push_refused, "no-gh": case_no_gh, "no-origin": case_no_origin, "swap-retired": case_swap_retired, "rebased": case_rebased, "merged-base": case_merged_base,
          "dirty-base": case_dirty_base, "owned-branches": case_owned_branches,
          "moved-base-breaks": case_moved_base_breaks, "closed": case_closed, "gathered": case_gathered, "strategy": case_strategy, "approved": case_approved, "pull-request": case_pull_request, "old-record": case_old_record}
 

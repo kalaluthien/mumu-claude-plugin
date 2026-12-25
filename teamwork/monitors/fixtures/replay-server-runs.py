@@ -10,11 +10,13 @@ Prints `ok` or `fail` per case, then `PASS` or `FAIL`.
 - hung-commands-named: each hung command under a tool call's shell, or left running by one, gets a `stuck` line
 - servers-unnamed: no server and no hook does
 - nothing-else-named: nor does anything else
-- stuck-pipeline-stage: nor a stage or shell whose pipeline or child is busy"""
+- stuck-pipeline-stage: nor a stage or shell whose pipeline or child is busy
+- reused-pid-unnamed: nor a new process under the pid and CPU reading of one that ended, seen gone between them or not, until it is hung for the limit itself"""
 import os
 import pathlib
 import re
 import shlex
+import shutil
 import signal
 import sys
 import time
@@ -118,7 +120,35 @@ def main(args):
                          ("stuck-pipeline-stage", not found & pipeline)):
             if cases.wanted(name):
                 cases.step(name, ok, seen)
+    if cases.wanted("reused-pid-unnamed"):
+        with replay_probe.scratch("reused-pid-") as work:
+            cases.step("reused-pid-unnamed", *reused_pid(work))
     return cases.finish()
+
+
+def reused_pid(work):
+    """(whether no young process was named under a pid whose hung process ended, and one was once it hung itself, what was seen), by a `ps` that adds a row of ours, since no script can choose a pid."""
+    row, pid = work / "row", 9999999
+    sandbox = replay_probe.Sandbox(work, [replay_probe.agent("x-manager", 1, "working"), replay_probe.agent("r-worker", 2, "working", agent_session={"value": "reused-pid"})])
+    replay_probe.write_text(sandbox.bin, "ps", f"#!/bin/sh\n{shutil.which('ps')} \"$@\" || exit\ncase \"$*\" in *etime=*) cat '{row}' 2>/dev/null;; esac\ntrue\n").chmod(0o755)
+
+    def runs(script, age):
+        replay_probe.write_text(work, "next", f"{pid} 1 {pid} {age} 0:00.10 python3 {script} CLAUDE_CODE_SESSION_ID=reused-pid\n").rename(row)
+
+    with sandbox.monitor("w1:p1", POLLS, work / "heartbeat.log", TEAMWORK_STUCK_SECONDS="2") as live:
+        named = lambda script: f"stuck r-worker: pid {pid} (`python3 {script}`)" in live.text()
+        runs("ended.py", "10:00")
+        first = live.until(lambda: named("ended.py"))
+        runs("taken.py", "00:00")  # between two polls
+        live.polls(3)
+        row.unlink()
+        live.polls(2)
+        runs("freed.py", "00:00")  # after a poll that saw the pid free
+        live.polls(3)
+        early = named("taken.py") or named("freed.py")
+        runs("freed.py", "10:00")
+        hung = live.until(lambda: named("freed.py"))
+        return first and not early and hung, f"the ended one named {first}, a young one {early}, a hung one {hung}: {live.text()}"
 
 
 if __name__ == "__main__":

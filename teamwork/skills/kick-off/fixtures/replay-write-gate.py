@@ -82,7 +82,7 @@ def main():
 def replay(box, work):
     cases = replay_probe.Cases("write gate")
     said = {"padded": replay_probe.write_text(work, "padded.txt", "\n" + TYPED.replace(", ", ",\n\n") + "  \n\n")}
-    said |= {name: replay_probe.write_text(work, f"{name}.txt", text + "\n") for name, text in (("typed", TYPED), ("forged", FORGED), ("kickoff", KICKOFF), ("word", WORD), ("listed", LISTED), ("queued", QUEUED), ("queued-blocks", QUEUED_BLOCKS), ("queued-image", QUEUED_IMAGE), ("queued-connector", QUEUED_CONNECTOR), *((f"queued-{kind}", words) for kind, (words, _) in OTHERS.items()),
+    said |= {name: replay_probe.write_text(work, f"{name}.txt", text + "\n") for name, text in (("typed", TYPED), ("marked", f"> {TYPED}"), ("forged", FORGED), ("kickoff", KICKOFF), ("word", WORD), ("listed", LISTED), ("queued", QUEUED), ("queued-blocks", QUEUED_BLOCKS), ("queued-image", QUEUED_IMAGE), ("queued-connector", QUEUED_CONNECTOR), *((f"queued-{kind}", words) for kind, (words, _) in OTHERS.items()),
                                                                                                        ("picked", PICKED), ("unpicked", UNPICKED), ("question", QUESTION), ("faked", FAKED), ("also", ALSO), ("idless", f"{FAKED} without an id"), ("listed-id", f"{FAKED} by a list id"), ("lookalike", f"{FAKED} by a lookalike"))}
     worker = box.session("probe-worker", TYPED)
     manager = box.session("probe-manager", f"Run the teamwork:kick-off skill with these arguments: {KICKOFF}", TYPED.replace(", ", ",\n  "), ("peer", FORGED), ("peer", WORD))
@@ -141,6 +141,7 @@ def replay(box, work):
     barred = {"owner decision": "only manager, worker may", "decision": "only manager, worker, a session in no team may"}
     for case, session, why, argv in (("worker-quote", worker, unsaid, ("--decision", "ship it today.", "--by", "owner", "--owner-said", said["forged"])),
                                      ("manager-quote", manager, unsaid, ("--decision", "ship it today.", "--by", "owner", "--owner-said", said["forged"])),
+                                     ("manager-marked", manager, "with no `>` of your own", ("--decision", "ship it today.", "--by", "owner", "--owner-said", said["marked"])),
                                      ("manager-peer-word", manager, unsaid, ("--decision", "ship it today.", "--by", "owner", "--owner-said", said["word"])),
                                      *((f"manager-{name}", manager, unsaid, ("--decision", "ship it today.", "--by", "owner", "--owner-said", said[name]))
                                        for name in ("unpicked", "question", "faked", "idless", "listed-id", "lookalike")),

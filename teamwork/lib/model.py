@@ -588,7 +588,8 @@ def plain(what, text):
     if what != "title" and len(text.split()) > policy.SENTENCE_WORDS:
         found.append(f"the {what} has {len(text.split())} words; cut it to {policy.SENTENCE_WORDS} and move the detail to the body")
     if what != "title" and len(BREAK.findall(text)) > policy.SENTENCE_BREAKS:
-        found.append(f"the {what} joins ideas by {len(BREAK.findall(text))} of `,` `;` `:`; keep at most {policy.SENTENCE_BREAKS}")
+        label = re.match(r"\w+:", text)
+        found.append(f"the {what} joins ideas by {len(BREAK.findall(text))} of `,` `;` `:`; keep at most {policy.SENTENCE_BREAKS}{f' and drop the opening label `{label[0]}`' if label else ''}")
     return [(f"plain {what} {text}", f"{sentence}, as Plain words says") for sentence in found]
 
 

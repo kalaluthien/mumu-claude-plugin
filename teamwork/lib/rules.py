@@ -457,9 +457,10 @@ def manager_gaps(me, listed, data, live, clock, epoch, limits, memory=None):
     lines += order_lines(team, found, open_tasks, blockers, memory.ordered)
     session_of = {agent.get("name"): (agent.get("agent_session") or {}).get("value") for agent in listed}
     for name in team:
-        for pid, command, reading, criteria in live["runs"].get(session_of.get(name), []):
+        for pid, command, reading, criteria, age in live["runs"].get(session_of.get(name), []):
             last, since = memory.readings.get(pid, (None, clock))
-            memory.readings[pid] = (reading, since if last == reading else clock)
+            # never before the process began, since a new one may take the pid and the reading of one that ended
+            memory.readings[pid] = (reading, max(since, clock - age) if last == reading else clock)
             if clock - memory.readings[pid][1] >= limits["stuck"]:
                 lines.append(f"stuck {name}: pid {pid} (`{command}`) has used no CPU for {limits['stuck'] / 60:g} minutes; ask {name} what it waits on, "
                              f"and to stop it by TaskStop or `kill {pid}` and name the cause on its task if it hangs")
@@ -617,7 +618,7 @@ def write_refusals(verb, number, fields, writer):
         if not said:
             found.append(f"{'an acceptance' if what == 'accept' else 'a decision by the owner'} quotes the owner's words as its `>` lines: pass them by `--owner-said <file>`")
         elif not all_typed(said, writer.typed):
-            found.append(f"the `>` lines are no words the owner typed or picked in {'the session ' + fields['typed_in'] + ', where only a manager or a worker counts' if 'typed_in' in fields else 'this session'}; quote the owner's prompt as they typed it, "
+            found.append(f"the `>` lines are no words the owner typed or picked in {'the session ' + fields['typed_in'] + ', where only a manager or a worker counts' if 'typed_in' in fields else 'this session'}; quote the owner's prompt as they typed it, with no `>` of your own, "
                          f"or the answer they picked{'' if 'typed_in' in fields or what == 'accept' else ', and name the session they typed it in by `--typed-in <its name or id>` of `use-board.py decide`, the one call that takes it, when that is another'}; "
                          "a row marked as sent by another session, a subagent, a hook, a notification, a coordinator or a channel never counts, nor does a kick-off prompt")
     return found
@@ -781,7 +782,7 @@ FIX = {
     "text scan": "run the system and judge its behaviour; a grep, `awk` or file read alone checks words, not what works",
     "early-exiting grep": "write the output to a file and grep it only when the program succeeds, `<run> > out && grep -q <text> out`, since `grep -q` exits at its first match and the program before it can die of a broken pipe after the check prints `PASS`",
     "whole repository check": "run the fixture runners the change touches; no worker or judge runs the whole check",
-    "live stage not replayable": "make the first pipe stage the only `claude -p` run and name the paths it reads, `watches: <path>...`, so its transcript replays",
+    "live stage not replayable": "make the first pipe stage the only `claude -p` run and name the paths it reads outside backticks, as in watches: <path>..., so its transcript replays",
     "paid not a number": "write the most runs a sweep may make of the check as a number, `paid: 1`",
     "no sample": "name the sample with `sample:`",
     "no rubric": "name the rubric with `rubric:`",

@@ -15,7 +15,8 @@ usage: replay-hunk-revert.py
 - `base-last-fail`: `base` reads the last line of a check
 - `cargo-target`: a sweep's check gets no `CARGO_TARGET_DIR`
 - `moved-checkout`: `run` says when its checks run in another checkout
-- `mise-trust`: a check can run `mise` in its clone"""
+- `mise-trust`: a check can run `mise` in its clone
+- `mode-kept`: a file taken back and put back stays executable, so a check can start it by its path"""
 import os
 import pathlib
 import shutil
@@ -90,6 +91,16 @@ def replay(folder):
     git("worktree", "add", "-q", folder / "other", "HEAD")
     done = sandbox.python(SCRIPT, "--repository", work, "run", body, cwd=folder / "other", timeout=600)
     cases.step("moved-checkout", f"checks run in {work.resolve()}, which --repository names, not in {(folder / 'other').resolve()}" in done.stderr, (done.returncode, done.stdout, done.stderr))
+    git("checkout", "-q", "-b", "script", "main")
+    notes = os.cpu_count() or 2  # more than the sweep has clones, so each clone takes a hunk back after it put one back
+    for note, said in (("note", "FAIL"), ("NOTE", "PASS")):
+        (work / "run.sh").write_text("#!/bin/sh\n" + f"echo {note}\n:\n" * notes + f"echo {said}\n")
+        (work / "run.sh").chmod(0o755)
+        git("add", "run.sh")
+        git("commit", "-qm", "script")
+    body = replay_probe.write_text(folder, "script.md", BODY.format(command="./run.sh", more=""))
+    done = sandbox.python(SCRIPT, "sweep", "--ref", "script~1", body, cwd=work, timeout=600)
+    cases.step("mode-kept", done.stdout.count("unneeded hunk") == notes and f"run.sh:{2 * notes + 2}:" not in done.stdout, (done.returncode, done.stdout, done.stderr))
     if shutil.which("mise"):
         git("checkout", "-q", "-b", "pinned", "main")
         (work / "mise.toml").write_text('[env]\nPROBE = "1"\n')

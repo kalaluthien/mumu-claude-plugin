@@ -12,6 +12,7 @@ Settle a choice, or put it to the owner so that one answer is enough.
 
 ## The question
 
+- **Reviewed first**: have every gap you find in a design mended before you ask for a yes to it, since the owner sends back one asked with gaps.
 - **A choice of looks**: bring four options or more, each with a sketch, its cost and where it fails.
 - **Numbers**: propose a floor kept whole and a ratio beyond it, not a hard cap.
 - **The rest is yours**: told to decide the details, hand them back as a numbered list the owner can veto.

@@ -79,7 +79,8 @@ def replay(box):
                                                      """echo "$(printf ')'; claude -p hi)" | grep -c hi && python3 probe.py""",
                                                      'echo "$(echo $(claude -p hi))" | grep -c hi && python3 probe.py',
                                                      'echo "$(printf \\"x\\"; claude -p hi)" | grep -c hi && python3 probe.py')]
-    step("live-forms", all(lines(done) == ["1: live stage not replayable"] for done in live), [done.stdout for done in live])
+    quoted = lint(criterion("claude -p hi | grep -c hi").replace("on base `FAIL`;", "on base `FAIL`; watches: `probe.py`;"))
+    step("live-forms", all(lines(done) == ["1: live stage not replayable"] for done in live + [quoted]) and "outside backticks" in quoted.stdout, [done.stdout for done in live + [quoted]])
 
     piped = [lint(criterion(f"{command} && echo PASS || echo FAIL")) for command in (
         'python3 probe.py | grep -qx PASS', 'python3 probe.py 2>&1 | grep -Eq PASS', 'python3 probe.py |& /usr/bin/grep --quiet PASS',

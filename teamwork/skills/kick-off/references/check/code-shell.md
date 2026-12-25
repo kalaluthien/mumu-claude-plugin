@@ -5,6 +5,7 @@ Run git, or a call that ends, removes or replaces something, by hand or in a scr
 ## Calls
 
 - **Is it running**: an empty `ps | grep` proves nothing, and on macOS `pgrep -f` finds not itself but another shell carrying the same words: ask the tool's own state, or wait on `kill -0 <pid>`, before you start a second run. A call moved to the background still runs: neither delete its output nor start it again.
+- **Is it there**: ask by `test -e <path>`, never `ls`, which turns an honest absence into a failed call.
 - **Command gone**: a `claude` missing from `PATH`, or a tool the harness runs through it, may be updating itself: run the call again before you look for a cause or reinstall it, and read the time of its link by `ls -l`.
 - **Limits to look up**: read `man` on the machine at hand before you rely on GNU options, `bash` past 3.2, or whole `ps` output that decodes; a system binary drops `DYLD_*` on macOS, so a wrapper sets it again.
 

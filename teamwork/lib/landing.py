@@ -282,6 +282,8 @@ def change(branch, title, body, writer, base=None):
     verdicts kept, when `rules.write_refusals` lets WRITER; its url."""
     if shell.common_folder() is None:
         raise LookupError("run it inside the repository")
+    if not title.strip():
+        raise LookupError("no change filed: the title is empty")
     if refusals := rules.write_refusals("change", None, {"headRefName": branch}, writer):
         raise LookupError("no change filed: " + "; ".join(refusals))
     if held := [entry["number"] for entry in records() if entry["state"] == "OPEN" and entry["headRefName"] == branch]:

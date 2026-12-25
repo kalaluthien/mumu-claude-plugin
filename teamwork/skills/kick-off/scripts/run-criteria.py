@@ -490,12 +490,14 @@ def sweep(options):
             """`needed`, `unneeded` or the label of a check that could not judge it, of writing TEXT, or removing FILE for None, in a clone."""
             copy, change = clones.get(), (file, None if text is None else hashlib.sha256(text).hexdigest())
             path, skipped = copy / file, next(iter(unjudged), None)
-            kept = path.read_bytes() if path.exists() else None
+            kept, mode = (path.read_bytes(), path.stat().st_mode) if path.exists() else (None, None)
             try:
                 path.unlink(missing_ok=True)
                 if text is not None:
                     path.parent.mkdir(parents=True, exist_ok=True)
                     path.write_bytes(text)
+                    if mode is not None:  # a check may start the file by its path
+                        path.chmod(mode)
                 for label, detail in passing:
                     verdict = judged(label, detail, copy, *change)
                     if verdict == "fail":
@@ -506,6 +508,7 @@ def sweep(options):
                 path.unlink(missing_ok=True)
                 if kept is not None:
                     path.write_bytes(kept)
+                    path.chmod(mode)
                 clones.put(copy)
 
         found = []

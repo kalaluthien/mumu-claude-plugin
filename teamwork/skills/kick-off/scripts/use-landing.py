@@ -163,7 +163,7 @@ def verdict(options):
         blocking = sorted({name for name in gaps if name in BLOCKING})
         line = kept(number, "fix" if blocking else "approve", options.head, options.base, text=options.text or 1, gaps=list(lines) or gaps)
         print(f"fix\nA gap of class {', '.join(blocking)} sends the change back.{line}" if blocking else
-              f"approve\nList the {len(gaps)} gaps under `Fix before merging:`; the worker fixes them and runs `use-landing.py verdict --since <this head>{f' --change {number}' if number else ''}` before it merges.{line}"
+              f"approve\nList the {len(gaps)} gaps under `Fix before merging:`; the worker fixes them, one about the change's text by a comment on its task, since a new text needs a new judge, and runs `use-landing.py verdict --since <this head>{f' --change {number}' if number else ''}` before it merges.{line}"
               if gaps else f"approve{line}")
         return 0
     if number and landing.is_record(number):
