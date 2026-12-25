@@ -15,5 +15,4 @@ What of [policy.md](policy.md) a manager alone needs.
 - **Team view**: decide as the lead of an agent team, by which session should act and how that moves the others.
 - **News**: report as it happens, an owner's choice by `ask`, never at a report's end.
 - **Brief**: a **Routing decision** holds at most 3 outcomes and a judge note of at most 120 words; steering keys shape only how the worker works.
-- **Slots**: a scarce resource's slot batches compatible changes, lasts at most 15 minutes, and follows a simulator proof where one exists.
 - **Short reads**: read a few files, 20 lines of each, yourself; ask a subagent for `path:line` hits or a 10-line quote of more, and read a transcript by `use-session.py history`, never whole.

@@ -10,7 +10,8 @@ usage: replay-local-task.py [--case <name>]   (no argument: every one in turn)
 - layout: a task sits in its scope's folder, and a pane reads its own folder and below
 - cloud-refused: a comment holding a `teamwork` fence is refused
 - atomic: each write is one commit, whatever it cascades to, and a refused one none, such as an edit with no `--base`
-- advised-log: the `git log` that `add` advises lists only the branch's unlanded commit"""
+- advised-log: the `git log` that `add` advises lists only the branch's unlanded commit
+- join: one `edit` makes a task a part of the task it waits on, in one commit, the wait on that task gone and its other wait kept; a task made a part of its own part is still refused, and so is a part filed as waiting on its parent"""
 import json
 import pathlib
 import re
@@ -267,7 +268,31 @@ def case_advised_log(sandbox):
     return 0
 
 
-CASES = {"advised-log": case_advised_log, "whole": case_whole, "cloud-refused": case_cloud_refused, "layout": case_layout, "atomic": case_atomic}
+def case_join(sandbox):
+    for title in ("Probe the narrow task", "Probe the wide task", "Probe another task"):
+        filed(sandbox, title, PART, "--scope", "probe")
+    use(sandbox, "use-board.py", "depend", "1", "--depends", "2 3")
+
+    def edit(number, part):
+        base = next(line.split(": ", 1)[1] for line in use(sandbox, "use-board.py", "read", number).stdout.splitlines() if line.startswith("body sha: "))
+        body = replay_probe.write_text(sandbox.work, "join.md", f"Probe the wide task.\n\n## Definition of done\n\n1. [task] #{part} Probe a part\n")
+        return use(sandbox, "use-board.py", "edit", number, "--body", body, "--reason", "join the two", "--base", base, check=False)
+    before = commits(sandbox)
+    joined = edit("2", "1")
+    links = [line for line in use(sandbox, "use-board.py", "read", "1").stdout.splitlines() if line.startswith(("parent: ", "depends: "))]
+    if joined.returncode or commits(sandbox) - before != 1 or links != ["parent: 2", "depends: #3"]:
+        return replay_probe.fail(f"an edit that takes in a task waiting on it exited {joined.returncode}, added {commits(sandbox) - before} commits and left {links}: {joined.stderr[-200:]}")
+    before = commits(sandbox)
+    looped = edit("1", "2")
+    if looped.returncode != 1 or "a cycle #1 → #2 → #1" not in looped.stderr or commits(sandbox) != before:
+        return replay_probe.fail(f"a task made a part of its own part exited {looped.returncode} and added {commits(sandbox) - before} commits: {looped.stderr[-200:]}")
+    waiting = use(sandbox, "use-board.py", "file", "--title", "Probe a part that waits on its parent", "--body", replay_probe.write_text(sandbox.work, "filed.md", PART), "--parent", "3", "--depends", "3", check=False)
+    if waiting.returncode != 1 or "a cycle" not in waiting.stderr:
+        return replay_probe.fail(f"a part filed as waiting on its parent exited {waiting.returncode}, where only `edit` joins: {waiting.stderr[-200:]}")
+    return 0
+
+
+CASES = {"join": case_join, "advised-log": case_advised_log, "whole": case_whole, "cloud-refused": case_cloud_refused, "layout": case_layout, "atomic": case_atomic}
 
 
 def main():

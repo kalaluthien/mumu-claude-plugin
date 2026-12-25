@@ -242,7 +242,7 @@ def rebalance_lines(team, found, open_tasks, blockers):
         queue = [number for number, task in open_tasks.items() if holds(task, name) and waits.get(number)]
         if len(queue) >= policy.QUEUE:
             room = f"{len(workers)} of {policy.LIVE_WORKERS} live workers" if len(workers) < policy.LIVE_WORKERS else f"the team is at the cap of {policy.LIVE_WORKERS} live workers"
-            lines.append(f"rebalance {name} holds {' '.join(f'#{number}' for number in queue)}, each waiting on a task; {room}: act as rebalancing.md says")
+            lines.append(f"rebalance {name} holds {' '.join(f'#{number}' for number in queue)}, each waiting on a task; {room}: act as upkeep.md says")
     return lines
 
 
@@ -288,7 +288,7 @@ def fold_lines(team, found, open_tasks, unlanded, changed, folded):
             pairs = [ways(one, other) for at, one in enumerate(items) for other in items[at + 1:]]
             if any(not pair & folded for pair in pairs):
                 folded |= set().union(*pairs)
-                lines.append(f"rebalance {name} has {', '.join(items)} on {', '.join(sets[items])}, none with a verdict: they could be one change unless a judge is at work, as rebalancing.md says")
+                lines.append(f"rebalance {name} has {', '.join(items)} on {', '.join(sets[items])}, none with a verdict: they could be one change unless a judge is at work, as upkeep.md says")
     return lines
 
 
@@ -322,6 +322,77 @@ def share(spent):
     return {state: round(100 * part / (sum(spent.values()) or 1)) for state, part in spent.items()}
 
 
+STATES = ("work", "redo", "in line", "running", "idle")  # where a team's second goes, each counted once
+NAMED = ("redo", "in line")  # the losses a look names: in the replay of task 1905 each came before an ask of the owner, running and idle before none
+
+
+def redone(entries, names, now):
+    """{name: the spans in which it did a change again} for NAMES: from each `fix` on a change of ENTRIES its branch owns to the next verdict on it, else to its merge or its closing, else, while it is open, to NOW."""
+    found = {name: [] for name in names}
+    for entry in entries:
+        kept = [one for one in entry["verdicts"] if one.get("at")]
+        last = entry.get("mergedAt") or entry.get("closedAt")
+        ends = [parse_time(one["at"]).timestamp() for one in kept] + [parse_time(last).timestamp() if last else now]
+        for name in (name for name in names if model.owns(name, entry["headRefName"])):
+            found[name] += [(ends[at], ends[at + 1]) for at, one in enumerate(kept) if one["verdict"] == model.Verdict.FIX]
+    return found
+
+
+def losses(spent, logged, repository):
+    """Where a team's seconds went, {state of STATES: seconds}, each worker second of SPENT, {name: seconds by `agent.spent` state}, once: a wait on its own run is `in line` for as long as the
+    turns of REPOSITORY in LOGGED, the turns log's lines of the same hours, waited for the machine, and `running` beyond that. With `top`, the (command, seconds) of that repository's run that
+    took most, and `others`, the percent of the logged run seconds other repositories took."""
+    total = {state: sum(each.get(state, 0.0) for each in spent.values()) for state in ("worked", "redo", "waited", "idle")}
+    own = [row for row in logged if row.get("repository") == repository]
+    in_line = min(total["waited"], sum(row["waited"] for row in own))
+    ran = {}
+    for row in own:
+        ran[row["command"]] = ran.get(row["command"], 0.0) + row["ran"]
+    machine = sum(row["ran"] for row in logged)
+    return {"work": total["worked"], "redo": total["redo"], "in line": in_line, "running": total["waited"] - in_line, "idle": total["idle"],
+            "top": max(ran.items(), key=lambda item: item[1], default=None), "others": round(100 * (machine - sum(ran.values())) / machine) if machine else 0}
+
+
+def losses_text(found):
+    whole = sum(found[state] for state in STATES)
+    top = f"; its run that took most: `{found['top'][0]}`, {found['top'][1] / 3600:.1f} hours" if found["top"] else ""
+    return ", ".join(f"{state} {round(100 * found[state] / (whole or 1))}%" for state in STATES) + f" of {whole / 3600:.1f} hours{top}"
+
+
+def upkeep_lines(found, machine, named):
+    """At most one `upkeep` line for FOUND, the `losses` of a team's last hours: its largest loss, when that is one of NAMED and took `policy.LOOK`'s share of a team of its hours or more. NAMED
+    keeps the share each loss was named at, so it comes again only that much higher; MACHINE is what the machine reads now."""
+    whole, hours = sum(found[state] for state in STATES), policy.LOOK["hours"]
+    loss = max(STATES[1:], key=found.get)
+    percent = 100 * found[loss] / (whole or 1)
+    if whole < policy.LOOK["team"] * 3600 or loss not in NAMED or percent < max(policy.LOOK["share"], named.get(loss, -policy.LOOK["grown"]) + policy.LOOK["grown"]):
+        return []
+    named[loss] = percent
+    others = f"; other repositories ran {found['others']}% of the machine's hours, so order only your own runs" if loss == "in line" and found["others"] > 50 else ""
+    return [f"upkeep {loss} took {percent:.0f}% of the team's last {hours} hours: {losses_text(found)}; {machine}{others}; mend that loss as upkeep.md says, "
+            f"then read `use-session.py hours {hours}` a look later"]
+
+
+def join_lines(found, open_tasks, now, joined):
+    """At most one `upkeep` line: once `policy.JOIN` tasks of the manager's FOUND that no line named before were filed within the last hour, each group of open tasks with no open part that
+    cover a same file, of any kind but a fixture, which follows its code, with the files two of them cover; a path is matched whole, so a folder joins no file under it; a batch that shares none prints nothing. JOINED keeps the tasks a line counted, so one more prints nothing."""
+    fresh = {task["number"] for task in found if task["number"] not in joined and now - parse_time(task["createdAt"]).timestamp() <= 3600}
+    if len(fresh) < policy.JOIN:
+        return []
+    files = {task["number"]: {path for detail in COVERS.finditer(task["body"]) for part in covered_parts(detail[0]) if "fixtures" not in (path := part.partition("#")[0]).split("/")}
+             for task in found if not model.status(task).parked and not any(part in open_tasks for part in model.parts(task["body"]))}
+    groups = []  # tasks joined through any file they share, so a task on two files joins both of their groups
+    for number, names in sorted(files.items()):
+        near = [group for group in groups if group[1] & names]
+        groups = [group for group in groups if group not in near] + [({number}.union(*(group[0] for group in near)), names.union(*(group[1] for group in near)))]
+    shared = [(sorted(numbers), sorted(name for name in names if sum(name in files[number] for number in numbers) > 1)) for numbers, names in groups if len(numbers) > 1 and numbers & fresh]
+    if not shared:
+        return []
+    joined |= fresh
+    shown = "; ".join(f"{' '.join(f'#{number}' for number in numbers)} on {', '.join(names[:SHOWN_WAITS])}{f' and {len(names) - SHOWN_WAITS} more' * (len(names) > SHOWN_WAITS)}" for numbers, names in sorted(shared))
+    return [f"upkeep {len(fresh)} tasks were filed within the hour, and these cover the same files: {shown}; join each group into one stream as upkeep.md says, unless a bar the owner set keeps them apart"]
+
+
 def is_work(record):
     """Whether RECORD shows its author at work on the task: a report or question, but for the report that it was filed and a midway look, which may name a task not begun."""
     return record["kind"] in ("report", "question") and not model.first_line(record).startswith(("task filed", model.MIDWAY))
@@ -335,13 +406,15 @@ def begun(task, changed):
 @dataclasses.dataclass
 class Memory:
     """What one heartbeat keeps between its polls, so a line comes again only for news: a manager's `readings` of each run's CPU, the report urls `fed`, the workers and tasks `uneven` last named
-    and those `ordered` named, the pairs `folded` named, each worker and task a commit showed `committed`; a worker's tasks seen waiting, what each last showed, the last record read of each parent, whether a read is the first and when it was `told` to look midway."""
+    and those `ordered` named, the pairs `folded` named, each worker and task a commit showed `committed`, the share each loss was `named` at and the filed tasks a line `joined`; a worker's tasks seen waiting, what each last showed, the last record read of each parent, whether a read is the first and when it was `told` to look midway."""
     readings: dict = dataclasses.field(default_factory=dict)
     fed: set = dataclasses.field(default_factory=set)
     uneven: tuple = (None, None)
     ordered: dict = dataclasses.field(default_factory=dict)
     folded: set = dataclasses.field(default_factory=set)
     committed: set = dataclasses.field(default_factory=set)
+    named: dict = dataclasses.field(default_factory=dict)
+    joined: set = dataclasses.field(default_factory=set)
     waited: set = dataclasses.field(default_factory=set)
     read_of: dict = dataclasses.field(default_factory=dict)
     above: dict = dataclasses.field(default_factory=dict)
@@ -380,7 +453,7 @@ def uneven_line(team, found, open_tasks, blockers, changed, hours, committed, me
     memory.uneven = names
     tier = lambda number: (model.tier(open_tasks[number]) or "").partition(":")[0]
     return [f"rebalance {full} worked {worked[full]}% of the last {policy.UNEVEN['hours']} hours and shows no start on {', '.join(f'#{number}' + f' at {tier(number)}' * bool(tier(number)) for number in movable[full])}, while {free} worked {worked[free]}% and holds nothing "
-            f"it could begin now; ask {full} which it has not begun, and decide what moves to {free}, as rebalancing.md says"]
+            f"it could begin now; ask {full} which it has not begun, and decide what moves to {free}, as upkeep.md says"]
 
 
 def order_lines(team, found, open_tasks, blockers, ordered):
@@ -461,6 +534,8 @@ def manager_gaps(me, listed, data, live, clock, epoch, limits, memory=None):
     lines += fold_lines(team, found, open_tasks, data["unlanded"], data["changed"], memory.folded)
     lines += uneven_line(team, found, open_tasks, blockers, data["changed"], live.get("hours", {}), live.get("committed"), memory)
     lines += order_lines(team, found, open_tasks, blockers, memory.ordered)
+    lines += join_lines(found, open_tasks, epoch, memory.joined)
+    lines += upkeep_lines(live["losses"], live["machine"], memory.named) if live.get("losses") else []
     session_of = {agent.get("name"): (agent.get("agent_session") or {}).get("value") for agent in listed}
     for name in team:
         for pid, command, reading, criteria, age in live["runs"].get(session_of.get(name), []):

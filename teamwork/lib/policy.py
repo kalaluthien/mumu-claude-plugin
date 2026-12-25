@@ -20,8 +20,12 @@ QUEUE = 3  # tasks one worker holds that each wait on a task, from which its que
 # percent of its last `hours` a worker worked itself: from `busy` its tasks not begun may move, to `spare` it has time for one; of 107 such shares measured
 # on 22-23 December 2026 one in ten was 49 or more, and half were 27 or less
 UNEVEN = {"hours": 2, "busy": 50, "spare": 30}
-LIMITS = {"stuck": 900, "slow": 3600, "close_wait": 3600, "batch": 300, "turn": 3600, "midway": 10800}  # seconds, each a default the heartbeat's environment may override
+LIMITS = {"stuck": 900, "slow": 3600, "close_wait": 3600, "batch": 300, "turn": 3600, "midway": 10800, "look": 10800}  # seconds, each a default the heartbeat's environment may override
 HELD_DAYS = 7  # days a closed worker's landed work stays held, to be brought back, before a later close deletes it
+# a look at where the team's last `hours` went, as often as `LIMITS` says: the larger of redo and the line is named when it took `share` percent of a team of `team` hours or more, and again only `grown` points higher;
+# chosen on two days of one project, 24 and 25 December 2026, and tried unchanged on 9.8 days of two
+LOOK = {"hours": 3, "share": 30, "grown": 10, "team": 4}
+JOIN = 8  # tasks filed within an hour, from which those that cover a same file are named to join
 BATCHED = {"report", "event"}  # record kinds that wait for a batch; every other kind wakes the worker at once
 
 # --- checks and rounds

@@ -402,15 +402,19 @@ def retitle(number, title):
     STORE.write(lambda: save(number, title=title))
 
 
-def edit(number, text):
+def edit(number, text, join=False):
     """Writes TEXT as NUMBER's body and moves the tree as task-grammar.md's States says: a closed task gaining a part opens, and an open parent
-    whose edit dropped all but completed parts completes."""
+    whose edit dropped all but completed parts completes. With JOIN a new part that waited on NUMBER waits on it no more, where a cycle is refused else."""
     gate("edit", number)
 
     def change():
         old = fresh(number, comments=False)
         if old is None:
             raise LookupError(f"no task #{number}")
+        for part in set(model.parts(text)) - set(model.parts(old["body"])) if join else ():
+            if (found := exists(part)) and int(number) in found["depends"]:  # a part waits on its parent no more, since the parent waits on it now
+                save(part, depends=[target for target in found["depends"] if target != int(number)])
+                write_comment(part, f"{model.ANSWER}: a part of #{number} now, so it waits on it no more.")
         check_links(number, text)
         STORE.stage(f"{home(number)}/body.md", text)
         save(number)

@@ -9,7 +9,7 @@ Each operation is one call of [use-board.py](../../scripts/use-board.py), each f
 | `file` | `use-board.py file`, `--parent <n>` for a part |
 | `edit` | `use-board.py edit <n> --base <body sha>`, from what `read <n> --body` prints; a title by `use-board.py title` |
 | `hold` | `use-board.py hold` |
-| `depend` | `use-board.py depend <n> --depends <numbers>` |
+| `depend` | `use-board.py depend <n> --depends "<number> <number>"` |
 | `resolve` | `use-board.py resolve <n> --summary <line>`, `--not-planned` for work given up |
 | `reopen` | `use-board.py reopen` |
 | `decide` | `use-board.py decide <n> --decision <sentence>` |

@@ -268,11 +268,18 @@ def activity(transcript):
     return found
 
 
-def spent(steps, start, end):
-    """{state: its seconds between START and END} of the `activity` STEPS, the last of which goes on to END."""
-    found = dict.fromkeys(("worked", "waited", "idle"), 0.0)
+def spent(steps, start, end, redone=None):
+    """{state: its seconds between START and END} of the `activity` STEPS, the last of which goes on to END. With the spans REDONE, a second of a turn or a wait inside one of them counts
+    as `redo` instead, a state only they give; spans that overlap count once."""
+    found = dict.fromkeys(("worked", "waited", "idle", *(() if redone is None else ("redo",))), 0.0)
     for (since, state), (until, _) in zip(steps, [*steps[1:], (end, None)]):
-        found[state] += max(0.0, min(until, end) - max(since, start))
+        low, high, again = max(since, start), min(until, end), 0.0
+        at = low  # how far the spans are counted, so two that overlap count once
+        for begin, stop in sorted(redone or ()) if state != "idle" else ():
+            again, at = again + max(0.0, min(high, stop) - max(at, begin)), max(at, min(high, stop))
+        found[state] += max(0.0, high - low) - again
+        if again:
+            found["redo"] += again
     return found
 
 

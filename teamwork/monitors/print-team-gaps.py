@@ -15,6 +15,8 @@ whose every task waits on the owner for CLOSE_WAIT ({close_wait}) `close`, one w
 `midway`, though not while its background work runs, and a report or event waits up to BATCH ({batch}) so changes inside it share one `changed` line.
 One `rebalance` line at most names a worker that worked most of its last hours and holds tasks it has not begun, and one with time, both by their transcripts, read every 15 minutes;
 one per set names the changes with no verdict and the tasks not begun that one worker has on the same code file, again only when one more joins.
+One `upkeep` line at most names, at a look each LOOK ({look}), the larger of redo and the line when it took `policy.LOOK`'s share of the team's last hours, again only when it grew; and one names
+the open tasks that cover a same file once `policy.JOIN` were filed within an hour.
 A failed host or board read prints nothing and keeps what was shown; an unexpected error prints one `error heartbeat:` line per message and polling goes on.
 The lines say what each gap is and the act that closes it; confirm a line before a costly act, since a read may lag a write."""
 import os
@@ -32,6 +34,7 @@ import rules  # noqa: E402
 import seats  # noqa: E402
 import session  # noqa: E402
 import shell  # noqa: E402
+import turns  # noqa: E402
 
 shell.require_values()
 __doc__ = __doc__.format(**policy.LIMITS)
@@ -65,6 +68,7 @@ def main(options):
         polls = polls and polls - 1
         if fresh:  # a team with no worker is waited out here; the next worker's first read shows every open gap
             memory, hours, hours_at, data, read_at, signal, awake, fresh = rules.Memory(), {}, 0.0, None, 0.0, 0, False, False
+            looked = time.time() // limits["look"]  # a look comes at set hours of the clock, so a heartbeat started again moves none
         try:
             listed, me = session.own()
             hosted = session.live_names() is not None  # herdr gave no list: a team that looks empty may not be
@@ -100,6 +104,10 @@ def main(options):
                         if time.time() - hours_at >= HOURS_REFRESH:
                             hours, hours_at = session.hours_spent(listed, rules.members(me, listed), policy.UNEVEN["hours"]), time.time()
                         live = {**session.team_live(me, listed, data["scoped"], data["feed"]), "hours": hours, "committed": landing.committed, "lost": seats.lost(data["everything"], listed, shell.main_checkout())}
+                        if time.time() // limits["look"] != looked:
+                            looked, names = time.time() // limits["look"], rules.members(me, listed)
+                            spent = session.hours_spent(listed, names, policy.LOOK["hours"], rules.redone(landing.records(skip=True) or [], names, time.time()))
+                            live |= {"losses": rules.losses(spent, turns.logged(time.time() - policy.LOOK["hours"] * 3600), turns.repository()), "machine": session.machine()}
                         lines = rules.manager_gaps(me, listed, data, live, time.monotonic(), time.time(), limits, memory)
                     elif data is not None:
                         lines = rules.worker_gaps(me, data, time.monotonic(), time.time(), limits, memory)

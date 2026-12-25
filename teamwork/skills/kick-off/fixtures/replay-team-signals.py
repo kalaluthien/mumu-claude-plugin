@@ -322,7 +322,7 @@ def uneven_case(work, cases):
         again = uneven_lines(live, 2)
     line = shown[0] if shown else ""
     cases.step("uneven", len(shown) == 1 and line.startswith("rebalance flow-worker worked 74% of the last 2 hours") and "while cleanup-worker worked 19%" in line
-               and f"no start on #{first}, #{second} at mid, while" in line and "nothing it could begin now" in line and "as rebalancing.md says" in line, shown or live.text())
+               and f"no start on #{first}, #{second} at mid, while" in line and "nothing it could begin now" in line and "as upkeep.md says" in line, shown or live.text())
     cases.step("uneven-tasks", filed.returncode == 0 and line and not any(f"no start on #{number}" in line or f", #{number}" in line for number in (begun, sharing, asked, changed, waits, asks, whole, own)), f"{filed}; {line}")
     cases.step("uneven-again", same == shown and len(again) == 2 and f"no start on #{second} at mid, while cleanup-worker worked 25%" in again[1], again)
     even = {}

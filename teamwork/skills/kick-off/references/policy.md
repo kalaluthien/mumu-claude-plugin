@@ -5,7 +5,7 @@ Advice on how the team works well, which gives way to the core by **Precedence**
 ## Domain
 
 - **tier**: how hard a model reasons, `open` over `deep` over `mid` over `light`, each run on the model `use-session.py policy` prints with every other value a command uses
-- **modules**: [check.md](check.md) and its playbooks, [recall.md](recall.md), [estimation.md](estimation.md), [refactoring.md](refactoring.md), [rebalancing.md](rebalancing.md), both role policies, and [gathering.md](gathering.md) but its **Nothing unread**; that of the work at hand wins over this file
+- **modules**: [check.md](check.md) and its playbooks, [recall.md](recall.md), [estimation.md](estimation.md), [refactoring.md](refactoring.md), [upkeep.md](upkeep.md), both role policies, and [gathering.md](gathering.md) but its **Nothing unread**; that of the work at hand wins over this file
 
 ## Who does what
 

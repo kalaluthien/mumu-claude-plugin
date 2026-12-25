@@ -10,7 +10,7 @@ The policy is `lib/policy.py`, `references/policy.md`, its parts for one role an
 - no-model: no core file names a model of `TIERS` or holds a cue of the policy again
 - follows: under other values the title cap, the most words of a sentence and the least of a criterion name, the most criteria of a task, the words of the steering lines, the seconds of a check, the live runs of a task, the count of `fix` and of like failures that asks, one such failure included, the cap of live workers a `rebalance` line names, a worker's compact window, the judge's tier, its model, a manager's model and the limits the heartbeat's usage names are the new ones
 - guards: under those values a text scan, an early-exiting grep, an indented criterion, an owner's decision with no typed words, a merge no judge approved and a merge of another's branch and a criterion running the costly whole check are refused
-- points: the hook sends a resumed worker to its playbook, whose first paragraph names `policy.md`, a `rebalance` line of two tasks that change one file names `rebalancing.md`, and `use-session.py policy` marks each value the owner set with the task that keeps their word
+- points: the hook sends a resumed worker to its playbook, whose first paragraph names `policy.md`, a `rebalance` line of two tasks that change one file names `upkeep.md`, and `use-session.py policy` marks each value the owner set with the task that keeps their word
 - cues: under a whole policy the hook ends the block of a stopping worker by `GO_ON` and a prompt that brings a claim by `CLAIMS`
 - broken: with `lib/policy.py` empty, short of one value, holding a syntax error or gone, the hook still denies a worker's `cd` into the live checkout and a GitHub issue write, holds a worker that stops, on a question too, to its open task, and ends a background wait loop whose session is gone
 - lacking: with one value gone a command refuses naming it and calls no herdr; so does each whose usage text holds a value that is gone, in one line
@@ -33,10 +33,10 @@ import replay_probe  # noqa: E402
 
 SKILL = pathlib.PurePath("skills/kick-off")
 VALUES, PROSE, CODE = "lib/policy.py", f"{SKILL}/references/policy.md", f"{SKILL}/references/check/code.md"
-MODULES = (VALUES, PROSE, *(f"{SKILL}/{name}" for name in ("references/policy-manager.md", "references/policy-worker.md", "references/rebalancing.md", "references/check.md", "references/check/", "references/recall.md", "references/estimation.md", "references/refactoring.md", "references/gathering.md",
+MODULES = (VALUES, PROSE, *(f"{SKILL}/{name}" for name in ("references/policy-manager.md", "references/policy-worker.md", "references/upkeep.md", "references/check.md", "references/check/", "references/recall.md", "references/estimation.md", "references/refactoring.md", "references/gathering.md",
                                                            "assets/handoff-worker-prompt.md")))
 OTHER = {"TITLE_CHARS": 60, "SENTENCE_WORDS": 25, "SENTENCE_MIN_WORDS": 7, "CRITERIA": 2, "STEERING_WORDS": 5, "CHECK_SECONDS": 5, "MEND_SECONDS": 1801, "LIVE_RUNS": 0, "FIX_VERDICTS": 2, "SAME_FAILS": 3, "WHOLE_CHECK": "costly-probe.py", "COMPACT_WINDOW": 123456, "LIVE_WORKERS": 1, "MANAGER": ("model-m", "max"), "TIERS": {"deep": "model-d"},
-         "LIMITS": {"stuck": 901, "slow": 3601, "close_wait": 3602, "batch": 301, "turn": 3603, "midway": 10801}}
+         "LIMITS": {"stuck": 901, "slow": 3601, "close_wait": 3602, "batch": 301, "turn": 3603, "midway": 10801, "look": 10802}}
 MANAGER = replay_probe.agent("x-manager", 1)
 WORKER = {"pane": None, "claude": ["--name", "probe-worker"]}
 CHECK = "1. [check] **The probe prints PASS when it runs**: `{}` prints `PASS`; on base `FAIL`; covers: `probe.py`.\n"
@@ -170,7 +170,7 @@ def follows_case(cases, swap):
     beat = swap.box.python(swap.plugin / "monitors/print-team-gaps.py", "--polls", 1, pane="w1:p1", TEAMWORK_MONITOR_POLL="0.1").stdout
     cases.step("follows-team", "the team is at the cap of 1 live workers" in beat, beat)
     same = [line for line in beat.splitlines() if line.startswith("rebalance q-worker has ") and f"#{sharing}" in line and f"#{free}" in line]
-    cases.step("points-rebalance", len(same) == 1 and len(told := [line for line in beat.splitlines() if line.startswith("rebalance ")]) > 1 and all("as rebalancing.md says" in line for line in told), beat)
+    cases.step("points-rebalance", len(same) == 1 and len(told := [line for line in beat.splitlines() if line.startswith("rebalance ")]) > 1 and all("as upkeep.md says" in line for line in told), beat)
     marked = [line for line in swap.use("use-session.py", "policy").stdout.splitlines() if "the owner's word" in line]
     cases.step("points-owner", [re.sub(r" = .*  # the owner's word, kept in task (\d+) of the plugin's own repository$", r" \1", line) for line in marked] == ["MANAGER 1522", "LIVE_WORKERS 1582"], marked)
 

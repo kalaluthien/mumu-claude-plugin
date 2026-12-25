@@ -26,7 +26,7 @@ usage: use-session.py history <hand-off> [--grep <regex>] [--last <n>]
 `close` waits while the session works, exits it once its prompt box reads empty, answers the dialogs that raises, closes its tab and drops its name from each open task's holders. `close` refuses while a task it holds has an open question or the board cannot be read, unless `--force`.
 `close` of itself runs detached and logs to `.git/teamwork/close-session/closed.log`. `close --remove-worktree` then runs `use-landing.py remove <name>`, as does a `close` of a worker that held no open task.
 `restore` prints a line per session of the team, whether it is back or missing, with the act that brings it back. `restore --all` does those acts, managers first, and `restore <name>` one, also restarting an idle session herdr resumed without its role's options; a second call changes nothing.
-`hours` prints what share of the last <n> hours, 4 by default, each live worker worked itself, waited while its judge, check or merge ran, and did neither.
+`hours` prints what share of the last <n> hours, 4 by default, each live worker worked itself, waited while its judge, check or merge ran, and did neither. Its last line says where the team's hours went, each worker second once: work, redo from a `fix` on its change to the next verdict, in line for the machine, running, idle; and this repository's run that took most.
 `answer` picks a choice that allows only the one action asked.
 `tell` types the file into a non-Claude session once it is idle.
 `policy` prints each value of the work policy, one the owner set with the task that keeps their word.
@@ -53,6 +53,7 @@ import seats  # noqa: E402
 import session  # noqa: E402
 import shell  # noqa: E402
 import store  # noqa: E402
+import turns  # noqa: E402
 
 shell.require_values()
 __doc__ = __doc__.format(MANAGER=", ".join(policy.MANAGER))
@@ -488,6 +489,9 @@ def hours(options):
         else:
             print(f"{name}: no transcript of these hours")
     print("approximate, from each running session's transcript: a turn that waits on its own command counts as worked" if workers else "use-session.py: no worker is live.")
+    if workers:
+        team = session.hours_spent(listed, workers, span, rules.redone(landing.records(skip=True) or [], workers, time.time()))
+        print("team: " + rules.losses_text(rules.losses(team, turns.logged(time.time() - span * 3600), turns.repository())))
 
 
 def answer(options):

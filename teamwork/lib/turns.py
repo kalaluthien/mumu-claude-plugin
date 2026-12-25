@@ -4,6 +4,7 @@ A plain resource name is the whole machine's, its line in `<Claude config>/teamw
 Every turn also takes a ticket of the machine, which bars nobody but a turn that asked for it alone. LOG keeps what each turn cost.
 A run outside a whole check's turn, such as a fixture runner or a command its caller calls light, takes one of a few places over the machine instead and runs behind that check."""
 import contextlib
+import datetime
 import fcntl
 import json
 import os
@@ -260,6 +261,15 @@ def log(line):
     machine_folder().mkdir(parents=True, exist_ok=True)
     with (machine_folder() / LOG).open("a") as handle:  # one short write to a file opened to append, so lines of two turns never mix
         handle.write(json.dumps(line) + "\n")
+
+
+def logged(since):
+    """The lines `log` kept of turns that ended at or after SINCE, seconds since the epoch, of every repository; none where no turn was logged."""
+    try:
+        rows = [json.loads(line) for line in (machine_folder() / LOG).read_text().splitlines() if line.strip()]
+    except OSError:
+        return []
+    return [row for row in rows if datetime.datetime.fromisoformat(row["at"].replace("Z", "+00:00")).timestamp() >= since]
 
 
 @contextlib.contextmanager

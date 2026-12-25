@@ -8,8 +8,8 @@ usage: use-board.py read <task> [--as worker|judge] [--full] [--body | --since <
 usage: use-board.py comment <task>... (--blocked [<question>] | --reported [<line>]) [--text <file>] [--asks owner --option <answer>...] [--again <url>]
 usage: use-board.py decide (<task>... | --every-root) --decision <sentence> [--text <file>] [--by owner --owner-said <file> [--typed-in <session>]] [--judge-note <file>] [--supersedes <url>] [--answers <url>] [--holders <names>] [--tier "<tier>: <reason>"] [--live-runs <n>]
 usage: use-board.py hold <task> --holders <names>
-usage: use-board.py depend <task> --depends <numbers>
-usage: use-board.py file --title <title> --body <file> [--scope <folder> | --parent <task>] [--depends <numbers>]
+usage: use-board.py depend <task> --depends "<number> <number>"
+usage: use-board.py file --title <title> --body <file> [--scope <folder> | --parent <task>] [--depends "<number> <number>"]
 usage: use-board.py edit <task> --body <file> --reason <what changed> --base <body sha>
 usage: use-board.py title <task> --title <title>
 usage: use-board.py resolve <task> --summary <line> [--text <file>] [--not-planned]
@@ -331,9 +331,8 @@ def edit(options):
         if new.strip() == old.strip():
             raise LookupError(f"{options.body} is #{task}'s body as it stands, so nothing was posted or changed")
         refuse("edit", board.defects("edit-body", new, old) + rules.body_refusals(new, old))  # a defect the old body held does not block its fix
-        board.check_links(task, new)
         url = board.comment(task, body_diff(f"{model.ANSWER}: {options.reason.strip()}", old, new))
-        board.edit(task, new)
+        board.edit(task, new, join=True)  # which checks the links, once a new part waits on this task no more; a refusal there drops the comment too
         added[:] = [part for part in model.parts(new) if part not in model.parts(old)]
         return url
 
