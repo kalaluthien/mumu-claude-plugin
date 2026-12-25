@@ -80,6 +80,7 @@ def main():
             closing = lines(live, "close ")
         since = closing[0].split(" since ", 1)[1].split(" ", 1)[0] if len(closing) == 1 and " since " in closing[0] else ""
         cases.step("close", len(closing) == 1 and closing[0].startswith(f"close r-worker: #{waits} has waited on the owner since ")
+                   and "then run `use-session.py close <your name>`, without `--remove-worktree`" in closing[0]
                    and 0 <= time.time() - model.seconds(since) < 3600 and model.seconds(since) < int(second), closing)
 
         busy = task("Build the next probe")

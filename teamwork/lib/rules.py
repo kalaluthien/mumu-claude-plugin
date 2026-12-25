@@ -517,7 +517,7 @@ def worker_gaps(me, data, clock, epoch, limits, memory):
     waits = [(model.status(task).owner_since, task["number"]) for task in held]
     if held and all(since for since, _ in waits) and epoch - model.seconds(min(waits)[0]) >= limits["close_wait"]:
         lines.append(f"close {name}: #{min(waits)[1]} has waited on the owner since {min(waits)[0]} and every task you hold waits on the owner; "
-                     "commit your work, post `REPORTED:` with where it stands and what the answer decides, then close yourself as worker.md's Long wait says; "
+                     "commit your work, post `REPORTED:` with where it stands and what the answer decides, then run `use-session.py close <your name>`, without `--remove-worktree`; "
                      "your manager starts a fresh worker once the owner answers")
     lines += [f"rebase {branch}: it conflicts with {base} in {', '.join(files)}" for branch, base, files in data["unfiled"]]
     return lines + [f"rebase #{pull['number']}: it conflicts with its base" for pull in data["prs"] if model.owns(name, pull["headRefName"]) and pull.get("conflicts")]

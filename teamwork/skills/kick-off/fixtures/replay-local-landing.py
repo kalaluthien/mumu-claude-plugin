@@ -33,6 +33,7 @@ usage: replay-local-landing.py [--case <name>]   (no argument: every one in turn
   the worktree and branch of the one that fed it
 - strategy: in a worktree whose change is an eight-line `tool.py`, an untracked nested repository and a broken link count no lines, so `use-landing.py strategy` prints the code playbook
   at its small-change tier, `mid`, `medium`, under its 10 lines, and an unreadable untracked file counts as too many, so it prints the full tier, `mid`, `high`
+- brief: `use-landing.py strategy` prints the brief to send the judge, its subject left open with no change here, else with this branch's open change, the round and the sha a judge last read
 - fix-count: across the changes of one task, an abandoned one included, a `fix` from the judged head `FIX_VERDICTS` counts on prints a `BLOCKED due` line naming that task, a head kept twice or on two changes counting once, a change citing two tasks counting for each, and no other verdict nor a task with two does;
 - approved: a merge of a head no judge approved, or one sent back by `fix`, exits 1 and moves nothing, as a `--change` with no number or head exits 2;
   after an `approve` and a fix `use-landing.py verdict --since` calls `judge again`, the tip is refused, a verdict on the head the tip moved past is refused, and the
@@ -470,6 +471,33 @@ def case_strategy(work):
             return replay_probe.fail(f"the pick at `{name}`, `{effort}` exited {run.returncode}: {run.stdout}{run.stderr}")
     locked.unlink()
     return 0
+
+
+def case_brief(work):
+    sandbox = setup(work, remote=False)
+    tree = pathlib.Path(script(sandbox, LANDING, "add", "probe-worker", "main", check=True).stdout.strip())
+    commit_in(sandbox, tree, "tool.py", "print(1)\n", "tool")
+    body = replay_probe.write_text(work, "body.md", "Probe.\n")
+    brief = lambda: next(line for line in script(sandbox, LANDING, "strategy", cwd=tree, check=True).stdout.splitlines() if line.startswith("brief: "))
+    shown = [brief()]
+    script(sandbox, LANDING, "change", sibling(sandbox, tree, 2), "Probe another branch", body, cwd=tree, check=True)
+    script(sandbox, LANDING, "change", "probe-worker", "Probe an abandoned change", body, cwd=tree, check=True)
+    script(sandbox, LANDING, "abandon", "2", "probe", cwd=tree, claude=["--name", "probe-worker"], check=True)
+    commit_in(sandbox, tree, "tool.py", "print(2)\n", "again")
+    script(sandbox, LANDING, "change", "probe-worker", "Probe the brief", body, cwd=tree, check=True)
+    shown.append(brief())
+    heads = []
+    for n in range(2):
+        commit_in(sandbox, tree, "tool.py", f"print({n + 3})\n", f"round {n}")
+        heads.append(rev(sandbox, tree, "HEAD"))
+        judge(sandbox, tree, 3, *([] if n else ["code-fault"]))
+        shown.append(brief())
+    commit_in(sandbox, tree, "note.md", "a note\n", "note")
+    script(sandbox, LANDING, "verdict", "--since", heads[1], "--change", "3", cwd=tree, check=True)  # an approval carried on is no round
+    shown.append(brief())
+    ends = ["judge-<round>/. Strategy: check/code.md.", "read 3` shows. Judge folder: <scratchpad>/judge-1/. Strategy: check/code.md.",
+            *(f"read 3` shows. Judge folder: <scratchpad>/judge-{n + 2}/. Strategy: check/code.md. Last judged: {heads[n]}." for n in (0, 1, 1))]
+    return 0 if all(map(str.endswith, shown, ends)) and "judge <the pull request's url" in shown[0] else replay_probe.fail(f"the briefs: {shown}")
 
 
 def judge(sandbox, tree, change, *gaps, head=None, check=True):
@@ -1082,7 +1110,7 @@ def case_verdict_gaps(work):
 
 CASES = {"verdict-gaps": case_verdict_gaps, "new-text": case_new_text, "empty-title": case_empty_title, "text-approval": case_text_approval, "version-line": case_version_line, "version-trees": case_version_trees, "draft": case_draft, "release": case_release, "hook-timeout": case_hook_timeout, "finder": case_finder, "fix-count": case_fix_count, "pushes": case_pushes, "heard": case_heard, "race": case_race, "push-refused": case_push_refused, "no-gh": case_no_gh, "no-origin": case_no_origin, "swap-retired": case_swap_retired, "rebased": case_rebased, "merged-base": case_merged_base,
          "dirty-base": case_dirty_base, "owned-branches": case_owned_branches,
-         "moved-base-breaks": case_moved_base_breaks, "closed": case_closed, "gathered": case_gathered, "strategy": case_strategy, "approved": case_approved, "pull-request": case_pull_request, "old-record": case_old_record}
+         "moved-base-breaks": case_moved_base_breaks, "closed": case_closed, "gathered": case_gathered, "strategy": case_strategy, "brief": case_brief, "approved": case_approved, "pull-request": case_pull_request, "old-record": case_old_record}
 
 
 def main():

@@ -1,6 +1,6 @@
 # Landing git
 
-A change is a branch filed and merged in local git by [use-landing.py](../../scripts/use-landing.py), whose `--help` says what each call refuses, keeps and prints; the merge pushes the base to `origin`. Changes are numbered apart from tasks, each a record in the board's [store](board-git.md).
+A change is a branch filed and merged in local git by [use-landing.py](../../scripts/use-landing.py), whose `--help` says what each call refuses, keeps and prints; the merge pushes the base to `origin`. The base is the branch the repository's rules name, else the default one. Changes are numbered apart from tasks, each a record in the board's [store](board-git.md).
 
 | operation | how |
 | --- | --- |
