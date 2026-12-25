@@ -632,7 +632,7 @@ def path_case(turns, cases):
     stand_in.chmod(0o755)
     claude = turns.sandbox.run(["sh", "-c", "command -v claude"]).stdout.strip()
     uv = turns.sandbox.run(["sh", "-c", "command -v uv || true"]).stdout.strip()
-    linked = "UV" not in os.environ or uv == str(turns.sandbox.bin / "uv")
+    linked = replay_probe.real_uv() is None or uv == str(turns.sandbox.bin / "uv")
     real = turns.work / "real-uv"  # a scratch file stands for the real uv, so a write through the link harms nothing
     real.write_text("real\n")
     folder = turns.work / "linked"

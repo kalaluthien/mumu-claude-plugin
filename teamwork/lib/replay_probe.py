@@ -3,6 +3,7 @@ A call the fake herdr refuses fails the verdict. A runner that imports this wait
 import atexit
 import concurrent.futures
 import contextlib
+import functools
 import json
 import os
 import pathlib
@@ -183,6 +184,14 @@ class Group(subprocess.Popen):
             pass
 
 
+@functools.lru_cache(maxsize=None)
+def real_uv():
+    """The path of the real `uv`, which `uv` itself names through `UV` when run, since a shim of `uv` on the PATH has a path of its own; None when that is no file."""
+    environment = {name: value for name, value in os.environ.items() if name != "UV"}
+    found = subprocess.run(["uv", "run", "--no-project", "sh", "-c", 'printf %s "$UV"'], capture_output=True, text=True, env=environment, check=False).stdout
+    return found if os.path.isfile(found) else None
+
+
 class Sandbox:
     """A scratch git repository `repository` on `main` in the folder WORK, and the `environment` its scripts run in, with `fake-herdr/herdr` serving the AGENTS `herdr` sets."""
 
@@ -193,8 +202,8 @@ class Sandbox:
         self.bin.mkdir(parents=True, exist_ok=True)
         _refusal_logs.append(self.refused)
         # Only the real `uv` goes ahead of the caller's PATH, as a link in `bin`: a shim of `uv` may reset the Ctrl-C a turn test relies on, and its folder holds other tools the stand-ins must shadow.
-        if "UV" in os.environ and not (self.bin / "uv").exists():
-            (self.bin / "uv").symlink_to(os.environ["UV"])
+        if real_uv() and not (self.bin / "uv").exists():
+            (self.bin / "uv").symlink_to(real_uv())
         self.environment = {**isolated(self.work), "PATH": f"{self.bin}{os.pathsep}{FAKE_HERDR}{os.pathsep}{os.environ['PATH']}",
                             "TEAMWORK_FAKE_HERDR_STATE": str(self.state), "TEAMWORK_FAKE_HERDR_LOG": str(self.calls),
                             "TEAMWORK_FAKE_HERDR_REFUSED": str(self.refused)}
