@@ -16,6 +16,7 @@ usage: replay-write-gate.py
 - `worker-as-manager`: a worker decides in no other name
 - `one-shot-relays`, `outsider-relays`: a `claude -p` run and a session in no team relay nothing
 - `manager-holds`: a manager's `hold` names the holders
+- `hold-none`, `decide-none`, each also `-beside` another name: `none` is refused as a holder, naming the empty value that takes every holder off
 - `raw-as-manager`, `raw-past-gate`: the board module refuses a write past the gate
 - `manager-relays`, `worker-relays`, `worker-relays-<form>`: words the owner typed are recorded as `>` lines, in each form a transcript keeps them
 - `queued-<kind>`: the words of any other row that reaches a session mid-turn are refused
@@ -159,6 +160,9 @@ def replay(box, work):
                                      *((f"nameless-{name}", session, "no session name tells who decides", ("--decision", "ship it on friday.")) for name, session in nameless.items())):
         refused(case, session, why, "decide", task, *argv)
 
+    for verb, argv in (("hold", ()), ("decide", ("--decision", "nobody holds this."))):
+        for case, holders in ((f"{verb}-none", "none"), (f"{verb}-none-beside", "probe-worker none")):
+            refused(case, manager, '`--holders ""` takes every holder off', verb, task, *argv, "--holders", holders)
     done = use(manager, "hold", task, "--holders", "probe-worker")
     cases.step("manager-holds", done.returncode == 0 and last(task).get("holders") == ["probe-worker"], f"exit {done.returncode} {done.stderr}; stored {last(task)}")
     resolved = use(manager, "resolve", spare, "--summary", "The spare task is done.")

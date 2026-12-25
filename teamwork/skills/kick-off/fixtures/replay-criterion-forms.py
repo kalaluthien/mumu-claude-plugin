@@ -24,6 +24,7 @@ usage: replay-criterion-forms.py
 - `last-line`: a `PASS` that is not the last line, or comes with a `FAIL` or `fail <case>` line, is a `fail` row
 - `status`: `PASS` with exit 1, or no output, is a `fail` row
 - `unclear-line`: a line that opens `UNCLEAR:` makes an `unclear` row at the head, on the base and on a sample
+- `old-script-new-word`: a check that passes on the base since the script ignores a new word is told to match a line only the new code prints
 - `joined-errors`: a sample replaces a first stage with `2>&1` or `2>/dev/null` before the pipe, and no compound or other redirection
 - `slot`: a check whose `slot:` command fails, or names none, is `unclear` and never runs"""
 import pathlib
@@ -180,6 +181,10 @@ def replay(box):
     held = box.python(RUNNER, "sample", f"1={replay_probe.write_text(box.work, 'held.txt', 'PASS\\n')}", path, cwd=box.repository)
     step("unclear-line", unclear.returncode == 0 and "| unclear |" in unclear.stdout and base.returncode == 0 and "| unclear |" in base.stdout
          and "| unclear |" in held.stdout, (unclear.returncode, unclear.stdout, base.stdout, held.stdout))
+
+    word = replay_probe.write_text(box.work, "word.md", GOAL + criterion("python3 probe.py --new-word >/dev/null; echo PASS"))
+    ignored = box.python(RUNNER, "base", "--ref", "HEAD", word, cwd=box.repository)
+    step("old-script-new-word", ignored.returncode == 1 and "wrong base" in ignored.stdout and "match a line only the new code prints" in ignored.stdout, (ignored.returncode, ignored.stdout, ignored.stderr))
 
     def sampled(command, given="1", text="PASS\n"):
         path = replay_probe.write_text(box.work, "joined.md", GOAL + criterion(command) + criterion("true").replace("1. ", "2. ", 1))

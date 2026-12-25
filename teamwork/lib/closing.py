@@ -487,7 +487,7 @@ def remove(names, used=()):
             try:
                 counted = None if (why := reason_to_stay(tree, name, used, is_landed)) else held.take_tree(path)
             except (OSError, LookupError, shell.NoAnswer) as e:
-                why = f"it could not be put away, {e}"
+                why = f"it could not be put away, {e}; the close {name} asked for itself may be taking it: run this again once {shell.common_folder() / store.NAME / 'close-session' / 'closed.log'} says what it removed"
             if why:
                 stays.append(f"worktree {path} kept, {why}")
             else:

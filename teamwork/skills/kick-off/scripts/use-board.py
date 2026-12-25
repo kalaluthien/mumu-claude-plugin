@@ -208,6 +208,13 @@ def open_roots():
     return [task["number"] for task in board.tasks("open", model.project(name) if board.scoped(model.project(name)) else None) if task["parent"] is None]
 
 
+def named(holders):
+    """The names in the option HOLDERS; `none` is no worker's name, and stored as one it shows the task as held."""
+    if "none" in holders.split():
+        raise model.Refused("`none` names no worker: `--holders \"\"` takes every holder off")
+    return holders.split()
+
+
 def decide(options):
     if options.every_root == bool(options.task):
         raise model.Refused("name the tasks the decision binds, or give `--every-root` and none")
@@ -235,7 +242,7 @@ def decide(options):
     refuse("decide", found)
     fields = {"decision": options.decision.strip(), "by": by, **({"typed_in": typed_in} if typed_in else {}), **({"supersedes": options.supersedes} if options.supersedes else {}), **({"answers": [options.answers]} if options.answers else {}),
               **({"judge_note": pathlib.Path(options.judge_note).read_text().strip()} if options.judge_note else {}),
-              **({"holders": options.holders.split()} if options.holders is not None else {}), **({"live_runs": options.live_runs} if options.live_runs is not None else {}),
+              **({"holders": named(options.holders)} if options.holders is not None else {}), **({"live_runs": options.live_runs} if options.live_runs is not None else {}),
               **({"tier": options.tier.strip()} if options.tier else {})}
     before = holders_of(options.task, below=True)  # one this decision takes the task from hears of it too
     # inside the board's swap, so a write raced past them is checked again on the board it lands on
@@ -252,7 +259,7 @@ def decide(options):
 
 
 def hold(options):
-    names = options.holders.split()
+    names = named(options.holders)
     print(board.comment(options.task, f"{model.ANSWER}: {' and '.join(names)} hold{'s' * (len(names) == 1)} this." if names else f"{model.ANSWER}: no one holds this.", {"holders": names},
                         lambda: refuse("hold", board.park_refusals(options.task, options.holders.split(), None))))
     return 0

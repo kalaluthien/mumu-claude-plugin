@@ -32,6 +32,7 @@
 - `origin-tips`: an `origin` branch at another tip than the local one stays, named; one on `origin` alone comes back as a local branch, unless that name is taken, and a restore that stopped can be run again after its days;
 - `hangs`: a push that never answers leaves the way back printed, and what is held never goes by itself;
 - `way-back`: a move that fails puts the worktree back, or keeps it held for good when that fails too;
+- `own-close`: a removal that finds the worktree's folder moving says that the close its session asked for may be at it, and which log tells when that ended;
 - `ended`: the next close ends a deletion that stopped, and two closes in one second get a folder each;
 - `spaced`: the printed command runs with a space in the repository's path;
 - `expired-gc`: what was put away before a `git gc` still goes after its days;
@@ -647,6 +648,21 @@ print("\\n".join(closing.remove([{NAME!r}])))"""))
     return stayed and kept and bool(team.restore(seen[1])) and team.whole(tree)[0] == before[0], [*seen, late]
 
 
+def own_close(team):
+    """A removal whose move fails, as when the session's own close takes the worktree at the same time."""
+    tree = team.tree()
+    team.commit(tree, "b.txt", "work\n")
+    team.merge(tree)
+    said = team.later(0, f"""import os
+def rename(source, target, rename=os.rename):
+    if os.path.basename(target) == "tree-0":
+        raise OSError(2, "no such folder")
+    rename(source, target)
+closing.os.rename = rename
+print("\\n".join(closing.remove([{NAME!r}])))""")
+    return f"the close {NAME} asked for itself may be taking it: run this again once " in said and "/teamwork/close-session/closed.log says what it removed" in said and tree.is_dir(), said
+
+
 def ended(team):
     """A deletion that stopped, ended by the next close, and two closes in one second, each in a folder of its own."""
     team.tree()
@@ -1008,7 +1024,7 @@ def handed(team):
 
 
 CASES = {"landed": landed, "by-hand": by_hand, "folders": folders, "second": second, "no-commit": no_commit, "partly": partly, "unlanded": unlanded,
-         "unclean": unclean, "ignored": ignored, "locked": locked, "own-base": own_base, "unfinished": unfinished, "alone": alone, "reftable": reftable, "submodule": submodule, "stray": stray, "half": half, "stale-ref": stale_ref, "clones": clones, "expired": expired, "changed": changed, "copy": copy, "links": links, "reset": reset, "origin-tips": origin_tips, "hangs": hangs, "way-back": way_back, "ended": ended, "spaced": spaced, "inner": inner, "expired-gc": expired_gc, "worker-name": worker_name, "lease": lease, "taken": taken, "other-disk": other_disk,
+         "unclean": unclean, "ignored": ignored, "locked": locked, "own-base": own_base, "unfinished": unfinished, "alone": alone, "reftable": reftable, "submodule": submodule, "stray": stray, "half": half, "stale-ref": stale_ref, "clones": clones, "expired": expired, "changed": changed, "copy": copy, "links": links, "reset": reset, "origin-tips": origin_tips, "hangs": hangs, "way-back": way_back, "own-close": own_close, "ended": ended, "spaced": spaced, "inner": inner, "expired-gc": expired_gc, "worker-name": worker_name, "lease": lease, "taken": taken, "other-disk": other_disk,
          "manager": manager, "detached": detached, "missing": missing, "other": other, "peer": peer, "headless": headless, "unpushed": unpushed, "ahead": ahead, "unreachable": unreachable,
          "flagged": flagged, "unread": unread, "stands": stands, "no-list": no_list, "unlisted": unlisted, "ending": ending, "old-git": old_git, "waiting": waiting,
          "inside": inside, "abandoned": abandoned, "close-first": close_first, "close-timeout": close_timeout, "own-change": own_change, "handed": handed}

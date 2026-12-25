@@ -16,3 +16,4 @@ Settle a choice, or put it to the owner so that one answer is enough.
 - **A choice of looks**: bring four options or more, each with a sketch, its cost and where it fails.
 - **Numbers**: propose a floor kept whole and a ratio beyond it, not a hard cap.
 - **The rest is yours**: told to decide the details, hand them back as a numbered list the owner can veto.
+- **Leftover defect**: offer one outside the owner's words with who asked for what it breaks, or ask whether that support is wanted at all, since the owner may want none.

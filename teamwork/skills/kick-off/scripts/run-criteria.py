@@ -65,7 +65,8 @@ MISSING_FILE = re.compile(r"can't open file '(?P<python>[^']+)': \[Errno 2\]|^(?
 HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
 WRONG_BASE_FIX = """
 To fix a `wrong base` row, make the check's last line exactly `FAIL` on the base: run that line on the base and read what it prints; pin what varies,
-such as `LC_ALL=C` before a sorted list, and put `2>&1` before a pipe into `grep -c`."""
+such as `LC_ALL=C` before a sorted list, and put `2>&1` before a pipe into `grep -c`.
+A check that gives an old script a new word passes there when the script ignores the word: match a line only the new code prints."""
 
 
 def git(*argv, cwd=None):
