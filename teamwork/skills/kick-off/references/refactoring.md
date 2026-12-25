@@ -1,13 +1,13 @@
 # Refactoring
 
-Improve a project's structure when asked to tidy, simplify, cut, merge or rework it; fewer lines follow.
+Improve a project's structure; fewer lines follow.
 
 ## Domain
 
 - **Orphan**: a file, function, option, setting, rule, record, branch, worktree or stored state that no entry point reaches, only its own test or text.
 - **Outdated**: still reached, but its ground changed: an option the tool dropped, a workaround for a mended fault, a text for an older model or decision.
 - **Encapsulation**: one part alone knows and changes a decision or a state, kept as a data type with one state machine; input, output and policy come from outside.
-- **Modularization**: few deep parts with narrow interfaces, one job each, so a part goes with its files and one line; policy apart from control flow, a project's in that project.
+- **Modularization**: few deep parts with narrow interfaces, one job each; policy apart from control flow, a project's in that project.
 - **Grouping**: what changes or is read together stands together under one name; mere likeness joins nothing.
 - **Generalization**: special cases become one rule when it is shorter and does no less.
 
@@ -17,7 +17,7 @@ Improve a project's structure when asked to tidy, simplify, cut, merge or rework
 2. **Find the outdated**: compare each claim, option and number with its source (`--help` or a try, code, newest decision), not memory; `git log -S` shows what it was for.
 3. **Find the misplaced**: a thing said or done twice, a vague sentence, a rule its reader does not meet, state outside the one folder whose deletion clears it.
 4. **Choose** per finding: remove, merge, move, make exact, guard, or keep, its reason beside it, as where mending costs more. Fold in your open tasks on the same files.
-5. **Change** a feature with its tests, texts and stored state as one body, every user of the old form by script, again after a rebase; a kept behaviour keeps its case, so list what each case that goes asserts of code that stays, and move that to another. Taking a rule out for one command, list every other command that reads the same function, and give each a case the rule was for.
+5. **Change** a feature with its tests, texts and stored state as one body, every user of the old form by script, again after a rebase; a kept behaviour keeps its case, so list what each case that goes asserts of code that stays, and move that to another. Taking a rule out for one command, give each other command that reads the same function a case the rule was for.
 6. **Search again**, since a removal makes orphans; done when the suite passes as before, `git grep` finds no old name and the live copy loads. Report the lines, tests included, before and after.
 
 ## Rules

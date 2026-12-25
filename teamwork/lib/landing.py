@@ -385,7 +385,7 @@ def held_back(entry, base, head):
         return None
     named = " and ".join(f"{sha[:9]} of change {number}, which " + (f"landed as {other['mergeOid'][:9]}" if other.get("mergeOid") else "has not landed") for number, (sha, other) in others.items())
     waits = " and ".join(f"change {number}" for number, (_, other) in others.items() if not other.get("mergeOid"))
-    return f"its head holds {named}; " + (f"once {waits} landed, or is abandoned as this one takes its place, " if waits else "") + f"rebase your own commits alone onto {entry['base']}"
+    return f"its head holds {named}; " + (f"once {waits} landed, or is abandoned as this one takes its place, " if waits else "") + f"rebase your own commits alone by `git rebase --onto {entry['base']} <the last commit below your first>`"
 
 
 def tell_held_back(number, base):

@@ -13,7 +13,7 @@ How a task is written: prose a person reads, and data as options of `use-board.p
 A comment opens with a keyword the posting verb writes: `BLOCKED` asks a question, and the asker goes on with what the answer does not touch; `REPORTED` informs, each finding citing its source; `DECIDED` decides, or records an event of `hold`, `depend` or `edit`, which binds nothing. Each record keeps its author, time and the fields of [board-record-schema.json](../assets/board-record-schema.json); the holder `owner` alone parks a task, and a worker's `read` leaves out a `judge note`. Nothing is edited or deleted; the latest value wins.
 
 - **Binds**: a decision binds its task and its parts until one in the same tree supersedes it by `decide --supersedes <url>`; only a decision `--by owner` supersedes the owner's.
-- **Questions**: a `BLOCKED` stays open until a decision `--answers` its url, `--by owner` for one asked of the owner (`--asks owner`, with numbered `--option`s); `comment --again <url>` repeats a question and closes with it.
+- **Questions**: a `BLOCKED` (`comment --again <url>` repeats one) stays open until a decision `--answers` its url, `--by owner` for one asked of the owner (`--asks owner`, with numbered `--option`s).
 
 ## Body
 
@@ -23,9 +23,9 @@ A root's body opens with one plain sentence, then the owner's words verbatim and
 - **Fresh sample**: a `[score]` over a sample under its pass mark is mended over the whole set, then scored on items not scored before, by a new seed `comment`ed on the task; a sample that is the whole set is scored again as it is.
 - **covers**: each criterion names the parts it checks as backticked paths, folders or `<path>#<section>`, a Markdown heading's anchor, so `run-criteria.py since <sha>` re-judges only what a fix touched.
 - **frozen**: after the first judge, only a `DECIDED:` of the manager or owner changes or removes a criterion; its worker may add one, or a `covers:` path, telling its judge.
-- **costly**: a `[check]` that spends money says `paid: <n>`, unquoted, the most runs a sweep gives it; one needing a scarce resource says ``slot: `<command>` ``, the project's test that the caller holds its slot, and runs only then; one that starts a session runs `claude -p` as its first pipe stage and says `watches: <path>...`. A check printing a line that opens `UNCLEAR:` reads `unclear`.
-- **Plain words**: a title, decision, summary line or criterion name is read at once by someone who knows no history: one idea, everyday words, no task number, within the caps `use-board.py --help` prints.
+- **costly**: a `[check]` that spends money says `paid: <n>`, unquoted, the most runs a sweep gives it; one needing a scarce resource says ``slot: `<command>` ``, the project's test that the caller holds its slot, and runs only then; one that starts a session runs `claude -p` as its first pipe stage and says `watches: <path>...`.
+- **Plain words**: a title, decision, summary line or criterion name is read at once by someone who knows no history: one idea, everyday words, no task number.
 
 ## States
 
-A task is open, completed or stopped, with one parent at most and no cycle. `resolve` completes it once every part is completed, `resolve --not-planned` stops it with its open parts; `reopen`, or an `edit` adding a part, opens it with its closed ancestors; a parent with no criterion completes with its last part. An open task waits, first match, on an open owner question, on the holder `owner` (`parked`), on an open task it depends on, else on its holders.
+A task is open, completed or stopped, with one parent at most. `reopen`, or an `edit` adding a part, opens it with its closed ancestors; a parent with no criterion completes with its last part. An open task waits, first match, on an open owner question, on the holder `owner` (`parked`), on an open task it depends on, else on its holders.

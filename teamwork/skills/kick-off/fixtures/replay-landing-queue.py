@@ -29,6 +29,7 @@ usage: replay-landing-queue.py [--case <name>]...   (no argument: every one in t
 - mend-late: the waiting merges hold no longer than the mend's time, which naming it again does not start anew, nor once the session that named it ended, as `queue` says, and a mend merged later still lands before those not begun
 - apart: a change over another open one is filed and judged, told what holds it back, and merges only once that one landed and its own commits are rebased alone, by the same approval when nothing else
   changed, also when that one was amended since; one filed again keeps its commits
+- apart-way: a merge refused for another change's commit names the `git rebase --onto` that takes it out
 - apart-free: a change below another merges first; one that held another's head and took it out again takes nothing, nor does a branch used again after its change landed; a successor merges once the
   change it takes over is abandoned
 - apart-heads: a change over two others is told each, open or landed; a head only filed or only judged at counts;
@@ -1044,6 +1045,14 @@ def apart(team, cases):
     cases.step("apart", not wrong, f"{wrong}: {filed} {judged} {early} {first} {stale} {carried} {last} {hidden} {kept} {again} {files} {said} {ends_well}")
 
 
+def apart_way(team, cases):
+    low = team.ready({"low.txt": "low\n"})
+    over, _ = team.on(low, {"over.txt": "over\n"}, "over-worker")
+    team.judged(over, team.rev("main"))
+    said, code = team.merged(over)
+    cases.step("apart-way", code == 1 and "by `git rebase --onto main <the last commit below your first>`" in said, said)
+
+
 def apart_free(team, cases):
     done, other, trial = [team.ready({f"{name}.txt": f"{name}\n"}) for name in ("done", "other", "trial")]
     main, alone, tree = team.rev("main"), team.head(trial), team.trees[trial]
@@ -1308,7 +1317,7 @@ def early_mend(team, cases):
     cases.step("early-mend", "conflicts" not in shown[mend] and f"conflicts with change {mend} in a.txt" in shown[plain] and told(), f"{shown} {heard}")
 
 
-CASES = {"apart": apart, "apart-free": apart_free, "apart-heads": apart_heads, "apart-unlogged": apart_unlogged, "crash-line": crash_line, "early-word": early_word, "early-hidden": early_hidden, "early-order": early_order, "early-mend": early_mend, "base-fault": base_fault, "fault-owner": fault_owner, "fault-gone": fault_gone, "mend-first": mend_first, "mend-at-times": mend_at_times, "mend-late": mend_late, "newer": newer, "untagged": untagged, "left-out": left_out, "unmoved": unmoved, "mended": mended, "shared": shared, "shared-failure": shared_failure, "shared-push": shared_push, "withdrawn": withdrawn, "asked": asked, "together": together, "turns": turns, "order": order, "conflict": conflict, "killed": killed, "stalled": stalled, "frozen": frozen, "merged-base": merged_base, "older-code": older_code, "repository-decides": repository_decides, "checked-behind": checked_behind, "crossed": crossed, "passes-by": passes_by, "passes-at-turn": passes_at_turn}
+CASES = {"apart": apart, "apart-way": apart_way, "apart-free": apart_free, "apart-heads": apart_heads, "apart-unlogged": apart_unlogged, "crash-line": crash_line, "early-word": early_word, "early-hidden": early_hidden, "early-order": early_order, "early-mend": early_mend, "base-fault": base_fault, "fault-owner": fault_owner, "fault-gone": fault_gone, "mend-first": mend_first, "mend-at-times": mend_at_times, "mend-late": mend_late, "newer": newer, "untagged": untagged, "left-out": left_out, "unmoved": unmoved, "mended": mended, "shared": shared, "shared-failure": shared_failure, "shared-push": shared_push, "withdrawn": withdrawn, "asked": asked, "together": together, "turns": turns, "order": order, "conflict": conflict, "killed": killed, "stalled": stalled, "frozen": frozen, "merged-base": merged_base, "older-code": older_code, "repository-decides": repository_decides, "checked-behind": checked_behind, "crossed": crossed, "passes-by": passes_by, "passes-at-turn": passes_at_turn}
 
 
 if __name__ == "__main__":

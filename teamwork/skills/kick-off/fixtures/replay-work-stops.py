@@ -7,6 +7,7 @@ or `fail <case>: <what it saw>` per case, then `PASS work stops` or `FAIL work s
 - `pause`: the session closes, the task is parked, the change stays open, the worktree stays as it was, and the task names who had it, the kept commit, the last report and the way on;
 - `until`: the same with the task waiting on another one, parked by nobody;
 - `drop`: the task stops, its change is abandoned, every edit stays in a branch and in the worktree, and the task that waits on it is named;
+- `told-owner`: a pause and a drop print the sentence for the owner, with the title and what waited, and a pause until a task, which needs no word of theirs, prints none;
 - `by-hand`: `use-board.py resolve --not-planned` names the task that waits on the stopped one, and the call it prints frees it, its other wait kept;
 - `fold`: the other task names the kept commit, and what waited on the stopped task waits on it;
 - `hand`: the new worker holds the task on a branch of its own with every edit;
@@ -165,6 +166,15 @@ def drop(team):
     text = team.read(team.task)
     return (not code and not team.live() and team.untouched() and team.kept(text) and team.told(text) and team.box.change(1)["state"] == "CLOSED" and "state: stopped" in text
             and f"#{team.waiter} Wait on the stopped work: waits on the dropped work" in said and f'depend {team.waiter} --depends "{team.other}"' in text), said + team.head(team.task)
+
+
+def told_owner(team):
+    title = re.match(r"#\d+ (.+)", team.read(team.task))[1]
+    said = [team.stop(*call)[1] for call in (("pause", team.task, "--until", team.other), ("pause", team.task), ("drop", team.task), ("drop", team.waiter))]
+    lines = [[line for line in one.splitlines() if line.startswith("tell the owner: ")] for one in said]
+    return lines == [[], [f'tell the owner: 멈췄습니다: "{title}". 작업물은 모두 보관했고, "재개"라고 하시면 이어서 합니다.'],
+                     [f'tell the owner: 그만두었습니다: "{title}". 만들던 것은 지우지 않고 보관했습니다. 이 작업을 기다리던 일: Wait on the stopped work.'],
+                     ['tell the owner: 그만두었습니다: "Wait on the stopped work". 만들던 것은 지우지 않고 보관했습니다. 이 작업을 기다리던 일: 없음.']], "\n---\n".join(said)
 
 
 def stopped_by_hand(team):
@@ -674,7 +684,7 @@ def worker(team):
     return code == 2 and "a manager stops work" in said and team.live(), said
 
 
-CASES = {"pause": parked, "until": until, "drop": drop, "by-hand": stopped_by_hand, "fold": fold, "hand": hand, "running": running, "working": working, "waiting": waiting, "queue": queue, "parts": parts, "rebase": rebase, "merging": merging, "several": several, "refused": refused, "into-waiter": into_waiter, "parked-first": parked_first, "shared": shared, "ended": ended, "owners-park": owners_park,
+CASES = {"pause": parked, "until": until, "drop": drop, "told-owner": told_owner, "by-hand": stopped_by_hand, "fold": fold, "hand": hand, "running": running, "working": working, "waiting": waiting, "queue": queue, "parts": parts, "rebase": rebase, "merging": merging, "several": several, "refused": refused, "into-waiter": into_waiter, "parked-first": parked_first, "shared": shared, "ended": ended, "owners-park": owners_park,
          "taken-tree": taken_tree, "two-forms": two_forms, "other-change": other_change, "taken-up": taken_up, "second-rebase": second_rebase, "picked": picked, "broken-tree": broken_tree, "closed-other": closed_other, "resumed": resumed, "brought-back": brought_back, "went-on": went_on, "refolded": refolded, "resolved": resolved,
          "left-alone": left_alone, "two-trees": two_trees,
          "part-only": part_only, "stash-only": stash_only, "answered": answered,
