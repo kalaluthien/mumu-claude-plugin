@@ -97,11 +97,12 @@ def git_refusal(path):
 
 def unfinished_alone(entry, is_landed):
     """A commit that an unfinished merge, pick or rebase in git's ENTRY of a worktree names and neither a landed change nor a branch has; None without one."""
-    return next((one for one in unfinished_commits(entry) if not is_landed(one) and not git("for-each-ref", "--count=1", "--contains", one, "refs/heads").stdout), None)
+    rebased = not any((entry / part).is_dir() for part in ("rebase-merge", "rebase-apply")) and (entry / "HEAD").read_text().startswith("ref: ")  # an older git leaves REBASE_HEAD behind a finished rebase; `--quit` leaves HEAD detached
+    return next((one for one in unfinished_commits(entry, "REBASE_HEAD" if rebased else None) if not is_landed(one) and not git("for-each-ref", "--count=1", "--contains", one, "refs/heads").stdout), None)
 
 
-def unfinished_commits(entry):
-    files = [one for one in entry.rglob("*") if one.is_file() and UNFINISHED.fullmatch(str(one.relative_to(entry)))]
+def unfinished_commits(entry, overlooked=None):
+    files = [one for one in entry.rglob("*") if one.is_file() and UNFINISHED.fullmatch(str(one.relative_to(entry))) and one.name != overlooked]
     words = sorted({word for one in files for word in SHORT.findall(one.read_text(errors="replace"))})
     asked = git("cat-file", "--batch-check", stdin="".join(f"{word}\n" for word in words)).stdout.split("\n")
     return sorted({line.split()[0] for line in asked if " commit " in line})

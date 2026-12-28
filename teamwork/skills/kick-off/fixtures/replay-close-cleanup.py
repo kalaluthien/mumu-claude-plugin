@@ -325,8 +325,8 @@ def unfinished(team):
 def alone(team):
     base = team.box.git("rev-parse", "HEAD").strip()
     commits, trees = [], []
-    for word in ("merge", "pick", "rebase", "rewritten", "stopped-pick", "stopped-revert", "stopped-rebase", "autostash", "gone"):
-        trees.append(tree := team.tree(f"{NAME}-{word}", team.box.work / word))
+    for word in ("merge", "pick", "rebase", "rewritten", "stopped-pick", "stopped-revert", "stopped-rebase", "autostash", "paused-merge", "paused-apply", "gone"):
+        trees.append(tree := team.tree() if word == "stopped-rebase" else team.tree(f"{NAME}-{word}", team.box.work / word))  # detached, only the folder of NAME is still its own
         entry = pathlib.Path(team.box.git("rev-parse", "--absolute-git-dir", cwd=tree).strip())
         commits.append(lone := team.box.git("commit-tree", f"{base}^{{tree}}", "-p", base, "-m", word).strip())
         for folder in ("sequencer", "rebase-merge"):
@@ -339,11 +339,20 @@ def alone(team):
             team.box.git("update-ref", "refs/rewritten/onto", lone, cwd=tree)
         elif word in ("stopped-pick", "stopped-revert", "stopped-rebase", "autostash"):
             replay_probe.write_text(entry, {"stopped-pick": "CHERRY_PICK_HEAD", "stopped-revert": "REVERT_HEAD", "stopped-rebase": "REBASE_HEAD", "autostash": "MERGE_AUTOSTASH"}[word], f"{lone}\n")
+        elif word.startswith("paused-"):  # HEAD on its branch and a rebase folder of either backend: not finished
+            replay_probe.write_text(entry, "REBASE_HEAD", f"{lone}\n")
+            if word == "paused-apply":
+                (entry / "rebase-merge").rename(entry / "rebase-apply")
         else:
             replay_probe.write_text(entry, "rebase-merge/done", f"pick {lone} # done\n")
+        if word == "stopped-rebase":  # as after `rebase --quit`: no rebase folder, HEAD detached
+            (entry / "rebase-merge").rmdir()
+            team.box.git("checkout", "-q", "--detach", cwd=tree)
+    finished = team.tree(f"{NAME}-finished", team.box.work / "finished")  # HEAD on its branch: the file a finished rebase left holds nothing
+    replay_probe.write_text(pathlib.Path(team.box.git("rev-parse", "--absolute-git-dir", cwd=finished).strip()), "REBASE_HEAD", team.box.git("commit-tree", f"{base}^{{tree}}", "-p", base, "-m", "replaced").strip() + "\n")
     shutil.rmtree(trees[-1])
     said = team.close()
-    return all(tree.exists() for tree in trees[:-1]) and str(trees[-1]) in team.box.git("worktree", "list") and all(f"holds {one[:9]}" in said for one in commits), said
+    return not finished.exists() and all(tree.exists() for tree in trees[:-1]) and str(trees[-1]) in team.box.git("worktree", "list") and all(f"holds {one[:9]}" in said for one in commits), said
 
 
 def reftable(team):
