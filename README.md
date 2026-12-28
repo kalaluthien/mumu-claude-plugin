@@ -116,10 +116,10 @@ Homework makes each session keep what it learned, a **lesson**, where the next s
 A **dream** keeps memory small and true, as sleep does for an animal. A stopping session is asked for one when a memory folder it works in passes 40,000 bytes, or a week after the last ask, and does it on that memory and its own project's documents:
 
 1. **Replay**: list the failures that came back, what you said, and which files past sessions opened.
-2. **Doubt**: check what is written against the real thing, and correct or cut what is false.
+2. **Doubt**: check what is written against the real thing, correct or cut what is false, and settle two rules that order opposite things.
 3. **Merge**: join entries that say one thing, while a fresh reader puts back any line lost without a reason.
 4. **Forget**: while a folder is over 40,000 bytes, its least used file falls asleep, leaving an index line with when it applies and the command that prints it.
-5. **Wake**: a sleeping file some session opened by that command comes back at the next dream.
+5. **Wake**: a sleeping file some session opened by that command comes back at the next dream, and sleeps again there only if it is still the least used of a full folder.
 
 Documents change on a branch your project lands its own way, and one that people read, or that another file names, is shortened and never sleeps. A dream also reads the project's code, the files changed most often first, for comments that only repeat the code and names that no longer match it. The [dream playbook](homework/skills/wrap-up/references/dream.md) lists each step.
 

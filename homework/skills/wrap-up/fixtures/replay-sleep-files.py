@@ -203,7 +203,8 @@ def ranked(world):
     (home / "x.md").write_text(lesson("x", 8000))
     world.work(COMMAND.findall((home / "MEMORY.md").read_text())[0])
     text = world.sleep("fit", home)[1]
-    step("one just woken does not fall asleep in the same run", (home / "big.md").is_file() and "woke big.md" in text and "asleep big.md" not in text, text)
+    step("one just woken sleeps again when it is the least useful, and more useful ones stay", "woke big.md" in text and lesson("big", 30000) in world.shown(home / "MEMORY.md")
+         and {path.name for path in home.glob("*.md")} == {"x.md", "y.md", "new.md", "MEMORY.md"}, text)
 
 
 def wrapped(world):

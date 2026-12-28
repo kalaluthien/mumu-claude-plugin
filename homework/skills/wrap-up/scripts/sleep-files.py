@@ -222,6 +222,7 @@ def fit(here, sessions, named):
     index = here.folder / here.index_name
     here.record("before")
     wake(here, sessions)
+    here.record("before")  # again, so a woken file can sleep too, else more useful ones would in its place
     before = index.read_text(encoding="utf-8") if index.is_file() else f"# {here.folder.name}\n\n"
     lines, slept = before.splitlines(), []
 
@@ -236,7 +237,7 @@ def fit(here, sessions, named):
             break
         name, short = str(path.relative_to(here.top)), str(path.relative_to(here.folder))
         command, at = here.command(name), f"{here.commit}:{name}"
-        # a file just woken, or written by another session since the record, is not in that commit, so its command would not print it
+        # a document just woken, or a file another session wrote since the record, is not in that commit, so its command would not print it
         if here.stays(path) or here.git("show", at) != path.read_text(encoding="utf-8"):
             continue
         own = re.compile(memory.index_line(re.escape(short)))
