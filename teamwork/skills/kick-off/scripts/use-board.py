@@ -38,8 +38,10 @@ A write prints its url; a refused one posts nothing, exits 2 and names the fix b
 import collections
 import difflib
 import math
+import os
 import pathlib
 import re
+import shlex
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "lib"))
@@ -83,6 +85,8 @@ def composed(verb, keyword, line, option, path):
         if first.startswith(line.strip()) or line.strip().startswith(first):
             line, rest = max(line.strip(), first, key=len), after
     found = [] if (line or "").strip() and "\n" not in line.strip() else [f"`{option}` takes one line that is not empty, or bare with its line first in `--text <file>`"]
+    if os.path.isabs(given := (line or "").strip()) and os.path.isfile(given):
+        found.append(f"`{option}` takes the line itself, not a file's path; pass the line as `{option} '<line>'` and the file as `--text {shlex.quote(given)}`")
     if model.keyword(rest):
         found.append(f"{path} opens `{model.keyword(rest)}:`, a keyword line the script writes itself; pass its words as "
                      f"`{LINE_OPTIONS[model.keyword(rest)] if verb == 'comment' else option} '<line>'` and keep only what follows it in the file")

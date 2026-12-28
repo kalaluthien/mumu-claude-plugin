@@ -60,7 +60,7 @@ CELL = 160
 NO_FORM = "no `[check]` in the scenario form"
 CAPPED = "live-run cap of {} reached"
 # only a program that runs the missing file says so; a read of it names its own program first
-MISSING_FILE = re.compile(r"can't open file '(?P<python>[^']+)': \[Errno 2\]|^(?:ba|z)?sh(?:: line \d+)?: (?P<shell>[^:]+): No such file or directory$"
+MISSING_FILE = re.compile(r"can't open file '(?P<python>[^']+)': \[Errno 2\]|^(?:ba|z)?sh(?:: \w+ \d+)?: (?P<shell>[^:]+): No such file or directory$"
                           r'|^error: Module not found "(?P<bun>[^"]+)"$')
 HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
 WRONG_BASE_FIX = """

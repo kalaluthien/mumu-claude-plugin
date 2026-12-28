@@ -437,7 +437,8 @@ def close(options):
         if root:
             (folder := shell.common_folder() / store.NAME / "close-session").mkdir(parents=True, exist_ok=True)  # by its path, since a forced close outlives a store that cannot be read
             log = open(folder / "closed.log", "a")
-        subprocess.Popen([sys.executable, __file__, "close", name, "--force", *(["--remove-worktree"] if options.remove_worktree else [])],
+        # by its real path, since uv deletes the environment that ran this command when the command ends
+        subprocess.Popen([os.path.realpath(sys.executable), __file__, "close", name, "--force", *(["--remove-worktree"] if options.remove_worktree else [])],
                          env={**os.environ, "TEAMWORK_CLOSE_SESSION_DETACHED": "1"}, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
         print(f"{name} closes once this turn ends" + (", then its landed branches and worktrees are put away" if removes else "") + (f", the output appended to {log.name}." if log != subprocess.DEVNULL else "."))
         return 0

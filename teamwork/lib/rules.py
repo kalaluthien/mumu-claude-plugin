@@ -868,7 +868,7 @@ FIX = {
     "paid not a number": "write the most runs a sweep may make of the check as a number, `paid: 1`",
     "no sample": "name the sample with `sample:`",
     "no rubric": "name the rubric with `rubric:`",
-    "no base measure": "state the base's measure on the sample as a number, as in `base scores 0 of 4`",
+    "no base measure": "score the base on the sample first, then state the number you measured after `base`",
     "no covers": "name the parts the criterion checks: `covers: `<path>`, `<folder>` or `<path>#<section>``, since a fix re-judges every criterion that names none",
     "too many criteria": "keep one criterion per outcome",
 }
