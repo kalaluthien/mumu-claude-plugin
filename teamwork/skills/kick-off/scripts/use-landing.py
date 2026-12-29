@@ -45,7 +45,7 @@ usage: use-landing.py strategy [--ref <base>] [--refactor] [<file>...]
 `verdict --gaps <file>` is the judge's, in place of classes: the file holds one line a gap, opening with its class, and `read` prints them until the next judge's verdict.
 `verdict` names by `--text <k>` the text the judge read, as `read` numbers it, once a change here had more than one.
 `verdict --since <sha>` prints `merge` when a fix since the approved sha changed only documents, fixtures and a `version`, and carries the approval to the tip; else `judge again`.
-`strategy` prints the playbook of references/check.md that fits the changed and named files, `--refactor` for a migration too, its `Strategy:` line, the judge's tier, the `brief:` to send the judge, filled in for a branch with an open change here, and what `overlaps` finds.
+`strategy` prints the playbook of references/check.md that fits the changed and named files, `--refactor` for a migration too, its `Strategy:` line, the judge's tier, the `brief:` to send the judge, filled in for a branch with an open change here and, for a playbook with a sweep, naming where the worker's is kept, and what `overlaps` finds.
 `overlaps` prints a line per open branch that changes a file this branch or FILE names, or conflicts with this branch, and one for BASE, `main` by default, on a conflict.
 `abandon` closes a change that will not land, with its reason; `find` prints the changes that cite each task."""
 import contextlib
@@ -289,7 +289,8 @@ def strategy(options):
         patterns = re.findall(r"`([^`]+)`", row["patterns"])
         if (options.refactor if patterns == ["--refactor"] else not files if row["patterns"].strip() == "none"
                 else any(script(file) if pattern == "#!" else fnmatch.fnmatch(file, pattern) for file in files for pattern in patterns)):
-            tier = TIER.search((references / row["playbook"]).read_text())
+            playbook = (references / row["playbook"]).read_text()
+            tier = TIER.search(playbook)
             small = tier["small"] and not options.file and lines < int(tier["lines"])
             print(f"playbook: {references / row['playbook']}\nStrategy: {row['playbook']}.\nOpen only this playbook; put the `Strategy:` line in the change's body"
                   f" and in the `judge` brief, and start the judge at {models(tier['small'] if small else tier['tier'])}.")
@@ -297,8 +298,11 @@ def strategy(options):
             entry = next((entry for entry in landing.records(skip=True) or [] if entry["state"] == "OPEN" and entry["headRefName"] == branch), None)
             judged = [kept["sha"] for kept in entry["verdicts"] if "gaps" in kept] if entry else []  # an approval carried on is no judge's round
             subject = f"what `{HERE / 'use-landing.py'} read {entry['number']}` shows" if entry else "<the pull request's url, or the report's or page's url or path>"
+            # a sweep costs a judge the same half hour its worker paid, so the brief hands over the worker's, which names the head it answers for
+            swept = (f" Sweep log: <the file your sweep of {landing.git('rev-parse', '--short=12', 'HEAD').stdout.strip()} printed to, or drop this sentence>; "
+                     "where its `sweep of` line names the head you judge, and after `changed since` no sha but your `Last judged:`, run no sweep of your own.") if "run-criteria.py sweep" in playbook else ""
             print(f"brief: Read {references / 'judge.md'}, then judge {subject}. Judge folder: <scratchpad>/judge-{len(judged) + 1 if entry else '<round>'}/. "
-                  f"Strategy: {row['playbook']}.{f' Last judged: {judged[-1]}.' if judged else ''}")
+                  f"Strategy: {row['playbook']}.{f' Last judged: {judged[-1]}.' if judged else ''}{swept}")
             print("".join(f"overlap: {line}\n" for line in landing.overlaps(options.ref or "main", options.file)), end="")
             return 0
     raise LookupError("no row of references/check.md fits this change, so the table lacks a case")

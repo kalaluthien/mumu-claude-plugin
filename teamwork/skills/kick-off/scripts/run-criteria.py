@@ -20,7 +20,7 @@ Each check runs in that checkout's root, or in a copy of it, and is killed with 
 `run` then prints `BLOCKED due: <name>` for a criterion that failed {SAME_FAILS} times with the same output, the task's earlier tables counted, and how many criteria were `added or reworded` or `dropped since the first table`; exit 1 on any `fail`. `run` keys a criterion's kind, name and details by its `sha-256`.
 `run` saves the first pipe stage of a live check, one that runs `claude -p` in that stage alone and says `watches: <path>...`, and replays it until the stage or a watched file changes. `run` counts each new session toward the task's `decide --live-runs <n>`, else {LIVE_RUNS}, per worktree; at the cap the check does not run and `BLOCKED due: live runs` follows.
 `base` runs each `[check]` in an export of the base, `--ref` else the first of `origin/HEAD`, `origin/main`, `main`, and never fetches: `base ok` when its last line is `FAIL`, or every output line says a file the export lacks is missing, `wrong base` otherwise, `unclear` for a git check, as the export has no `.git`, or as `run` says; exit 1 on any `wrong base`.
-`sweep` runs the `[check]`s that pass in a clone of the head, then reverts each file the change made and each hunk of a file some check needs, and prints `<file>:<line>: unneeded hunk` for each revert no check fails, exit 1 on any. `sweep --since <sha>` reverts only the hunks changed since that sha. `sweep` leaves a Markdown hunk to the judge.
+`sweep` runs the `[check]`s that pass in a clone of the head, then reverts each file the change made and each hunk of a file some check needs, and prints `<file>:<line>: unneeded hunk` for each revert no check fails, exit 1 on any, and in its summary the head it swept, by which a judge knows a kept answer for the one it would get. `sweep --since <sha>` reverts only the hunks changed since that sha. `sweep` leaves a Markdown hunk to the judge.
 `sweep` runs a check saying `paid: <n>` at most n times, its head run among them, and a live check up to its cap; a revert only such a check could judge prints `<file>:<line>: not swept by <n>`.
 `sweep`, started again after a stop on the same head, base, options and criteria, goes on from each pass or fail it kept.
 `progress` prints what each `run`, `base`, `sweep` and whole check of this repository did, runs now and has left, one stopped within the last day as partial, and disturbs none.
@@ -530,7 +530,7 @@ def sweep(options):
             elif result == "unneeded":
                 found.append(f"{hunk[0]}:{hunk[1]}: unneeded hunk")
     since = f" changed since {options.since[:12]}" if options.since else ""
-    print(f"sweep of {len(hunks)} hunks{since} against {ref}: {sum(line.endswith('unneeded hunk') for line in found)} unneeded")
+    print(f"sweep of {len(hunks)} hunks{since} at {head[:12]} against {ref}: {sum(line.endswith('unneeded hunk') for line in found)} unneeded")
     print("\n".join(found) + live.report())
     kept.end()
     return 1 if any(line.endswith("unneeded hunk") for line in found) else 0

@@ -7,6 +7,7 @@
 usage: replay-hunk-revert.py
 
 - `one-needed`, `both-needed`, `hunk-alone`: a sweep names each hunk no check needs, a Markdown one never
+- `head`: the summary names the head it swept
 - `since`: `--since` sweeps only later hunks
 - `paid`, `unclear-revert`: a hunk whose check may not run or lost its slot reads `not swept`, never unneeded
 - `fails-at-head`: a check that fails at the head is not swept
@@ -70,6 +71,7 @@ def replay(folder):
     code, out, error = sweep(("a.txt", "new"), ("b.txt", "one,new"), ("two.txt", "1,X"))
     cases.step("hunk-alone", code == 1 and "two.txt:7: unneeded hunk" in out and "two.txt:2:" not in out, (code, out, error))
     code, out, error = sweep(("a.txt", "new"), options=("sweep", "--ref", "main", "--since", "HEAD~1"))
+    cases.step("head", f" at {git('rev-parse', 'HEAD').strip()[:12]} against " in out, out)
     cases.step("since", code == 1 and "sweep of 1 hunks changed since" in out and "b.txt:2: unneeded hunk" in out and "two.txt" not in out, (code, out, error))
     code, out, error = sweep(("a.txt", "new"), more="; paid: 1")
     cases.step("paid", code == 0 and "b.txt:2: not swept by 1" in out and "unneeded hunk" not in out, (code, out, error))
