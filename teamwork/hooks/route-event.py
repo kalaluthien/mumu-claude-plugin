@@ -41,6 +41,7 @@ for name, unsaid in (("CLAIMS", ""), ("GO_ON", ""), ("EARLIER_DECISIONS", 0)):  
     vars(policy).setdefault(name, unsaid)
 import agent  # noqa: E402
 import board  # noqa: E402
+import forecast  # noqa: E402
 import model  # noqa: E402
 import rules  # noqa: E402
 import seats  # noqa: E402
@@ -288,13 +289,15 @@ def route(kind, event, role, me, listed, rows):
                 gaps = data and rules.manager_gaps(me, listed, data, live, time.monotonic(), time.time(), shell.limits())
             else:
                 gaps = [rules.goal_line(*held) for held in rules.goals(*board.goal_read(me))]
+            if week := forecast.full():  # the heartbeat said so once, before a compaction may have dropped it
+                gaps = forecast.bounded(gaps or [], role == "manager", week, time.time(), forecast.Told())
         except Exception as e:  # the role line comes whatever the gap read does
             gaps = [f"error gaps: {type(e).__name__}: {e}; the heartbeat reads them again"]
         step = ("run the teamwork:kick-off skill with the arguments of your kick-off prompt, and act on no heartbeat line before that prompt arrives"
                 if role == "worker" and event.get("source") == "startup" else f"follow {PLAYBOOKS / (role + '.md')} and the files its first paragraph names")
         return {"hookSpecificOutput": {"hookEventName": kind, "additionalContext": "\n".join([f"You are {me['name']}, a teamwork {role}: {step}.", *(gaps or [])])}}
     # once, so a real wait still stops; never while background work it waits on still runs
-    if kind == "Stop" and role == "worker" and not event.get("stop_hook_active") and not agent.running_work(event.get("transcript_path") or ""):  # relies on claude: `stop_hook_active`, `transcript_path`
+    if kind == "Stop" and role == "worker" and not event.get("stop_hook_active") and not forecast.full() and not agent.running_work(event.get("transcript_path") or ""):  # relies on claude: `stop_hook_active`, `transcript_path`
         held, open_ones, blockers = board.goal_read(me)
         goal = [rules.goal_line(task, state) for task, state in rules.goals(held, open_ones, blockers) if state == "open"]
         return goal and {"decision": "block", "reason": "\n".join(["Your goal still waits on you:", *goal, *earlier_decisions(event.get("last_assistant_message"), held),  # relies on claude: `last_assistant_message`

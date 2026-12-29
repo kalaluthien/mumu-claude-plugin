@@ -50,6 +50,15 @@ def bare(words):
     return "--resume" in words and "--disallowedTools" not in words
 
 
+# has Claude Code read the week's usage into its state file, with no hook, plugin or server of the person's and no transcript
+READ_USAGE = ["claude", "-p", "/usage", "--setting-sources", "", "--strict-mcp-config", "--no-session-persistence"]  # relies on claude
+
+
+def state_file():
+    """The file Claude Code keeps its own state in: in CLAUDE_CONFIG_DIR when set, else beside ~/.claude."""
+    return pathlib.Path(os.environ.get("CLAUDE_CONFIG_DIR") or pathlib.Path.home()) / ".claude.json"  # relies on claude
+
+
 def own_id():
     return os.environ.get("CLAUDE_CODE_SESSION_ID")
 

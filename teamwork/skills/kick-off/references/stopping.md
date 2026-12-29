@@ -12,6 +12,7 @@ End or pause work before it lands, with nothing made lost.
 | belongs in another task | `fold --into <task>` |
 | needs another worker, a stronger one too | `hand --to <name>`, with `--from <branch>` when it is to start from one of several |
 | was cut off by a quota, a crash or a restart | **Cut off** |
+| meets the weekly limit | **Week's end** |
 | has new words its open change no longer fits; an addition it still fits is folded in, or follows it | **Changed course** |
 | is to be done in parts | **Split** |
 
@@ -25,6 +26,8 @@ End or pause work before it lands, with nothing made lost.
 4. **Tell** the owner the sentence it prints for a pause or a drop, with the hour a scheduled pause resumes by itself in place of "재개".
 
 ## Ways without a call
+
+**Week's end**: the heartbeat tells each session by itself: `near`, save; `full`, stop at a sound point and start nothing; `go on`, take the next act your task notes, whether you stopped or the limit cut you off. A session that is gone comes back as **Cut off** says.
 
 **Cut off**: `use-session.py restore <worker>`, `restore --all` for a whole team, or for a manager alone **Bring a manager back** of [succession.md](succession.md), then `tell` it to go on from its last report on the task and to start again what died with it: its runs, turns, subagents and `merge`. When it cannot come back, `stop-work.py hand` keeps the edits left in its worktree for the worker you `start`.
 

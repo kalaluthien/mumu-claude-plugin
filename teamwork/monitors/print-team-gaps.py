@@ -17,6 +17,8 @@ One `rebalance` line at most names a worker that worked most of its last hours a
 one per set names the changes with no verdict and the tasks not begun that one worker has on the same code file, again only when one more joins.
 One `upkeep` line at most names, at a look each LOOK ({look}), the larger of redo and the line when it took `policy.LOOK`'s share of the team's last hours, again only when it grew; and one names
 the open tasks that cover a same file once `policy.JOIN` were filed within an hour.
+Near the end of the week's usage a worker gets one `near` line; at the owner's bound it gets `full`, as its manager does, who then gets no line that asks for work until it may go on; each gets `go on`
+once the week no longer stands there, or that came near was reset, a manager with no team left too. A manager's heartbeat has Claude Code read the week anew, and prints `unread` when that fails; an unread week stops nothing.
 When its own code changes it goes on by the new code from its next poll, as the same process; code that does not load leaves it on the old.
 A failed host or board read prints nothing and keeps what was shown; an unexpected error prints one `error heartbeat:` line per message and polling goes on.
 The lines say what each gap is and the act that closes it; confirm a line before a costly act, since a read may lag a write."""
@@ -45,6 +47,7 @@ STARTED = code_stamp()  # taken before the imports, so a change during them stil
 sys.path.insert(0, str(LIB))
 import agent  # noqa: E402
 import board  # noqa: E402
+import forecast  # noqa: E402
 import landing  # noqa: E402
 import model  # noqa: E402
 import policy  # noqa: E402
@@ -108,10 +111,11 @@ def main(options):
         if message not in errors:
             errors.add(message)
             print(message, flush=True)
-    before = {}
+    before, renewal, told = {}, forecast.Renewal(), forecast.Told()
     try:
         before = handed()
         errors, shown, gone = (before.get(name, value) for name, value in (("errors", errors), ("shown", shown), ("gone", gone)))
+        told = forecast.Told(**before.get("told", {}))
     except Exception as e:
         report(e)
     try:
@@ -122,7 +126,7 @@ def main(options):
     while (polls is None or polls > 0) and (claude is None or shell.alive(claude)):
         try:
             if not before:  # what was handed is taken up first, so a second change right after the first loses none of it
-                run_new_code(polls, {"errors": errors, "shown": shown, "gone": gone, **({} if fresh else {"memory": vars(memory), "read_at": read_at, "looked": looked, "awake": awake})})
+                run_new_code(polls, {"errors": errors, "shown": shown, "gone": gone, "told": vars(told), **({} if fresh else {"memory": vars(memory), "read_at": read_at, "looked": looked, "awake": awake})})
         except Exception as e:
             report(e)
         polls = polls and polls - 1
@@ -152,6 +156,11 @@ def main(options):
                     report(e)
             if not watching and not (awake and manager):  # the poll the team empties in still reads once, for a report posted just before
                 shown, fresh = set(), True
+                week, now = forecast.kept_week(), time.time()
+                if manager and told.resets:  # away from a week's end nobody waits on the reading of a manager with no team
+                    renewal.poll(week, now)
+                for line in forecast.alone(week, now, told) if manager else []:
+                    print(line, flush=True)
             else:
                 awake = watching
                 lines = None
@@ -179,6 +188,11 @@ def main(options):
                         if look and not agent.background((me.get("agent_session") or {}).get("value")):
                             memory.told = time.time()
                             lines.append(look)
+                    if lines is not None:
+                        week, now = forecast.kept_week(), time.time()
+                        if manager:  # one asks for the team, and each worker reads what it brought
+                            renewal.poll(week, now)
+                        lines = forecast.bounded(lines, manager, week, now, told, renewal.failed)
                 except Exception as e:
                     report(e)
                 for line in lines or []:  # a failed read (None) keeps what was shown, so the next poll repeats nothing

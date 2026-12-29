@@ -172,7 +172,7 @@ def follows_case(cases, swap):
     same = [line for line in beat.splitlines() if line.startswith("rebalance q-worker has ") and f"#{sharing}" in line and f"#{free}" in line]
     cases.step("points-rebalance", len(same) == 1 and len(told := [line for line in beat.splitlines() if line.startswith("rebalance ")]) > 1 and all("as upkeep.md says" in line for line in told), beat)
     marked = [line for line in swap.use("use-session.py", "policy").stdout.splitlines() if "the owner's word" in line]
-    cases.step("points-owner", [re.sub(r" = .*  # the owner's word, kept in task (\d+) of the plugin's own repository$", r" \1", line) for line in marked] == ["MANAGER 1522", "LIVE_WORKERS 1582", "RETURN_DAYS 1922"], marked)
+    cases.step("points-owner", [re.sub(r" = .*  # the owner's word, kept in task (\d+) of the plugin's own repository$", r" \1", line) for line in marked] == ["MANAGER 1522", "LIVE_WORKERS 1582", "WEEK_BOUND 1924", "RETURN_DAYS 1922"], marked)
 
     usage = swap.box.python(swap.plugin / "monitors/print-team-gaps.py", "--help").stdout
     cases.step("follows-limits", all(f"({seconds})" in usage for seconds in OTHER["LIMITS"].values()), usage)

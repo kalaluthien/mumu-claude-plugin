@@ -21,6 +21,10 @@ QUEUE = 3  # tasks one worker holds that each wait on a task, from which its que
 # on 22-23 December 2026 one in ten was 49 or more, and half were 27 or less
 UNEVEN = {"hours": 2, "busy": 50, "spare": 30}
 LIMITS = {"stuck": 900, "slow": 3600, "close_wait": 3600, "batch": 300, "turn": 3600, "midway": 10800, "look": 10800}  # seconds, each a default the heartbeat's environment may override
+WEEK_BOUND = 99  # percent of the week's usage at which the team starts nothing and stops at a sound point
+# from `near` percent each worker saves its work; the rest are seconds: how often the week is read anew, sooner `renewed_near`, since six workers used up to 2% an hour, how long
+# one `renewal` may run, 40 to 62 seconds at a load of 23 and 173 at one of 54, and how old a reading is still `trusted`
+WEEK = {"near": 95, "renewed": 1800, "renewed_near": 300, "renewal": 280, "trusted": 7200}
 RETURN_DAYS = 7  # days since its last session ended, past which a manager starts anew instead of resuming it
 HELD_DAYS = 7  # days a closed worker's landed work stays held, to be brought back, before a later close deletes it
 # a look at where the team's last `hours` went, as often as `LIMITS` says: the larger of redo and the line is named when it took `share` percent of a team of `team` hours or more, and again only `grown` points higher;
@@ -63,4 +67,4 @@ GO_ON = "Take its next step; stop again only while a subagent, a check or your m
 
 # --- the values the owner set, each with the number of the task that keeps their words; only their word changes one
 
-OWNER = {"LIVE_WORKERS": 1582, "MANAGER": 1522, "RETURN_DAYS": 1922}
+OWNER = {"LIVE_WORKERS": 1582, "MANAGER": 1522, "RETURN_DAYS": 1922, "WEEK_BOUND": 1924}

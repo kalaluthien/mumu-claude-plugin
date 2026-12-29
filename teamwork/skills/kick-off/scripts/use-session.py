@@ -47,6 +47,7 @@ sys.path.insert(0, str(PLUGIN / "lib"))
 import agent  # noqa: E402
 import board  # noqa: E402
 import compatibility  # noqa: E402
+import forecast  # noqa: E402
 import landing  # noqa: E402
 import model  # noqa: E402
 import policy  # noqa: E402
@@ -157,6 +158,8 @@ def start(options):
         if options.model not in (None, policy.TIERS[tier]):
             return refuse(f"#{number} is recorded as {said!r}, which runs on {policy.TIERS[tier]}, not {options.model}: leave `--model` out, or record another answer by {record}.")
         options.model = policy.TIERS[tier]
+        if week := forecast.full():
+            return refuse(f"the week's usage stands at {week.percent:g}%, at or past `WEEK_BOUND` {policy.WEEK_BOUND} of lib/policy.py, which the owner set: {name} not started; it resets at {model.stamp(week.resets)}.")
     options.model = options.model or policy.MANAGER[0]
     if options.model in policy.TIERS:  # a tier word reaches claude as a model name, which it refuses
         return refuse(f"--model {options.model}: a tier, not a model; pass {policy.TIERS[options.model]}.")
