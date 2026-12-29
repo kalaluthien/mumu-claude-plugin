@@ -23,7 +23,7 @@ ROUTER = PLUGIN / "hooks" / "route-event.py"
 MONITOR = PLUGIN / "monitors" / "print-team-gaps.py"
 IDENTITY = {"GIT_AUTHOR_NAME": "probe", "GIT_AUTHOR_EMAIL": "probe@example.com",
             "GIT_COMMITTER_NAME": "probe", "GIT_COMMITTER_EMAIL": "probe@example.com"}
-CHECK = "1. [check] **The probe prints PASS when it runs**: `basename PASS` prints `PASS`; on base `FAIL`; covers: `probe.py`.\n"
+CHECK = "1. [check] **The probe prints PASS when it runs**: `basename PASS || echo FAIL` prints `PASS`; on base `FAIL`; covers: `probe.py`.\n"
 BODY = f"A summary.\n\n## Goal\n\nDo it.\n\nPath: caller: the probe run; meets: the owner\n\n## Definition of done\n\n{CHECK}"
 # maintenance in the foreground, since a detached one still writes in a repository a copy or a removal is reading
 GIT_CONFIG = "[user]\n\tname = probe\n\temail = probe@example.com\n[init]\n\tdefaultBranch = main\n[maintenance]\n\tautoDetach = false\n[gc]\n\tautoDetach = false\n"

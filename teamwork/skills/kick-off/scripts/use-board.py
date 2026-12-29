@@ -317,7 +317,7 @@ def file(options):
         print(f"#{options.parent} closes by itself with its last part, and this is its only one: file every other part its words ask for before this one closes", file=sys.stderr)
     files = rules.task_files({"body": text})
     others = {task["number"]: task for task in (board.open_tasks() or [] if files else []) if task["number"] not in (number, options.parent)}
-    warn(rules.body_refusals(text, warned=True) + rules.file_owners(files, others, landing.unlanded() if files else []))
+    warn(rules.body_refusals(text, warned=True, scripts=board.script_text) + rules.file_owners(files, others, landing.unlanded() if files else []))
     return 0
 
 
@@ -327,7 +327,7 @@ def edit(options):
     refuse("edit", board.defects("reason", options.reason))
     if re.match(r"--- .*\n\+\+\+ .*\n@@ ", new):
         raise LookupError(f"{options.body} is a diff, so nothing was posted or changed: hand the whole new body, which `read {task} --body` prints to start from")
-    added = []
+    added, before = [], []
 
     def land():  # read again on each try, so --base holds against a write that won the race
         old = board.body(task).replace("\r\n", "\n")  # the web editor saves CRLF
@@ -339,11 +339,11 @@ def edit(options):
         refuse("edit", board.defects("edit-body", new, old) + rules.body_refusals(new, old))  # a defect the old body held does not block its fix
         url = board.comment(task, body_diff(f"{model.ANSWER}: {options.reason.strip()}", old, new))
         board.edit(task, new, join=True)  # which checks the links, once a new part waits on this task no more; a refusal there drops the comment too
-        added[:] = [part for part in model.parts(new) if part not in model.parts(old)]
+        added[:], before[:] = [part for part in model.parts(new) if part not in model.parts(old)], [old]
         return url
 
     url = board.atomic(land)
-    warn(rules.body_refusals(new, warned=True))
+    warn(rules.body_refusals(new, before[0], warned=True, scripts=board.script_text))
     hold_new_parts(task, added)
     print(f"{url}\nuse-board: #{task}'s body is the new one, and its new comment holds the diff")
     return 0

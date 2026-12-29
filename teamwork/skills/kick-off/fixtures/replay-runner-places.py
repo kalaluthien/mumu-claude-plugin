@@ -184,7 +184,7 @@ def spared_case(runs, cases):
 
 def criteria_case(runs, cases):
     hung = runs.fill()
-    body = replay_probe.write_text(runs.work, "body.md", replay_probe.BODY.replace("`basename PASS` prints", f"`{sys.executable} {runs.runner} {runs.log} checked - && basename PASS` prints"))
+    body = replay_probe.write_text(runs.work, "body.md", replay_probe.BODY.replace("`basename PASS || echo FAIL` prints", f"`{sys.executable} {runs.runner} {runs.log} checked - && basename PASS || echo FAIL` prints"))
 
     def ask(name, **variables):
         runs.started.append(run := replay_probe.Group([str(SCRIPTS / "run-criteria.py"), "run", str(body)], cwd=runs.sandbox.repository, env={**runs.environment, **variables},

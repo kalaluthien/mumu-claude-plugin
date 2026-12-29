@@ -872,7 +872,7 @@ LEADERS = {"!", "if", "then", "elif", "else", "while", "until", "do", "done", "f
 # a program by a path outside these is the project's own, whatever its name
 SYSTEM_FOLDERS = ("/bin/", "/usr/", "/opt/")
 # a write posts a body with these, since a missing one only costs a fuller judge round later
-WARNINGS = {"no covers"}
+WARNINGS = {"no covers", "no failure path"}
 FIX = {
     "unknown heading": "name it `## Goal` or `## Definition of done`, or fold its text into one, since every other section is dropped unread",
     "loose criterion": "move it under `## Definition of done`, since a criterion elsewhere is never run",
@@ -892,6 +892,7 @@ FIX = {
     "elided command": "write the whole command; `...` or `…` as a word outside quotes cannot run",
     "text scan": "run the system and judge its behaviour; a grep, `awk` or file read alone checks words, not what works",
     "early-exiting grep": "write the output to a file and grep it only when the program succeeds, `<run> > out && grep -q <text> out`, since `grep -q` exits at its first match and the program before it can die of a broken pipe after the check prints `PASS`",
+    "no failure path": "print `FAIL` when it does not pass, `<command> 2>&1 | tail -1 | grep -x PASS || echo FAIL`, since a usage line or `ok` text on the base reads `wrong base`",
     "whole repository check": "run the fixture runners the change touches; no worker or judge runs the whole check",
     "live stage not replayable": "make the first pipe stage the only `claude -p` run and name the paths it reads outside backticks, as in watches: <path>..., so its transcript replays",
     "paid not a number": "write the most runs a sweep may make of the check as a number, `paid: 1`",
@@ -1059,7 +1060,39 @@ def scans_only(command):
     return True
 
 
-def defects(kind, name, detail):
+def prints_fail(command, scripts):
+    """True when COMMAND names `FAIL`, or each `&&` run of it is a script that may print it: one run bare, one SCRIPTS does not find, since
+    `run-criteria.py base` passes a missing script, or one whose text holds `FAIL` and, where an option is passed, every word and option
+    passed, a path, number or quoted text aside, since a mode the script lacks answers with a usage line; positional words alone often name what an
+    imported module defines."""
+    if re.search(r"\bFAIL\b", command):
+        return True
+    if found := re.fullmatch(r"(?:ba|z)?sh -c (?:'([^']*)'|\"([^\"]*)\")", command):
+        command = found.group(1) or found.group(2) or ""
+    for run in command.split("&&"):
+        run = re.sub(r"\s*(?:\d?>&\d|\d?>\s*[^\s|;&]+)", "", run)
+        run = re.sub(r"\s*\|\s*tail -(?:n ?)?1(?:\s*\|\s*cut -d' ' -f1)?\s*$", "", run)  # the verdict line, or its first word, is still printed
+        lexer = shlex.shlex(run, punctuation_chars=True)  # not posix, so a quoted word keeps its quotes
+        lexer.whitespace_split = True
+        try:
+            words = program_words(list(lexer))
+        except ValueError:
+            return False
+        # the script is the first word naming a code file, whatever wrapper, interpreter or flag stands before it
+        at = next((at for at, word in enumerate(words) if " " not in word and CODE_FILE.search(word.strip("'\""))), None)
+        if at is None or program_name(words[0]) in SCANS or any(set(word) <= set("|&;()<>") for word in words):
+            return False
+        path, args = words[at].strip("'\""), words[at + 1:]
+        if not args or (text := scripts(path)) is None:
+            continue
+        passed = [part for word in args for part in word.split("=") if not re.search(r"[/'\"]|^[\d.]+$", part)]
+        passed = ["FAIL"] + passed * any(word.startswith("-") for word in args)
+        if not all(re.search(rf"(?<![\w-]){re.escape(part)}(?![\w-])", text) for part in passed):
+            return False
+    return True
+
+
+def defects(kind, name, detail, scripts):
     """The defects of one criterion of KIND, NAME and DETAIL."""
     found = ([] if kind in ("check", "score") else ["no kind"]) + ([] if name else ["no name"])
     if kind == "check":
@@ -1076,6 +1109,7 @@ def defects(kind, name, detail):
         found += ["early-exiting grep"] if breaks_pipe(live[1] if live else command) else []
         found += ["live stage not replayable"] if starts_session(command) and not live_stage(detail) else []
         found += ["paid not a number"] if paid(detail) == -1 else []
+        found += [] if prints_fail(command, scripts) else ["no failure path"]
     if kind == "score":
         rest = re.sub(model.SPAN, lambda span: span.group(2) if re.fullmatch(r"[\d\s.,/%:]*(?:of[\d\s.,/%:]*)?", span.group(2)) else " ", detail)
         found += [f"no {word}" for word in ("sample", "rubric") if f"{word}:" not in detail]
@@ -1092,7 +1126,7 @@ def goal_defects(goal):
     return [] if any(not NOBODY.match(value) for value in named) else ["path names no flow"]
 
 
-def lint(body):
+def lint(body, scripts=lambda path: None):
     """[(position, key, defects)] of BODY's form, Goal and criteria; the key names what holds the defects, so an old body's can be told from a new one's."""
     sections = model.sections(body)
     goal = sections.get("goal")
@@ -1100,16 +1134,17 @@ def lint(body):
     criteria = [(number, line, model.CRITERION.match(line).groups()[1:]) for number, line in enumerate(model.ITEM.findall(sections.get("done", "")), 1)]
     criteria = [(number, " ".join(line.split()), groups) for number, line, groups in criteria if groups[0] != "task"]
     flagged = [(number, line, found) for number, line, groups in criteria
-               if (found := defects(*groups) + (["no covers"] if groups[0] in ("check", "score") and not COVERS.search(groups[2]) else []))]
+               if (found := defects(*groups, scripts) + (["no covers"] if groups[0] in ("check", "score") and not COVERS.search(groups[2]) else []))]
     flagged = [(f"body, {len(criteria)} criteria of at most {policy.CRITERIA}", "body", ["too many criteria"])] * (len(criteria) > policy.CRITERIA) + flagged
     flagged = [("body", "body", ["no criterion"])] * ("done" in sections and model.done_items(body) == ([], [])) + flagged
     form = [(f"line {number}", f"form {' '.join(line.split())}", [name]) for number, line, name in model.form_defects(body)]
     return form + ([("goal", "goal", goal_found)] if goal_found else []) + flagged
 
 
-def body_refusals(body, old="", warned=False):
+def body_refusals(body, old="", warned=False, scripts=lambda path: None):
     """The sentences, each ending in its fix, of what `lint` finds in BODY and OLD did not hold, so an edit to another part is never blocked;
-    WARNED gives instead those of WARNINGS, which a write posts with advice."""
-    held = {(key, name) for _, key, found in lint(old) for name in found}
-    return [f"{position}: {name}: {FIX[name]}" for position, key, found in lint(body) for name in found
+    WARNED gives instead those of WARNINGS, which a write posts with advice.
+    SCRIPTS gives the text of the script a path of a `[check]` names, or None."""
+    held = {(key, name) for _, key, found in lint(old, scripts) for name in found}
+    return [f"{position}: {name}: {FIX[name]}" for position, key, found in lint(body, scripts) for name in found
             if (key, name) not in held and (name in WARNINGS) == warned]

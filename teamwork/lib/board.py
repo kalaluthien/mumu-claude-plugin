@@ -126,6 +126,16 @@ def top():
     return pathlib.Path(found.stdout.strip())
 
 
+def script_text(path):
+    """The text of the file PATH names inside this checkout, else None."""
+    try:
+        root = top().resolve()
+    except LookupError:
+        return None
+    file = (root / path).resolve()
+    return file.read_text(errors="replace") if file.is_relative_to(root) and file.is_file() else None  # a script elsewhere is not this repository's to read
+
+
 def scoped(project):
     """The folder whose tasks are PROJECT's: its own top-level folder, else '' the repository root."""
     return project if project and "/" not in project and not project.startswith(".") and not project.isdigit() and (top() / project).is_dir() else ""

@@ -15,7 +15,7 @@ usage: run-criteria.py sample <n>=<sample-file>... <body-file>
 
 A task is its number, `#n` or url, read from the board of the checkout `--repository <folder>` names, else of the current one; a body file is read from that folder.
 Each check runs in that checkout's root, or in a copy of it, and is killed with its process group past {CHECK_SECONDS} s, which is a `fail`; in a copy `CARGO_TARGET_DIR` is unset, so each builds in its own `target/`. A stopped call kills its checks and removes its temporary folders.
-`lint` prints `<position>: <defects>` per criterion or line of the body's form task-grammar.md refuses, each defect's fix once, and a `write: <defect>` line for each that `use-board.py file` would refuse in the body or `--title`, or `edit` in `--reason`; exit 1 on any but `no covers`, a warning.
+`lint` prints `<position>: <defects>` per criterion or line of the body's form task-grammar.md refuses, each defect's fix once, and a `write: <defect>` line for each that `use-board.py file` would refuse in the body or `--title`, or `edit` in `--reason`; exit 1 on any but `no covers` and `no failure path`, which warn.
 `run` prints `REPORTED: criteria at <sha>` and a row per criterion: `pass` or `fail` for a `[check]` in the scenario form (exit 0, last line `PASS`, no line `FAIL` or opening `fail `), `judged` for a `[score]`, `unclear` for one in no scenario form or printing a line that opens `UNCLEAR:`. `run` also calls `unclear`, and never starts, a check saying `slot: <command in a code span>` whose command, a test that the caller holds a scarce resource, exits non-zero.
 `run` then prints `BLOCKED due: <name>` for a criterion that failed {SAME_FAILS} times with the same output, the task's earlier tables counted, and how many criteria were `added or reworded` or `dropped since the first table`; exit 1 on any `fail`. `run` keys a criterion's kind, name and details by its `sha-256`.
 `run` saves the first pipe stage of a live check, one that runs `claude -p` in that stage alone and says `watches: <path>...`, and replays it until the stage or a watched file changes. `run` counts each new session toward the task's `decide --live-runs <n>`, else {LIVE_RUNS}, per worktree; at the cap the check does not run and `BLOCKED due: live runs` follows.
@@ -270,7 +270,7 @@ def base_of(ref):
 def lint(options):
     if options.task is None and options.title is None and options.reason is None:
         shell.refuse(__doc__, "run-criteria.py: lint: give a task, a body file, --title or --reason")
-    flagged = rules.lint(options.task["body"]) if options.task else []
+    flagged = rules.lint(options.task["body"], board.script_text) if options.task else []
     written = (board.defects("file", options.task["body"]) if options.task else []) + \
         (board.defects("title", options.title) if options.title is not None else []) + (board.defects("reason", options.reason) if options.reason is not None else [])
     for position, _, found in flagged:

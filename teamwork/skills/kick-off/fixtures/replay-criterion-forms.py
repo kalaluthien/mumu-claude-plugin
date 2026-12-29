@@ -10,6 +10,8 @@ usage: replay-criterion-forms.py
 - `substitution`: a test that runs the system inside `$(...)` or backticks is no text scan; a grep of a quoted `'$(...)'` is one
 - `program-path`: a program by a project path runs the system whatever its name; a reader by a system path is a text scan
 - `live-forms`: a `claude -p` inside a substitution or behind a wrapper is `live stage not replayable`
+- `no-failure-path`: a command with no `FAIL` that passes a script an option, or a word beside one, that its text lacks, or any argument to a script with no `FAIL`, or pipes into another program, is posted by `file` and `edit` with advice showing `|| echo FAIL`; a `FAIL`
+  branch, a script run bare, a missing script, a script holding `FAIL` and the words passed, and a criterion an edit left as it was are not
 - `many`: six criteria are `too many criteria`
 - `quoted-words`: a quoted `<div>`, `...` or `claude -p` is no placeholder, elided command or live session
 - `unquoted-elision`: a `...` or `…` outside quotes is an elided command, named once
@@ -55,14 +57,19 @@ def replay(box):
     cases = replay_probe.Cases()
     step = cases.step
     (box.repository / "probe.py").write_text("print('PASS')\n")
+    (box.repository / "modes.py").write_text("# usage: modes.py [--case known] [--case login] new-mode known,login\nprint('PASS' or 'FAIL')\n")
+    (box.repository / "near.py").write_text("print('PASS' or 'FAILED')\n")
+    (box.repository / "folder.py").mkdir()
+    (box.work / "outside.py").write_text("print('PASS')\n")
     box.git("add", ".")
     box.git("commit", "-q", "-m", "base")
 
     def lint(text):
         return box.python(RUNNER, "lint", replay_probe.write_text(box.work, "body.md", GOAL + text))
 
-    def lines(done):
-        return [line for line in done.stdout.splitlines() if line.startswith("1:")]
+    def lines(done, silent=", no failure path"):
+        # most cases here write no `FAIL` branch and judge another defect, so `no-failure-path` alone reads that warning
+        return [line.replace(silent, "") for line in done.stdout.splitlines() if line.startswith("1:") and line != "1: no failure path" or not silent and line.startswith("1:")]
 
     run_forms = [lint(criterion(command)) for command in ('[ "$(python3 probe.py)" = PASS ] && echo PASS || echo FAIL',
                                                           "[ \"$(python3 probe.py '(x)')\" = PASS ] && echo PASS || echo FAIL",
@@ -112,6 +119,45 @@ def replay(box):
     session = lint(criterion("claude -p 'say hi' | grep -q hi && python3 probe.py").replace("on base `FAIL`;", "on base `FAIL`; watches: probe.py;"))
     later = lint(criterion("claude -p 'say hi' | python3 probe.py | grep -q hi").replace("on base `FAIL`;", "on base `FAIL`; watches: probe.py;"))
     step("piped-live", session.returncode == 0 and not lines(session) and lines(later) == ["1: early-exiting grep"], session.stdout)
+
+    mute = [lint(criterion(command)) for command in ("python3 probe.py new-mode", "probe.py --case new | tail -1", "uv run --script probe.py --only new",
+                                                     "python3 probe.py | grep -x PASS", "sh -c 'python3 probe.py new-mode && echo PASS'",
+                                                     "python3 modes.py --case unknown", "python3 modes.py --quick | tail -1", "python3 modes.py | head -1",
+                                                     "python3 modes.py --case=log", "python3 near.py new-mode", "python3 modes.py x | grep PASS", "pytest", "python3 probe.py | cut -d' ' -f1",
+                                                     "python3 probe.py | tail -1 | cat", 'python3 "probe.py',
+                                                     "python3 'modes.py' --case unknown", "python3 modes.py --case in", "python3 modes.py --case mode", "python3 modes.py --case k.own",
+                                                     'sh -c "test -f probe.py"')]
+    # these two are refused for another defect as well
+    refused = [lint(criterion(command)) for command in ("LC_ALL=C grep -q x probe.py", "claude -p 'Read probe.py'")]
+    heard = [lint(criterion(command)) for command in ("python3 probe.py new-mode | grep -x PASS || echo FAIL", "sh -c 'if python3 probe.py x; then echo PASS; else echo FAIL; fi'",
+                                                      "python3 probe.py", "uv run --script probe.py 2>&1 | tail -1", "probe.py && python3 other.py", "sh -c 'python3 probe.py | tail -1'",
+                                                      "python3 modes.py --case known 2>/dev/null | tail -1", "python3 modes.py --case=known 3 out/x.txt 'a b'", "python3 absent.py new-mode", "python3 modes.py unknown",
+                                                      "LC_ALL=C timeout 60 python3 -u modes.py --case known", "python3 'modes.py' --case known | tail -n 1", "uv run --script modes.py --case known",
+                                                      "bash modes.sh", "sh modes.sh", "zsh modes.sh", "node modes.js", "bun modes.js", "bash -c 'python3 probe.py'",
+                                                      "python3 probe.py | tail -1 | cut -d' ' -f1", "python3 ../outside.py new-mode", "python3 folder.py new-mode",
+                                                      "uv run --no-project --python 3.14 python modes.py --case known", "python3 -X dev -W error modes.py --case known", "timeout -s KILL 60 modes.py --case known",
+                                                      "PYTHONPATH=a:b python3 modes.py --case known", 'sh -c "python3 probe.py"', "python3 modes.py --case known | tail -n1",
+                                                      "sh -c 'python3 modes.py --case \"known\" | tail -1'", "python3 modes.py --case known,login")]
+    (box.repository / "sub").mkdir()
+    from_below, elsewhere = (box.python(RUNNER, "lint", replay_probe.write_text(box.work, "body.md", GOAL + criterion("python3 probe.py new-mode")), cwd=folder)
+                             for folder in (box.repository / "sub", box.work))
+    manager = {"claude": ["--name", "probe-manager"]}
+    body = replay_probe.write_text(box.work, "mute.md", GOAL + criterion("python3 probe.py new-mode"))
+    filed = box.python(replay_probe.PLUGIN / "skills" / "kick-off" / "scripts" / "use-board.py", "file", "--title", "Probe a mute check", "--body", body, **manager)
+    number = filed.stdout.strip().rsplit("/", 1)[-1]
+
+    def edited(text):
+        sha = box.evaluate("import json, sys, board; print(json.dumps(board.body_sha(board.body(int(sys.argv[1])))))", number)
+        return box.python(replay_probe.PLUGIN / "skills" / "kick-off" / "scripts" / "use-board.py", "edit", number, "--body", replay_probe.write_text(box.work, "next.md", text),
+                          "--base", sha, "--reason", "the probe changed", **manager)
+
+    kept_line = edited(GOAL.replace("Do it.", "Do it again.") + criterion("python3 probe.py new-mode"))
+    changed = edited(GOAL.replace("Do it.", "Do it again.") + criterion("python3 probe.py other-mode"))
+    step("no-failure-path", all(done.returncode == 0 and lines(done, "") == ["1: no failure path"] for done in mute) and all("no failure path" in done.stdout for done in refused) and all(done.returncode == 0 and not lines(done, "") for done in heard)
+         and all(done.returncode == 0 and "no failure path" in done.stderr and "|| echo FAIL" in done.stderr for done in (filed, changed))
+         and lines(from_below, "") == ["1: no failure path"] and elsewhere.returncode == 0 and not lines(elsewhere, "")
+         and kept_line.returncode == 0 and "no failure path" not in kept_line.stderr,
+         [done.stdout + done.stderr for done in mute + heard + [from_below, elsewhere, filed, kept_line, changed]])
 
     many = lint("".join(criterion("python3 probe.py", name=f"The probe prints PASS on run {n}").replace("1. ", f"{n}. ", 1) for n in range(1, 7)))
     step("many", "6 criteria of at most 5: too many criteria" in many.stdout, many.stdout)

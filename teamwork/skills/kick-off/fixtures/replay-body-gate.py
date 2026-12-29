@@ -93,7 +93,7 @@ def replay(box):
     edited = use("edit", task, "--body", body("uncovered", UNCOVERED), "--reason", "drops the covers clause", "--base", sha(task))
     before = ref()
     labelled = use("file", "--title", "Probe an uncovered label", "--body", body("uncovered-label", UNCOVERED.replace(NAME, "Four closed")))
-    unsampled = UNCOVERED.replace("1. [check]", "1. [score]").replace("`basename PASS` prints `PASS`; on base `FAIL`", "rubric: yes 2, no 0; base scores 0")
+    unsampled = UNCOVERED.replace("1. [check]", "1. [score]").replace("`basename PASS || echo FAIL` prints `PASS`; on base `FAIL`", "rubric: yes 2, no 0; base scores 0")
     lint_codes = [box.python(CHECKER, "lint", body(name, text)).returncode for name, text in (("lint-uncovered", UNCOVERED), ("lint-label", UNCOVERED.replace(NAME, "Four closed")), ("lint-unsampled", unsampled))]
     step("warned", posted.returncode == 0 and edited.returncode == 0 and all(advice in done.stderr and "no covers" in done.stderr for done in (posted, child, edited)) and not filed.stderr
          and "covers" not in use("read", task, "--body").stdout and labelled.returncode == 2 and ref() == before and lint_codes == [0, 1, 1],
