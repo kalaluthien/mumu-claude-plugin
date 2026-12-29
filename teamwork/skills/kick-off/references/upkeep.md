@@ -10,7 +10,7 @@ Do unasked the work nobody asked for that makes asked work land sooner: read whe
 - **mend**: one act that should lower one loss. **gain**: that loss's share one look later, by the same command.
 - **the team's own**: what its sessions started or made here: its workers, their runs, worktrees, branches and scratch folders. Nothing else on the machine is.
 
-The 30% and the 10 points were chosen on two days of one project, 24 and 25 December 2026, where they print 4 lines, and tried unchanged on 9.8 other days of two projects, where they print 2. There a line named redo before the owner asked for a regrouping, and none came before any of four asks about load: a look does not foresee load, so an owner's ask about it is still yours to meet by this page.
+The 30% and the 10 points were chosen on two days of one project, 24 and 25 December 2026, where they print 4 lines, and tried unchanged on 9.8 other days of two projects, where they print 2. There a line named redo before the owner asked for a regrouping, and none came before any of four asks about load: a look does not foresee load.
 
 ## Steps
 
@@ -34,7 +34,7 @@ The 30% and the 10 points were chosen on two days of one project, 24 and 25 Dece
 
 ## Streams
 
-- One stream is one worker, one change and one judge at its end, in place of a worker and a judge a task. `edit` the widest task's body to name the others as parts; a task that waited on it becomes its part in the same call.
+- One stream is one worker, one change and one judge at its end, in place of a worker and a judge a task. `edit` the widest task's body to name the others as parts.
 - Criteria that need one scarce device go to one joined session of one worker, by **Slots**.
 - Narrow end-to-end checks of one behaviour give way to one wide property that fails for each.
 - A bar the owner set stays: when they asked for a judge for each item, join the worker or the branch at most, or `ask` before the judging joins.
@@ -53,9 +53,8 @@ A `rebalance` line informs and orders nothing; weigh it so that no worker waits 
 ## Rules
 
 - **Order**: on an `order` line, unless the count it gives is not worth a stop midway, `decide` on the task it names that it goes first, or `hold` it for a worker when nobody does; two workers who touch the same files settle who takes in whose work; when two tasks fail one check, `decide` which owns the fix.
-- **Resources**: sessions share a device or a quiet machine by `take-turn`, so give no turns by message; name it by one `DECIDED:` on each task that uses it, with its state, what spoils it and what **Slots** asks, superseded when the state changes; ask its holder on an `overlong` line, and record a machine's resources in your auto-memory.
-- **Slots**: a scarce resource's slot batches compatible changes, lasts at most 15 minutes, and follows a simulator proof where one exists.
+- **Resources**: sessions share a device or a quiet machine by `take-turn`, so give no turns by message; name it by one `DECIDED:` on each task that uses it, with its state, what spoils it and what **Slots** asks, superseded when the state changes, and record a machine's resources in your auto-memory.
+- **Slots**: a scarce resource's slot batches compatible changes and follows a simulator proof where one exists.
 - **Clean-up**: at **Clean**, and at once when a line shows the disk or the memory short, whatever loss it names: `close` each worker whose work is on `main` and `remove` its worktree yourself (restorable for 7 days; several names in one background call under no time limit), and hand the rest to a worker, largest first: build output its tool can prune, scratch folders of sessions that ended. Delete a path only once it is proven the team's own and not one others use, a program's working folder counting as use. For lasting relief change what makes the load, not only what it leaves (owner, 2026-12-25, who asked for one fixed way after asking several times a day).
 - **A time under load**: within its limit a time passes at any load; a miss while the load passes the core count is no verdict yet: run it again, three runs at most, then once alone by `take-turn machine --alone`, and work that only computes passes once its processor time is within the limit (owner, 2026-12-25). Against a base, run both in turns in the same minutes and compare the medians, since a base timed at another load proves nothing. Never turn load into an allowance, and leave a limit the owner or a design set as it is.
 - **A chosen bound**: when a mend or a sign rests on a bound you chose from a record, name the gain you accept first, then replay it unchanged on days it was not chosen on, before any code.
-- **Landing order**: when `use-landing.py queue` names a conflict between two waiting changes and clearly more open tasks wait on the later one, the earlier steps out and queues again behind it, unless its landing check has begun. This rests on one case acted on and 11 found in 7 days of two repositories.

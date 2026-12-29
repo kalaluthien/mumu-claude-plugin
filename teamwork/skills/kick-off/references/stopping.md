@@ -17,14 +17,12 @@ End or pause work before it lands, with nothing made lost.
 
 `stop-work.py --help` says what each of the first five does to the task, its change and those that wait on it. A worker's session closes unless it holds other work, and every branch, worktree and edit but ignored files is kept: only the owner's word removes one.
 
-In every way but a cut off, the worker itself first ends what it still runs: its subagents, its `merge` in the queue and its `take-turn`.
-
 ## Steps
 
 1. **Ready**: `tell` each worker of the task to end what it runs and `comment` its next step, and `watch` it idle.
-2. **Stop**: run [stop-work.py](../scripts/stop-work.py) with the way, and `--owner-said <file>` when the owner asked for it. On exit 2 it changed nothing: do what it names and run it again.
+2. **Stop**: run [stop-work.py](../scripts/stop-work.py) with the way, and `--owner-said <file>` when the owner asked for it.
 3. **Settle** each line it prints: free or stop a task that waits on dropped work, and `start` the worker a `hand` names.
-4. **Tell** the owner the sentence it prints for a pause or a drop, with the hour a scheduled pause resumes by itself in place of "재개"; any other way is one line of your next report.
+4. **Tell** the owner the sentence it prints for a pause or a drop, with the hour a scheduled pause resumes by itself in place of "재개".
 
 ## Ways without a call
 

@@ -5,7 +5,6 @@ Write a test so that its pass and fail mean what they say.
 ## Cases
 
 - **Vary the kind**: fuzz with a fixed seed over kinds of input, not values alone: a moved file, CRLF, a missing key, an edit that leaves nothing else changed, a mark in free text that means nothing there. Print how many runs reached the case you fuzz for.
-- **Recorded calls**: run a change that answers calls a log holds on that log's own lines, whole.
 - **Either order**: a case for either order of each state another program can change, and for an item that leaves, changes and comes back between two reads; where such signs may disagree, take every order of single acts up to a length.
 - **Stop between writes**: end a step of several writes before and after each one, then call it again or undo it, and compare; a script that calls the library below another command has a case for each guard that command has.
 - **Own subject**: a live scenario makes and removes what it works on; to show that a run needs no shared folder, hide it from that one process, never move it.

@@ -19,4 +19,4 @@ Own your work from root task to end, shown by scenarios that fail before your ch
 ## Rules
 
 - **Own worktree**: edit only in your worktree, scratch files by absolute path; never `cd` into the live checkout, and reach another by `--repository <folder>` or `git -C <folder>`. Map a skill's path there to your worktree. Run this skill's scripts, and have your judge read its files, from the live checkout, except to try your change.
-- **Take turns**: take a `turn` for what others share: run a whole check, a sweep, a release build or a timing as `take-turn machine -- <command>`, and any use of a shared device as `take-turn <device> -- <command>`, in the background, asking nobody; one `take-turn --help` calls light goes by `--light`, a short run takes none, a merge its own.
+- **Take turns**: take a `turn` for what others share: run a whole check, a sweep, a release build or a timing as `take-turn machine -- <command>`, and any use of a shared device as `take-turn <device> -- <command>`, in the background, asking nobody; one `take-turn --help` calls light goes by `--light`, a short run takes none.

@@ -1,6 +1,6 @@
 # Check
 
-Route each change to the one playbook that says how its worker builds and checks it and how its judge judges it; the worker and the judge each load only that one, and a part it names once they reach its step.
+Route each change to the one playbook that says how its worker builds and checks it and how its judge judges it.
 
 `use-landing.py strategy` prints the first row that fits, its `Strategy:` line and the judge's tier, in the form its `--help` gives.
 
@@ -12,4 +12,4 @@ Route each change to the one playbook that says how its worker builds and checks
 | a skill, rule or document | `*` | [check/instructions.md](check/instructions.md) |
 | a report, with no file changed | none | [check/research.md](check/research.md) |
 
-Each playbook runs its checks cheapest first, in the order of its steps, and reuses by sha what a costly start, such as a browser, a model call or a sweep, already showed.
+Each playbook reuses by sha what a costly start, such as a browser, a model call or a sweep, already showed.

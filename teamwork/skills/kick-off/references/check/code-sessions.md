@@ -4,7 +4,7 @@ Start, probe or read a Claude Code session by script, or build the hook, monitor
 
 ## Start by script
 
-- **Where**: never `claude -p` with its cwd in a worker's worktree, since the start hook makes it that worker, but a scratch folder with `--tools Read`; `--allowedTools` only approves beforehand, and `Read` there reads any path.
+- **Where**: run `claude -p` with its cwd in a scratch folder, never in a worker's worktree, and with `--tools Read`; `--allowedTools` only approves beforehand, and `Read` there reads any path.
 - **Clean run**: `--setting-sources "" --strict-mcp-config` with `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1 CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`.
 - **Live words**: a bare run carries out the commands a prompt names, so probe such a prompt by a replay of recorded output. A child that must meet a guard never runs in `bypassPermissions`.
 - **In a pane**: a child inherits `HERDR_PANE_ID` and is taken for the pane's session; a login shell builds `PATH` anew, so a stand-in's folder goes first in its profile. Leave a session by `/exit`, never a kill.
