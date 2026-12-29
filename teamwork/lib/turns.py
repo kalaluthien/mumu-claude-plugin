@@ -195,16 +195,18 @@ def admitted(path, line, alone):
 
 
 @contextlib.contextmanager
-def place(name, stopped=lambda: False, cut=None, limit=None):
+def place(name, stopped=lambda: False, cut=None, limit=None, silent=False):
     """One of the `policy.RUNNER_PLACES` places over the machine for the run NAME, held inside, first come first served; yields the environment that spares what it starts a place of its own.
     While a turn at the whole machine runs, a session, its judges and other subagents with it, holds one place, so that none fills them all. CUT is as `ticket` takes it, and past LIMIT seconds the place is another's.
     A running whole check never stops it, since checks may follow each other for hours; the run gives way by its nice value instead.
-    A run of the whole check, and one of the session that mends a fault of the base, waits for none; a wait ends early, with no place, once STOPPED."""
+    A run of the whole check, and one of the session that mends a fault of the base, waits for none; a wait ends early, with no place, once STOPPED.
+    Its wait and its run go to the log as a turn's do, marked `place`, and `inside` where a turn holds it, whose own line counts those seconds of the run; not with SILENT, for a caller
+    that logs the wait itself, nor for a run of the whole check, whose turn is logged."""
     if PLACE in os.environ:
         yield {PLACE: "1"}
         return
     os.setpriority(os.PRIO_PROCESS, 0, max(policy.RUNNER_NICE, os.getpriority(os.PRIO_PROCESS, 0)))
-    folder = places_folder()
+    folder, asked = places_folder(), time.time()
     with contextlib.ExitStack() as holding:
         try:
             start, path = holding.enter_context(ticket(folder, {"run": name, "pid": os.getpid(), "session": session(), "limit": limit}, cut))
@@ -229,7 +231,14 @@ def place(name, stopped=lambda: False, cut=None, limit=None):
         else:
             if path and not stopped():
                 start()  # let in without a wait, it still counts for those after it
-        yield {PLACE: "1"}
+        began, load = time.time(), os.getloadavg()[0]
+        try:
+            yield {PLACE: "1"}
+        finally:
+            if path and not silent and CHECK_RUNNER not in os.environ:
+                with contextlib.suppress(OSError):  # as for the ticket: a sandbox that may not write there
+                    log({"at": shell.stamp(), "resource": "place", "repository": repository(), "command": name, "waited": round(began - asked, 1), "ran": round(time.time() - began, 1),
+                         "load": round(load, 1), "place": True, **({"inside": True} if HELD in os.environ else {})})
 
 
 def mends():
@@ -305,7 +314,7 @@ def beside(resource, by, command, limit):
         return turn is not None and turn.cut
     with wait(machine_folder() / MACHINE, fields, lambda one: one["alone"] and not outlasted(one),
               lambda ahead: print(f"a light command waits for {', '.join(map(name_of, ahead))}", file=sys.stderr, flush=True), cut) as begin, \
-         place(name_in(command), cut=cut, limit=limit) as spared:
+         place(name_in(command), cut=cut, limit=limit, silent=True) as spared:  # the turn's line holds this wait
         turn = Turn(resource, False, limit, begin, asked)
         turn.nice, turn.about = 0, {"light": True}  # `place` lowered this process already
         turn.environment = {**os.environ, **spared, HELD: turn.environment[HELD]}  # so a turn asked for inside cannot wait for this one

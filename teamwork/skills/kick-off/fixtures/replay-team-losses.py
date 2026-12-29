@@ -17,6 +17,10 @@ a turns log written as the real ones are, and print `ok <case>` or `fail <case>:
 - `batch`: eight tasks filed within the hour that cover no same file print no `upkeep` line (`batch-apart`); eight that do print one, naming each group and the files it
   shares, a Rust file's too, no file one task alone covers, and no task with an open part or parked (`batch-shared`); a ninth prints nothing more (`batch-ninth`), and eight
   with one filed over an hour ago print none (`batch-old`);
+- `place`: a real run that waits for one of the machine's places leaves one line in the turns log, marked a place, with the wait and the run the case held it to, each apart (`place-logged`); one that cannot write the log still runs (`place-barred`); a run that takes a
+  place inside a turn leaves the turn's line and one marked `inside` (`place-inside`); a light command beside the machine's turn leaves its turn's line alone, and a run of the whole check none
+  (`place-silent`); and with those lines as written, their seconds made minutes, the real
+  `use-session.py hours` counts both waits as in line and the run inside the turn once, as the share of other repositories does (`place-hours`);
 - `situations`: the `upkeep` lines each situation of `team-losses/situations.md` shows its reader are the ones the rules print for its records, so the page is scored on lines a manager meets.
 
 usage: replay-team-losses.py [--case <name>]"""
@@ -25,16 +29,21 @@ import datetime
 import json
 import pathlib
 import re
+import subprocess
 import sys
 import time
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "lib"))
 import agent  # noqa: E402
+import policy  # noqa: E402
 import replay_probe  # noqa: E402
 import rules  # noqa: E402
 
 USE_SESSION = ROOT / "skills" / "kick-off" / "scripts" / "use-session.py"
+USE_LANDING = ROOT / "skills" / "kick-off" / "scripts" / "use-landing.py"
+HOLDS = "import sys, turns\nwith turns.place(sys.argv[1]):\n    print('in', flush=True)\n    sys.stdin.readline()\n"  # holds a place until its input ends
+INSIDE = "import time, turns\nwith turns.place('inner.py'):\n    time.sleep(0.3)\n"  # long enough for the log's tenth of a second to hold it
 SITUATIONS = pathlib.Path(__file__).with_name("team-losses") / "situations.md"
 POLLS = 4000  # far more than the cases take, so the monitor still polls when a case ends
 WAIT = 120  # seconds a line may take on a loaded machine, so a line that never comes fails its case
@@ -238,7 +247,71 @@ def batch_case(work, cases):
     cases.step("batch-old", len(filed_lines(eight)) == 1 and not filed_lines(eight, old=("1",)), (filed_lines(eight), filed_lines(eight, old=("1",))))
 
 
-CASES = {"hours": hours_case, "look": look_case, "quiet": quiet_case, "batch": batch_case, "situations": situations_case}
+def place_case(work, cases):
+    team = Team(work, ("line-worker",))
+    environment = {key: value for key, value in team.sandbox.environment.items() if key not in ("TEAMWORK_PLACE", "TEAMWORK_TURN", "CHECK_RUNNER")}
+    environment |= {"TEAMWORK_PLACES": str(work / "places"), "PYTHONPATH": str(ROOT / "lib")}
+
+    def holder(name):
+        return subprocess.Popen([sys.executable, "-c", HOLDS, name], cwd=team.sandbox.repository, env=environment, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                stderr=(work / f"{name}.err").open("w"), text=True)
+
+    def until(done):
+        end = time.monotonic() + WAIT
+        while not done() and time.monotonic() < end:
+            time.sleep(0.1)
+        return done()
+    full = [holder(f"holder{at}.py") for at in range(policy.RUNNER_PLACES)]
+    for one in full:
+        one.stdout.readline()
+    asked, waiter = time.monotonic(), holder("waiter.py")
+    waited = until(lambda: "waits for one of" in (work / "waiter.py.err").read_text())
+    time.sleep(2.5)  # the wait this case holds the place back for, and below the two seconds it holds the run in it, so that neither passes for the other;
+    # each has a bound no load breaks from below, and one from above by this process's own clock, a second wide where a pipe's lag may shorten it
+    full[0].communicate("\n", timeout=WAIT)
+    entered, inside_at = waiter.stdout.readline(), time.monotonic()
+    time.sleep(2)
+    waiter.communicate("\n", timeout=WAIT)
+    left = time.monotonic()
+    for one in full[1:]:
+        one.communicate("\n", timeout=WAIT)
+    log = team.sandbox.config / "teamwork" / "turns" / ".log.jsonl"
+    rows = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+    own = [row for row in rows if row["command"] == "waiter.py"]
+    cases.step("place-logged", waited and entered == "in\n" and len(own) == 1 and own[0].get("place") and "inside" not in own[0]
+               and 2.4 <= own[0]["waited"] <= inside_at - asked + 0.1 and 1.9 <= own[0]["ran"] <= left - inside_at + 1
+               and len(rows) == policy.RUNNER_PLACES + 1, (waited, entered, inside_at - asked, left - inside_at, rows))
+    inner = replay_probe.write_text(work, "inner.py", INSIDE)
+    turned = replay_probe.sh(sys.executable, USE_LANDING, "turn", "probe", "--", sys.executable, inner, cwd=team.sandbox.repository,
+                             environment={**environment, "HERDR_PANE_ID": team.panes["line-worker"]}, check=False)
+    light = replay_probe.sh(sys.executable, USE_LANDING, "turn", "machine", "--light", "--", sys.executable, replay_probe.write_text(work, "light.py", ""), cwd=team.sandbox.repository,
+                            environment={**environment, "HERDR_PANE_ID": team.panes["line-worker"]}, check=False)
+    checked = subprocess.run([sys.executable, "-c", HOLDS, "checked.py"], cwd=team.sandbox.repository, env={**environment, "CHECK_RUNNER": "1"}, input="\n", capture_output=True, text=True, timeout=WAIT)
+    barred = subprocess.run([sys.executable, "-c", HOLDS, "barred.py"], cwd=team.sandbox.repository, input="\n", capture_output=True, text=True, timeout=WAIT,
+                            env={**environment, "CLAUDE_CONFIG_DIR": replay_probe.write_text(work, "no-folder", "")})  # a file where the log's folder would be made
+    cases.step("place-barred", barred.returncode == 0 and barred.stdout == "in\n", (barred.returncode, barred.stderr[-300:]))
+    rows = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+    cases.step("place-silent", light.returncode == 0 and checked.returncode == 0 and [row.get("light") for row in rows if row["command"] == "light.py"] == [True]
+               and not [row for row in rows if row["command"] == "checked.py"], (light.returncode, light.stderr[-300:], checked.stderr[-300:], rows))
+    own, turn_rows, inside = ([row for row in rows if test(row)] for test in (lambda row: row["command"] == "waiter.py", lambda row: row["command"] == "inner.py" and not row.get("place"),
+                                                                              lambda row: row.get("inside")))
+    cases.step("place-inside", turned.returncode == 0 and len(turn_rows) == 1 and len(inside) == 1 and inside[0]["command"] == "inner.py" and 0 < inside[0]["ran"] <= turn_rows[0]["ran"],
+               (turned.returncode, turned.stderr[-300:], rows))
+    if not (own and turn_rows and inside):
+        return
+    # the same lines with minutes for their seconds: of its two hours line-worker works 30 minutes and waits 60 on its run, 30 of them for a place and 10 for one inside a turn
+    own[0].update(waited=1800, ran=600)
+    turn_rows[0].update(waited=0, ran=3600)
+    inside[0].update(waited=600, ran=3000)
+    log.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    team.write("line-worker", [*begun(120), *turn(120, 90), *ended(30)])
+    asked = team.sandbox.python(USE_SESSION, "hours", "2", pane="w1:p1")
+    others = rules.losses({}, [*rows, {**turn_rows[0], "repository": "another"}], turn_rows[0]["repository"])["others"]  # an hour of another repository beside 70 minutes here
+    cases.step("place-hours", asked.stdout.splitlines()[-1:] == ["team: work 25%, redo 0%, in line 33%, running 17%, idle 25% of 2.0 hours; its run that took most: `inner.py`, 1.0 hours"]
+               and others == 46, (others, asked))
+
+
+CASES = {"place": place_case, "hours": hours_case, "look": look_case, "quiet": quiet_case, "batch": batch_case, "situations": situations_case}
 
 
 def main(args):

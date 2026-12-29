@@ -340,15 +340,16 @@ def redone(entries, names, now):
 
 def losses(spent, logged, repository):
     """Where a team's seconds went, {state of STATES: seconds}, each worker second of SPENT, {name: seconds by `agent.spent` state}, once: a wait on its own run is `in line` for as long as the
-    turns of REPOSITORY in LOGGED, the turns log's lines of the same hours, waited for the machine, and `running` beyond that. With `top`, the (command, seconds) of that repository's run that
+    turns and places of REPOSITORY in LOGGED, the turns log's lines of the same hours, waited for the machine, and `running` beyond that; a line marked `inside` ran within a turn's line,
+    so only its wait counts. With `top`, the (command, seconds) of that repository's run that
     took most, and `others`, the percent of the logged run seconds other repositories took."""
     total = {state: sum(each.get(state, 0.0) for each in spent.values()) for state in ("worked", "redo", "waited", "idle")}
     own = [row for row in logged if row.get("repository") == repository]
     in_line = min(total["waited"], sum(row["waited"] for row in own))
     ran = {}
     for row in own:
-        ran[row["command"]] = ran.get(row["command"], 0.0) + row["ran"]
-    machine = sum(row["ran"] for row in logged)
+        ran[row["command"]] = ran.get(row["command"], 0.0) + row["ran"] * (not row.get("inside"))
+    machine = sum(row["ran"] for row in logged if not row.get("inside"))
     return {"work": total["worked"], "redo": total["redo"], "in line": in_line, "running": total["waited"] - in_line, "idle": total["idle"],
             "top": max(ran.items(), key=lambda item: item[1], default=None), "others": round(100 * (machine - sum(ran.values())) / machine) if machine else 0}
 
