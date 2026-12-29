@@ -3,7 +3,7 @@ is without asking it. A file is there only until its run ends, so whatever a fil
 holds the file's lock, which no child of it inherits.
 
 Each line is one JSON record: `run`, what runs, with its `root`, `pid`, `at` in epoch seconds, what starting it `again` does and its `inputs`, which opens each start
-of the run; `left`, items it will do, `more` when others may follow; `start` and `done`, an item, with what it `said` and a `detail`; `kept`, the key of a verdict a
+of the run; `left`, items it will do, `more` when others may follow; `start` and `done`, an item, with what it `said` and a `detail`; `over`, a wait that ended, which is no item done; `kept`, the key of a verdict a
 later start may take, with what it `said`; `begun`, a check whose runs are counted; `refs`, the refs it saw; `stopped`, a signal ended it. Every tool that writes
 such files in a `runs` folder below the git common dir is read here."""
 import contextlib
@@ -63,6 +63,8 @@ def state(text):
         elif "done" in record:
             found.running.pop(record["done"], None)
             found.done[record["done"]] = record
+        elif "over" in record:
+            found.running.pop(record["over"], None)
         elif "kept" in record:
             found.kept[record["kept"]], times[record["kept"]] = record["said"], at
         elif "begun" in record:

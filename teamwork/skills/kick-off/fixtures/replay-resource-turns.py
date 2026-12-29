@@ -31,12 +31,16 @@
   a run where the system tells no process takes a place too, and one past its limit goes to the next (`past-limit`);
   a light command at another resource, or alone, is refused, as is a turn at another resource inside one, while one at the machine runs (`words`); `take-turn --help` says what light means (`help`);
 - `path`: the sandbox's stand-ins win over the real `uv`'s folder, `uv` being the link to the real one, and a stand-in written over that link replaces it rather than writing through it (`path`).
+- `sweep`: a second sweep of a repository, from a clone of it too, says whose sweep goes before it and starts no check before that one ended (`one-each`); meanwhile a turn at the
+  machine and a sweep of another repository run (`beside`), as does a sweep inside a turn (`inside`); a sweep renews its turn at each check, so none passes it (`renewed`), and its wait is
+  logged (`logged`), shown by `progress` (`shown`), and a commit made meanwhile is not swept (`head`).
 
 usage: replay-resource-turns.py [--case <name>]"""
 import contextlib
 import json
 import os
 import pathlib
+import re
 import shlex
 import signal
 import sys
@@ -48,6 +52,7 @@ import replay_probe  # noqa: E402
 
 USE_LANDING = ROOT / "skills" / "kick-off" / "scripts" / "use-landing.py"
 TAKE_TURN = ROOT / "bin" / "take-turn"
+RUN_CRITERIA = ROOT / "skills" / "kick-off" / "scripts" / "run-criteria.py"
 NAMES = ("w-manager", "a-worker", "b-worker", "c-worker", "d-worker", "e-worker", "f-worker", "z-worker")
 WAIT = 120  # seconds a step may take before the case fails
 # a command that notes when it began and ended, and ends once its release file is there
@@ -620,6 +625,68 @@ def light_case(turns, cases):
     cases.step("words", other.returncode == 2 and "ran" not in other.stdout and all(done.returncode == 2 and "--light" in done.stderr and "ran" not in done.stdout for done in wrong) and (inner.returncode, inner.stdout) == (0, "ran\n"), f"{wrong}; {inner}; {other}")
 
 
+def sweep_case(turns, cases):
+    git, clone = turns.sandbox.git, turns.work / "clone"
+    git("checkout", "-q", "--orphan", "main-there", cwd=turns.there)
+    git("commit", "-q", "--allow-empty", "-m", "another start", cwd=turns.there)  # both are copies of one template, so of one first commit
+    git("branch", "-M", "main", cwd=turns.there)
+    for folder in (turns.here, turns.there):
+        git("checkout", "-q", "-b", "change", cwd=folder)
+        replay_probe.write_text(folder, "a.txt", "new\n")
+        git("add", "a.txt", cwd=folder)
+        git("commit", "-q", "-m", "change", cwd=folder)
+    git("clone", "-q", turns.here, clone, cwd=turns.work)
+    # the first check of a sweep waits for `<label>.go` and each later one for `<label>.on`
+    check = replay_probe.write_text(turns.work, "check.sh", f'cd "{turns.work}"; go="$LABEL.go"; [ -e "$go" ] && go="$LABEL.on"\n'
+                                    'echo "$LABEL start" >> turns.log; until [ -e "$go" ]; do sleep 0.1; done; echo "$LABEL end" >> turns.log; echo PASS\n')
+    body = replay_probe.write_text(turns.work, "body.md", "A summary of the probe.\n\n## Goal\n\nThe probe has a flow.\n\nPath: caller: a probe; meets: the caller\n\n## Definition of done\n\n"
+                                   f"1. [check] **The probe prints PASS when it runs**: `sh {check}` prints `PASS`; on base `FAIL`.\n")
+    outside = {key: value for key, value in turns.sandbox.environment.items() if key != "TEAMWORK_TURN"}  # as a worker starts it, also where a whole check runs this
+    turns.sandbox.environment = outside
+
+    def start(name, cwd, *before):
+        turns.started.append(run := turns.sandbox.start([*before, RUN_CRITERIA, "sweep", "--ref", "main" if cwd != clone else "origin/main", body], turns.work / f"{name}.log",
+                                                        pane=turns.pane(name), cwd=cwd, LABEL=name))
+        return run
+
+    def go(name, *kinds):
+        for kind in kinds:
+            (turns.work / f"{name}.{kind}").touch()
+
+    def began():
+        return next(json.loads(path.read_text())["turn"] for path in (turns.sandbox.config / "teamwork" / "turns").glob("sweep-*/*.json") if json.loads(path.read_text())["by"] == "a-worker")
+    noted = lambda *notes: turns.until(lambda: set(notes) <= set(turns.notes()))
+    first = start("a-worker", turns.here)
+    noted("a-worker start")
+    second = start("b-worker", clone)
+    waits = turns.until(lambda: re.search(r"^turn at sweep-\w+ waits for sweep-\w+ by a-worker$", turns.said("b-worker"), re.MULTILINE))
+    asked = git("rev-parse", "--short=12", "HEAD", cwd=clone).strip()
+    progress = turns.sandbox.run([RUN_CRITERIA, "progress"], cwd=clone).stdout
+    cases.step("shown", re.search(r"^- running: wait for the turn at sweep-\w+ \(", progress, re.MULTILINE), progress)
+    git("commit", "-q", "--allow-empty", "-m", "made while it waits", cwd=clone)
+    turns.ask("d-worker", "machine")
+    start("c-worker", turns.there)
+    cases.step("beside", noted("d-worker start", "c-worker start") and "a-worker end" not in turns.notes(), turns.notes())
+    start("e-worker", turns.here, USE_LANDING, "turn", "tablet", "--")
+    cases.step("inside", noted("e-worker start") and "a-worker end" not in turns.notes(), turns.said("e-worker"))
+    was = began()
+    go("a-worker", "go")
+    turns.until(lambda: turns.notes().count("a-worker start") == 2)
+    now = began()
+    cases.step("renewed", now > was, f"{was} then {now}")
+    go("a-worker", "on")
+    go("b-worker", "go", "on")
+    codes = first.wait(WAIT), second.wait(WAIT)
+    notes = [note for note in turns.notes() if note[0] in "ab"]
+    cases.step("one-each", waits and codes == (1, 1) and notes[:4] == ["a-worker start", "a-worker end"] * 2 and set(notes[4:]) == {"b-worker start", "b-worker end"}, f"{codes}; {notes}; {turns.said('b-worker')}")
+    cases.step("head", f" at {asked} against " in turns.said("b-worker"), f"{asked}: {turns.said('b-worker')}")
+    waited = [(line["waited"], line["ran"]) for line in turns.costs() if line["resource"].startswith("sweep-") and line["repository"] == str(clone)]
+    cases.step("logged", len(waited) == 1 and waited[0][0] > 0 == waited[0][1], waited)
+    turns.release("d-worker")
+    for name in ("c-worker", "e-worker"):
+        go(name, "go", "on")
+
+
 def lives(pid):
     try:
         os.kill(pid, 0)
@@ -644,7 +711,7 @@ def path_case(turns, cases):
     cases.step("path", claude == str(stand_in) and linked and kept, f"claude {claude!r}, uv {uv!r}, real kept {kept}")
 
 
-GROUPS = {"line": line_case, "lost": lost_case, "limit": limit_case, "cost": cost_case, "merge": merge_case, "light-beside": light_case, "path": path_case}
+GROUPS = {"line": line_case, "lost": lost_case, "limit": limit_case, "cost": cost_case, "merge": merge_case, "light-beside": light_case, "path": path_case, "sweep": sweep_case}
 
 
 if __name__ == "__main__":

@@ -29,7 +29,7 @@ usage: replay-stopped-run.py [--case <resume | sound | progress>]
 - `child`: so does one whose check lives on
 - `torn`: a record cut short is passed over, by the next sweep too
 - `run`, `base`: each shows its criteria while it runs, and leaves no file
-- `beside`: a second sweep of the same name keeps apart
+- `beside`: a second sweep of the same name, which runs beside the first only inside a turn, keeps apart
 - `other-tool`: a file another tool writes beside its own data is read too
 - `old`: a stopped run a day old goes at the next run
 - `none`: with no file it says so"""
@@ -380,7 +380,7 @@ def progress(probe, cases):
     process, pid = probe.start(3, body)
     second = probe.folder / "second"
     second.mkdir()
-    code, out = probe.call("sweep", "--ref", "main", body, TEAMWORK_PROBE_STATE=second)
+    code, out = probe.call("sweep", "--ref", "main", body, TEAMWORK_PROBE_STATE=second, TEAMWORK_TURN="shared /elsewhere")  # inside a turn, since any other waits for the first
     names = len(list(probe.runs.glob("*.jsonl")))
     alive = shown(probe)
     probe.fresh()

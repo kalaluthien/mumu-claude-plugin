@@ -23,6 +23,7 @@ Each check runs in that checkout's root, or in a copy of it, and is killed with 
 `sweep` runs the `[check]`s that pass in a clone of the head, then reverts each file the change made and each hunk of a file some check needs, and prints `<file>:<line>: unneeded hunk` for each revert no check fails, exit 1 on any, and in its summary the head it swept, by which a judge knows a kept answer for the one it would get. `sweep --since <sha>` reverts only the hunks changed since that sha. `sweep` leaves a Markdown hunk to the judge.
 `sweep` runs a check saying `paid: <n>` at most n times, its head run among them, and a live check up to its cap; a revert only such a check could judge prints `<file>:<line>: not swept by <n>`.
 `sweep`, started again after a stop on the same head, base, options and criteria, goes on from each pass or fail it kept.
+`sweep` waits until no other of the same repository runs, first come first served, those of its clones too, and says whose go before it, as `progress` says that it waits; it sweeps the head it was started at, and one started inside a turn waits for none.
 `progress` prints what each `run`, `base`, `sweep` and whole check of this repository did, runs now and has left, one stopped within the last day as partial, and disturbs none.
 `since` prints `<n>: judge again` with the parts of its `covers:` that changed since the sha, or `<n>: unchanged since <sha>: keep its verdict`; a part is a path, a folder or `<path>#<section>`, a Markdown heading's anchor. `since` has a criterion with no `covers:` judged again, and when every one has it, prints `<file>:<line>: covered by no criterion` for each changed line outside them.
 `sample` runs criterion n at the head with its first pipe stage replaced by `cat <sample-file>`: `pass ok` when it passes, `wrong pass` when it does not, `unclear` with no sample or a first stage it cannot split surely, or as `run` says; exit 1 on any `wrong pass`."""
@@ -44,6 +45,7 @@ import threading
 import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "lib"))
+import agent  # noqa: E402
 import board  # noqa: E402
 import model  # noqa: E402
 import policy  # noqa: E402
@@ -418,6 +420,21 @@ def clone(copy, root, head, refs):
                 or subprocess.run(["git", "-C", copy, "checkout", "-q", head], capture_output=True).returncode)
 
 
+@contextlib.contextmanager
+def sweeps_turn(root, head, kept):
+    """The turn of a sweep of HEAD, held inside, its wait shown in KEPT; yields what starts its time anew at each check, so the limit is one check's and a long sweep keeps its turn."""
+    if os.environ.get(turns.HELD):  # one that waits inside a turn could wait for the very session that waits for that turn
+        yield lambda: None
+        return
+    # a clone, such as a judge's, shares the first commit and nothing else that names the repository
+    line, asked = "sweep-" + "".join(git("rev-list", "--max-parents=0", head, cwd=root).split()[-1:])[:12], time.time()
+    kept.note(start=(wait := f"wait for the turn at {line}"))
+    with turns.hold(line, agent.writer().name, ["run-criteria.py"], turns.most()) as turn:
+        kept.note(over=wait)
+        turns.log({"at": shell.stamp(), "resource": line, "repository": turns.repository(), "command": "run-criteria.py", "waited": round(time.time() - asked, 1), "ran": 0.0})  # its checks log their own runs
+        yield turn.mark
+
+
 def sweep(options):
     root, task, ref = root_of(), options.task, base_of(options.ref)
     # read once, so a commit made meanwhile is no part of what this sweep answers for
@@ -430,7 +447,7 @@ def sweep(options):
     checks = [(label, detail) for label, kind, _, detail in criteria(task) if kind == "check" and rules.command_of(detail)]
     kept = keep("sweep" + (f" since {options.since[:12]}" if options.since else ""), task, root, "the same command goes on from its passes and fails", {"head": head, "base": base, "since": options.since, "checks": checks, "code": own_code()})
     live, runs, lock = Live(root, task), dict(kept.was.begun), threading.Lock()
-    with tempfile.TemporaryDirectory(prefix=f"run-criteria-sweep-{os.getpid()}-") as folder:
+    with tempfile.TemporaryDirectory(prefix=f"run-criteria-sweep-{os.getpid()}-") as folder, contextlib.ExitStack() as holding:
         own_copies(folder)
         clones, refs = queue.Queue(), kept.was.refs
         if refs and not clone(pathlib.Path(folder, "tried"), root, head, refs):
@@ -453,6 +470,7 @@ def sweep(options):
             with lock:
                 if (most := rules.paid(detail)) is not None and runs.get(label, 0) >= most:
                     return None
+                renew()
                 runs[label] = runs.get(label, 0) + 1
                 kept.note(begun=label)
             status, out = execute(detail, copy, live)
@@ -462,6 +480,7 @@ def sweep(options):
                 kept.note(kept=key, said=verdict)
             return None if status is None and out.startswith("live-run cap") or verdict == "unclear" else verdict
 
+        renew = holding.enter_context(sweeps_turn(root, head, kept))  # only now, so it sweeps what it was asked at, whatever is committed while it waits
         copy = clones.get()
         passing, unjudged = [], []
         files = list(dict.fromkeys(file for file, _, _ in hunks))
