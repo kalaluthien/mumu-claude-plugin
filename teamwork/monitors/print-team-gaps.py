@@ -17,14 +17,32 @@ One `rebalance` line at most names a worker that worked most of its last hours a
 one per set names the changes with no verdict and the tasks not begun that one worker has on the same code file, again only when one more joins.
 One `upkeep` line at most names, at a look each LOOK ({look}), the larger of redo and the line when it took `policy.LOOK`'s share of the team's last hours, again only when it grew; and one names
 the open tasks that cover a same file once `policy.JOIN` were filed within an hour.
+When its own code changes it goes on by the new code from its next poll, as the same process; code that does not load leaves it on the old.
 A failed host or board read prints nothing and keeps what was shown; an unexpected error prints one `error heartbeat:` line per message and polling goes on.
 The lines say what each gap is and the act that closes it; confirm a line before a costly act, since a read may lag a write."""
+import dataclasses
 import os
 import pathlib
+import pickle
+import subprocess
 import sys
+import tempfile
 import time
 
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "lib"))
+SCRIPT = pathlib.Path(__file__).resolve()
+LIB = SCRIPT.parents[1] / "lib"
+
+
+def code_stamp():
+    """The change time of this script and of each module of the plugin's lib; None while a pull removes one."""
+    try:
+        return {path: path.stat().st_mtime_ns for path in (SCRIPT, *LIB.glob("*.py"))}
+    except OSError:
+        return None
+
+
+STARTED = code_stamp()  # taken before the imports, so a change during them still differs
+sys.path.insert(0, str(LIB))
 import agent  # noqa: E402
 import board  # noqa: E402
 import landing  # noqa: E402
@@ -47,6 +65,37 @@ SKEW = 5  # seconds the board's clock may differ from ours
 MANAGER_GONE = ("manager gone: no manager lives in your workspace, so no one reads your reports or answers your asks; finish the step at hand, "
                 "then tell the owner in your tab, whom `use-session.py restore <manager>` tells how to bring it back, and wait for the next manager")
 
+# names the open file that hands what this process kept to its new code
+KEPT = "TEAMWORK_MONITOR_KEPT"
+
+
+def run_new_code(polls, kept):
+    """Replace this process by its changed code, handing it KEPT, values by name: a session never starts its monitor again, and a second one beside this would print each line twice.
+    Code that fails to load, or changes while it loads, such as a pull half done, is left for a later poll."""
+    if (stamp := code_stamp()) == STARTED:
+        return
+    # runs every import but not main; `-P` keeps the project's own files, such as a `random.py`, off the path, as they are off this process's
+    loads = [sys.executable, "-P", "-c", "import runpy, sys; runpy.run_path(sys.argv[1], run_name='load')", str(SCRIPT)]
+    if subprocess.run(loads, capture_output=True).returncode or code_stamp() != stamp:
+        return
+    with tempfile.TemporaryFile() as file:
+        pickle.dump(kept, file)
+        file.seek(0)
+        os.set_inheritable(file.fileno(), True)
+        os.execve(sys.executable, [sys.executable, str(SCRIPT), *(["--polls", str(polls)] if polls else [])], {**os.environ, KEPT: str(file.fileno())})
+
+
+def handed():
+    """What the process before this one kept, by name, its memory cut to the fields this code knows; empty for a first start."""
+    if not (number := os.environ.get(KEPT)):
+        return {}
+    with open(int(number), "rb") as file:
+        kept = pickle.load(file)
+    if "memory" in kept:
+        known = {field.name for field in dataclasses.fields(rules.Memory)}
+        kept["memory"] = rules.Memory(**{name: value for name, value in kept["memory"].items() if name in known})
+    return kept
+
 
 def main(options):
     polls, limits, errors = options.polls, shell.limits(), set()
@@ -59,16 +108,29 @@ def main(options):
         if message not in errors:
             errors.add(message)
             print(message, flush=True)
+    before = {}
+    try:
+        before = handed()
+        errors, shown, gone = (before.get(name, value) for name, value in (("errors", errors), ("shown", shown), ("gone", gone)))
+    except Exception as e:
+        report(e)
     try:
         claude = agent.nearest()[0]  # a killed session ends no monitor of its own
     except Exception as e:
         report(e)
         claude = None
     while (polls is None or polls > 0) and (claude is None or shell.alive(claude)):
+        try:
+            if not before:  # what was handed is taken up first, so a second change right after the first loses none of it
+                run_new_code(polls, {"errors": errors, "shown": shown, "gone": gone, **({} if fresh else {"memory": vars(memory), "read_at": read_at, "looked": looked, "awake": awake})})
+        except Exception as e:
+            report(e)
         polls = polls and polls - 1
         if fresh:  # a team with no worker is waited out here; the next worker's first read shows every open gap
             memory, hours, hours_at, data, read_at, signal, awake, fresh = rules.Memory(), {}, 0.0, None, 0.0, 0, False, False
             looked = time.time() // limits["look"]  # a look comes at set hours of the clock, so a heartbeat started again moves none
+            memory, read_at, looked, awake = (before.get(name, value) for name, value in (("memory", memory), ("read_at", read_at), ("looked", looked), ("awake", awake)))
+            before = {}
         try:
             listed, me = session.own()
             hosted = session.live_names() is not None  # herdr gave no list: a team that looks empty may not be

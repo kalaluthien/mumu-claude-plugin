@@ -37,6 +37,9 @@ as each worker, and print `ok <case>` or `fail <case>: <what it saw>` per case, 
   gave the task it is on, or than what gave a second holder its own, does not (`settled-worker`, `settled-both`, `settled-older`, `settled-two`), nor one on a part since released (`settled-released`); a report on an open task reads as a step, and the one that closes it goes to the owner (`step`);
 - `leader`: the task most others wait on is named by one `rebalance` line once more than a queue waits, a parked waiter uncounted, and not again for one more
   waiter or another task that as many wait on; a worker's queue is named once though the team grows (`queue-once`);
+- `reexec`: a manager's running heartbeat whose `lib/` changes prints its next line by the new code, as the same process, repeats no line and loses no report posted meanwhile;
+  a file that does not load leaves it on the old code, still printing (`reexec-broken`); a project's own `random.py` stops no change; a worker's, whose script alone changes, says no second time
+  that its manager is gone and ends after its polls (`reexec-worker`); a manager's with no team to watch changes too, also after a hand-over it could not read (`reexec-alone`), and one whose team empties meanwhile still tells the last report and takes the look then due, though a second change lands while the first starts (`reexec-last`);
 - `fold`: a manager's heartbeat prints one `rebalance` line for two changes of one worker on the same code file, again only when a task that covers it and is not begun joins them, not when that task
   becomes a change, and none for a change with a verdict, a `fix` too, nor for changes that share a fixture and a manifest alone or a file of a change they stand on; `file` names the open tasks already on a code file its criteria cover, but for one whose change has a verdict (`fold-file`).
 
@@ -46,6 +49,7 @@ import datetime
 import json
 import os
 import pathlib
+import shutil
 import signal
 import sys
 import time
@@ -647,6 +651,88 @@ def leader_case(team, cases):
     cases.step("queue-once", len(before) == 1 and before[0].startswith("rebalance b-worker holds ") and "the cap is 6 live workers" in before[0] and after[:1] == before, f"{before}; {after}")
 
 
+def reexec_case(team, cases):
+    """A manager's heartbeat run from a copy of the plugin whose lib is broken, then mended with other words for a report."""
+    plugin = team.work / "plugin"
+    shutil.copytree(replay_probe.PLUGIN, plugin, ignore=shutil.ignore_patterns("__pycache__", "fixtures"))
+    lib = plugin / "lib" / "rules.py"
+    code, old, new = lib.read_text(), 'f"feed #', 'f"fed anew #'
+    script, field = plugin / "monitors" / "print-team-gaps.py", "    told: float = 0.0\n"
+    replay_probe.write_text(team.sandbox.repository, "random.py", "raise SystemExit(3)\n")  # the heartbeat runs in the project's folder
+    script.write_text(script.read_text().replace("agent.nearest()[0]", "agent.nearest()['lasting']"))  # a fault that lasts is told once
+    root = team.file("Carry one more change")
+    time.sleep(1.1)  # a stamp counts whole seconds
+    team.use("w-manager", "hold", team.first, "--holders", "a-worker")
+    team.use("a-worker", "comment", team.first, "--reported", "half of the first part is done")
+    team.use("w-manager", "depend", team.file("Use the second part"), "--depends", team.second)  # its `order` line comes once, by the memory alone
+    with team.sandbox.monitor(team.panes["w-manager"], POLLS, team.work / "reexec.log", script=script, CLAUDE_CODE_SESSION_ID=f"{team.work.name}-w-manager") as monitor:
+        def until(word):
+            end = time.monotonic() + WAIT
+            monitor.until(lambda: word in monitor.text() or time.monotonic() > end)
+            monitor.polls(5)
+            return [line for line in monitor.text().splitlines() if word in line]
+        ordered = until(f"order #{team.second}: ")
+        team.use("b-worker", "comment", team.root, "--reported", "one by the old code")
+        first = until("one by the old code")
+        lib.write_text(code + "\nimport pathlib\npathlib.Path(__file__).write_text('def broken(:\\n')\n")  # it loads once, and breaks as it does
+        monitor.polls(3)
+        team.use("b-worker", "comment", root, "--reported", "two beside a broken file")
+        broken = until("two beside a broken file")
+        lib.write_text(code.replace(old, new).replace(field, ""))  # a manager reads this field of the memory nowhere
+        team.use("b-worker", "comment", team.other, "--reported", "three while it changes")
+        during = until("three while it changes")
+        team.use("b-worker", "comment", root, "--reported", "four by the new code")
+        after = until("four by the new code")
+        lib.write_text(code.replace(old, new.replace("anew", "again")))
+        team.use("b-worker", "comment", root, "--reported", "six by the third code")
+        third = until("six by the third code")
+        lines, runs = monitor.text().splitlines(), monitor.polls(3)
+    whole = script.read_text()
+    renewed = lambda: script.write_text(whole.replace("\nPOLL = ", "\nprint('renewed', flush=True)\nPOLL = ", 1))
+    agents = team.sandbox.herdr_state()["agents"]
+    at = lambda name, **more: team.sandbox.monitor(team.panes[name], more.pop("polls", POLLS), team.work / f"reexec-{len(seen)}.log", script=script, CLAUDE_CODE_SESSION_ID=f"{team.work.name}-{name}", **more)
+    seen = {}
+
+    def text(monitor, word):
+        monitor.until(lambda: word in monitor.text(), WAIT)
+        return monitor.text().splitlines()
+    team.sandbox.herdr([one for one in agents if one["name"] != "w-manager"])
+    with at("b-worker", polls=60, TEAMWORK_MONITOR_POLL="0.3") as monitor:
+        text(monitor, "manager gone")
+        renewed()
+        text(monitor, "renewed")
+        code_of = monitor.end(WAIT)
+        seen["worker"] = monitor.text().splitlines()
+    script.write_text(whole)
+    team.sandbox.herdr(agents)
+    manager, worker = (replay_probe.agent(name, at, "working") for at, name in enumerate(("w-manager", "a-worker"), 1))
+    lone = replay_probe.Sandbox(team.work / "lone", [manager, worker])
+    (lone.repository / "w").mkdir()
+    task = lone.task("Carry a change alone", "--scope", "w", pane="w1:p1")
+    policy = plugin / "lib" / "policy.py"
+    with lone.monitor("w1:p1", POLLS, team.work / "reexec-last.log", script=script, TEAMWORK_MONITOR_POLL="3") as monitor:
+        monitor.until(lambda: monitor.lists() >= 2)
+        monitor.polls(1)
+        policy.write_text(policy.read_text().replace('"look": 10800', '"look": 7'))  # a kept count of looks differs from one by the new span, so a look is due
+        again = "before = handed()\n        if before and not (LIB / 'again').exists():\n            (LIB / 'again').touch(), (LIB / 'rules.py').touch()"  # a second change, while the new code starts
+        script.write_text(whole.replace("looked, names = ", "looked, names = print('it looks', flush=True) or ").replace("before = handed()", again))
+        lone.board("comment", task, "--reported", "five as the team empties", pane="w1:p2")
+        lone.herdr([manager])
+        seen["last"] = text(monitor, "five as the team empties")
+    script.write_text(whole)
+    # it is handed a file it cannot read, tells that once and goes on
+    with lone.monitor("w1:p1", POLLS, team.work / "reexec-lone.log", script=script, TEAMWORK_MONITOR_KEPT=999) as monitor:
+        monitor.until(lambda: monitor.lists() >= 4)
+        renewed()
+        seen["alone"] = text(monitor, "renewed")
+    cases.step("reexec-worker", code_of == 0 and seen["worker"].count("renewed") == 1 and sum("manager gone" in line for line in seen["worker"]) == 1, f"exit {code_of}; {seen['worker']}")
+    cases.step("reexec-last", sum("five as the team empties" in line for line in seen["last"]) == seen["last"].count("it looks") == 1, seen["last"])
+    cases.step("reexec-alone", "renewed" in seen["alone"] and sum(line.startswith("error heartbeat: OSError") for line in seen["alone"]) == 1, seen["alone"])
+    cases.step("reexec-broken", len(first) == len(broken) == 1 and broken[0].startswith("feed #"), f"{first}; {broken}")
+    cases.step("reexec", code.count(old) == len(ordered) == 1 and len(during) == 1 and len(after) == len(third) == 1 and after[0].startswith("fed anew #") and third[0].startswith("fed again #") and runs
+               and len(lines) == len(set(lines)) and [line[:26] for line in lines if line.startswith("error ")] == ["error heartbeat: TypeError"], "\n".join(lines))
+
+
 def fold_case(team, cases):
     """a-worker files two changes on one code file and is given a task on it, while b-worker's two share a fixture and a manifest alone."""
     git, shared = team.sandbox.git, "w/lib/shared.py"
@@ -723,7 +809,7 @@ def fold_case(team, cases):
     cases.step("fold-file", f"#{team.first} (a-worker)" in answer and f"#{team.deep} (deep-worker)" in answer and "already on" not in silent and f"#{task} (a-worker)" in after and f"#{team.first} " not in after, f"{answer}; {silent}; {after}")
 
 
-GROUPS = {"parent": parent_case, "again": again_case, "heard": heard_case, "unheard": unheard_case, "base": base_case, "order": order_case, "settled": settled_case, "leader": leader_case, "fold": fold_case}
+GROUPS = {"parent": parent_case, "again": again_case, "heard": heard_case, "unheard": unheard_case, "base": base_case, "order": order_case, "settled": settled_case, "leader": leader_case, "reexec": reexec_case, "fold": fold_case}
 ALONE = {"uneven": uneven_case, "begun": begun_case, "hours": hours_case}  # each on a team of its own
 JOINED = {"above": ["parent", "again"], "several": ["heard", "unheard"]}  # a criterion runs both, side by side
 
