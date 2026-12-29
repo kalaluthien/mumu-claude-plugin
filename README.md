@@ -29,7 +29,7 @@ Every plugin needs Claude Code (`claude update` updates it) and [uv](https://doc
 
 Teamwork hands a job to Claude and returns it reviewed and merged. You make one session your project's manager and say what you want. It files the ask as a task and starts a worker session in a new tab. The worker builds the change in its own copy of the repository. A fresh reviewer checks the work, and nothing merges without its approval. You only answer questions.
 
-**Needs**: Claude Code 2.1.299 or later; macOS; `git`; [herdr](https://herdr.dev), a terminal app that gives each session its own tab, or hc, from [herdr-core](https://github.com/herdrdev/herdr-core), which runs each session with no window. Add GitHub's `gh` tool, signed in, only if your repository takes pull requests.
+**Needs**: Claude Code 2.1.299 or later; macOS; `git`; [herdr](https://herdr.dev), a terminal app that gives each session its own tab. Add GitHub's `gh` tool, signed in, only if your repository takes pull requests.
 
 The words below name the parts of a team.
 
@@ -44,8 +44,8 @@ The [authority table](teamwork/skills/kick-off/references/protocol.md#authority)
 
 ### Before you start
 
-1. Install herdr with `curl -fsSL https://releases.herdr.dev/app/install.sh | sh`, then start it with `herdr` in your terminal. Or install hc with `curl -fsSL https://releases.herdr.dev/core/install.sh | sh`.
-2. Go to your repository's folder in a herdr tab and start `claude`, or there run `hc run --bg --name <name> claude` and join it by `hc attach <name>`. Restart a `claude` that began outside both.
+1. Install herdr with `curl -fsSL https://releases.herdr.dev/app/install.sh | sh`, then start it with `herdr` in your terminal.
+2. Go to your repository's folder in a herdr tab and start `claude`. Restart a `claude` that began outside herdr.
 3. Check that the repository has a commit on its main branch, since workers branch from it and merge back.
 
 ### First run
