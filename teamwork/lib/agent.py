@@ -190,7 +190,7 @@ HEARTBEAT_RUN = re.compile(r"(?:\S*/)?(?:uv run|[Pp]ython[\d.]*)(?: -\S+)* \S*" 
 def running_work(transcript, before=lambda record, running: None):
     """Ids of the background agents, commands, monitors and workflows a transcript started that no task notification has ended yet; BEFORE sees each record, then None,
     with the ids running until it, a heartbeat's left out, since it runs as long as its session."""
-    running, waiting, tools, beating, heartbeats = set(), {}, {}, set(), set()
+    running, waiting, tools, beating, heartbeats, over = set(), {}, {}, set(), set(), set()
     try:
         records = [record for line in open(transcript, errors="replace") if (record := kept_line(line))]  # its last line may be half written
     except OSError:
@@ -212,6 +212,7 @@ def running_work(transcript, before=lambda record, running: None):
                     else:
                         ended.update(told)
             running -= ended
+            over |= ended
             for task in ended:
                 waiting.pop(task, None)
             continue
@@ -223,7 +224,7 @@ def running_work(transcript, before=lambda record, running: None):
                 if HEARTBEAT in str((block.get("input") or {}).get("command")):
                     beating.add(block.get("id"))
                 running.discard((block.get("input") or {}).get("task_id") if block.get("name") == "TaskStop" else None)
-            elif name in RECORDED and isinstance(result := record.get("toolUseResult"), dict) and result.get(RECORDED[name]):
+            elif name in RECORDED and isinstance(result := record.get("toolUseResult"), dict) and result.get(RECORDED[name]) not in (None, "", *over):  # the end of a quick one is told before its start
                 running.add(result[RECORDED[name]])
                 if block["tool_use_id"] in beating:
                     heartbeats.add(result[RECORDED[name]])
@@ -383,11 +384,35 @@ class Session:
         own = named, effort, manager
         return tuple(mine or before for mine, before in zip(own, self.earlier.told)) if self.earlier and None in own else own
 
+    @functools.cached_property
+    def ending(self):
+        """How it ended, as an `Ending`."""
+        began, summary, cut_off = None, None, None
+        with open(self.transcript, errors="replace") as lines:
+            for record in (kept_line(line) for line in lines if not line.startswith('{"type":"api-request')):
+                began, content = began or record.get("timestamp"), str((record.get("message") or {}).get("content"))
+                if record.get("isCompactSummary"):  # relies on claude
+                    summary = content
+                elif record.get("isSidechain") or record.get("isMeta") or content.startswith(LOCAL):
+                    continue
+                elif INTERRUPTED in content[:80]:
+                    cut_off = None
+                elif record.get("subtype") in TURN_ENDS:  # an error's turn may be told ended too, after the error
+                    cut_off = None if cut_off == NEVER_ENDED else cut_off
+                elif record.get("isApiErrorMessage"):
+                    cut_off = "an error, such as a usage limit, cut its last turn off"
+                elif record.get("type") in ("user", "assistant"):
+                    cut_off = NEVER_ENDED
+        return Ending(began, summary, cut_off or ("its background work still ran" if running_work(self.transcript) else None))
+
     model = property(lambda self: self.told[0])
     effort = property(lambda self: self.told[1])
     manager = property(lambda self: self.told[2])
 
 
+Ending = collections.namedtuple("Ending", "began summary cut_off")  # `summary` is what its last compaction wrote, `cut_off` why it ended in the middle of its work, each None for none
+NEVER_ENDED = "its last turn never ended"
+LOCAL = ("<command-name>", "<local-command-")  # relies on claude: `<command-name>`, `<local-command-`; what a person ran in the terminal, such as `/exit`, which no turn answers
 KICKED_OFF = re.compile(re.escape(kickoff("worker ")) + r"\S+ manager ([\w-]+)")
 
 

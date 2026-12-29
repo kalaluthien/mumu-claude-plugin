@@ -26,7 +26,7 @@ End or pause work before it lands, with nothing made lost.
 
 ## Ways without a call
 
-**Cut off**: `use-session.py restore <name>`, then `tell` it to go on from its last report on the task and to start again what died with it: its runs, turns, subagents and `merge`. When it cannot come back, `stop-work.py hand` keeps the edits left in its worktree for the worker you `start`.
+**Cut off**: `use-session.py restore <worker>`, `restore --all` for a whole team, or for a manager alone **Bring a manager back** of [succession.md](succession.md), then `tell` it to go on from its last report on the task and to start again what died with it: its runs, turns, subagents and `merge`. When it cannot come back, `stop-work.py hand` keeps the edits left in its worktree for the worker you `start`.
 
 **Changed course** and **Split**:
 

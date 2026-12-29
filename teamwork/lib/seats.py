@@ -6,6 +6,7 @@ import time
 
 import agent
 import model
+import policy
 import rules
 import session
 
@@ -15,7 +16,7 @@ import session
 class Seat:
     """`state` is `back`; `unnamed`, live where herdr lists its session with no name; `missing`, ended and resumable; `ended`, with no way to resume it; `awaited`, holding work given to
     a session yet to start; or `unsure`, when the signs of it disagree, which `signs` tells, since a guess has named the wrong session. `bare` says a live one was resumed without the
-    options of its role; `row` is herdr's, `last` the session to resume, `lives` whether any sign shows a session of it alive, `starting` a `claude` of its name with nothing said yet, `wanted` whether a task or a live session expects it."""
+    options of its role; `row` is herdr's, `last` the session to resume, `lives` whether any sign shows a session of it alive, `starting` a `claude` of its name with nothing said yet, `wanted` whether a task or a live session expects it, `asked` (task, seconds) of each open question of its name."""
     name: str
     state: str
     tasks: tuple = ()
@@ -26,6 +27,7 @@ class Seat:
     starting: bool = False
     wanted: bool = True
     signs: tuple = ()
+    asked: tuple = ()
 
 
 def given_since(task, name):
@@ -101,7 +103,9 @@ class Team:
         rows = [(row, self.stranger(row, name)) for row in self.listed if row.get("name") == name or shown(row) in ids  # or a session cleared just now, with a name but no transcript
                 or agent.kept_name(shown(row)) == name and not agent.transcript_of(shown(row)) and agent.inside(row.get("cwd"), self.root)]
         ours = [row for row, stranger in rows if not stranger]
-        seat = Seat(name, "unsure", tuple(task["number"] for task in held), last=last, wanted=wanted, lives=bool(ours or runs), starting=bool(runs) and not rows and not any(agent.transcript_of(each.session) for each in runs))
+        asked = tuple((task["number"], model.seconds(question["ask"]["created"])) for task in tasks for question in model.open_questions(task)
+                      if model.same_name(question["ask"]["author"], name))  # a successor signs as it was started
+        seat = Seat(name, "unsure", tuple(task["number"] for task in held), last=last, asked=asked, wanted=wanted, lives=bool(ours or runs), starting=bool(runs) and not rows and not any(agent.transcript_of(each.session) for each in runs))
         if len(rows) == len(ours) == 1 and len(runs) < 2 and all(shown(ours[0]) in (None, each.session) for each in runs):
             row = ours[0]
             process = next((each for each in self.processes if shown(row) and each.session == shown(row)), next(iter(runs), None))
@@ -144,6 +148,28 @@ def past(seat):
     return f"its session ended {time.strftime('%Y-%m-%d %H:%M', time.localtime(seat.last.wrote))}" if seat.last else "no session of this name was kept"
 
 
+def returning(seat):
+    """(whether the ended manager of SEAT starts anew, the facts of its last session with the row that decides), by the rule references/succession.md states: the first row that fits."""
+    ending, last, gone = seat.last.ending, seat.last, unresumable(seat.name, seat.last)
+    asked = [f"#{number}" for number, at in seat.asked if not ending.began or rules.parse_time(ending.began).timestamp() - 1 <= at]
+    if gone:
+        anew, row = True, f"it cannot be resumed, as {gone}"
+    elif ending.cut_off or asked:
+        anew, row = False, f"it ended in the middle of its work: {ending.cut_off}" if ending.cut_off else f"its question on {' '.join(asked)} waits for an answer"
+    elif time.time() - last.wrote > policy.RETURN_DAYS * 86400:
+        anew, row = True, f"it ended more than {policy.RETURN_DAYS} days ago"
+    else:
+        anew, row = False, f"it had finished its work and ended no more than {policy.RETURN_DAYS} days ago"
+    return anew, f"session {last.id} last wrote {time.strftime('%Y-%m-%d %H:%M', time.localtime(last.wrote))}; by the rule it {'starts anew' if anew else 'is resumed'}, since {row}"
+
+
+def last_manager(name, team, tasks):
+    """The seat whose session wrote last as the manager NAME or its pair, None when none was kept."""
+    own, other = team.seat(name, tasks), team.alone(pair(name), tasks)
+    seat = own if own.last and own.state != "unsure" else other
+    return seat if seat.last else None
+
+
 def shown(row):
     """The id of the session herdr's ROW shows, None when it gives none."""
     return (row.get("agent_session") or {}).get("value")
@@ -169,6 +195,8 @@ def described(seat):
     act, anew = f"run `use-session.py restore {name}`", "route its work anew" if role(name) == model.Role.WORKER else "start it anew by `use-session.py start`"
     bare = f"it runs without {limits(name)}, its model and its settings, so it can do more than its role allows; " if seat.bare else ""
     ended = past(seat)
+    if seat.state == "missing" and role(name) == model.Role.MANAGER:
+        ended, act = returning(seat)[1], f"run `use-session.py start {name}`, which does so"
     return f"{'bare' if seat.bare else seat.state} {name}: {bare}" + {
         "back": f"it is live{holds}" + (f"; to restart it with them once it is idle, {act}" if seat.bare else ""),
         "unnamed": f"it runs{holds}, but herdr lost its name; {act}",

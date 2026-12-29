@@ -22,16 +22,17 @@ usage: use-session.py history <hand-off> [--grep <regex>] [--last <n>]
 `start` places a worker in its manager's workspace, a successor `<p>-next` (`succeed <p>`) in p's unless another project's manager shares it, any other manager in one of its own, and sends its kick-off.
 `start` takes a worker only on `worker <name> manager <manager> <task url>`, in its own worktree `.claude/worktrees/<name>`, on the model of the tier `use-board.py decide --tier` recorded, refused when none is or `--model` names another; a manager runs at {MANAGER}. `start --allow` turns on a tool its role has off, unless a settings deny rule keeps it off.
 `start` writes a successor's `succession/<p>-next.md` in the repository's `.git/teamwork/`, named by `hand-off: <file>`: the open tasks, p's live team, the open questions, and the transcripts of p and those before, newest first; it refuses a field it cannot fill.
-`start` refuses a manager, or a worker holding a task, that `restore` can bring back, unless `--fresh`.
+`start` refuses a worker holding a task that `restore` can bring back, unless `--fresh`. For a manager that ended, `start` takes the first row that fits: one that ended in the middle of its work, or that waits for the answer to a question it asked in that session, is resumed and told the kick-off; one that ended more than {RETURN_DAYS} days ago, starts anew; any other is resumed. `--fresh` always starts anew. A new one gets a hand-off too, with the last summary the ended one left.
 `close` waits while the session works, exits it once its prompt box reads empty, answers the dialogs that raises, closes its tab and drops its name from each open task's holders. `close` refuses while a task it holds has an open question or the board cannot be read, unless `--force`.
 `close` of itself runs detached and logs to `.git/teamwork/close-session/closed.log`. `close --remove-worktree` then runs `use-landing.py remove <name>`, as does a `close` of a worker that held no open task.
-`restore` prints a line per session of the team, whether it is back or missing, with the act that brings it back. `restore --all` does those acts, managers first, and `restore <name>` one, also restarting an idle session herdr resumed without its role's options; a second call changes nothing.
+`restore` prints a line per session of the team, whether it is back or missing, with the act that brings it back. `restore --all` does those acts, managers first, each manager by the rule of `start`, and `restore <name>` one, always resuming it, also restarting an idle session herdr resumed without its role's options; a second call changes nothing.
 `hours` prints what share of the last <n> hours, 4 by default, each live worker worked itself, waited while its judge, check or merge ran, and did neither. Its last line says where the team's hours went, each worker second once: work, redo from a `fix` on its change to the next verdict, in line for the machine, running, idle; and this repository's run that took most. Above it, a line a day of what this repository's failed runs cost: `limit` for one its turn stopped, one that left with 124, or one that passed when run again on the same code, with its seconds and its repeat's wait; `fault` for any other.
 `answer` picks a choice that allows only the one action asked.
 `tell` types the file into a non-Claude session once it is idle.
 `policy` prints each value of the work policy, one the owner set with the task that keeps their word.
 `pane` asks the Tasks pane to open or come forward.
 `history` prints the owner's typed messages in a hand-off's transcripts, oldest first, only those `--grep` matches (any case), the last `--last` of them, 10 by default."""
+import argparse
 import os
 import pathlib
 import re
@@ -56,7 +57,7 @@ import store  # noqa: E402
 import turns  # noqa: E402
 
 shell.require_values()
-__doc__ = __doc__.format(MANAGER=", ".join(policy.MANAGER))
+__doc__ = __doc__.format(MANAGER=", ".join(policy.MANAGER), RETURN_DAYS=policy.RETURN_DAYS)
 FORMS = "`<task>-worker`, `<project>-manager` or `<manager>-next`"
 WORKER_KICKOFF = re.compile(r"worker \S+ manager \S+ git\+file://\S*/refs/teamwork-blackboard/(\S+/)?\d+(#comment-\d+)?")
 # kept TEAMWORK_START_SESSION_TIMEOUT as a seam: a replay waits seconds, not the time a live session gets
@@ -102,7 +103,7 @@ def is_worktree(folder):
 
 
 def second_session(name, team, options):
-    """Why starting NAME in TEAM would make a second session of one that runs or can be brought back, else None; `--fresh` passes over one that ended, never one that runs."""
+    """Why starting NAME in TEAM would make a second session of one that runs, or of a worker that can be brought back, else None; `--fresh` passes over one that ended, never one that runs."""
     tasks = board.open_tasks() or [] if team.root else []
     own, seat = team.alone(name, tasks), team.seat(name, tasks)
     if own.state == "back":
@@ -111,17 +112,11 @@ def second_session(name, team, options):
         return f"{seats.described(own)}."
     if not team.root or options.kick_off_arguments.startswith("succeed "):  # a successor stands beside the one it succeeds, and starts anew
         return None
-    first = "bring it back with what it knew by `use-session.py restore {}`, or pass --fresh to start anew"
-    if seat.state == "unsure":
-        other = team.alone(seats.pair(name))
-        if other.lives:
-            return f"{other.name} runs in the place of {name}: hand it the work instead of starting another."
-        return None if options.fresh else f"{other.name} came after {name} and ended: {first.format(other.name)}."
-    if seat.state == "missing" and not options.fresh:
-        if seat.tasks:
-            return f"{name} ended while it held {' '.join(f'#{number}' for number in seat.tasks)}: {first.format(name)}."
-        if seats.role(name) == model.Role.MANAGER:
-            return f"{name} ended, and may have gone down with herdr: {first.format(name)}."
+    if seat.state == "unsure" and (other := team.alone(seats.pair(name))).lives:
+        return f"{other.name} runs in the place of {name}: hand it the work instead of starting another."
+    if seat.state == "missing" and seat.tasks and seats.role(name) == model.Role.WORKER and not options.fresh:
+        return (f"{name} ended while it held {' '.join(f'#{number}' for number in seat.tasks)}: "
+                f"bring it back with what it knew by `use-session.py restore {name}`, or pass --fresh to start anew.")
 
 
 def start(options):
@@ -177,6 +172,10 @@ def start(options):
     listed = session.sessions()[0]
     common = shell.asked_common_folder(options.cwd)
     team = seats.Team(common and common.parent, listed)
+    cwd, trusted, trees = str(pathlib.Path(options.cwd).resolve()), shell.main_checkout(), shell.worktrees()
+    returns = team.root and role == "manager" and not args.startswith("succeed ")
+    if returns:
+        os.chdir(team.root)  # so the board and the hand-off are those of its own repository, not the caller's
     if refusal := second_session(name, team, options):
         sys.exit(f"use-session.py: {refusal}")
     words, workspace = args.split(), None
@@ -195,15 +194,29 @@ def start(options):
             args = f"{args} — hand-off: {write_handoff(name, peer, listed)}"
         except ValueError as e:
             sys.exit(f"use-session.py: no hand-off for {name}: {e}; nothing started.")
-    text = agent.kickoff(f"{args} — {steering}" if steering else args)
-    cwd, pane, sent = str(pathlib.Path(options.cwd).resolve()), None, False
+    pane, sent = None, False
+    told = lambda: agent.kickoff(f"{args} — {steering}" if steering else args)
+    if returns and (ended := seats.last_manager(name, team, board.open_tasks() or [])):
+        time.sleep(RESUMING)
+        listed = session.sessions()[0]
+        if refusal := second_session(name, seats.Team(team.root, listed), options):
+            sys.exit(f"use-session.py: {refusal}")
+        anew, facts = seats.returning(ended)
+        print(f"{ended.name}: {facts}" + ("; `--fresh` starts it anew." if options.fresh and not anew else "."), flush=True)
+        if not (anew or options.fresh):
+            return go_on(ended, told(), [tool for tool in off if tool not in options.allow])
+        try:
+            args = f"{args} — hand-off: {write_handoff(name, ended.name, listed, ended.last)}"
+        except ValueError as e:
+            sys.exit(f"use-session.py: no hand-off for {name}: {e}; nothing started.")
+    text = told()
 
     def status():
         return (session.agent(name) or {}).get("agent_status")
 
     def trust():  # the owner's trust is theirs to give outside this repository and its worktrees
         if agent.TRUST[0] in session.screen(name):
-            if pathlib.Path(cwd) != shell.main_checkout() and shell.worktrees() not in pathlib.Path(cwd).parents:
+            if pathlib.Path(cwd) != trusted and trees not in pathlib.Path(cwd).parents:
                 sys.exit(f"use-session.py: {name} waits at the folder trust dialog for {cwd}, outside this repository; the owner must accept it in its pane "
                          f"(`{session.LOOK.format(pane)}`), then send it its kick-off: {text}")
             session.send_keys(name, *agent.TRUST[1])
@@ -219,8 +232,7 @@ def start(options):
             if refused := session.prompt(name, text):
                 raise RuntimeError(f"herdr refused the kick-off of {name}: {refused}")
             sent = True
-        if not wait(START_TIMEOUT, lambda: status() not in (None, "idle") and not (agent.draft(session.screen(name, styled=True)) or "").startswith(text[:16]),
-                    lambda: text[:40] in session.screen(name) and session.send_keys(name, "enter")):
+        if not took(name, text):
             raise RuntimeError(f"{name} never took its kick-off after {START_TIMEOUT:g}s")
     except RuntimeError as e:
         look = session.LOOK.format((session.agent(name) or {}).get("pane_id", pane))
@@ -231,6 +243,24 @@ def start(options):
         sys.exit(f"use-session.py: {e}. {state}; start no second one.")
     print(f"{name} started in {f'a new tab of workspace {workspace}' if workspace else 'a new workspace of its own'} (pane {pane}) and took its kick-off"
           + (f", {args.rsplit(' — ', 1)[1]}." if " — hand-off: " in args else "."))
+
+
+def took(name, text):
+    """Whether NAME starts on the kick-off TEXT typed into it, Enter pressed again while it stays in the prompt box."""
+    return wait(START_TIMEOUT, lambda: (session.agent(name) or {}).get("agent_status") not in (None, "idle") and not (agent.draft(session.screen(name, styled=True)) or "").startswith(text[:16]),
+                lambda: text[:40] in session.screen(name) and session.send_keys(name, "enter"))
+
+
+def go_on(seat, text, off):
+    """Resume the ended manager of SEAT with the tools OFF and tell it the kick-off TEXT."""
+    try:
+        done = bring_back(seat, off)
+    except RuntimeError as e:
+        sys.exit(f"use-session.py: {seat.name} not brought back: {e}")
+    refused = session.prompt(seat.name, text)
+    if refused or not took(seat.name, text):
+        sys.exit(f"use-session.py: {seat.name} {done}, but {f'herdr refused its kick-off: {refused}' if refused else 'it never took its kick-off'}; look at `{session.LOOK.format(seat.name)}`, start no second one and send it: {text}")
+    print(f"{seat.name} {done.partition(';')[0]} and took its kick-off.")
 
 
 def restore(options):
@@ -256,8 +286,16 @@ def restore(options):
     for seat in found:
         if options.name and (seat.state in ("missing", "unnamed") or seat.bare and seat.state == "back") or options.all and seat.wanted and seat.state in ("missing", "unnamed"):
             try:
-                print(f"{'bare' if seat.bare else seat.state} {seat.name}: {revive(seat, bool(options.name))}", flush=True)
-            except RuntimeError as e:
+                facts = ""
+                if seat.state == "missing" and seats.role(seat.name) == model.Role.MANAGER:
+                    anew, facts = seats.returning(seat)
+                    if anew and options.all:
+                        name = seat.name.removesuffix("-next")
+                        start(argparse.Namespace(name=name, cwd=seat.last.folder, kick_off_arguments=f"be {name} again and go on with its open tasks", model=None, effort=policy.MANAGER[1], allow=[], steer=[], fresh=False))
+                        continue
+                    facts += "; `restore <name>` resumes it all the same; " if anew else "; "
+                print(f"{'bare' if seat.bare else seat.state} {seat.name}: {facts}{revive(seat, bool(options.name))}", flush=True)
+            except (RuntimeError, SystemExit) as e:
                 failed = True
                 print(f"{'bare' if seat.bare else seat.state} {seat.name}: not brought back: {e}", flush=True)
         else:
@@ -302,11 +340,11 @@ def workspace_of(seat):
     team = seats.Team(shell.main_checkout(), session.sessions()[0])
     if manager := team.live(seat.last.manager) or team.live(seats.pair(seat.last.manager)):
         return manager["workspace_id"]
-    raise RuntimeError(f"its manager {seat.last.manager} is not live in this repository; restore that one first")
+    raise RuntimeError(f"its manager {seat.last.manager} is not live in this repository; bring that one back first by `use-session.py start`, or the whole team by `restore --all`")
 
 
-def bring_back(seat):
-    """Resume SEAT's session with the options of its role, in the pane herdr kept for it, else in a new tab beside its manager, a manager in a workspace of its own."""
+def bring_back(seat, off=None):
+    """Resume SEAT's session with the options of its role, or the tools OFF, in the pane herdr kept for it, else in a new tab beside its manager, a manager in a workspace of its own."""
     name, last, workspace = seat.name, seat.last, workspace_of(seat)
     role = seats.role(name)
     now = seats.Team(shell.main_checkout(), session.sessions()[0]).alone(name)
@@ -320,7 +358,7 @@ def bring_back(seat):
     if not kept:
         place = session.open_tab(workspace, last.folder, name) if workspace else session.open_workspace(last.folder, model.project(name.removesuffix("-next")))
     session.rename(place, name)
-    session.start(name, place["pane_id"], agent.KIND, [*agent.command(name, str(PLUGIN), *model_effort, agent.TOOLS_OFF[role].split(",")), "--resume", last.id], START_TIMEOUT)
+    session.start(name, place["pane_id"], agent.KIND, [*agent.command(name, str(PLUGIN), *model_effort, agent.TOOLS_OFF[role].split(",") if off is None else off), "--resume", last.id], START_TIMEOUT)
     if not wait(START_TIMEOUT, lambda: (session.agent(name) or {}).get("interactive_ready")):
         raise RuntimeError(f"not ready after {START_TIMEOUT:g}s; look at `{session.LOOK.format(place['pane_id'])}` and start no second one")
     return f"resumed at {model_effort[0]}, {model_effort[1]} in {'its old' if kept else 'a new'} pane {place['pane_id']}; it is idle until it is told to go on"
@@ -330,10 +368,10 @@ def transcripts(handoff):
     return TRANSCRIPT_LINE.findall(handoff.partition(TRANSCRIPTS)[2])
 
 
-def write_handoff(name, peer, listed):
-    """Write the hand-off NAME reads from PEER and return its path; a ValueError names the field it cannot fill, so no successor starts on a partial one."""
-    by_name = {each.get("name"): each for each in listed}
-    session_id = (by_name[peer].get("agent_session") or {}).get("value")
+def write_handoff(name, peer, listed, ended=None):
+    """Write the hand-off NAME reads from PEER, the `Session` ENDED when it runs no more, and return its path; a ValueError names the field it cannot fill, so no successor starts on a partial one."""
+    row = next((each for each in listed if each.get("name") == peer), {})
+    session_id = ended.id if ended else (row.get("agent_session") or {}).get("value")
     if not session_id:
         raise ValueError(f"herdr gives {peer} no session id, so its transcript cannot be found")
     transcript = agent.transcript_of(session_id)
@@ -345,23 +383,27 @@ def write_handoff(name, peer, listed):
         tasks = board.tasks("open") or []
     except LookupError as e:
         raise ValueError(f"the board cannot be read: {e}") from e
-    path = folder / f"{name}.md"
+    path = folder / f"{name.removesuffix('-next')}-next.md"
     try:  # the hand-off PEER itself started on, which this one replaces
         older = transcripts(path.read_text())
     except OSError:
         older = []
     holders = lambda task: ", ".join((model.holder_values(task) or [[]])[-1]) or "nobody"
-    team = [each for each in listed if each.get("name") not in (None, peer, name) and each.get("workspace_id") == by_name[peer].get("workspace_id")]
+    team = [each for each in listed if each.get("name") not in (None, peer, name) and each.get("workspace_id") == row.get("workspace_id")]
+    summary = ended.ending.summary if ended else None
     asked = [(task, question) for task in tasks for question in model.open_questions(task)]
     lines = [f"# Hand-off to {name} from {peer}", "",
              f"Read this summary first. Look up anything more by `use-session.py history {path}` with `--grep <regex>` or `--last <n>`, which prints only the "
              "owner's typed messages from the transcripts below; never read a transcript whole.", "", "## Summary", "",
              f"Open tasks ({len(tasks)}):", *([f"- #{task['number']} {task['title']}; held by {holders(task)}" for task in tasks] or ["- none"]), "",
-             f"Live team ({len(team)}):", *([f"- {each['name']}: {each.get('agent_status', '-')}" for each in team] or ["- none"]), "",
+             *([f"Live team: not known, since {peer} ended; `use-session.py restore` names it."] if ended else
+               [f"Live team ({len(team)}):", *([f"- {each['name']}: {each.get('agent_status', '-')}" for each in team] or ["- none"])]), "",
              f"Open questions ({len(asked)}):", *([f"- #{task['number']}, asked of {question['fields'].get('asks') or 'its manager'}: {model.first_line(question['ask'])}"
                                                    for task, question in asked] or ["- none"]), "",
              TRANSCRIPTS, "", f"Newest first: {peer}'s, then each it succeeded from.", "",
              f"- `{transcript}` ({peer}, session {session_id})", *[f"- `{each}`" for each in older if each != str(transcript)]]
+    if ended:  # last and quoted, so no line of it reads as a transcript's
+        lines += ["", f"## What {peer} knew at its last compaction", "", *([f"> {line}" for line in summary.splitlines()] if summary else ["It was never compacted, so it left no summary."])]
     folder.mkdir(parents=True, exist_ok=True)
     path.write_text("\n".join(lines) + "\n")
     return path

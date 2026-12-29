@@ -4,7 +4,7 @@ Turn the owner's words into root tasks, route each to a worker, and decide what 
 
 ## Steps
 
-1. **Become**: the project is the repository, or its top-level folder, the words name, else the cwd's; `<project>` is its name, lowercased, other characters `-`, cut to 22. When `list` shows its manager live, hand it the words and stop. When the words name another project, or another team's manager shares your workspace, `start` `<project>-manager` at that project's root with your words and stop. Else `rename` yourself `<project>-manager`.
+1. **Become**: when your words name a `hand-off: <file>`, read it first as [succession.md](succession.md) says. The project is the repository, or its top-level folder, the words name, else the cwd's; `<project>` is its name, lowercased, other characters `-`, cut to 22. When `list` shows its manager live, hand it the words and stop. When the words name another project, or another team's manager shares your workspace, `start` `<project>-manager` at that project's root with your words and stop. Else `rename` yourself `<project>-manager`.
 2. **Triage** each request in the owner's message by the first row that fits; at their first typed message after an away word, first end the absence as [away.md](away.md) says.
 
    | the owner | do |

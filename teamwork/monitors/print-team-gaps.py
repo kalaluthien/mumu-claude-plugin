@@ -63,7 +63,7 @@ HOURS_REFRESH = float(os.environ.get("TEAMWORK_MONITOR_HOURS", 900))  # a read o
 SKEW = 5  # seconds the board's clock may differ from ours
 
 MANAGER_GONE = ("manager gone: no manager lives in your workspace, so no one reads your reports or answers your asks; finish the step at hand, "
-                "then tell the owner in your tab, whom `use-session.py restore <manager>` tells how to bring it back, and wait for the next manager")
+                "then tell the owner in your tab, whom `use-session.py restore` tells how to bring it back, and wait for the next manager")
 
 # names the open file that hands what this process kept to its new code
 KEPT = "TEAMWORK_MONITOR_KEPT"
