@@ -1,11 +1,12 @@
 """Lines in which processes wait for one thing at a time, each a folder of tickets: the merges of one base, and what `use-landing.py turn` shares out.
 A ticket is a numbered file under a lock that dies with its process, so a killed one or a restart frees its place; a turn's command inherits the lock.
 A plain resource name is the whole machine's, its line in `<Claude config>/teamwork/turns/`; `repo:<name>` is this repository's, kept beside the merge queue.
-Every turn also takes a ticket of the machine, which bars nobody but a turn that asked for it alone. LOG keeps what each turn cost.
+Every turn also takes a ticket of the machine, which bars nobody but a turn that asked for it alone. LOG keeps what each turn and each place cost, and how its command ended.
 A run outside a whole check's turn, such as a fixture runner or a command its caller calls light, takes one of a few places over the machine instead and runs behind that check."""
 import contextlib
 import datetime
 import fcntl
+import hashlib
 import json
 import os
 import pathlib
@@ -31,6 +32,7 @@ PLACE = "TEAMWORK_PLACE"  # set for what a run with a place starts, or it could 
 CALLER_VENV = "TEAMWORK_CALLER_VENV"  # the VIRTUAL_ENV `take-turn` was called with, which uv replaces with its own
 GRACE = 30  # seconds past the limit in which a turn ends its own command; one that has not is frozen, and the next passes it
 STOPPED = 124  # the exit code of a command stopped at the limit, as `timeout` gives
+WHY_LINES, WHY_LETTERS = 5, 600  # how much of a failed check's output the log keeps
 
 
 def tickets(folder):
@@ -143,19 +145,27 @@ class Turn:
         if self.lost():
             raise shell.NoAnswer(f"the turn at {self.resource} went to the next in line, since this process outlasted it; ask for it again")
         self.mark()
-        began, used, load, stopped = time.time(), cpu_seconds(), os.getloadavg()[0], False
+        began, used, load, stopped, gave, code, why = time.time(), cpu_seconds(), os.getloadavg()[0], False, False, None, None
+        # the tree is read before the command, which may change the folder; of the folder and the arguments only a hash, which tells `test` from `lint` and keeps what is private
+        about = {"tree": tree(), "args": hashed(os.getcwd(), *command)} | self.about
         try:
             self.cut = True  # until its command is seen to end
             with shell.stoppable():
                 done = started(["nice", "-n", str(self.nice), *command], self.environment)
             self.cut = False
+            code = done if isinstance(done, int) else getattr(done, "returncode", None)
+            if code and isinstance(getattr(done, "stdout", None), str):  # a check whose caller kept its output: the lines that say why it failed
+                why = "\n".join((done.stdout + (done.stderr or "")).strip().splitlines()[-WHY_LINES:])[-WHY_LETTERS:]
             return done
-        except shell.NoAnswer:
-            stopped = True
+        except shell.NoAnswer as e:
+            stopped, gave = True, bool(getattr(e, "gave_way", False))  # stopped for another's sake, which no limit did
+            raise
+        except SystemExit as e:  # a signal from outside ended it, as a caller's own limit does
+            code = e.code
             raise
         finally:
             log({"at": shell.stamp(), "resource": self.resource, "repository": repository(), "command": name_in(command), "waited": round(began - self.asked, 1),
-                 "ran": round(time.time() - began, 1), "cpu": round(cpu_seconds() - used, 1), "load": round(load, 1), "stopped": stopped, **self.about})
+                 "ran": round(time.time() - began, 1), "cpu": round(cpu_seconds() - used, 1), "load": round(load, 1), "stopped": stopped, "exit": code, **({"gave": True} if gave else {}), **({"why": why} if why else {}), **about})
             self.asked = time.time()
             if not self.lost():
                 self.mark()  # so the next does not pass it between two commands
@@ -248,6 +258,29 @@ def mends():
     return bool(kept["mend"]) and kept["session"] is not None and kept["session"] == agent.nearest()[0]
 
 
+def hashed(*words):
+    """A short hash of WORDS, by which the log tells two commands or trees apart and keeps what neither says."""
+    return hashlib.sha256("\0".join(map(str, words)).encode(errors="surrogateescape")).hexdigest()[:12]  # an argument may be no text
+
+
+def tree():
+    """What code this process's repository holds, so that two runs on the same code can be told: the head's sha, with a mark of what is not committed, which is what `git diff HEAD` prints
+    and the name, size and time of each file git does not track, all from the repository's top; None outside a repository."""
+    try:
+        head = subprocess.run(["git", "rev-parse", "HEAD", "--show-toplevel"], capture_output=True, text=True, errors="replace", timeout=GRACE)
+        if head.returncode:
+            return None
+        sha, top = head.stdout.splitlines()
+        changed, loose = (subprocess.run(["git", *argv], cwd=top, capture_output=True, text=True, errors="replace", timeout=GRACE) for argv in (("diff", "HEAD"), ("ls-files", "--others", "--exclude-standard", "-z")))
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return None
+    marks = [changed.stdout]
+    for path in filter(None, loose.stdout.split("\0")):
+        with contextlib.suppress(OSError):
+            marks.append(f"{path} {(found := os.stat(os.path.join(top, path))).st_size} {found.st_mtime_ns}")
+    return sha + (f"+{hashed(*marks)}" if any(marks) else "")
+
+
 def cpu_seconds():
     """The processor time of every child this process waited for, with those they waited for."""
     spent = usage.getrusage(usage.RUSAGE_CHILDREN)
@@ -273,7 +306,7 @@ def log(line):
 
 
 def logged(since):
-    """The lines `log` kept of turns that ended at or after SINCE, seconds since the epoch, of every repository; none where no turn was logged."""
+    """The lines `log` kept of turns and places that ended at or after SINCE, seconds since the epoch, of every repository; none where no turn was logged."""
     try:
         rows = [json.loads(line) for line in (machine_folder() / LOG).read_text().splitlines() if line.strip()]
     except OSError:

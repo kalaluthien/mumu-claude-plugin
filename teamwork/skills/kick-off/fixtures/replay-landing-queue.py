@@ -55,7 +55,7 @@ usage: replay-landing-queue.py [--case <name>]...   (no argument: every one in t
   knows no such question have it checked, as does a `behind` with a failing exit, and a repository that never answered `behind` is told of no check behind;
   one with no such file lands with none, and one that drops it is told of no check behind either
 - crossed: a change that left its base at two commits is checked even at `behind`, since no one base says what landed since its judge
-- checked-behind: one check on the base covers all that landed with none, and is logged with them, a second call ends at once beside it, one inside a turn is refused, and it gives way to a merge that waits for its own check, whose pass covers them, and to another repository's, unless that one is frozen;
+- checked-behind: one check on the base covers all that landed with none, and is logged with them and the tree it read, a second call ends at once beside it, one inside a turn is refused, and it gives way to a merge that waits for its own check, whose pass covers them, and to another repository's, unless that one is frozen;
   a failure that shows again is in `queue` as a fault of the base with the changes it may come from, until a mend lands, also one no runner names, and one that passes when tried again is none
 - passes-by: a merge the repository's file lets go lands while another is checked, and that one then lands on the check it had, made anew on the base; one that shares a file with the base's landings, with the one checked, or
   with one that waits before it, waits, and so does one the file lets go but whose ahead it conflicts with; a base that moved in a shared file has the one checked again, and after two such rounds none passes it
@@ -98,6 +98,7 @@ def broken(name):
 if sys.argv[3:] and pathlib.Path("strict.txt").exists():
     sys.exit(int(pathlib.Path("strict.txt").read_text()))
 failed = [name for name in ("sick", "own") if broken(name) and (not sys.argv[3:] or name + ".py" in sys.argv[3:])]
+print("note skipped.py: skip: a case that may not run here")  # as the real check prints, passing or not
 if pathlib.Path("flaky.txt").exists() and not sys.argv[3:]:
     print("fixture flaky.py: exit 1, FAIL")
     if "step" in pathlib.Path("flaky.txt").read_text():
@@ -120,6 +121,7 @@ for name in failed:
         print("    option tool.py: drop 1 gave exit 2")
 if pathlib.Path("loose.txt").exists() and not sys.argv[3:]:
     print("unreached loose.txt")
+    print("notes.txt: unreached, as a note says")  # a loose fault that only looks like a note
     failed.append("loose")
 if failed:
     print("FAIL: summary")
@@ -455,7 +457,8 @@ def checked_behind(team, cases):
     hold.unlink()
     passed = ends([first])[0]
     shared = team.checks()
-    logged = json.loads((team.sandbox.config / "teamwork" / "turns" / ".log.jsonl").read_text().splitlines()[-1])["changes"]
+    line = json.loads((team.sandbox.config / "teamwork" / "turns" / ".log.jsonl").read_text().splitlines()[-1])
+    logged = line["changes"] if line.get("tree") == team.sandbox.git("rev-parse", "main^{tree}").strip() else line  # with the tree of the tip the check read
     ends([team.merge(three)])
     hold.touch()
     yields = behind()
@@ -466,10 +469,12 @@ def checked_behind(team, cases):
     stopped = team.checks()[2]  # it never came to its end
     hold.unlink()
     gave = ends([waits, yields])
+    marked = [json.loads(text).get("gave") for text in (team.sandbox.config / "teamwork" / "turns" / ".log.jsonl").read_text().splitlines()]  # the log tells it from a limit's stop
     covered = team.checks()
     answer.write_text("behind")
     ends([team.merge(flaky)])
     retried = ends([behind()])[0]
+    once, alone = [[row.get(key) for key in ("tree", "args", "exit")] for row in map(json.loads, (team.sandbox.config / "teamwork" / "turns" / ".log.jsonl").read_text().splitlines()[-2:])]
     ends([team.merge(sick)])
     ends([team.merge(after)])
     fault = ends([behind()])[0]
@@ -500,19 +505,21 @@ def checked_behind(team, cases):
     other = ends([replay_probe.Group([LANDING, "turn", "machine", "--", elsewhere], cwd=team.repository, env=team.sandbox.environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)])[0]
     hold.unlink()
     unnamed = ends([unnamed])[0]
+    whole, chosen = [[row.get(key) for key in ("tree", "args", "exit")] for row in map(json.loads, (team.sandbox.config / "teamwork" / "turns" / ".log.jsonl").read_text().splitlines()[-2:])]
     again, told_loose = team.checks()[0], team.use("queue")
     wrong = [name for name, right in {
         "one check for both": passed[1] == 0 and f"with change {one}, {two}" in passed[0] and shared[::2] == (1, 1),
         "the log names both": logged == [int(one), int(two)],
         "a second call ends at once": second[1] == 0 and "another call checks" in second[0],
-        "it gives way": stopped == 1 and [code for _, code in gave] == [0, 0] and covered[::2] == (3, 2) and "covers all" in gave[1][0],
-        "a fault that shows at times is none": retried[1] == 0 and "flaky.py failed once and passed" in retried[0],
+        "it gives way": stopped == 1 and [code for _, code in gave] == [0, 0] and covered[::2] == (3, 2) and "covers all" in gave[1][0] and marked.count(True) == 1,
+        "a fault that shows at times is none": retried[1] == 0 and "flaky.py failed once and passed" in retried[0] and once[:2] == alone[:2] and (bool(once[2]), alone[2]) == (True, 0),  # one run again in the log
         "a fault names where it may come from": fault[1] == 1 and "main fails sick.py" in fault[0] and f"change {sick}, {after}" in fault[0]
         and f"the base fails sick.py, as the check behind change {sick}, {after} found" in shown and "flaky" not in shown,
         "the mend ends it": mended[1] == 0 and clean[1] == 0 and "the base fails sick.py" not in told_loose,
         "a turn holds none": inside[1] == 2 and "takes the machine's turn itself" in inside[0],
         "it gives way to another repository": other[1] == 0 and (team.work / "other").exists() and again == before + 3,  # the one stopped, the one after it, and its second try of flaky.py
-        "a failure no runner names is a fault": unnamed[1] == 1 and "unreached loose.txt" in unnamed[0] and "the base fails .github/check-merge.py, as the check behind" in told_loose}.items() if not right]
+        "a failure no runner names is a fault": unnamed[1] == 1 and "unreached loose.txt; notes.txt: unreached, as a note says" in unnamed[0] and "note skipped.py" not in unnamed[0] and "the base fails .github/check-merge.py, as the check behind" in told_loose
+        and whole[0] == chosen[0] and whole[1] != chosen[1] and (bool(whole[2]), chosen[2]) == (True, 0)}.items() if not right]  # its flaky runner, passing alone, is no run of the whole again
     cases.step("checked-behind", not wrong, f"{wrong}: {passed} {second} {shared} {logged} {stopped} {gave} {covered} {retried} {fault} {shown} {mended} {clean} {inside} {other} {before} {again} {unnamed} {told_loose}")
 
 

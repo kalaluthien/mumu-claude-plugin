@@ -708,7 +708,7 @@ def hold_over(kept):
 
 
 def failures(out):
-    """({each runner the check's output OUT names as failed: (the cases it names, its last lines that name none, such as a crash's)}, OUT's other lines but a summary, which opens with its result)."""
+    """({each runner the check's output OUT names as failed: (the cases it names, its last lines that name none, such as a crash's)}, OUT's other lines but a summary, which opens with its result, and a note, which a passing check prints too)."""
     runners, loose, cases = {}, [], None
     for line in out.splitlines():
         if found := FAILED.match(line):
@@ -724,7 +724,7 @@ def failures(out):
             continue
         if named := CASE.match(said):
             cases.add(named[1] or named[2])
-    return runners, [line for line in loose if line.strip() and not re.match(r"(?:ok|PASS|FAIL)\b", line)]
+    return runners, [line for line in loose if line.strip() and not re.match(r"(?:ok|PASS|FAIL)\b|note ", line)]
 
 
 def mend(number, runners, writer, held):
@@ -885,13 +885,17 @@ def hook(commit):
     return "" if found.returncode else found.stdout.strip()
 
 
-def run_hook(number, base, commit, machine, *runners, started=None):
-    """CHECK_HOOK's run as `check-merge.py <base sha> <merge sha> [<runner>...]` in a scratch worktree of COMMIT for change NUMBER, None for the base itself, inside the turn MACHINE; STARTED runs it in place of `shell.run`."""
+def run_hook(number, base, commit, machine, *runners, started=None, all_failed=False):
+    """CHECK_HOOK's run as `check-merge.py <base sha> <merge sha> [<runner>...]` in a scratch worktree of COMMIT for change NUMBER, None for the base itself, inside the turn MACHINE; STARTED runs it in place of `shell.run`.
+    ALL_FAILED says that RUNNERS are all that the whole check on COMMIT failed, so the log takes this run for that check run again."""
     whose, left = (f"change {number}", "nothing was merged") if number else ("the check behind the landings", "they stay unchecked")
     with tempfile.TemporaryDirectory() as scratch:
         tree = pathlib.Path(scratch, "merged")
         if (added := git("worktree", "add", "-q", "--detach", str(tree), commit)).returncode:
             raise LookupError(f"{whose}: no worktree of the merged tree for {CHECK_HOOK}, so {left}: {added.stderr.strip()}")
+        # the log tells two runs on the same code by the tree's own sha, since a merge played again is another commit, and by the runners chosen, but for all that failed, which
+        # passing alone show the whole check's failure as the hour's
+        machine.about = {**machine.about, "tree": git("rev-parse", f"{commit}^{{tree}}").stdout.strip(), "args": turns.hashed(CHECK_HOOK, *(() if all_failed else runners))}
         try:
             return machine.run([sys.executable, CHECK_HOOK, base, commit, *runners], lambda argv, environment: (started or shell.run)(
                 argv, CHECK_SECONDS, whole=True, cwd=tree, env=environment, close_fds=False, capture_output=True, text=True, errors="replace"))
@@ -922,7 +926,8 @@ def check(number, base, commit, machine):
 
 
 class GaveWay(shell.NoAnswer):
-    """The check behind was stopped, since a merge waits for its own."""
+    """The check behind was stopped, since a merge waits for its own; `gave_way` tells the turns log that no limit stopped it."""
+    gave_way = True
 
 
 def checked():
@@ -1001,7 +1006,7 @@ def checked_behind(name, before, at, changes, machine):
     done, words = run_hook(None, before, at, machine, started=yielding), ""
     if done.returncode:
         runners, loose = failures(done.stdout)
-        again = run_hook(None, at, at, machine, *runners, started=yielding) if runners else None
+        again = run_hook(None, at, at, machine, *runners, started=yielding, all_failed=not loose) if runners else None
         found = {runner: {} for runner in (failures(again.stdout)[0] or runners if again.returncode else ())} if again else {}
         if loose or not runners:  # what no runner names is the check's own, by its name
             found[CHECK_HOOK] = {"said": "; ".join(loose[:3]) or (done.stderr.strip().splitlines() or [f"exit {done.returncode}"])[-1]}

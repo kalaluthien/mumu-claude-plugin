@@ -21,6 +21,13 @@ a turns log written as the real ones are, and print `ok <case>` or `fail <case>:
   place inside a turn leaves the turn's line and one marked `inside` (`place-inside`); a light command beside the machine's turn leaves its turn's line alone, and a run of the whole check none
   (`place-silent`); and with those lines as written, their seconds made minutes, the real
   `use-session.py hours` counts both waits as in line and the run inside the turn once, as the share of other repositories does (`place-hours`);
+- `limit`: of real runs in a turn, one that fails and passes again with nothing changed is lost to a limit, one that passes only once its folder changed is its own fault, and a run of
+  another command, or of the same with other arguments or in another folder, makes no failure false (`limit-read`); a check whose caller keeps its output leaves its exit, the end of both its streams up to
+  the log's cap and the tree its caller names, and one that gives way is marked and no failure (`limit-why`); with those lines as written, minutes for their seconds, and beside them a
+  second failure and a second repeat, a run stopped by its turn, one that left with 124, a failure of the day before, a give-way, a line of another repository and two with no tree,
+  the real `use-session.py hours` prints a line a day with each cause's hours and runs, the first repeat's wait in a limit's alone (`limit-hours`); a run a signal from outside ends
+  keeps its exit and is a limit's once it passes again (`limit-signal`); read from a folder below, the tree changes with a file at the top that git does not track, with its size or
+  its time, and with an edit of a tracked one, and comes back when they do (`limit-tree`);
 - `situations`: the `upkeep` lines each situation of `team-losses/situations.md` shows its reader are the ones the rules print for its records, so the page is scored on lines a manager meets.
 
 usage: replay-team-losses.py [--case <name>]"""
@@ -43,6 +50,20 @@ import rules  # noqa: E402
 USE_SESSION = ROOT / "skills" / "kick-off" / "scripts" / "use-session.py"
 USE_LANDING = ROOT / "skills" / "kick-off" / "scripts" / "use-landing.py"
 HOLDS = "import sys, turns\nwith turns.place(sys.argv[1]):\n    print('in', flush=True)\n    sys.stdin.readline()\n"  # holds a place until its input ends
+FAILS = "import sys; print(*range(9), sep=chr(10)); print('x' * 596, file=sys.stderr); raise SystemExit(3)"  # more than the log keeps, on both of its streams
+KEPT = f"""import subprocess, sys, shell, turns
+class Gave(shell.NoAnswer):
+    gave_way = True
+def gives(argv, environment):
+    raise Gave("another waits")
+with turns.hold("probe", "a-worker", ["check.py"], 60) as turn:
+    turn.about = dict(tree="named")
+    turn.run(["check.py"], lambda argv, environment: subprocess.run([sys.executable, "-c", {FAILS!r}], capture_output=True, text=True))
+    try:
+        turn.run(["check.py"], gives)
+    except Gave:
+        pass
+"""  # as a merge runs its check, and as a check behind gives way
 INSIDE = "import time, turns\nwith turns.place('inner.py'):\n    time.sleep(0.3)\n"  # long enough for the log's tenth of a second to hold it
 SITUATIONS = pathlib.Path(__file__).with_name("team-losses") / "situations.md"
 POLLS = 4000  # far more than the cases take, so the monitor still polls when a case ends
@@ -311,7 +332,82 @@ def place_case(work, cases):
                and others == 46, (others, asked))
 
 
-CASES = {"place": place_case, "hours": hours_case, "look": look_case, "quiet": quiet_case, "batch": batch_case, "situations": situations_case}
+def limit_case(work, cases):
+    team = Team(work, ("line-worker",))
+    repository = team.sandbox.repository
+    environment = {key: value for key, value in team.sandbox.environment.items() if key not in ("TEAMWORK_PLACE", "TEAMWORK_TURN", "CHECK_RUNNER")}
+    environment |= {"TEAMWORK_PLACES": str(work / "places"), "PYTHONPATH": str(ROOT / "lib"), "HERDR_PANE_ID": team.panes["line-worker"]}
+    busy = pathlib.Path(replay_probe.write_text(work, "busy", ""))  # outside the repository, so the code stays the same when it goes
+    slow = replay_probe.write_text(work, "slow.py", "import pathlib, sys\nsys.exit(1 if pathlib.Path(sys.argv[1]).exists() else 0)\n")
+    own = replay_probe.write_text(work, "own.py", "import pathlib, sys\nsys.exit(0 if sys.argv[1:] or pathlib.Path('mended').exists() or pathlib.Path.cwd().name == 'below' else 1)\n")
+
+    def run(*command, folder=repository):
+        return replay_probe.sh(sys.executable, USE_LANDING, "turn", "probe", "--", sys.executable, *command, cwd=folder, environment=environment, check=False).returncode
+
+    def read():
+        return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+    log = team.sandbox.config / "teamwork" / "turns" / ".log.jsonl"
+    (repository / "below").mkdir()  # an empty folder, which git does not see
+    codes = [run(own), run(own, "oth\udcff"), run(own, folder=repository / "below"), run(slow, busy)]  # the same program passes with other arguments, here one that is no text, or in another folder, which mends nothing
+    busy.unlink()
+    codes.append(run(slow, busy))
+    (repository / "mended").write_text("")  # the mend: the folder's code is another now
+    codes.append(run(own))
+    rows = read()
+    found = [(cause, command) for _day, cause, _seconds, command in rules.lost(rows, str(repository))]
+    cases.step("limit-read", codes == [1, 0, 0, 1, 0, 0] and [(row["command"], row.get("exit")) for row in rows] == [("own.py", 1), ("own.py", 0), ("own.py", 0), ("slow.py", 1), ("slow.py", 0), ("own.py", 0)]
+               and rows[3].get("tree") and len({row["tree"] for row in rows[:5]}) == 1 and rows[0]["tree"] != rows[5].get("tree") and rows[0].get("args") == rows[5].get("args") and len({row.get("args") for row in rows[:3]}) == 3
+               and found == [("fault", "own.py"), ("limit", "slow.py")], (codes, found, rows))
+    if len(rows) != 6:
+        return
+    del rows[2]
+    kept = replay_probe.sh(sys.executable, "-c", KEPT, cwd=repository, environment=environment, check=False)
+    failed, gave = read()[-2:]
+    cases.step("limit-why", kept.returncode == 0 and (failed["command"], failed.get("exit"), failed.get("why"), failed.get("tree")) == ("check.py", 3, "7\n8\n" + "x" * 596, "named")
+               and (gave.get("stopped"), gave.get("gave")) == (True, True) and [cause for _day, cause, _seconds, _command in rules.lost([failed, gave], str(repository))] == ["fault"], (kept.stderr[-300:], failed, gave))
+    flag = work / "begun"
+    waits = replay_probe.write_text(work, "waits.py", "import pathlib, sys, time\nflag = pathlib.Path(sys.argv[1])\nif not flag.exists():\n    flag.write_text('')\n    time.sleep(60)\n")
+    cut = subprocess.Popen([sys.executable, USE_LANDING, "turn", "probe", "--", sys.executable, waits, flag], cwd=repository, env=environment)
+    until = time.time() + 60
+    while not flag.exists() and time.time() < until:
+        time.sleep(0.1)
+    cut.terminate()  # as a caller's own limit ends it
+    ends = [cut.wait(30), run(waits, flag)]
+    cases.step("limit-signal", ends == [143, 0] and [row.get("exit") for row in read()[-2:]] == ends and [cause for _day, cause, _seconds, _command in rules.lost(read()[-2:], str(repository))] == ["limit"], (ends, read()[-2:]))
+    # the same lines with minutes for their seconds, and more made of them: a second failure of the fault, which waited; a second repeat of the limit's; a run its turn stopped; one that
+    # left as `timeout` does; a fault of the day before; one that gave way; one of another repository; and a failure and a pass from before the log kept a tree
+    own_failed, _other, slow_failed, slow_passed, _mended = rows
+    own_failed.update(ran=1800)
+    slow_failed.update(ran=1200)
+    slow_passed.update(waited=600)
+    more = {"again": dict(own_failed, waited=900, ran=600), "later": dict(slow_passed, waited=6000), "stopped": dict(slow_failed, stopped=True, exit=None, tree="another", ran=600),
+            "timed": dict(slow_failed, exit=124, tree="a third", ran=1200), "before": dict(own_failed, at=stamp(25 * 60), tree="a fourth", ran=1080),
+            "gave": dict(slow_failed, stopped=True, exit=None, gave=True, tree="a fifth", ran=3000), "theirs": dict(slow_failed, repository="another", tree="a sixth", ran=3000),
+            "bare": dict(slow_failed, tree=None, ran=480), "bare again": dict(slow_passed, tree=None)}
+    log.write_text("".join(json.dumps(row) + "\n" for row in (more["before"], rows[0], more["again"], *rows[1:4], more["later"], rows[4], *(more[name] for name in ("stopped", "timed", "gave", "theirs", "bare", "bare again")))))
+    team.write("line-worker", [*begun(120), *turn(120, 90), *ended(30)])
+    asked = team.sandbox.python(USE_SESSION, "hours", "30", pane="w1:p1")
+    today, yesterday = own_failed["at"][:10], more["before"]["at"][:10]
+    cases.step("limit-hours", [line for line in asked.stdout.splitlines() if line.startswith("lost ")] == [
+        f"lost {yesterday}: fault 0.3 hours in 1 run", f"lost {today}: limit 1.0 hours in 3 runs, fault 0.8 hours in 3 runs"] and asked.stdout.splitlines()[-1].startswith("team: "), asked)
+    replay_probe.write_text(repository, "tracked", "1\n")
+    team.sandbox.git("add", "tracked", cwd=repository)
+    team.sandbox.git("commit", "-q", "-m", "a tracked file", cwd=repository)
+    (repository / "mended").unlink()
+
+    def mark():
+        return replay_probe.sh(sys.executable, "-c", "import turns\nprint(turns.tree())", cwd=repository / "below", environment=environment).stdout.strip()
+    marks = [mark()]
+    for path, text in (("loose", "1"), ("loose", "22"), ("loose", "33"), ("tracked", "2\n"), ("tracked", "1\n")):
+        (repository / path).write_text(text)
+        marks.append(mark())
+    (repository / "loose").unlink()
+    marks.append(mark())
+    clean, new, grown, rewritten, edited, back, gone = marks
+    cases.step("limit-tree", clean == gone == team.sandbox.git("rev-parse", "HEAD", cwd=repository).strip() and len({clean, new, grown, rewritten, edited}) == 5 and back == rewritten, marks)
+
+
+CASES = {"place": place_case, "limit": limit_case, "hours": hours_case, "look": look_case, "quiet": quiet_case, "batch": batch_case, "situations": situations_case}
 
 
 def main(args):

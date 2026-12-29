@@ -19,7 +19,7 @@
 - `limit`: a command past the turn's limit is stopped with exit 124, marked in the log, and the next one runs (`stopped`), a turn whose process is frozen is passed (`frozen`),
   and one that runs two commands keeps its place between them (`between`), but once passed runs no other (`passed`), nor
   after it was idle past its limit (`idle`);
-- `cost`: a command `take-turn` starts from another repository runs at nice 10, and the log keeps its resource, repository, program name, the seconds it waited, ran and used and the load, but none of its arguments;
+- `cost`: a command `take-turn` starts from another repository runs at nice 10, and the log keeps its resource, repository, program name, the seconds it waited, ran and used, the load, its exit code, the tree it ran on and a hash of its arguments, but none of them;
   a command finds the Python and the VIRTUAL_ENV its caller had, with one active and with none (`caller`);
 - `merge`: the check of a merge waits for a whole check of another repository, saying whose, `queue` showing it as waiting meanwhile, runs in a turn of its own at nice 10, which outlasts
   the check's own limit, takes in a merge that asked meanwhile, and is logged (`waits`), and no merge behind passes it while it waits (`unpassed`); a merge started
@@ -350,7 +350,7 @@ def cost_case(turns, cases):
     costs = turns.costs()
     cost = costs[-1]
     cases.step("cost", codes == [124, 0] and f"nice {lowered()}" in turns.notes() and [line["command"] for line in costs] == ["sh", "burn.py"] and "a-secret" not in json.dumps(costs)
-               and set(cost) == {"at", "resource", "repository", "command", "waited", "ran", "cpu", "load", "stopped"} and cost["resource"] == "machine" and pathlib.Path(cost["repository"]).samefile(turns.there)
+               and set(cost) == {"at", "resource", "repository", "command", "waited", "ran", "cpu", "load", "stopped", "exit", "tree", "args"} and [line["exit"] for line in costs] == codes and cost["resource"] == "machine" and pathlib.Path(cost["repository"]).samefile(turns.there)
                and cost["waited"] >= 1 and not any(line["stopped"] for line in costs) and 1 <= cost["cpu"] <= cost["ran"] + 1, f"{codes}; {turns.notes()}; {costs}")
     caller_case(turns, cases)
 
@@ -587,7 +587,8 @@ def light_case(turns, cases):
     held = held and waits(late, "waits for one of")  # a place is free, yet its session has one
     hold.unlink()
     held = check.wait(WAIT) == 0 and held
-    cases.step("logged", [line["changes"] for line in turns.costs() if line["command"] == "check-merge.py"] == [[int(change)]], turns.costs())
+    merged = turns.sandbox.git("rev-parse", "main^{tree}").strip()  # what the check ran on, which landed as it was
+    cases.step("logged", [(line["changes"], line["tree"]) for line in turns.costs() if line["command"] == "check-merge.py"] == [([int(change)], merged)], turns.costs())
     cases.step("turn-ended", held and begun(late), f"{turns.notes()}; {said(late)}")
     light("last")
     held = waits("last", "waits for one of")

@@ -361,6 +361,31 @@ def losses(spent, logged, repository):
             "top": max(ran.items(), key=lambda item: item[1], default=None), "others": round(100 * (machine - sum(ran.values())) / machine) if machine else 0}
 
 
+def lost(logged, repository):
+    """The runs of REPOSITORY in LOGGED, the turns log's lines, that failed, oldest first, each (day, cause, seconds, command). The cause is `limit` where the turn stopped the run, it left
+    with 124 as `timeout` does, or a later run of the same command with the same arguments on the same tree passed, so nothing but the hour was wrong: its seconds are those it ran and those
+    its next run on that tree waited. Any other failure is `fault`, with the seconds it ran. A run that gave way to another is no failure. A line from before the log kept an exit counts
+    only where stopped, and one with no tree is no repeat of another."""
+    own, found = [row for row in logged if row.get("repository") == repository], []
+    for at, row in enumerate(own):
+        if not (row.get("stopped") or row.get("exit")) or row.get("gave"):
+            continue
+        again = [later for later in own[at + 1:] if row.get("tree") and (later.get("args"), later.get("tree")) == (row.get("args"), row["tree"])]  # the hash is of the whole command, its program too
+        false = row.get("stopped") or row.get("exit") == 124 or any(later.get("exit") == 0 for later in again)
+        found.append((row["at"][:10], "limit" if false else "fault", row["ran"] + (again[0]["waited"] if false and again else 0.0), row["command"]))
+    return found
+
+
+def lost_lines(found):
+    """A line a day for FOUND, what `lost` gave: the hours and the runs of each cause."""
+    days = {}
+    for day, cause, seconds, _command in found:
+        runs = days.setdefault(day, {}).setdefault(cause, [0.0, 0])
+        runs[0], runs[1] = runs[0] + seconds, runs[1] + 1
+    return [f"lost {day}: " + ", ".join(f"{cause} {causes[cause][0] / 3600:.1f} hours in {causes[cause][1]} run{'s' * (causes[cause][1] != 1)}" for cause in ("limit", "fault") if cause in causes)
+            for day, causes in sorted(days.items())]
+
+
 def losses_text(found):
     whole = sum(found[state] for state in STATES)
     top = f"; its run that took most: `{found['top'][0]}`, {found['top'][1] / 3600:.1f} hours" if found["top"] else ""
