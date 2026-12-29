@@ -231,18 +231,25 @@ def covered_files(task):
     return {name.strip() for text in COVERED.findall(task["body"]) for name in text.split(",") if name.strip()}
 
 
-def rebalance_lines(team, found, open_tasks, blockers):
-    """`rebalance` lines for the manager's tasks FOUND: a worker with a queue of waiting tasks."""
-    workers = list(team)
+def rebalance_lines(team, found, open_tasks, blockers, led):
+    """`rebalance` lines for the manager's tasks FOUND: a worker with a queue of waiting tasks, and the task most others wait on, once each, kept in LED."""
     parked = {number for number, task in open_tasks.items() if model.status(task).parked}
     # a parked task joins no queue, and a wait on it is none a rebalance can move
     waits = {task["number"]: [blocker for blocker in blockers.get(task["number"], []) if blocker not in parked] for task in found if task["number"] not in parked}
     lines = []
-    for name in workers:
+    for name in team:
         queue = [number for number, task in open_tasks.items() if holds(task, name) and waits.get(number)]
         if len(queue) >= policy.QUEUE:
-            room = f"{len(workers)} of {policy.LIVE_WORKERS} live workers" if len(workers) < policy.LIVE_WORKERS else f"the team is at the cap of {policy.LIVE_WORKERS} live workers"
-            lines.append(f"rebalance {name} holds {' '.join(f'#{number}' for number in queue)}, each waiting on a task; {room}: act as upkeep.md says")
+            # the cap and not how many live, since a line comes again when its words change
+            lines.append(f"rebalance {name} holds {' '.join(f'#{number}' for number in queue)}, each waiting on a task; the cap is {policy.LIVE_WORKERS} live workers: act as upkeep.md says")
+    behind = {}
+    for number, those in waits.items():
+        for blocker in those:
+            behind.setdefault(blocker, []).append(number)
+    most = max(behind, key=lambda blocker: (len(behind[blocker]), blocker in led, -blocker), default=None)
+    if most and most not in led and len(behind[most]) > policy.QUEUE:
+        led.add(most)
+        lines.append(f"rebalance #{most} holds back {' '.join(f'#{number}' for number in sorted(behind[most]))}, the most of any task: ask whether each needs all of it, or a part that can land first, as upkeep.md says")
     return lines
 
 
@@ -407,11 +414,12 @@ def begun(task, changed):
 @dataclasses.dataclass
 class Memory:
     """What one heartbeat keeps between its polls, so a line comes again only for news: a manager's `readings` of each run's CPU, the report urls `fed`, the workers and tasks `uneven` last named
-    and those `ordered` named, the pairs `folded` named, each worker and task a commit showed `committed`, the share each loss was `named` at and the filed tasks a line `joined`; a worker's tasks seen waiting, what each last showed, the last record read of each parent, whether a read is the first and when it was `told` to look midway."""
+    and those `ordered` named, the tasks that `led` in waits, the pairs `folded` named, each worker and task a commit showed `committed`, the share each loss was `named` at and the filed tasks a line `joined`; a worker's tasks seen waiting, what each last showed, the last record read of each parent, whether a read is the first and when it was `told` to look midway."""
     readings: dict = dataclasses.field(default_factory=dict)
     fed: set = dataclasses.field(default_factory=set)
     uneven: tuple = (None, None)
     ordered: dict = dataclasses.field(default_factory=dict)
+    led: set = dataclasses.field(default_factory=set)
     folded: set = dataclasses.field(default_factory=set)
     committed: set = dataclasses.field(default_factory=set)
     named: dict = dataclasses.field(default_factory=dict)
@@ -448,8 +456,8 @@ def uneven_line(team, found, open_tasks, blockers, changed, hours, committed, me
     free = last[1] if last[1] in spare else min(spare, key=worked.get)
     if (names := (full, free, *movable[full])) == last:
         return []
-    if shown := committed(full) & set(movable[full]):
-        memory.committed |= {(full, number) for number in shown}
+    if new := {(full, number) for number in committed(full)} - memory.committed:
+        memory.committed |= new
         return uneven_line(team, found, open_tasks, blockers, changed, hours, committed, memory)
     memory.uneven = names
     tier = lambda number: (model.tier(open_tasks[number]) or "").partition(":")[0]
@@ -460,7 +468,7 @@ def uneven_line(team, found, open_tasks, blockers, changed, hours, committed, me
 def order_lines(team, found, open_tasks, blockers, ordered):
     """An `order` line per task of the manager's FOUND that others wait on and that can run, while the worker of TEAM who holds it is on one that only some of
     them wait on, or, when nobody holds it, while some worker is; a task that waits on both counts for neither. A part takes its parents' holder and the tasks that wait on them. A line comes again only for one more
-    waiting task; the manager decides."""
+    waiting task. The manager or owner who gave the task to its holder after the one that worker is on settled the order; the manager decides."""
     waiters = {}
     for number, task in open_tasks.items():
         for blocker in blockers.get(number, []) if not model.status(task).parked else ():
@@ -468,6 +476,22 @@ def order_lines(team, found, open_tasks, blockers, ordered):
 
     def holders(number):
         return next((values for one in model.chain(number, open_tasks) if (values := model.status(open_tasks[one]).holders)), ())
+
+    def given(number):
+        """Whether the manager or owner gave the task to who holds it now, on it or a parent, and when last; else when a worker did, since its own record, such as one on a part it files, moves no gift."""
+        gifts, now = [], set(holders(number))
+        for one in model.chain(number, open_tasks):
+            for record in reversed(open_tasks[one]["comments"]):
+                names = record["fields"].get("holders")
+                if names is not None and not names:  # released, so what came before gives it to nobody
+                    break
+                if now & set(names or ()):  # a `hold` writes no `by`, and an owner's word may be recorded by a worker
+                    gifts.append((model.decider_role(record["fields"].get("by", record["author"])) != "worker", record["created"]))
+        return max(gifts)
+
+    def settled(number, ahead):
+        gave, at = given(number)
+        return gave and at > max(given(one)[1] for one in ahead)
 
     def behind(number):
         return set().union(*(waiters.get(one, ()) for one in model.chain(number, open_tasks)))
@@ -486,7 +510,7 @@ def order_lines(team, found, open_tasks, blockers, ordered):
         held = holders(number)
         ahead = {name: one for name, one in on.items() if (name in held or not held) and behind(one) < behind(number)}
         alone = behind(number).difference(*map(behind, ahead.values()))
-        if ahead and number not in on.values() and alone - ordered.setdefault(number, set()):
+        if ahead and number not in on.values() and alone - ordered.setdefault(number, set()) and not (held and settled(number, ahead.values())):
             ordered[number] |= alone
             lines.append(f"order #{number}: {len(alone)} open task{'s wait' if len(alone) > 1 else ' waits'} on it ({' '.join(f'#{one}' for one in sorted(alone))}), and "
                          f"{'its worker' if held else 'nobody holds it, while'} {', '.join(f'{name} is on #{one}' for name, one in ahead.items())}, which none of them waits on; "
@@ -531,7 +555,7 @@ def manager_gaps(me, listed, data, live, clock, epoch, limits, memory=None):
         elif status in ("idle", "done") and not live["background"].get(name) \
                 and (not held or any(not waiting(task, open_tasks, blockers) and not model.status(task).asking for task in held)):
             lines.append(f"idle {name}: holds {' '.join(f'#{task['number']}' for task in held) or 'nothing open'}; give it its next step, answer what it waits on, or close it when it holds nothing open")
-    lines += rebalance_lines(team, found, open_tasks, blockers)
+    lines += rebalance_lines(team, found, open_tasks, blockers, memory.led)
     lines += fold_lines(team, found, open_tasks, data["unlanded"], data["changed"], memory.folded)
     lines += uneven_line(team, found, open_tasks, blockers, data["changed"], live.get("hours", {}), live.get("committed"), memory)
     lines += order_lines(team, found, open_tasks, blockers, memory.ordered)
@@ -559,7 +583,8 @@ def manager_gaps(me, listed, data, live, clock, epoch, limits, memory=None):
             memory.fed.add(comment["url"])
             news.setdefault(task["number"], (task, []))[1].append(comment)
     tell = "push it to the owner by PushNotification" if live.get("push") else "tell the owner in your tab; send no push, since Remote Control is off in your session"
-    return lines + [model.line(f"feed #{task['number']} has a report ({posted[-1]['url']}): {tell};", title=task["title"],
+    step = "a step of a task still open: answer it if it asks something, and pass it on if it holds a result the owner asked for"
+    return lines + [model.line(f"feed #{task['number']} has a report ({posted[-1]['url']}): {step if task['state'] == 'open' else tell};", title=task["title"],
                                report=" | ".join(model.shown(comment).strip().splitlines()[0] for comment in posted)) for task, posted in news.values()]
 
 
@@ -635,7 +660,7 @@ def midway_line(me, data, epoch, told, limits):
     numbers = " ".join(f"#{task['number']}" for task in held)
     return (f"midway {numbers}: {limits['midway'] / 3600:g} hours without a look at the whole: read each one's Goal and binding decisions again by `use-board.py read`, weigh what you learned and what is left, "
             f"and record on the task it is about `comment <task> --reported \"{model.MIDWAY}<{model.GO_ON}, pivot, split or stop>; <why, and what comes next>\"`; "
-            "go on, or pivot or split inside the Goal, at once; a stop, or a pivot that changes the Goal or gives up a criterion, asks your manager by `--blocked` first, since the look alone stops nothing")
+            "report a wait that others share on the root task too, apart from the look; go on, or pivot or split inside the Goal, at once; a stop, or a pivot that changes the Goal or gives up a criterion, asks your manager by `--blocked` first, since the look alone stops nothing")
 
 
 # --- the write gate

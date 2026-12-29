@@ -168,7 +168,7 @@ def follows_case(cases, swap):
         swap.use("use-board.py", "hold", number, "--holders", "q-worker")
     swap.box.herdr([MANAGER, replay_probe.agent("q-worker", 2, "working")])
     beat = swap.box.python(swap.plugin / "monitors/print-team-gaps.py", "--polls", 1, pane="w1:p1", TEAMWORK_MONITOR_POLL="0.1").stdout
-    cases.step("follows-team", "the team is at the cap of 1 live workers" in beat, beat)
+    cases.step("follows-team", "the cap is 1 live workers" in beat, beat)
     same = [line for line in beat.splitlines() if line.startswith("rebalance q-worker has ") and f"#{sharing}" in line and f"#{free}" in line]
     cases.step("points-rebalance", len(same) == 1 and len(told := [line for line in beat.splitlines() if line.startswith("rebalance ")]) > 1 and all("as upkeep.md says" in line for line in told), beat)
     marked = [line for line in swap.use("use-session.py", "policy").stdout.splitlines() if "the owner's word" in line]

@@ -7,6 +7,7 @@
 usage: replay-midway-look.py [--case <group>]   (a group: due, quiet, news)
 
 - `early`, `due`: no `midway` line before the limit, and one past it, naming the held task that waits on nothing
+- `shared-wait`: that line asks for a report on the root of a wait that others share
 - `once`: no second line inside the next limit, and one after it with no look recorded
 - `recorded`: a `midway:` report puts the next line off by a whole limit, for a new heartbeat too
 - `form`: a `midway` report with no known word or no reason posts nothing
@@ -142,6 +143,7 @@ def live_cases(team, cases):
         again = within(live, 2, WAIT)
         gap = time.monotonic() - at
         cases.step("early", default.polls(3) and not lines(default), default.text())
+    cases.step("shared-wait", len(first) == 1 and "a wait that others share on the root task too, apart from the look" in first[0], first)
     cases.step("due", len(first) == 1 and f"midway #{team.task}:" in first[0] and f"#{behind}" not in first[0]
                and "a stop, or a pivot that changes the Goal or gives up a criterion, asks your manager by `--blocked` first" in first[0], first)
     cases.step("once", len(soon) == 1 and len(again) == 2 and gap >= LIMIT - 1, f"{soon}; after {gap:.1f}s {again}")
