@@ -98,10 +98,10 @@ def interactive():
 def titles(transcript):
     """Every name Claude Code recorded in TRANSCRIPT, by `--name` or `/rename`, oldest first."""
     try:
-        lines = pathlib.Path(transcript or "").read_text(errors="replace").splitlines()
+        with open(transcript or "", errors="replace") as lines:  # row by row, since a heartbeat asks at each poll and a transcript grows to hundreds of megabytes
+            return [kept_line(line).get("customTitle") for line in lines if line.startswith('{"type":"custom-title"')]  # relies on claude: `custom-title`, `customTitle`
     except OSError:
         return []
-    return [kept_line(line).get("customTitle") for line in lines if line.startswith('{"type":"custom-title"')]  # relies on claude: `custom-title`, `customTitle`
 
 
 def named(name, transcript):

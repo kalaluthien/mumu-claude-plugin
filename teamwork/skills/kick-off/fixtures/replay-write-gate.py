@@ -15,6 +15,8 @@ usage: replay-write-gate.py
 - `worker-span`, `manager-span`, `said-without-owner`: `--by owner` and `--owner-said` go together
 - `worker-as-manager`: a worker decides in no other name
 - `one-shot-relays`, `outsider-relays`: a `claude -p` run and a session in no team relay nothing
+- `wordless-answer`, `wordless-unquoted`: a refused answer, with words or with none, says that an act without typed words, such as a login, is asked for by a message
+- `wordless-alone`: a refused decision that answers no question does not
 - `manager-holds`: a manager's `hold` names the holders
 - `hold-none`, `decide-none`, each also `-beside` another name: `none` is refused as a holder, naming the empty value that takes every holder off
 - `raw-as-manager`, `raw-past-gate`: the board module refuses a write past the gate
@@ -133,10 +135,10 @@ def replay(box, work):
         done = run() if run else use(session, *argv)
         cases.step(case, done.returncode != 0 and why in done.stderr and ref() == before, f"exit {done.returncode}, board moved {ref() != before}: {done.stderr}")
 
-    filed = [use(manager, "file", "--title", title, "--body", replay_probe.write_text(work, "body.md", replay_probe.BODY)) for title in ("Probe the write gate", "Probe a spare task")]
+    filed = [use(manager, "file", "--title", title, "--body", replay_probe.write_text(work, "body.md", replay_probe.BODY)) for title in ("Probe the write gate", "Probe a spare task", "Probe a login")]
     if any(done.returncode for done in filed):
         return replay_probe.fail(f"the tasks were not filed: {[done.stderr for done in filed]}")
-    task, spare = (done.stdout.strip().rsplit("/", 1)[-1] for done in filed)
+    task, spare, login = (done.stdout.strip().rsplit("/", 1)[-1] for done in filed)
     span = ("--decision", 'use the "fast" mode for exports.', "--by", "owner")
     unsaid = "no words the owner typed or picked"
     barred = {"owner decision": "only manager, worker may", "decision": "only manager, worker, a session in no team may"}
@@ -159,6 +161,11 @@ def replay(box, work):
                                       ("--decision", "ship it on friday.", "--by", "owner", "--owner-said", said["typed"])),
                                      *((f"nameless-{name}", session, "no session name tells who decides", ("--decision", "ship it on friday.")) for name, session in nameless.items())):
         refused(case, session, why, "decide", task, *argv)
+    asked = use(worker, "comment", login, "--blocked", "will you log in", "--asks", "owner", "--option", "done", "--option", "later").stdout.strip()
+    refused("wordless-answer", manager, "closes no question: ask for such an act by a message", "decide", login, "--decision", "the owner logged in.", "--by", "owner", "--owner-said", said["forged"], "--answers", asked)
+    refused("wordless-unquoted", manager, "closes no question: ask for such an act by a message", "decide", login, "--decision", "the owner logged in.", "--by", "owner", "--answers", asked)
+    done = use(manager, "decide", login, "--decision", "the owner logged in.", "--by", "owner", "--owner-said", said["forged"])
+    cases.step("wordless-alone", done.returncode != 0 and "closes no question" not in done.stderr, done.stderr)
 
     for verb, argv in (("hold", ()), ("decide", ("--decision", "nobody holds this."))):
         for case, holders in ((f"{verb}-none", "none"), (f"{verb}-none-beside", "probe-worker none")):

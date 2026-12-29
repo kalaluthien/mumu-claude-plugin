@@ -191,7 +191,7 @@ def change_line(seen, task, me, now, batch_seconds):
     found = task["comments"]
     last = model.comment_number(found[-1]["url"])
     kept = seen.setdefault(task["number"], {"cursor": last, "since": None})
-    new = [record for record in found if model.comment_number(record["url"]) > kept["cursor"] and record["author"] != me]
+    new = [record for record in found if model.comment_number(record["url"]) > kept["cursor"] and not model.same_name(record["author"], me)]
     if not new:
         kept["cursor"] = last
         return None
@@ -218,7 +218,7 @@ def parent_lines(seen, held, open_tasks, me):
         found = open_tasks[number]["comments"]
         last = model.comment_number(found[-1]["url"]) if found else 0
         cursor, seen[number] = seen.get(number, last), last
-        new = [record for record in found if model.comment_number(record["url"]) > cursor and record["kind"] == "decision" and record["author"] != me]
+        new = [record for record in found if model.comment_number(record["url"]) > cursor and record["kind"] == "decision" and not model.same_name(record["author"], me)]
         if new:
             said = [f"comment-{model.comment_number(record['url'])} by {model.quote(record['author'], 40)}: {model.quote(record['line'])}"
                     + (f", supersedes {'comment-{1} of #{0}'.format(*model.stored(old))}" if (old := record["fields"].get("supersedes")) else "") for record in new]
@@ -477,7 +477,7 @@ def order_lines(team, found, open_tasks, blockers, ordered):
     on = {}  # the task each worker last worked on, by its records; one it asks about or that waits leaves it on none, not on the one before
     for name in team:
         written = [(record["created"], number) for number in leaves if name in holders(number) for record in open_tasks[number]["comments"]
-                   if record["author"] == name and is_work(record)]
+                   if model.same_name(record["author"], name) and is_work(record)]
         if written and max(written)[1] in ready:
             on[name] = max(written)[1]
     lines = []
@@ -554,7 +554,7 @@ def manager_gaps(me, listed, data, live, clock, epoch, limits, memory=None):
                          f"ask {ticket['by']} whether it still moves, and to stop it by TaskStop if not, since the others in line wait on it")
     news = {}
     for task, comment in data.get("feed", []):
-        if feeds and comment["url"] not in memory.fed and comment["author"] != me["name"]:  # what this manager posted itself is no news to it
+        if feeds and comment["url"] not in memory.fed and not model.same_name(comment["author"], me["name"]):  # what this manager posted itself is no news to it
             memory.fed.add(comment["url"])
             news.setdefault(task["number"], (task, []))[1].append(comment)
     tell = "push it to the owner by PushNotification" if live.get("push") else "tell the owner in your tab; send no push, since Remote Control is off in your session"
@@ -566,7 +566,7 @@ def taken_line(seen, task, me):
     """The line for TASK, which came to name the worker ME while it watched, unless ME wrote that record itself; the read it asks for shows the older records, so SEEN starts there."""
     kept = [record for record in task["comments"] if "holders" in record["fields"]][-1]
     seen[task["number"]] = {"cursor": model.comment_number(kept["url"]), "since": None}
-    return None if kept["author"] == me else f"changed #{task['number']} (`holders` by comment-{model.comment_number(kept['url'])}): it now names you; read it by `use-board.py read {task['number']}`, {CHECK}"
+    return None if model.same_name(kept["author"], me) else f"changed #{task['number']} (`holders` by comment-{model.comment_number(kept['url'])}): it now names you; read it by `use-board.py read {task['number']}`, {CHECK}"
 
 
 def worker_gaps(me, data, clock, epoch, limits, memory):
@@ -627,7 +627,7 @@ def midway_line(me, data, epoch, told, limits):
     if not held or any(model.owns(name, pull["headRefName"]) and pull.get("ready") for pull in data["prs"]):
         return None
     # read from every task, since a look on a task closed since still counts
-    looks = [comment["created"] for comment in data["posted"] if comment["kind"] == "report" and comment["author"] == name and comment["line"].startswith(model.MIDWAY)]
+    looks = [comment["created"] for comment in data["posted"] if comment["kind"] == "report" and model.same_name(comment["author"], name) and comment["line"].startswith(model.MIDWAY)]
     since = max(min(held_since(task, name) for task in held), told, *map(model.seconds, looks))
     if epoch - since < limits["midway"]:
         return None
@@ -696,12 +696,14 @@ def write_refusals(verb, number, fields, writer):
         found.append(f"only a decision by the owner names the session their words were typed in, never {'an' if what[0] in 'aeiou' else 'a'} {what}")
     if what in ("owner decision", "accept"):
         said = quotes(fields.get("text", ""))
+        wordless = ("; an act of the owner that leaves no typed words, such as a login by `! <command>`, closes no question: ask for such an act by a message, and close this one by words the owner types"
+                    if "answers" in fields else "")
         if not said:
-            found.append(f"{'an acceptance' if what == 'accept' else 'a decision by the owner'} quotes the owner's words as its `>` lines: pass them by `--owner-said <file>`")
+            found.append(f"{'an acceptance' if what == 'accept' else 'a decision by the owner'} quotes the owner's words as its `>` lines: pass them by `--owner-said <file>`{wordless}")
         elif not all_typed(said, writer.typed):
             found.append(f"the `>` lines are no words the owner typed or picked in {'the session ' + fields['typed_in'] + ', where only a manager or a worker counts' if 'typed_in' in fields else 'this session'}; quote the owner's prompt as they typed it, with no `>` of your own, "
                          f"or the answer they picked{'' if 'typed_in' in fields or what == 'accept' else ', and name the session they typed it in by `--typed-in <its name or id>` of `use-board.py decide`, the one call that takes it, when that is another'}; "
-                         "a row marked as sent by another session, a subagent, a hook, a notification, a coordinator or a channel never counts, nor does a kick-off prompt")
+                         "a row marked as sent by another session, a subagent, a hook, a notification, a coordinator or a channel never counts, nor does a kick-off prompt" + wordless)
     return found
 
 
@@ -847,6 +849,7 @@ SYSTEM_FOLDERS = ("/bin/", "/usr/", "/opt/")
 WARNINGS = {"no covers"}
 FIX = {
     "unknown heading": "name it `## Goal` or `## Definition of done`, or fold its text into one, since every other section is dropped unread",
+    "loose criterion": "move it under `## Definition of done`, since a criterion elsewhere is never run",
     "indented criterion": "start the criterion at the line's start, since an indented one is never read",
     "unread list item": "start the item with `N.` or `-`, since a `+` or `N)` item is never read",
     "continuation line": "join the line to its criterion's or make it a criterion, since a criterion is read from its own line only",

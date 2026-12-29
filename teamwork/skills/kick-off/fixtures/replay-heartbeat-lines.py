@@ -22,6 +22,9 @@ usage: replay-heartbeat-lines.py [--verbose] [--case <group>]   (a group: prompt
 - idle-monitor: nor while a monitor or workflow has not ended, whatever its output quotes
 - idle-monitor-newer: its end is heard in the words Claude Code 2.1.357 has for one too
 - feed-steps, feed-own: no `feed` line for a worker's routine report or the manager's own
+- feed-succeeded: nor for the own report of a manager that succeeded another, which signs as it was started, `<name>-next`
+- titles-bad-byte: a transcript with a byte that is no UTF-8 still gives its titles
+- asker-succeeded: an answer to such a manager's question, or to one of the manager before it, does not call its asker closed
 - parked-task-silent: a task the owner parked gets no `route`, `idle` or `rebalance` line until the owner unparks it"""
 import concurrent.futures
 import json
@@ -171,6 +174,10 @@ def harness(team):
 
 def transcript_cases(team, cases):
     transcript = harness(team)
+    row = b'{"type":"custom-title","customTitle":"%s"}\n'
+    (team.work / "titles.jsonl").write_bytes(row % b"one" + b'{"text":"\xff"}\n' + row % b"two")
+    found = team.sandbox.evaluate("import agent, json, sys; print(json.dumps(agent.titles(sys.argv[1])))", team.work / "titles.jsonl")
+    cases.step("titles-bad-byte", found == ["one", "two"], str(found))
 
     started = [{"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "t1", "name": "Bash", "input": {}}]}},
                {"type": "user", "toolUseResult": {"backgroundTaskId": "abc"}, "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "content": "Command running in background with ID: abc"}]}}]
@@ -270,11 +277,20 @@ def feed_cases(team, cases):
         for line in ("criteria at 0123abc", "task filed", "landed in the probe change"):
             team.use("comment", root, "--reported", line, pane="w1:p9")
         mine = team.use("comment", root, "--reported", "the manager's own note")
+        succeeded = sandbox.python(SCRIPTS / "use-board.py", "comment", root, "--reported", "the successor's note", pane="w1:p1", claude=["--name", "x-manager-next"]).stdout.strip()
         settled = live.polls(2)  # two whole polls read every comment above; the monitor is ended on leaving
     fed = [line for line in live.text().splitlines() if line.startswith("feed ")]
     said = " ".join(fed) + ("" if settled else " ended before two polls")
     cases.step("feed-steps", "landed in the probe change" in said and "criteria at" not in said and "task filed" not in said and settled, live.text())
     cases.step("feed-own", fed and all(line.startswith(f"feed #{root} ") for line in fed) and "own note" not in said and mine, live.text())
+    cases.step("feed-succeeded", succeeded and "successor's note" not in said and settled, live.text())
+    owner, words = sandbox.decider("owner", "go left", manager="x-manager")
+    answers = []
+    for asker, listed in (("x-manager-next", "x-manager"), ("x-manager", "x-manager-next")):
+        sandbox.herdr([{**manager, "name": listed}, replay_probe.agent("r-worker", 9, "working")])
+        asked = sandbox.python(SCRIPTS / "use-board.py", "comment", root, "--blocked", "which way?", "--asks", "owner", "--option", "left", "--option", "right", pane="w1:p1", claude=["--name", asker]).stdout.strip()
+        answers.append(sandbox.python(SCRIPTS / "use-board.py", "decide", root, "--decision", "Go left", *words, "--answers", asked, pane="w1:p1", **owner))
+    cases.step("asker-succeeded", all(done.returncode == 0 and "is closed" not in done.stdout for done in answers), "\n".join(done.stdout + done.stderr for done in answers))
 
 
 def parked_cases(team, cases):

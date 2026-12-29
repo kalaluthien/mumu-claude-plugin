@@ -8,6 +8,7 @@ usage: replay-body-gate.py
 
 - `file <row>`, `edit <row>`: each row of BAD is refused with its message and changes nothing
 - `warned`: a criterion with no `covers:` is stored with advice, one named by a label is refused
+- `only-part`: filing the first part of a task with no criterion says that the task closes with its last part, a second part or a criterion does not
 - `caps`: the help and a misread call state the caps the write refuses by
 - `shared`: a refused filing and the lint print one fix from one copy of the rule
 - `held <row>`: a body filed before a rule was can still be edited in another line
@@ -85,6 +86,10 @@ def replay(box):
     advice = "posted, with advice to weigh"
     posted = use("file", "--title", "Probe an uncovered body", "--body", body("uncovered", UNCOVERED))
     child = use("file", "--title", "Probe an uncovered part", "--parent", task, "--body", body("uncovered-part", UNCOVERED))
+    parent = use("file", "--title", "Probe a parent of parts", "--body", body("parent", "Probe it.\n")).stdout.strip().rsplit("/", 1)[-1]
+    parts = [use("file", "--title", f"Probe part {name}", "--parent", parent, "--body", body("part", "Probe it.\n")) for name in ("one", "two")]
+    closes = "closes by itself with its last part"
+    step("only-part", all(done.returncode == 0 for done in parts) and f"#{parent} {closes}" in parts[0].stderr and [closes in done.stderr for done in (*parts, child)] == [True, False, False], [done.stderr for done in parts])
     edited = use("edit", task, "--body", body("uncovered", UNCOVERED), "--reason", "drops the covers clause", "--base", sha(task))
     before = ref()
     labelled = use("file", "--title", "Probe an uncovered label", "--body", body("uncovered-label", UNCOVERED.replace(NAME, "Four closed")))

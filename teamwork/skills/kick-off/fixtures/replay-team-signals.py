@@ -293,7 +293,7 @@ def uneven_lines(live, count=0):
 def uneven_case(work, cases):
     names = [*MEASURED, "own-worker", "new-worker"]
     team = Uneven(work, names)
-    shared = "Do it.\n\n1. [check] **It prints**: `echo PASS` prints `PASS`; on base `FAIL`; covers: `lib/shared.py`\n"
+    shared = "Do it.\n\n## Definition of done\n\n1. [check] **It prints PASS when it runs**: `basename PASS` prints `PASS`; on base `FAIL`; covers: `lib/shared.py`\n"
     begun, first, second = team.file("Build the begun one", "flow-worker", shared), team.file("Build the first", "flow-worker"), team.file("Build the second", "flow-worker")
     sharing, asked = team.file("Build on the begun one", "flow-worker", shared), team.file("Build one its worker asks about", "flow-worker")
     changed, waits, asks, whole = (team.file(f"Build one {word}", "flow-worker") for word in ("in a change", "that waits", "that asks", "in parts"))
@@ -347,7 +347,7 @@ def begun_case(work, cases):
     first, second, third = (team.file(f"Build the {word}", "flow-worker") for word in ("first", "second", "third"))
     git = team.sandbox.git
     commit = lambda tree, *numbers: git("commit", "-q", "--allow-empty", "-m", f"Build it ({', '.join(f'#{number}' for number in numbers)})", cwd=tree)
-    covering = lambda file: f"Do it.\n\n1. [check] **It prints**: `echo PASS` prints `PASS`; on base `FAIL`; covers: `{file}`\n"
+    covering = lambda file: f"Do it.\n\n## Definition of done\n\n1. [check] **It prints PASS when it runs**: `basename PASS` prints `PASS`; on base `FAIL`; covers: `{file}`\n"
     built, beside = (team.file(f"Build the {word}", "flow-worker", covering(file)) for word, file in (("built", "lib/one.py"), ("beside", "lib/one.py")))
     commit(team.sandbox.repository, third)  # before the branches, so each holds it
     for branch in ("flow-worker", "flow-worker-next", "cleanup-worker"):

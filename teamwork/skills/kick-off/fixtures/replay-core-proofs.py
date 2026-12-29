@@ -123,11 +123,12 @@ def stored(link):
 
 
 def unfenced(text):
-    lines, fenced = [], False
+    lines, open_by = [], ""
     for line in text.split("\n"):
-        fence = bool(re.match(r"^\s*(?:```|~~~)", line))
-        lines.append("" if fenced or fence else line)
-        fenced ^= fence
+        marker = re.match(r"\s*(`{3,}|~{3,}|)", line)[1]
+        lines.append("" if open_by or marker else line)
+        if marker.startswith(open_by) and marker:  # an open fence closes on its own marker or a longer one
+            open_by = "" if open_by else marker
     return "\n".join(lines)
 
 

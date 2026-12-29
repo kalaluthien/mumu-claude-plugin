@@ -257,7 +257,7 @@ def decide(options):
     if options.answers:
         task, live = board.fresh(options.task[0]), session.live_names()
         asker = next(question["ask"]["author"] for question in model.questions(task) if model.stored(options.answers) in question["links"])
-        if live is not None and asker not in live and not model.status(task).parked:  # a worker closed for a long wait, so its manager starts a fresh one
+        if live is not None and not any(model.same_name(asker, name) for name in live) and not model.status(task).parked:  # a worker closed for a long wait, so its manager starts a fresh one
             print(f"start #{options.task[0]}: its asker {asker} is closed, so `start` a fresh worker named {asker} on {task['url']}, whose first read shows this answer and its last report")
     return 0
 
@@ -313,6 +313,8 @@ def file(options):
         number = board.atomic(land)
         hold_new_parts(options.parent, [number])
     print(url_of(number))
+    if options.parent is not None and model.parts(above := board.fresh(options.parent, comments=False)["body"]) == [number] and not model.criteria(above):
+        print(f"#{options.parent} closes by itself with its last part, and this is its only one: file every other part its words ask for before this one closes", file=sys.stderr)
     files = rules.task_files({"body": text})
     others = {task["number"]: task for task in (board.open_tasks() or [] if files else []) if task["number"] not in (number, options.parent)}
     warn(rules.body_refusals(text, warned=True) + rules.file_owners(files, others, landing.unlanded() if files else []))

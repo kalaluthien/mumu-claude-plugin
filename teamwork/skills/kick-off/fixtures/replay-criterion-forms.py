@@ -18,6 +18,8 @@ usage: replay-criterion-forms.py
 - `early-write`: a one-word criterion name prints the `write:` line `edit` would refuse it by
 - `fenced-path`: a `Path:` line in a fence is no path
 - `empty`: a Definition of done with no criterion and no part is `no criterion`
+- `loose`: a `[check]` or `[score]` outside a Definition of done is named, with that section or without; one in a sentence, a quote or a fence is not
+- `open-fence`: a fence never closed is named by the line that opens it
 - `one-reading`: a part named twice counts once, and a `[check]` in the summary or a fence is no criterion
 - `score-base`: a `[score]` whose base has no number is `no base measure`; digits in a command measure nothing
 - `watched-before-prints`: the paths after `watches:` end where `prints` or the clause ends
@@ -140,6 +142,17 @@ def replay(box):
 
     done = lint("")
     step("empty", "body: no criterion" in done.stdout and done.returncode == 1, done.stdout)
+
+    check = "[check] Both pages name it: `true` prints `PASS`.\n"
+    loose = [box.python(RUNNER, "lint", replay_probe.write_text(box.work, "loose.md", text)) for text in (
+        f"Name a thing.\n\n{check}", f"Name a thing.\n\n1. {check}", f"Name a thing.\n\n- [ ] {check.replace('check', 'score')}", *(f"Name a thing.\n\n{marker} {check}" for marker in ("1)", "*", "+")), GOAL.replace("Do it.", f"Do it.\n\n{check}") + criterion("python3 probe.py"))]
+    plain = [box.python(RUNNER, "lint", replay_probe.write_text(box.work, "plain.md", text)) for text in (
+        "Name a thing by a [check] here.\n", f"Name a thing.\n\n> {check}", f"Name a thing.\n\n```\n{check}```\n",
+        *(GOAL.replace("Do it.", f"Do it.\n\n{outer}\n{inner}\n{check}{inner}\n{check}{outer}") + criterion("python3 probe.py") for outer, inner in (("````", "```"), ("~~~", "```"))))]
+    step("loose", all("loose criterion: move it" in done.stdout and done.returncode == 1 for done in loose) and not any("loose" in done.stdout for done in plain), [done.stdout for done in loose + plain])
+
+    done = lint(criterion("python3 probe.py") + "```\nan example\n")
+    step("open-fence", f"line {(GOAL + criterion('x')).count(chr(10)) + 1}: unclosed fence" in done.stdout, done.stdout)
 
     two = GOAL.replace("A summary.", "A summary of a [check] and a [score].") + criterion("python3 probe.py") + "```\n9. [check] **An example**: `true` prints `PASS`.\n```\n" + "2. [score] **The probe reads well**: sample: a run; rubric: yes 2, no 0; base scores 0; covers: `probe.py`.\n" \
         + "3. [task] #7 a child\n4. [task] #7 the same child\n"

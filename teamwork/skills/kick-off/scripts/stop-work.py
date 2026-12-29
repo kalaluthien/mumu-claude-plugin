@@ -318,7 +318,7 @@ def pause(options):
     for task in board.waiters(plan.inside):
         print(f"#{task['number']} {task['title']}: waits on the paused work and keeps waiting")
     if not options.until:
-        print(f'tell the owner: 멈췄습니다: "{plan.tasks[0]['title']}". 작업물은 모두 보관했고, "재개"라고 하시면 이어서 합니다.')
+        print(f'tell the owner: 멈췄습니다: "{plan.tasks[0]["title"]}". 작업물은 모두 보관했고, "재개"라고 하시면 이어서 합니다.')
 
 
 def drop(options):
@@ -335,7 +335,8 @@ def drop(options):
     board.resolve(options.task, f"{model.INFORM}: Dropped; what was made is kept until the owner says to remove it", False)
     for task in stranded:
         print(f"#{task['number']} {task['title']}: waits on the dropped work for good: free it by `{board.freeing(task, plan.inside)}`, or stop it")
-    print(f'tell the owner: 그만두었습니다: "{plan.tasks[0]['title']}". 만들던 것은 지우지 않고 보관했습니다. 이 작업을 기다리던 일: {', '.join(task['title'] for task in stranded) or '없음'}.')
+    waited = ", ".join(task["title"] for task in stranded) or "없음"
+    print(f'tell the owner: 그만두었습니다: "{plan.tasks[0]["title"]}". 만들던 것은 지우지 않고 보관했습니다. 이 작업을 기다리던 일: {waited}.')
 
 
 def fold(options):

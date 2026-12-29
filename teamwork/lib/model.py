@@ -5,9 +5,13 @@ import dataclasses
 import datetime
 import enum
 import re
+import sys
 import typing
 
-import policy
+if sys.version_info < (3, 14):  # here, since every script loads this module before any that an older Python cannot read
+    sys.exit("run this script by its path, not by python3: it needs Python 3.14, which its first line gets by uv")
+
+import policy  # noqa: E402
 
 # the word a comment's text opens with: a question, a decision or an event, a report
 ASK, ANSWER, INFORM = "BLOCKED", "DECIDED", "REPORTED"
@@ -24,8 +28,9 @@ ITEM = re.compile(r"^(?:\d+\.|[-*])\s+(.*)$", re.M)
 # `[check] **<name>**: <details>`, after a task-list box when one marks it met
 CRITERION = re.compile(r"^(?:\[([ xX])\]\s+)?(?:\[(\w+)\]\s+)?(?:\*\*(.+?)\*\*:?\s*)?(.*)$")
 HEADING = re.compile(r"^## (.*)$")
+LOOSE = re.compile(r"^(?:(?:\d+[.)]|[-*+])\s+)?(?:\[[ xX]\]\s+)?\[(?:check|score)\]\s")
 INDENTED = re.compile(r"^\s+(?:\d+\.|[-*])\s+(?:\[[ xX]\]\s+)?\[\w+\]")
-CODE_FENCE = re.compile(r"^\s*(?:```|~~~)")
+CODE_FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
 PART = re.compile(r"^\d+\.\s+\[task\]\s+#(\d+)\s+\S", re.M)
 UNREAD_MARKER = re.compile(r"^\s*(?:\+|\d+\))\s+\S")
 # a run of n backticks closes only on a run of exactly n
@@ -70,6 +75,11 @@ def role_of(name):
 def strict_role(name):
     found = NAME_FORM.fullmatch(name or "")
     return Role(found.group(2)) if found else None
+
+
+def same_name(one, other):
+    """Whether ONE and OTHER name one session: a successor signs as it was started, `<name>-next`, and herdr lists it as `<name>` once it is renamed."""
+    return (one or "").removesuffix("-next") == (other or "").removesuffix("-next")
 
 
 def project(manager):
@@ -593,26 +603,33 @@ def plain(what, text):
     return [(f"plain {what} {text}", f"{sentence}, as Plain words says") for sentence in found]
 
 
+def fence_after(line, fence):
+    """The marker of the code fence open after LINE, given FENCE, the one open before it or None: only a marker of the same character and at least its length closes one,
+    so an example that shows a fence stays an example."""
+    found = CODE_FENCE.match(line)
+    if not found or fence and not found[1].startswith(fence):
+        return fence
+    return None if fence else found[1]
+
+
 def sections(text):
     """{role: text} of the sections the grammar names, read outside code fences, so a fenced example is no heading, item or `Path:` line."""
-    lines, fenced = [], False
+    lines, fence = [], None
     for line in (text or "").split("\n"):
-        fence = bool(CODE_FENCE.match(line))
-        lines.append("" if fenced or fence else line)
-        fenced ^= fence
+        before, fence = fence, fence_after(line, fence)
+        lines.append("" if before or fence else line)
     found = re.findall(r"^## ([^\n]+)\n(.*?)(?=^## |\Z)", "\n".join(lines), re.M | re.S)
     return {SECTIONS[heading.strip()]: body for heading, body in found if heading.strip() in SECTIONS}
 
 
 def form_defects(text):
-    """[(line number, line, defect)] of each line `sections` and ITEM would skip or misread: an unknown `## ` heading, and in Definition of done an
+    """[(line number, line, defect)] of each line `sections` and ITEM would skip or misread: an unknown `## ` heading, a criterion outside Definition of done, and in it an
     indented criterion, an item under a marker ITEM does not read, a continuation line or a malformed part; and a fence never closed."""
-    found, section, fenced, opened = [], None, False, None
+    found, section, fence, opened = [], None, None, None
     for number, line in enumerate(text.splitlines(), 1):
-        if CODE_FENCE.match(line):
-            fenced, opened = not fenced, (number, line)
-        elif fenced:
-            continue
+        before, fence = fence, fence_after(line, fence)
+        if before or fence:
+            opened = opened if before else (number, line)
         elif heading := HEADING.match(line):
             section = SECTIONS.get(heading[1].strip())
             found += [(number, line, "unknown heading")] if section is None else []
@@ -621,7 +638,9 @@ def form_defects(text):
             defect = ("indented criterion" if INDENTED.match(line) else "unread list item" if UNREAD_MARKER.match(line) else "continuation line" if re.match(r"\s+\S", line)
                       else "malformed part" if item and CRITERION.match(item[1]).group(2) == "task" and not PART.match(line) else None)
             found += [(number, line, defect)] if defect else []
-    return found + ([(*opened, "unclosed fence")] if fenced else [])
+        elif LOOSE.match(line):
+            found.append((number, line, "loose criterion"))
+    return found + ([(*opened, "unclosed fence")] if fence else [])
 
 
 def done_items(text):

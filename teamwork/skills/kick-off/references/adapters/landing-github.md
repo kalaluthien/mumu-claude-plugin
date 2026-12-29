@@ -15,3 +15,4 @@ A change is a branch merged by a GitHub pull request, for a repository whose rul
 
 - **Live checkout**: after a merge that needs a refresh, `git -C <live checkout> pull --ff-only` before `reload`.
 - **Verdict since**: run the `verdict --since` of [worker.md](../worker.md) after a rebase too, its `<n>` the pull request.
+- **CI wait**: `gh pr checks <n> --watch --interval 30 >/dev/null` in the background, then one plain `gh pr checks <n>`, since a captured `--watch` prints its table again at every interval.

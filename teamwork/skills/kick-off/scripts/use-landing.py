@@ -226,7 +226,7 @@ def queue(_options):
         if not ticket["turn"] and (clash := clashing.get(ticket["path"])) is not None:
             print(f"  conflicts with {landing.told_clash(clash) if clash else 'the base'}")
     for ticket in turns.under_way():
-        print(f"turn at {turns.name_of(ticket)}: {f'running since {shell.stamp(ticket['turn'])}' if ticket['turn'] else 'waiting'}{', alone' if ticket['alone'] else ''}, "
+        print(f"turn at {turns.name_of(ticket)}: {'running since ' + shell.stamp(ticket['turn']) if ticket['turn'] else 'waiting'}{', alone' if ticket['alone'] else ''}, "
               f"asked {ticket['at']}: {ticket['command']}")
 
 
