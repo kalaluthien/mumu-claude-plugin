@@ -239,7 +239,7 @@ TASK_KEYS = {"created": "createdAt", "updated": "updatedAt", "closed": "closedAt
 
 @dataclasses.dataclass(frozen=True)
 class Task:
-    """A `task.json`; `state` is `open`, `completed` or `stopped`."""
+    """A `task.json`; `state` is `open`, `completed` or `stopped`, `fields` what a newer version wrote and this one does not know."""
     title: str
     labels: typing.List[str]
     state: str
@@ -247,13 +247,15 @@ class Task:
     created: str
     updated: str
     closed: typing.Optional[str]
+    fields: dict
 
     @classmethod
     def load(cls, stored):
-        return cls(**{key: stored[TASK_KEYS.get(key, key)] for key in cls.__dataclass_fields__})
+        own = {key: TASK_KEYS.get(key, key) for key in cls.__dataclass_fields__ if key != "fields"}
+        return cls(**{key: stored[name] for key, name in own.items()}, fields={name: value for name, value in stored.items() if name not in own.values()})
 
     def dump(self):
-        return {TASK_KEYS.get(key, key): value for key, value in dataclasses.asdict(self).items()}
+        return {**{TASK_KEYS.get(key, key): value for key, value in dataclasses.asdict(self).items() if key != "fields"}, **self.fields}
 
 
 @dataclasses.dataclass(frozen=True)

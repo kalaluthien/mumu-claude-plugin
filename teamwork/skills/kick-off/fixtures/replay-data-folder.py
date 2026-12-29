@@ -23,6 +23,7 @@ import sys
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[2] / "lib"))
+import compatibility  # noqa: E402
 import replay_probe  # noqa: E402
 import store  # noqa: E402
 
@@ -196,7 +197,7 @@ def case_older(work):
             before = sorted(root.rglob("*")), sandbox.git("--git-dir", root, "for-each-ref")
             for script, *argv in ((BOARD, "status"), (BOARD, "file", "--title", "Probe the store", "--body", sandbox.work / "body.md"), (LANDING, "read", "1")):
                 done = use(sandbox, script, *argv, cwd=place, check=False)
-                expect(done.returncode and f"with teamwork {store.MOVES}" in done.stderr and "nothing changed" in done.stderr, kind, bare, argv, "answered", done.returncode, done.stdout, done.stderr)
+                expect(done.returncode and f"with teamwork {compatibility.MOVER}" in done.stderr and "nothing changed" in done.stderr, kind, bare, argv, "answered", done.returncode, done.stdout, done.stderr)
             expect((sorted(root.rglob("*")), sandbox.git("--git-dir", root, "for-each-ref")) == before, kind, bare, "changed")
 
 

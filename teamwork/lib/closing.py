@@ -15,6 +15,7 @@ import shutil
 import stat
 import time
 
+import compatibility
 import landing
 import model
 import policy
@@ -487,7 +488,7 @@ def remove(names, used=()):
             path = pathlib.Path(tree["worktree"])
             try:
                 counted = None if (why := reason_to_stay(tree, name, used, is_landed)) else held.take_tree(path)
-            except (OSError, LookupError, shell.NoAnswer) as e:
+            except (OSError, LookupError, compatibility.OtherVersion, shell.NoAnswer) as e:
                 why = f"it could not be put away, {e}; the close {name} asked for itself may be taking it: run this again once {shell.common_folder() / store.NAME / 'close-session' / 'closed.log'} says what it removed"
             if why:
                 stays.append(f"worktree {path} kept, {why}")
@@ -497,7 +498,7 @@ def remove(names, used=()):
         for branch in owned[name]:
             try:
                 went, why = put_branch(held, branch, is_landed, root)
-            except (OSError, LookupError, shell.NoAnswer) as e:  # what is held must still be named, with the way back
+            except (OSError, LookupError, compatibility.OtherVersion, shell.NoAnswer) as e:  # what is held must still be named, with the way back
                 held.stopped = held.stopped or branch in held.record["branches"]
                 went, why = [], [f"branch {branch} not put away whole, {e}"]
             done, stays = done + went, stays + why

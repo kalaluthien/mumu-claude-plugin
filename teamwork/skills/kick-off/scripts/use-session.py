@@ -46,6 +46,7 @@ PLUGIN = HERE.parents[2]
 sys.path.insert(0, str(PLUGIN / "lib"))
 import agent  # noqa: E402
 import board  # noqa: E402
+import compatibility  # noqa: E402
 import landing  # noqa: E402
 import model  # noqa: E402
 import policy  # noqa: E402
@@ -464,7 +465,7 @@ def close(options):
     try:
         held = [task for task in board.tasks("open") or [] if rules.holds(task, name)]
         done_here = root is not None and model.role_of(name) == model.Role.WORKER and not held  # one still holding a task comes back to its worktree
-    except LookupError as e:
+    except (LookupError, compatibility.OtherVersion) as e:
         # an unread board may hold a question the worker waits on; outside a repository there is none to read
         if not options.force and (why := shell.broken_repository() or (e if root else None)):
             sys.exit(f"use-session.py: the board cannot be read, so what {name} holds is unknown: {why}; nothing closed. Mend the board, or pass --force.")

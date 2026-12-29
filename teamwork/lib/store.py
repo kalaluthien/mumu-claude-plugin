@@ -5,16 +5,19 @@ import fcntl
 import functools
 import json
 import os
+import pathlib
 import random
 import shutil
+import sys
+import tempfile
 import threading
 
+import compatibility
 import model
 import shell
 
 NAME, GIT = shell.STORE
 BOARD, CHANGES = model.REF, "refs/teamwork-changes"
-MOVES = "0.45.275"  # a version that still moves the records of one before 0.45.208
 TRIES = 100  # 40 writers racing gc on one task needed at most 34 in the probes
 WRITER = {"GIT_AUTHOR_EMAIL": "teamwork@localhost", "GIT_COMMITTER_NAME": "teamwork", "GIT_COMMITTER_EMAIL": "teamwork@localhost"}
 
@@ -40,17 +43,11 @@ def home():
         return None
     shell.refuse_store(common)
     if not (common / NAME / GIT).is_dir():
-        refuse_older(common)
+        unheld(common)
     return common / NAME
 
 
-@functools.cache
-def refuse_older(common):
-    """A LookupError where the repository at COMMON still holds what an older teamwork wrote, since an empty board beside it would look like lost work."""
-    changes = (common.parent / ".teamwork" if common.name == ".git" else common / NAME) / "changes"
-    if changes.is_dir() or git(common, "for-each-ref", "--count=1", BOARD).stdout:
-        raise LookupError(f"an older teamwork keeps this repository's records in {BOARD} and {changes}; run `use-board.py status` once with teamwork {MOVES}, "
-                          f"tag teamwork-v{MOVES}, which moves them into {common / NAME}, then this again; nothing changed")
+unheld = functools.cache(compatibility.refuse_older)  # asked once a process, as each later look at the folder starts no git
 
 
 def data_folder(name):
@@ -98,6 +95,20 @@ def create(folder):
             raise
 
 
+@functools.cache
+def look_over(folder):
+    """Refuses a store with a ref in a later format before a process's first read, since a call may write one ref and then read the other; only then, since a merge it
+    already pushed must still be recorded when a later version moves the board meanwhile."""
+    for ref in (BOARD, CHANGES):
+        compatibility.format_of(ref, mark(folder, ref))
+
+
+def mark(folder, ref):
+    """The text of the format file of REF in the git folder FOLDER; None where it has none."""
+    shown = git(folder, "cat-file", "blob", f"{ref}:{compatibility.MARK}", check=False)
+    return None if shown.returncode else shown.stdout.decode(errors=compatibility.codec(compatibility.MARK))
+
+
 # --- one ref of the store
 
 
@@ -107,7 +118,7 @@ class Ref:
     author = None
 
     def __init__(self, name):
-        self.name, self.folder, self.tip, self.files, self.memo = name, None, None, {}, {}
+        self.name, self.folder, self.tip, self.files, self.memo, self.move = name, None, None, {}, {}, {}
         self.loaded()
 
     def loaded(self):
@@ -150,10 +161,14 @@ class Ref:
         if (found := home()) is None:
             raise LookupError("teamwork keeps its data in a git repository: run this inside a project's checkout")
         self.folder = found / GIT
-        tip = self.newest() if self.folder.is_dir() else ""  # with no store, as in a repository teamwork never wrote, there is nothing to read
+        if found := self.folder.is_dir():
+            look_over(self.folder)
+        tip = self.newest() if found else ""  # with no store, as in a repository teamwork never wrote, there is nothing to read
         if tip == self.tip:
             return
-        self.tip, self.files, self.memo = tip, contents(self.folder, tip) if tip else {}, {}
+        held = contents(self.folder, tip) if tip else {}
+        files, older = compatibility.opened(self.name, held)
+        self.tip, self.files, self.memo, self.move = tip, files, {}, compatibility.moved(held, files) if older else {}
         self.loaded()
 
     def newest(self):
@@ -165,21 +180,30 @@ class Ref:
                 return ""
         raise LookupError(f"{self.folder} is damaged, git cannot read {self.name}: {asked.stderr.decode(errors='replace').strip() or 'its commit is missing'}")
 
-    def commit(self, staged, message):
-        """A commit on the read tip with STAGED over its tree, built in an index of its own, since several writers may build at once."""
+    def commit(self, staged, message, tip):
+        """A commit on TIP with STAGED, {path: its text, None to remove it}, over its tree, built in an index of its own, since several writers may build at once."""
         index = self.folder / f"index-{os.getpid()}-{threading.get_ident()}"
         env = {"GIT_INDEX_FILE": str(index), **WRITER, "GIT_AUTHOR_NAME": self.author or NAME}
         try:
-            self.git("read-tree", *([self.tip] if self.tip else ["--empty"]), env=env)
-            listing = "".join(f"100644 {self.git('hash-object', '-w', '--stdin', data=text.encode()).stdout.decode().strip()}\t{path}\n" for path, text in staged.items())
-            self.git("update-index", "--index-info", data=listing.encode(), env=env)
+            self.git("read-tree", *([tip] if tip else ["--empty"]), env=env)
+            gone = "".join(f"0 {'0' * len(tip)}\t{path}\n" for path, text in staged.items() if text is None)  # first, since a new file may take a removed one's name for its folder
+            self.git("update-index", "--index-info", data=(gone + self.hashed({path: text for path, text in staged.items() if text is not None})).encode(), env=env)
             tree = self.git("write-tree", env=env).stdout.decode().strip()
-            return self.git("commit-tree", tree, *(["-p", self.tip] if self.tip else []), "-m", message, env=env).stdout.decode().strip()
+            return self.git("commit-tree", tree, *(["-p", tip] if tip else []), "-m", message, env=env).stdout.decode().strip()
         finally:
             index.unlink(missing_ok=True)
 
+    def hashed(self, files):
+        """The index lines of FILES, {path: text}, each kept as a blob, all by one git call, since a move may change thousands."""
+        with tempfile.TemporaryDirectory() as folder:
+            places = [pathlib.Path(folder, str(n)) for n in range(len(files))]
+            for place, (path, text) in zip(places, files.items()):
+                place.write_bytes(text.encode(errors=compatibility.codec(path)))
+            blobs = self.git("hash-object", "-w", "--no-filters", "--stdin-paths", data="".join(f"{place}\n" for place in places).encode()).stdout.decode().split()
+        return "".join(f"100644 {blob}\t{path}\n" for blob, path in zip(blobs, files, strict=True))
+
     def keep(self, change):
-        """Runs CHANGE on the newest files and swaps its commit in, again from the newer files on any git failure, since a lost race and gc both surface as one."""
+        """Runs CHANGE on the newest files and swaps its commit in, on one of the move where they were in an older format, again from the newer files on any git failure, since a lost race and gc both surface as one."""
         failure = None
         for _ in range(TRIES):
             self.refresh()
@@ -195,7 +219,11 @@ class Ref:
             try:
                 if not self.folder.is_dir():
                     create(self.folder.parent)
-                self.git("update-ref", "--create-reflog", "-m", message, self.name, self.commit(staged, message), self.tip or "")
+                back = self.move and compatibility.way_back(self.folder, self.name, self.tip)
+                base = self.commit(self.move, f"move to the newest format\n\n{back}", self.tip) if self.move else self.tip
+                self.git("update-ref", "--create-reflog", "-m", message, self.name, self.commit(staged, message, base), self.tip or "")
+                if self.move:
+                    print(back, file=sys.stderr)
                 self.git("gc", "--auto", "--quiet", check=False)  # nothing else ever packs this repository
                 return result
             except GitFailed as e:
@@ -212,7 +240,7 @@ def contents(folder, commit):
     for _, path in entries:
         end = output.index(b"\n", at)
         size = int(output[at:end].split()[2])
-        files[path], at = output[end + 1:end + 1 + size].decode(), end + 2 + size
+        files[path], at = output[end + 1:end + 1 + size].decode(errors=compatibility.codec(path)), end + 2 + size
     return files
 
 

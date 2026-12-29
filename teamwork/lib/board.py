@@ -12,6 +12,7 @@ import re
 import urllib.parse
 
 import agent
+import compatibility
 import landing
 import model
 import rules
@@ -42,24 +43,22 @@ def body_sha(text):
     return hashlib.sha256(text.replace("\r\n", "\n").encode()).hexdigest()[:12]
 
 
-# --- links: `git+file://<git common dir>/teamwork/store.git/refs/teamwork-blackboard/<scope>/<n>`, percent-encoded, then `#comment-<k>`; one an older
-# teamwork wrote names the git common dir alone
+# --- links: `git+file://<git common dir>/teamwork/store.git/refs/teamwork-blackboard/<scope>/<n>`, percent-encoded, then `#comment-<k>`
 
 
 RECORD_URL = re.compile(rf"{re.escape(model.SCHEME)}://([!-~]*?)/{REF}/(?:[\w.%-]+/)*(\d+)#comment-(\d+)", re.A)
 
 
 def missing_records(text):
-    """Each record url in TEXT whose board, on this machine, holds no such record; a board that cannot be read counts as holding it."""
+    """Each record url in TEXT whose board, on this machine, holds no such record; a board that cannot be read, or is in another format, counts as holding it."""
     found, held = [], {}
     for named in RECORD_URL.finditer(text):
-        folder = pathlib.Path(urllib.parse.unquote(named[1]))
-        folder = folder if folder.name == store.GIT else folder / store.NAME / store.GIT
+        folder = pathlib.Path(compatibility.repository(urllib.parse.unquote(named[1]))) / store.NAME / store.GIT
         if "\0" in str(folder):  # no path holds one
             continue
         if folder not in held:
             listed = store.git(folder, "ls-tree", "-r", "--name-only", REF, check=False)
-            held[folder] = None if listed.returncode else set(re.findall(r"(\d+)/comments/0*(\d+)\.json$", listed.stdout.decode(errors="replace"), re.M))
+            held[folder] = None if listed.returncode or not compatibility.newest(store.mark(folder, REF)) else set(re.findall(r"(\d+)/comments/0*(\d+)\.json$", listed.stdout.decode(errors="replace"), re.M))
         if held[folder] is not None and (named[2], named[3]) not in held[folder]:
             found.append(named[0])
     return found
@@ -82,7 +81,7 @@ def url(scope, number, comment=None):
 def home_of(text):
     """The checkout whose board or changes, on this machine, the url TEXT names; None for a url of this repository or any other text."""
     here, found, _ = urllib.parse.unquote(urllib.parse.urlsplit(text).path).partition(f"/{store.CHANGES if f'/{store.CHANGES}/' in text else REF}/") if text.startswith(f"{model.SCHEME}://") and text.isprintable() else ("", "", "")
-    folder = pathlib.Path(here.removesuffix(f"/{store.NAME}/{store.GIT}"))
+    folder = pathlib.Path(compatibility.repository(here))
     return str(folder.parent) if found and folder.name == ".git" and folder.is_dir() and str(folder) != common() else None
 
 
@@ -103,7 +102,7 @@ def task_ref(text):
         raise ForeignRef(f"is a change, not a task: read it by `use-landing.py read {change[1]}" + (f" {shell.FLAG} {home}`" if (home := home_of(text)) else "`"))
     if parts.scheme != model.SCHEME or not found_ref:
         raise ForeignRef(f"belongs to {parts.netloc or parts.scheme}, not to this board, which is {mine}")
-    if here not in (mine, f"{mine}/{store.NAME}/{store.GIT}"):
+    if compatibility.repository(here) != mine:
         raise ForeignRef(f"belongs to the board of {here}, not to this board, which is {mine}" + (f"; name it by `{shell.FLAG} {home}`" if (home := home_of(text)) else ""))
     task, comment = model.TASK.fullmatch(tail), re.fullmatch(r"comment-(\d+)", parts.fragment) if parts.fragment else None
     if not task or parts.query or (parts.fragment and not comment):

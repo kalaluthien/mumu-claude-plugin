@@ -17,6 +17,7 @@ import time
 import urllib.parse
 
 import agent
+import compatibility
 import model
 import policy
 import rules
@@ -80,7 +81,7 @@ def read(number):
         entry = json.loads(LEDGER.read(path))
         if not isinstance(entry["title"], str) or entry["number"] != number:
             raise ValueError("wrong title or number")
-        return {"verdicts": [], **entry}  # a record older than 2026-12-02 kept no verdicts
+        return compatibility.change_record(entry)
     except Exception as e:  # whatever a hand-edited record raises, the cause to name is that record
         raise LookupError(f"cannot read {store.CHANGES}:{path}: {e!r}") from e
 
@@ -132,10 +133,8 @@ def url(entry):
 def number_of(text):
     """The change number TEXT names, given alone or by this repository's url of it, an older teamwork's included; ValueError for any other text."""
     common = shell.common_folder()
-    for place, ending in ((f"{model.SCHEME}://{urllib.parse.quote(str(common / store.NAME / store.GIT))}/{store.CHANGES}/", ""),
-                          (f"file://{common.parent / '.teamwork' if common.name == '.git' else common / store.NAME}/changes/", ".json")) if common else ():
-        if text.startswith(place) and text.endswith(ending):
-            text = text.removeprefix(place).removesuffix(ending)
+    if common:
+        text = compatibility.older_change(common, text) or text.removeprefix(f"{model.SCHEME}://{urllib.parse.quote(str(common / store.NAME / store.GIT))}/{store.CHANGES}/")
     if not re.fullmatch(r"[0-9]{1,18}", text):
         raise ValueError("is no change's number, nor its url in this repository")
     return int(text)
