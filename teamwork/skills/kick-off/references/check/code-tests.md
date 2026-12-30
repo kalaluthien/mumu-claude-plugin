@@ -32,3 +32,4 @@ Write a test so that its pass and fail mean what they say.
 ## Races
 
 - Run a new case four at once before you call it clean. On a timeout run base and head back to back, three times; show a race mended by some 15 runs without the mend and 15 with.
+- Where a case fails only under load, run it with more callers of the file it shares, and print what it last set beside what that file holds, before you blame the clock.

@@ -3,6 +3,7 @@ A call the fake herdr refuses fails the verdict. A runner that imports this wait
 import atexit
 import concurrent.futures
 import contextlib
+import fcntl
 import functools
 import json
 import os
@@ -250,7 +251,9 @@ class Sandbox:
         """The fake herdr's state set to AGENTS, each with a tab labelled by its name; new panes are numbered after N."""
         agents = list(agents)
         tabs = [{"tab_id": listed["tab_id"], "workspace_id": listed["workspace_id"], "label": listed.get("name") or ""} for listed in agents]
-        self.state.write_text(json.dumps({"n": n, "agents": agents, "tabs": tabs}))
+        with open(self.state.with_suffix(".lock"), "w") as lock:  # the one each call of the fake holds
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.state.write_text(json.dumps({"n": n, "agents": agents, "tabs": tabs}))
         return agents
 
     def herdr_state(self):

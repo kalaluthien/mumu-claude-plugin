@@ -4,7 +4,7 @@
 # ///
 """Run the heartbeat and the SessionStart hook on a sandbox team, first while `herdr` or `git` fails, and print `ok` or `fail` per case, then `PASS` or `FAIL`.
 
-usage: replay-heartbeat-failures.py [--case <group>]   (a group: host, start-role, manager-gone, sub-folder, session-killed)
+usage: replay-heartbeat-failures.py [--case <group>]   (a group: host, start-role, manager-gone, stand-in, sub-folder, session-killed)
 
 - `host-fail`: a herdr that fails for several polls is asked once a period, and no line shown before comes again
 - `one-fail`: single failed lists bring no line again
@@ -13,6 +13,7 @@ usage: replay-heartbeat-failures.py [--case <group>]   (a group: host, start-rol
 - `no-repository`: a heartbeat outside a repository prints nothing
 - `start-role`: SessionStart prints the role line whatever the gap read does
 - `manager-gone`: a worker hears once each time no manager lives in its workspace
+- `stand-in`: the fake herdr keeps the agents a case sets while other calls of it run, which under load undid them and failed `manager-gone`, and keeps what each of several calls at once changes
 - `sub-folder question`: a root's manager and a sub-folder's manager each get only the lines that are theirs
 - `folder rebalance`: a sub-folder's manager gets a `rebalance` line that names its own tasks alone, and the root's manager none on a worker of that team
 - `session-killed`, `session-unsignalled`: a heartbeat ends with its killed `claude`, and polls on beside a living one it may not signal"""
@@ -179,6 +180,25 @@ def manager_gone(work, cases):
                    f" the worker's: {mine.text()!r}")
 
 
+def stand_in(work, cases):
+    sandbox, undone = replay_probe.Sandbox(work, []), 0
+    for _ in range(100):  # at 40, the old fake undid 3
+        sandbox.herdr([MANAGER, WORKER])
+        calls = [subprocess.Popen([replay_probe.FAKE_HERDR / "herdr", "agent", "list"], env=sandbox.environment, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) for _ in range(6)]
+        while all(call.poll() is None for call in calls):
+            time.sleep(0.001)
+        sandbox.herdr([WORKER])
+        failed = [call.wait() for call in calls]
+        undone += any(failed) or [agent["name"] for agent in sandbox.herdr_state()["agents"]] != ["r-worker"]
+    sandbox.herdr([])
+    for _ in range(30):
+        calls = [subprocess.Popen([replay_probe.FAKE_HERDR / "herdr", "tab", "create", "--workspace", "w1"], env=sandbox.environment, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) for _ in range(6)]
+        for call in calls:
+            call.wait()
+    made = len(sandbox.herdr_state()["tabs"])
+    cases.step("stand-in", not undone and made == 180, f"{undone} of 100 times a call failed or undid what was set, and {made} of 180 tabs made at once stayed")
+
+
 def sub_folder(work, cases):
     team = Team(work)
     sandbox, body = team.sandbox, team.body
@@ -277,7 +297,7 @@ def session_killed(work, cases):
         cases.step("session-unsignalled", lists() - began >= 3, f"{lists() - began} lists in 3 polls")
 
 
-GROUPS = {"host": host, "start-role": start_role, "manager-gone": manager_gone,
+GROUPS = {"host": host, "start-role": start_role, "manager-gone": manager_gone, "stand-in": stand_in,
           "sub-folder": sub_folder, "session-killed": session_killed}
 
 

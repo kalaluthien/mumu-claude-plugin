@@ -101,6 +101,7 @@ failed = [name for name in ("sick", "own") if broken(name) and (not sys.argv[3:]
 print("note skipped.py: skip: a case that may not run here")  # as the real check prints, passing or not
 if pathlib.Path("flaky.txt").exists() and not sys.argv[3:]:
     print("fixture flaky.py: exit 1, FAIL")
+    print("    fail busy: seen at times")
     if "step" in pathlib.Path("flaky.txt").read_text():
         print("fixture flaky.py step: exit 1, FAIL")
     failed.append("crash")
@@ -115,6 +116,8 @@ for name in failed:
         continue
     print("fixture " + name + ".py: exit 1, FAIL")
     print("    fail first: seen")
+    if sys.argv[3:]:
+        print("    fail again: seen")
     if name == "sick":
         print("    option tool.py: read 1 gave exit 2")
     if name == "sick" and pathlib.Path("more.txt").exists():
@@ -513,6 +516,7 @@ def checked_behind(team, cases):
     ends([team.merge(last)])  # refused by the same fault, whose landings `queue` still names
     answer.write_text("behind")
     shown = team.use("queue")
+    kept = json.loads((team.repository / ".git" / "teamwork" / "landing-faults" / "faults.json").read_text())["runners"]["sick.py"]
     session = team.mend(mend, "sick.py")
     mended = ends([team.merge(mend)])[0]
     session.kill()
@@ -543,9 +547,10 @@ def checked_behind(team, cases):
         "the log names both": logged == [int(one), int(two)],
         "a second call ends at once": second[1] == 0 and "another call checks" in second[0],
         "it gives way": stopped == 1 and [code for _, code in gave] == [0, 0] and covered[::2] == (3, 2) and "covers all" in gave[1][0] and marked.count(True) == 1,
-        "a fault that shows at times is none": retried[1] == 0 and "flaky.py failed once and passed" in retried[0] and once[:2] == alone[:2] and (bool(once[2]), alone[2]) == (True, 0),  # one run again in the log
+        "a fault that shows at times is none": retried[1] == 0 and "flaky.py failed once and passed" in retried[0] and "fail busy: seen at times" in retried[0] and once[:2] == alone[:2] and (bool(once[2]), alone[2]) == (True, 0),  # one run again in the log
         "a fault names where it may come from": fault[1] == 1 and "main fails sick.py" in fault[0] and f"change {sick}, {after}" in fault[0]
-        and f"the base fails sick.py, as the check behind change {sick}, {after} found" in shown and "flaky" not in shown,
+        and f"the base fails sick.py, as the check behind change {sick}, {after} found" in shown and "flaky" not in shown and kept["said"].startswith("fixture sick.py: exit 1") and "fail again: seen" in kept["said"] and kept["said"] in fault[0]
+        and "flaky.py failed once and passed" in fault[0] and "fail busy: seen at times" in fault[0],
         "the mend ends it": mended[1] == 0 and clean[1] == 0 and "the base fails sick.py" not in told_loose,
         "a turn holds none": inside[1] == 2 and "takes the machine's turn itself" in inside[0],
         "it gives way to another repository": other[1] == 0 and (team.work / "other").exists() and again == before + 3,  # the one stopped, the one after it, and its second try of flaky.py

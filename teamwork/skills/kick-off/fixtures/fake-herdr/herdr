@@ -13,7 +13,7 @@ one with `then`, such as [2, <state>], becomes that state after the second `agen
 Claude Code does.
 It answers only the calls of CALLS, the ones the plugin makes, with their options; any other is refused as herdr refuses one, exit 1, and appended to
 the file TEAMWORK_FAKE_HERDR_REFUSED names, so a runner fails on a call the real herdr may not take."""
-import json, os, pathlib, sys
+import fcntl, json, os, pathlib, sys
 
 # (verb, noun) -> (the positional words it takes, or a minimum as a negative count, and each option with how many values it takes)
 CALLS = {("agent", "list"): (0, {}), ("agent", "read"): (1, {"--source": 1, "--ansi": 0}),
@@ -48,6 +48,8 @@ def known(argv):
 
 
 state_path = pathlib.Path(os.environ["TEAMWORK_FAKE_HERDR_STATE"])
+lock = open(state_path.with_suffix(".lock"), "w")  # held to the end, since a call that wrote back what it read before a runner set the state would undo that
+fcntl.flock(lock, fcntl.LOCK_EX)
 state = json.loads(state_path.read_text())
 argv = sys.argv[1:]
 with open(os.environ.get("TEAMWORK_FAKE_HERDR_LOG", os.devnull), "a") as log:

@@ -726,6 +726,16 @@ def failures(out):
     return runners, [line for line in loose if line.strip() and not re.match(r"(?:ok|PASS|FAIL)\b|note ", line)]
 
 
+def fault_lines(out):
+    """{each runner the check's output OUT names as failed: what it said, as OUT holds it}, since a fault that shows only at times cannot be seen by running it again."""
+    said, runner = {}, None
+    for line in out.splitlines():
+        runner = found[1] if (found := FAILED.match(line)) else runner if line[:1].isspace() else None
+        if runner:
+            said.setdefault(runner, []).append(line.strip())
+    return {runner: "\n  ".join(lines) for runner, lines in said.items()}
+
+
 def mend(number, runners, writer, held):
     """Names the open change NUMBER the mend of RUNNERS, which a refused merge found failing on the base or, for one that fails only at times, that NUMBER edits, in another change, when WRITER, who holds the tasks HELD, may merge it: every other merge then holds until it lands,
     is abandoned or `hold_over` says why not. Naming it again adds RUNNERS and starts no new time."""
@@ -1006,14 +1016,17 @@ def checked_behind(name, before, at, changes, machine):
     if done.returncode:
         runners, loose = failures(done.stdout)
         again = run_hook(None, at, at, machine, *runners, started=yielding, all_failed=not loose) if runners else None
-        found = {runner: {} for runner in (failures(again.stdout)[0] or runners if again.returncode else ())} if again else {}
+        lines = fault_lines(done.stdout) | (fault_lines(again.stdout) if again else {})
+        found = {runner: {"said": lines[runner]} for runner in (failures(again.stdout)[0] or runners if again.returncode else ())} if again else {}
         if loose or not runners:  # what no runner names is the check's own, by its name
             found[CHECK_HOOK] = {"said": "; ".join(loose[:3]) or (done.stderr.strip().splitlines() or [f"exit {done.returncode}"])[-1]}
+        once = [runner for runner in runners if runner not in found]
+        words = f"{', '.join(once)} failed once and passed when tried again, so it fails only at times:" + "".join(f"\n  {lines[runner]}" for runner in once) if once else ""
         if found:
             keep_faults(lambda kept: {**kept, "runners": {**kept["runners"], **{runner: {"base": at, "landed": changes, "at": shell.stamp(), **more} for runner, more in found.items()}}})
-            raise LookupError(f"{name} fails {', '.join(found)} at {at[:9]}" + "".join(f": {more['said']}" for more in found.values() if more) + f"\nIt comes from {whose}, all landed since the last whole check that passed. "
-                              f"Tell your manager; whoever mends it files the mend and names it by `use-landing.py mend <change> {shlex.join(found)}`, and it lands first.")
-        words = f"; {', '.join(runners)} failed once and passed when tried again, so it fails only at times"
+            raise LookupError(f"{name} fails {', '.join(found)} at {at[:9]}" + "".join(f"\n  {more['said']}" for more in found.values()) + f"\nIt comes from {whose}, all landed since the last whole check that passed. "
+                              f"Tell your manager; whoever mends it files the mend and names it by `use-landing.py mend <change> {shlex.join(found)}`, and it lands first." + (f"\n{words}" if words else ""))
+        words = f"; {words}"
     keep_checked(name, at)
     passes()
     return f"{name} passes its whole check at {at[:9]}, with {whose}{words}"
