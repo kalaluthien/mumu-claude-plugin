@@ -10,18 +10,20 @@ usage: replay-own-time.py [--case <name>]
   a look that comes late counts little, and the words give each figure (`late-look`)
 - `hangs`: a run that sleeps, polls or computes for ever is ended with all it started, by a message that gives its own time (`sleeps`, `polls`, `computes`), and so is one that waits for a child of its own that stands suspended (`stopped-child`);
   one suspended past its limit, a child of its own ended and not reaped, ends by itself (`suspended`)
-- `waits`: a run whose wait for a place outlasts its limit ends by itself once let in, as a fixture's run and command, a criterion's check and a turn's command (`fixture`, `command`, `criterion`, `turn`), and one that hangs after its wait for a turn is ended (`hung-after`)
+- `waits`: a run whose wait for a place outlasts its limit ends by itself once let in, as a fixture's run and command, a criterion's check and a turn's command (`fixture`, `command`, `criterion`, `turn`), and as a command given no environment (`command bare`), and one that hangs after its wait for a turn is ended (`hung-after`)
 - `callers`: a run suspended past its limit ends by itself as a criterion's check, a fixture's run, command and monitor, a turn's command, a merge's check and the check behind (`criterion`, `fixture`, `command`, `monitor line`, `monitor end`, `turn`, `merge`, `behind`);
   the next in line, at the resource or alone on the machine, does not pass its turn meanwhile (`not-passed`), and one that hangs is ended by words that give its time (`<name> hung`);
   the turns log keeps the own time of a command shorter than the marks (`logged`), a machine that slept ends no turn (`slept`), and the command of a frozen turn that the next passed is ended once its keeper goes on (`frozen`)"""
 import concurrent.futures
 import functools
 import json
+import os
 import pathlib
 import shlex
 import subprocess
 import sys
 import time
+import unittest.mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "lib"))
@@ -146,6 +148,13 @@ with contextlib.ExitStack() as all:
     ended = said.pop("hung-after")
     for name, each in said.items():
         cases.step(name, "let in" in each and "waits for one of" in each and "its own" not in each, each)
+    # a command given no environment waits in a line that this process's own names
+    turn = lambda text: [sys.executable, "-c", f"import turns; turns.run('bench', ['sh', '-c', {text!r}], False)"]
+    with unittest.mock.patch.dict(os.environ, {**sandbox.environment, "PYTHONPATH": str(ROOT / "lib")}, clear=True), \
+         subprocess.Popen(turn(f"echo in; sleep {2 * LIMIT}"), cwd=sandbox.repository, stdout=subprocess.PIPE, text=True) as holder:
+        holder.stdout.readline()
+        bare = replay_probe.sh(*turn("echo let in"), cwd=sandbox.repository, environment=None, timeout=LIMIT)
+    cases.step("command bare", "let in" in bare.stdout and "waits for bench" in bare.stderr, bare)
     cases.step("hung-after", "ended True" in ended and f"{LIMIT} seconds of its own time" in ended, ended)
 
 

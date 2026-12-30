@@ -151,7 +151,9 @@ that skips CLAUDE_CONFIG_DIR finds nothing, no system or global git config but a
 
 
 def line_waits(environment, folder):
-    """Whether a process of the ids it is given waits in a line for a turn or a place, as a run in FOLDER with ENVIRONMENT finds the lines."""
+    """Whether a process of the ids it is given waits in a line for a turn or a place, as a run in FOLDER with ENVIRONMENT, None for this process's own, finds the lines."""
+    environment = os.environ if environment is None else environment
+
     @functools.lru_cache
     def lines():
         common = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=folder, env=environment, capture_output=True, text=True).stdout.strip()
