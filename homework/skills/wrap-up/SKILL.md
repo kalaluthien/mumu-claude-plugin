@@ -35,5 +35,5 @@ Copy these steps into the todo list, a step not done staying as `skip: <reason>`
    | you can finish and check it now | done: change it on a branch in a worktree of its own and land it as the project's rules say, leaving no branch, worktree or stash behind |
    | any other | register it |
 
-   Register where the project's files say its open work is kept, never as a GitHub issue or comment; where they name no such place, as a patch `<data>/patches/<today>-<topic>.patch` that `git apply --check` accepts.
+   Register where the project's files say its open work is kept, never as a GitHub issue or comment; where they name no such place, as a patch `<data>/patches/<today>-<area>-<topic>.patch` that `git apply --check` accepts, or `.md` with no diff to give, `<area>` the plugin, project or repository it changes. A similar file of the same date and area takes it in instead, so one file remains.
 6. **Report** one line per finding: its end, the text, the place and its evidence, then each guess; with none, say nothing.
