@@ -5,6 +5,7 @@ Write a test so that its pass and fail mean what they say.
 ## Cases
 
 - **Vary the kind**: fuzz with a fixed seed over kinds of input, not values alone: a moved file, CRLF, a missing key, an edit that leaves nothing else changed, a mark in free text that means nothing there. Print how many runs reached the case you fuzz for.
+- **Every state it reads**: before you write code that reads a stored record, list each state its schema and the verbs that write it allow, such as a task held, let go, stopped or reopened and a change open, landed or abandoned; give each a case, or name it as left out.
 - **Either order**: a case for either order of each state another program can change, and for an item that leaves, changes and comes back between two reads; where such signs may disagree, take every order of single acts up to a length.
 - **Stop between writes**: end a step of several writes before and after each one, then call it again or undo it, and compare; a script that calls the library below another command has a case for each guard that command has.
 - **Own subject**: a live scenario makes and removes what it works on; to show that a run needs no shared folder, hide it from that one process, never move it.
@@ -19,6 +20,8 @@ Write a test so that its pass and fail mean what they say.
 
 - **True to a record**: a stand-in has the keys of one real record and names no production address.
 - **Never by a clock**: it blocks on a pipe the test holds, since a sleep that ends by itself lets broken code pass, and its wait helper fails on a time-out; take a lock's hold time from the real one at a busy hour; show that a call does not wait by the calls it got, never by a time limit.
+- **Ages far from the bound**: a date or age a case hands a real process sits minutes from the bound it tests, since a busy machine may take over a minute to start that process; the bound itself is tried by a call that is given `now`.
+- **Ends by itself**: a process a case starts in a session of its own stops after a count that lasts minutes, not hours, since a runner killed by `SIGKILL` ends nothing it started.
 
 ## Mutants
 

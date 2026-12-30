@@ -26,7 +26,7 @@ usage: use-session.py history <hand-off> [--grep <regex>] [--last <n>]
 `close` waits while the session works, exits it once its prompt box reads empty, answers the dialogs that raises, closes its tab and drops its name from each open task's holders. `close` refuses while a task it holds has an open question or the board cannot be read, unless `--force`.
 `close` of itself runs detached and logs to `.git/teamwork/close-session/closed.log`. `close --remove-worktree` then runs `use-landing.py remove <name>`, as does a `close` of a worker that held no open task.
 `restore` prints a line per session of the team, whether it is back or missing, with the act that brings it back. `restore --all` does those acts, managers first, each manager by the rule of `start`, and `restore <name>` one, always resuming it, also restarting an idle session herdr resumed without its role's options; a second call changes nothing. For each worker brought back to a task it held, `restore` prints what to tell the owner.
-`hours` prints what share of the last <n> hours, 4 by default, each live worker worked itself, waited while its judge, check or merge ran, and did neither. Its last line says where the team's hours went, each worker second once: work, redo from a `fix` on its change to the next verdict, in line for the machine, running, idle; and this repository's run that took most. Above it, a line a day of what this repository's failed runs cost: `limit` for one its turn stopped, one that left with 124, or one that passed when run again on the same code, with its seconds and its repeat's wait; `fault` for any other.
+`hours` prints what share of the last <n> hours, 4 by default, each live worker worked itself, waited while its judge, check or merge ran, and did neither, with the dollars its sessions spent by the public prices. Its last line says where the team's hours went, each worker second once: work, redo from a `fix` on its change to the next verdict, in line for the machine, running, idle; and this repository's run that took most. Above it, a line a day of what this repository's failed runs cost: `limit` for one its turn stopped, one that left with 124, or one that passed when run again on the same code, with its seconds and its repeat's wait; `fault` for any other.
 `answer` picks a choice that allows only the one action asked.
 `tell` types the file into a non-Claude session once it is idle.
 `policy` prints each value of the work policy, one the owner set with the task that keeps their word.
@@ -531,18 +531,21 @@ def list_sessions(_options):
 
 def hours(options):
     span = options.n or 4
+    since = time.time() - span * 3600
     listed, _ = session.own()
     workers = [each["name"] for each in listed if model.role_of(each.get("name")) == model.Role.WORKER]
     found = session.hours_spent(listed, workers, span)
     for name in workers:
         if sum((spent := found.get(name, {})).values()):
-            print(f"{name}: " + ", ".join(f"{state} {percent}%" for state, percent in rules.share(spent).items()) + f" of {sum(spent.values()) / 3600:.1f} hours")
+            replies = agent.replies(agent.transcripts(shell.worktree(name), since), since)
+            print(f"{name}: " + ", ".join(f"{state} {percent}%" for state, percent in rules.share(spent).items()) + f" of {sum(spent.values()) / 3600:.1f} hours, " + (f"{forecast.spent(replies):.2f} dollars by the public prices" if replies else "no dollars read"))
         else:
             print(f"{name}: no transcript of these hours")
     print("approximate, from each running session's transcript: a turn that waits on its own command counts as worked" if workers else "use-session.py: no worker is live.")
+    print(forecast.week_words(forecast.kept_week(), time.time()))
     if workers:
         team = session.hours_spent(listed, workers, span, rules.redone(landing.records(skip=True) or [], workers, time.time()))
-        logged = turns.logged(time.time() - span * 3600)
+        logged = turns.logged(since)
         print("\n".join([*rules.lost_lines(rules.lost(logged, turns.repository())), "team: " + rules.losses_text(rules.losses(team, logged, turns.repository()))]))
 
 

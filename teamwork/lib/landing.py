@@ -162,14 +162,12 @@ def find(tasks):
     return [url(entry) for entry in found if entry["state"] == "OPEN" and rules.cited(entry) & set(tasks)]
 
 
-def starts():
-    """{task number: the author time of the first commit of the earliest merged change citing it}."""
+def by_task():
+    """{task number: the changes citing it}."""
     found = {}
     for entry in records(skip=True) or []:
-        commits = git("log", "--reverse", "--format=%at", f"{entry['baseOid']}..{entry['headRefOid']}").stdout.split() if entry.get("mergeOid") else []
-        first = commits and shell.stamp(int(commits[0]))
-        for number in rules.cited(entry) if commits else ():
-            found[number] = min(found.get(number, first), first)
+        for number in rules.cited(entry):
+            found.setdefault(number, []).append(entry)
     return found
 
 

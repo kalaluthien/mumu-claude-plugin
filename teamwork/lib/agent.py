@@ -362,20 +362,46 @@ def remote_control(session_id):
     return bool(session_id) and any(record.get("bridgeSessionId") for record in live_records() if record.get("sessionId") == session_id)  # relies on claude
 
 
-def session_times(root):
-    """The (first, last) times of each transcript below ROOT, a list per project folder and name its `agent-name` record gives, so a further one is a restart."""
-    found = collections.defaultdict(list)
-    for path in pathlib.Path(root).glob("*/*.jsonl"):
-        names_in, stamps = set(), []
-        for line in path.read_text(errors="replace").splitlines():
-            record = kept_line(line) if '"agent-name"' in line or '"timestamp"' in line else {}
-            if record.get("type") == "agent-name":  # relies on claude
-                names_in.add(record.get("agentName"))  # relies on claude
-            elif record.get("type") in ("user", "assistant") and record.get("timestamp"):
-                stamps.append(rules.parse_time(record["timestamp"]))
-        for name in names_in if stamps else ():
-            found[(path.parent.name, name)].append((min(stamps), max(stamps)))
-    return list(found.values())
+def transcripts(folder=None, since=0.0):
+    """The transcripts, subagents' too, written to after SINCE, of every session, or of those that started in FOLDER or below it."""
+    root = shell.config_folder() / "projects"
+    filed = re.sub(r"[^A-Za-z0-9]", "-", str(folder)) if folder else ""  # the name Claude Code gives the folder of its transcripts; relies on claude
+    found = []
+    for project in root.glob("*") if root.is_dir() else ():
+        if project.name == filed or project.name.startswith(filed + "-") or not filed:
+            for path in project.rglob("*.jsonl"):
+                try:
+                    found += [path] if path.stat().st_mtime > since else []
+                except OSError:  # it went while the folder was read
+                    pass
+    return found
+
+
+def replies(paths, since=0.0):
+    """{reply id: (when, its model, its tokens as (input, cache read, five-minute write, hour write, output))} of PATHS after SINCE, each reply once, since a transcript holds a record per block of it
+    and a resumed session repeats the earlier ones."""
+    found = {}
+    for path in paths:
+        try:
+            lines = open(path, errors="replace")
+        except OSError:
+            continue
+        with lines:
+            for line in lines:
+                if '"usage"' not in line:
+                    continue
+                record = kept_line(line)
+                message = record.get("message")
+                usage = isinstance(message, dict) and message.get("usage")  # relies on claude: `usage` and its names below
+                if record.get("type") != "assistant" or not usage or not record.get("timestamp"):
+                    continue
+                at = rules.parse_time(record["timestamp"]).timestamp()
+                if at > since:
+                    written = usage.get("cache_creation") or {}
+                    hour = written.get("ephemeral_1h_input_tokens") or 0
+                    found[message.get("id")] = at, message.get("model") or "", (usage.get("input_tokens") or 0, usage.get("cache_read_input_tokens") or 0,
+                                                                                (usage.get("cache_creation_input_tokens") or 0) - hour, hour, usage.get("output_tokens") or 0)
+    return found
 
 
 @dataclasses.dataclass(frozen=True)

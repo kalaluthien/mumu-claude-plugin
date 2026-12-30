@@ -167,10 +167,15 @@ def hours_case(work, cases):
     team.judged("line-worker-closed", ("fix", 120), number=4, closed=108)
     team.turns((40, True, "check-merge.py", 900, 1100), (50, True, "cargo", 600, 2000), (60, True, "check-merge.py", 0, 1100), (45, False, "other.py", 9000, 3600),
                (300, True, "cargo", 9000, 9000))
+    # its seat's transcripts hold a reply of 4 dollars within the hours and one before them
+    seat = team.sandbox.config / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(team.sandbox.repository / ".claude" / "worktrees" / "redo-worker"))
+    seat.mkdir()
+    (seat / "s.jsonl").write_text("".join(json.dumps({"type": "assistant", "timestamp": stamp(at), "message": {"id": f"m{at}", "model": "claude-opus-5-6", "usage": {"input_tokens": 10**6}}}) + "\n" for at in (60, 180)))
     asked = team.sandbox.python(USE_SESSION, "hours", "2", pane="w1:p1")
     rows = asked.stdout.splitlines()
     cases.step("hours", rows[-1:] == ["team: work 20%, redo 30%, in line 10%, running 15%, idle 25% of 4.0 hours; its run that took most: `check-merge.py`, 0.6 hours"]
-               and rows[:2] == ["redo-worker: worked 50%, waited 25%, idle 25% of 2.0 hours", "line-worker: worked 25%, waited 50%, idle 25% of 2.0 hours"], asked)
+               and rows[:2] == ["redo-worker: worked 50%, waited 25%, idle 25% of 2.0 hours, 4.00 dollars by the public prices", "line-worker: worked 25%, waited 50%, idle 25% of 2.0 hours, no dollars read"]
+               and "The week's usage cannot be read, so no share of it is shown." in rows, asked)
 
 
 def look_case(work, cases):

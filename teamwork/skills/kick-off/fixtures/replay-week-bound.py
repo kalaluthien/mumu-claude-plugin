@@ -9,7 +9,7 @@ writes and a stand-in `claude`, and print `ok <case>` or `fail <case>: <what it 
   and the reset (`bound-start`); past the reset each prints one `go on` line and the manager's its `route` line (`bound-again`), and the hook holds the worker and `start` refuses nothing for the week (`bound-held`);
   a week that falls below the bound before its reset sends both on too (`bound-lowered`); a manager whose team closed at 96% gets one `go on` line at the reset, none before, also when its code changed meanwhile (`bound-alone`), and a worker told only `near` gets one too, also when the week falls below that before its reset (`bound-near-reset`);
   a `start` line whose wait ends at 99% comes with the `go on` line, once, and a `route` line settled meanwhile never (`bound-late`);
-  a line still due at the `go on` line comes once with it, one said there comes with no later one, and a manager first seen at 99% with no team is sent on too (`bound-once`);
+  a line still due at the `go on` line comes once with it, as does one that fell due twice while the week was full, one said there comes with no later one, and a manager first seen at 99% with no team is sent on too (`bound-once`);
   at 99% a manager's and a worker's SessionStart, as after a compaction, say `full` and hand out no work (`bound-compact`), and each line that asks for work is held back while any other stays (`bound-holds`);
   with no CLAUDE_CONFIG_DIR the state file beside ~/.claude is read (`bound-home`); a policy file that lacks the week's values stops a command, naming them, and stops no session (`bound-policy`);
 - `unread`: a state file that is missing, empty, broken, of another shape, short of a key or with a text, a null, a negative or an endless number for one, and a full week read two hours ago
@@ -194,9 +194,11 @@ now, told, alone = time.time(), forecast.Told(), forecast.Told()
 week = lambda percent: forecast.Week(percent, now + 60, now)
 said = [forecast.bounded(lines, True, week(percent), now, told) for lines, percent in ((["start #1 x"], 99.0), (["answer #2 x", "start #1 x"], 50.0), ([], 99.0), ([], 50.0))]
 said += [forecast.alone(week(percent), now, alone) for percent in (99.0, 50.0, 96.0)] + [forecast.alone(None, now + late, alone) for late in (59, 60)]
+twice = forecast.Told()
+said += [forecast.bounded(lines, False, week(percent), now, twice) for lines, percent in ((["start #1 x"], 99.0), ([], 99.0), (["start #1 x"], 99.0), ([], 99.0), ([], 50.0))]
 print(json.dumps([[line.split(" x")[0].split(":")[0] for line in lines] for lines in said]))
 """)
-    cases.step("bound-once", turns == [["full"], ["answer #2", "start #1", "go on"], ["full"], ["go on"], [], ["go on"], [], [], ["go on"]], turns)
+    cases.step("bound-once", turns == [["full"], ["answer #2", "start #1", "go on"], ["full"], ["go on"], [], ["go on"], [], [], ["go on"], *[["full"]] * 4, ["start #1", "go on"]], turns)
     replay_probe.write_text(team.box.home, ".claude.json", kept(99.0))
     team.week(kept(50.0))
     told = "import json, forecast; print(json.dumps(forecast.full() and forecast.full().percent))"

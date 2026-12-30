@@ -50,7 +50,7 @@ import shell  # noqa: E402
 
 PLAYBOOKS = ROOT / "skills" / "kick-off" / "references"
 WORKTREES = "/.claude/worktrees/"
-SHAPE = 5  # the pane's row shape; raise it with the pane's SHAPE when a field it reads changes, since a session keeps its pane module until /reload-plugins
+SHAPE = 6  # the pane's row shape; raise it with the pane's SHAPE when a field it reads changes, since a session keeps its pane module until /reload-plugins
 # a task as a reply names it, `#7` or a board's url, ended by its number, since a Korean particle, a mark or a period may follow at once
 NAMED = re.compile(r"git\+file://[!-~]*?/teamwork-blackboard/(?:[\w.%-]+/)*\d+(?:#comment-\d+)?(?!\d)|(?<![\w/&])#\d{1,6}(?!\d)", re.A)
 LOOKED_UP = 10  # names looked up, since each reads its task's whole tree and ten took 5 s of the hook's 30
@@ -408,6 +408,17 @@ def watch(options):
             return
 
 
+def forecast_rows(shown):
+    """The pane's line for the week and, by goal of the nodes SHOWN, the end of its summary line, read from the whole board, since a goal may wait on another folder's; a forecast that fails says so in the first and never costs the board."""
+    now, week = time.time(), forecast.kept_week()
+    try:
+        found, past = board.forecasts(board.tree(None), now, shown)
+        percent, share = forecast.week_share(found, past, week, now)
+        return {"week": forecast.week_words(week, now, share), "likely": {goal: said for goal, one in found.items() if goal and (said := forecast.goal_words(one, percent, now))}}
+    except Exception as e:
+        return {"week": f"No forecast is shown: {e!r}", "likely": {}}
+
+
 def rows(options):
     nodes = json.loads(pathlib.Path(options.nodes).read_text()) if options.nodes else None
     if nodes is None and options.project is None:
@@ -420,7 +431,7 @@ def rows(options):
         choices = board.lone_choices(options.project if board.scoped(options.project) else None) if nodes is None else \
             model.lone_choices([comment for node in nodes for comment in node["comments"]["nodes"]])
         print(json.dumps({"shape": SHAPE, "read": time.strftime("%H:%M"), "listed": live is not None, "tasks": rules.grouped(read, live),
-                          "choices": rules.choice_rows(choices, time.time())}))
+                          "choices": rules.choice_rows(choices, time.time()), **(forecast_rows(read) if nodes is None else {"week": "", "likely": {}})}))
     else:
         print("\n".join(rules.layout(rules.tree(read, live))))
     return 0

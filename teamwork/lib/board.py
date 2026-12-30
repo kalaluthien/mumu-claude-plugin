@@ -9,12 +9,16 @@ import hashlib
 import json
 import pathlib
 import re
+import sys
+import time
 import urllib.parse
 
 import agent
 import compatibility
+import forecast
 import landing
 import model
+import policy
 import rules
 import session
 import shell
@@ -346,11 +350,41 @@ def body(number):
     return STORE.read(f"{home(number)}/body.md")
 
 
-def history():
-    """The closed tasks as `rules.durations` reads them, each with `changeStart`, the first commit of the merged change citing it, when one does."""
-    starts = landing.starts()
-    return [{**{key: task[key] for key in ("number", "labels", "body", "createdAt", "closedAt")}, **({"changeStart": starts[task["number"]]} if task["number"] in starts else {})}
-            for task in tasks("closed", comments=False)]
+def past():
+    """The completed tasks whose record keeps what they took, as `forecast` reads them."""
+    STORE.view()
+    return [forecast.Past(model.seconds(task["closedAt"]), kept["hours"], kept.get("dollars", {}), kept.get("percentDollars"))
+            for number in numbers() if (task := meta(number))["state"] == "completed" and (kept := task.get("took"))]
+
+
+def forecasts(nodes, now, shown=None):
+    """({goal: its `forecast.Range`} of the roots among SHOWN, some of NODES, else among all, the open tasks as `tree` gives them, and of None, all of them together, the past they are read from)."""
+    known = {node["number"]: node for node in map(model.as_task, nodes)}
+    changes, leaves = landing.by_task(), {}
+
+    def below(number):
+        """The open tasks with no open part at or under NUMBER."""
+        if number not in leaves:
+            leaves[number] = []
+            parts = [part for part in model.parts(known[number]["body"]) if part in known]
+            leaves[number] = [leaf for part in parts for leaf in below(part)] or [number]
+        return leaves[number]
+
+    def above(number):
+        """The open task NUMBER and each open one above it, whose waits hold it too."""
+        parent = model.parent_number(known[number])
+        return [number, *(above(parent) if parent in known else [])]
+    tasks = {}
+    for number in {leaf for number in known for leaf in below(number)}:
+        workers = tuple(name for name in model.status(known[number]).recorded or () if name != model.PARK_HOLDER)
+        at = forecast.reached(known[number], changes.get(number, []), meta(number).get("reopenedAt"))
+        stage = list(at)[-1] if at else "held"
+        waits = dict.fromkeys(leaf for one in above(number) for wait in known[one]["depends"] if wait in known for leaf in below(wait))
+        held = [one for one in above(number) if model.status(known[one]).wait in (model.Wait.OWNER, model.Wait.PARKED)]
+        held += [wait["number"] for one in above(number) for wait in known[one]["blockedBy"]["nodes"] if wait["state"] == "stopped"]
+        tasks[number] = forecast.Task(number, workers, stage, at.get(stage, now) if workers and not waits else now, tuple(waits), tuple(held))
+    closed, goals = past(), known if shown is None else {node["number"]: known[node["number"]] for node in shown if node["number"] in known}
+    return forecast.ranges(closed, tasks, {number: below(number) for number, node in goals.items() if model.parent_number(node) not in goals} | {None: list(tasks)}, now), closed
 
 
 # --- writes, each through the gate, every write of one call one commit
@@ -402,7 +436,7 @@ def reopen_up(number):
     """Opens NUMBER and each closed task above it."""
     while number:
         if meta(number)["state"] != "open":
-            save(number, state="open", closedAt=None)
+            save(number, state="open", closedAt=None, reopenedAt=shell.stamp())
         number = parent_of(number)
 
 
@@ -479,7 +513,38 @@ def edit(number, text, join=False):
 
 def resolve(number, summary, completed=True):
     gate("resolve", number)
-    return atomic(lambda: resolve_whole(number, summary, completed))
+    atomic(lambda: resolve_whole(number, summary, completed))
+    try:
+        keep_took()
+    except Exception as e:  # the task is closed already, and the next close keeps what this one left out
+        print(f"board: what #{number} took is not kept yet: {e!r}", file=sys.stderr)
+
+
+def keep_took():
+    """Keeps what it took in the record of each task completed lately that has none: the one just closed, and one an older teamwork closed. What a first close kept stays after a reopen, since the time
+    the task then stood closed is no work and its transcripts may be gone."""
+    now, week = time.time(), forecast.kept_week()
+    since = now - 2 * policy.FORECAST["days"] * 86400  # a past range is tried on those that closed in the days before it
+    changes, found = landing.by_task(), {}
+    for task in tasks("closed", since=shell.stamp(since)):
+        if task["state"] == "completed" and not model.parts(task["body"]) and "took" not in meta(task["number"]):
+            if at := forecast.reached(task, changes.get(task["number"], []), meta(task["number"]).get("reopenedAt")):
+                found[task["number"]] = task, at
+    if not found:
+        return
+    first = min(at["held"] for _, at in found.values())
+    read = functools.cache(lambda name: agent.replies(agent.transcripts(shell.worktree(name), first), first))
+    rate = forecast.percent_dollars(week, now)
+    kept = {}
+    for number, (task, at) in found.items():
+        names = {name for comment in task["comments"] for name in comment["fields"].get("holders") or () if name != model.PARK_HOLDER}
+        replies = {key: reply for name in names for key, reply in read(name).items()}
+        kept[number] = forecast.took(at, model.seconds(task["closedAt"]), replies, rate)
+
+    def change():
+        for number, took in kept.items():  # `updatedAt` stays, since nothing a reader follows changed
+            STORE.stage(f"{home(number)}/{RECORD}", json.dumps({**meta(number), "took": took}))
+    STORE.write(change)
 
 
 def resolve_whole(number, summary, completed=True):

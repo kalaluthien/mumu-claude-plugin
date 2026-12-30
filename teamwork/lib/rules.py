@@ -3,15 +3,12 @@
 - the heartbeat: `manager_gaps` and `worker_gaps`, each gap a line naming the act that closes it, `goals`, `change_line`, `parent_lines`, `midway_line`, `rebalance_lines`, `fold_lines`, `uneven_line`, `order_lines`
 - the write gate `write_refusals`, by the one table `MAY` of which role may write which kind of record
 - the approval carry of a change: `approved`, `sent_back_after`, `cited`
-- the time estimate: `group`, `bounds`, `total_range`, `restart_hours`, `durations`
 - the worker prompt's steering lines: `steering`, from the table assets/handoff-worker-prompt.md holds
 - the criteria form: `command_of`, `check_verdict`, `slot`, `live_stage`, `lint` and `body_refusals`, which run-criteria.py and every body write read a criterion by"""
 import dataclasses
 import datetime
-import random
 import re
 import shlex
-import statistics
 import unicodedata
 
 import model
@@ -808,53 +805,8 @@ def sent_back_after(entry, sha):
     return word["sha"] if word["verdict"] == model.Verdict.FIX else None
 
 
-# --- the time estimate, from the hours of past tasks, so no session adds durations in its head
-
-MIN_GROUP = 5  # past tasks sharing a label below which every past task is the sample
-DRAWS = 1000
-LEVELS = (0.1, 0.9)
-MIN_COST = 0.05  # hours under which a restart was an immediate handoff, which would make the median 0
-
-
 def parse_time(text):
     return datetime.datetime.fromisoformat(text.replace("Z", "+00:00"))
-
-
-def durations(tasks):
-    """One row per closed task with no parts, oldest end first, its hours from its change's first commit, else its creation, to its close."""
-    rows = [{"number": task["number"], "labels": task["labels"], "criteria": sum(groups[1] in ("check", "score") for groups in model.criteria(task["body"])), "end": task["closedAt"],
-             "hours": (parse_time(task["closedAt"]) - parse_time(task.get("changeStart") or task["createdAt"])).total_seconds() / 3600}
-            for task in tasks if task.get("closedAt") and not model.parts(task["body"])]
-    return sorted(rows, key=lambda row: row["end"])
-
-
-def bounds(values, levels=LEVELS):
-    ordered = sorted(values)
-
-    def at(level):
-        position = (len(ordered) - 1) * level
-        low = int(position)
-        return ordered[low] + (ordered[min(low + 1, len(ordered) - 1)] - ordered[low]) * (position - low)
-    return at(levels[0]), at(levels[1])
-
-
-def group(history, labels):
-    """(hours of past tasks with the same first label, else of every past task when fewer than MIN_GROUP share it, whether it fell back)."""
-    key = lambda names: (sorted(name for name in names if name.startswith("scope:")) or sorted(names) or [""])[0]
-    same = [row["hours"] for row in history if key(row["labels"]) == key(labels)]
-    return (same, False) if len(same) >= MIN_GROUP else ([row["hours"] for row in history], True)
-
-
-def total_range(groups, seed=0):
-    """The LEVELS bounds of the sums of one random past duration per task, a bootstrap, never a sum of the bounds."""
-    generator = random.Random(seed)
-    return bounds([sum(generator.choice(hours) for hours in groups) for _ in range(DRAWS)])
-
-
-def restart_hours(sessions):
-    """The median hours between a session and the next of its name, by SESSIONS, for each name its (first, last) times; None when no restart took longer than MIN_COST."""
-    gaps = [(later[0] - earlier[1]).total_seconds() / 3600 for one in map(sorted, sessions) for earlier, later in zip(one, one[1:])]
-    return statistics.median(hours) if (hours := [gap for gap in gaps if gap > MIN_COST]) else None
 
 
 # --- the worker prompt's steering lines

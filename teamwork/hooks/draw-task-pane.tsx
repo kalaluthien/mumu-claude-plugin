@@ -7,10 +7,10 @@ export const PANE = 'teamwork-tasks'
 const RETRY_MS = 120000
 const STATUS_MS = 30000  // a worker's turn starts and ends with no board change, so the rows are read again this often
 // the row shape `route-event.py rows` states; a lister of another shape is newer than this module, which a session keeps until /reload-plugins
-const SHAPE = 5
+const SHAPE = 6
 const STALE = 'This pane is older than the board it reads: run /reload-plugins to draw it.'
 // the board as last read, `read` its local time and '' before the first, so an empty board never looks like one not read; a shape stored by an older module is declined
-const board = atom({ plugin: 'teamwork', key: 'board' } as const, { read: '', listed: true, tasks: [], choices: [] } as Board, { shape: `board-${SHAPE}` })
+const board = atom({ plugin: 'teamwork', key: 'board' } as const, { read: '', listed: true, tasks: [], choices: [], week: '', likely: {} } as Board, { shape: `board-${SHAPE}` })
 const failure = atom({ plugin: 'teamwork', key: 'failure' } as const, '')  // why the last read failed, so a failed read never looks like an empty board
 const folder = atom({ plugin: 'teamwork', key: 'folder' } as const, '')  // the session's start folder, kept in state since a reload starts the module's variables over
 const dismissed = atom({ plugin: 'teamwork', key: 'dismissed' } as const, false)  // the person closed the pane; the next board change opens it again
@@ -184,7 +184,7 @@ function pressed(old: Record<string, boolean>, { mark, open }: Fold, tasks: Boar
   return !open === startsOpen(mark, tasks) ? others : { ...others, [mark]: !open }
 }
 
-type View = { tasks: BoardTask[]; choices: LoneChoice[]; width: number; fold: (key: string) => Fold }
+type View = { tasks: BoardTask[]; choices: LoneChoice[]; week: string; likely: Record<string, string>; width: number; fold: (key: string) => Fold }
 
 // a task's parent and the tasks it waits on, in place under it
 function details({ tasks, width }: View, task: BoardTask): Line[] {
@@ -265,7 +265,7 @@ function layGroups(view: View, groups: BoardTask['group'][]): Line[] {
 }
 
 export function layGoals(view: View): Line[] {
-  const { tasks, width } = view
+  const { tasks, week, likely, width } = view
   const goals = tasks.filter(task => task.root === task.number).map(goal => ({ goal, below: tasks.filter(task => task.root === goal.number && task !== goal).sort((a, b) => a.number - b.number) }))
   const need = ({ goal, below }: typeof goals[number]) => Math.min(...[goal, ...below].map(task => ORDER.indexOf(task.group)))
   // what a row says beside its title: its state in a word, but a running part's worker says that alone; a goal says it too, since one with no parts has no summary
@@ -274,7 +274,8 @@ export function layGoals(view: View): Line[] {
     const said = task.group === 'waiting' ? waitsOf(task) : task.group === 'working' && task.root !== task.number ? '' : word
     return [[said, ...workersOf(task).map(([text]) => text)].filter(Boolean).join(' · '), task.group === 'working' ? 'worker' : kind]
   }
-  return goals.sort((a, b) => need(a) - need(b) || a.goal.number - b.goal.number).flatMap(({ goal, below }) => {
+  const top = week ? [...lay([], week, 'dim', width), BLANK] : []
+  return [...top, ...goals.sort((a, b) => need(a) - need(b) || a.goal.number - b.goal.number).flatMap(({ goal, below }) => {
     const [fold, more] = [view.fold(`goal:${goal.number}`), view.fold(`more:${goal.number}`)]
     const done = [goal, ...below].reduce((sum, task) => sum + task.done, 0)
     const rest = inGroup(below, 'waiting')
@@ -288,9 +289,9 @@ export function layGoals(view: View): Line[] {
       if (beside) return [{ spans: [...lead, [task.title, kind], [' '.repeat(column - spanCells(lead) - cells(task.title))], note(task)], fold: press }]
       return [...lay(lead, task.title, kind, width, press), ...lay([[task === goal ? '    ' : '      ']], ...note(task), width)]
     }
-    return [...row(goal), ...lay([['    ']], [done ? `${done} done` : '', summary(below)].filter(Boolean).join(' · '), 'dim', width).filter(() => done || below.length), ...shown.flatMap(row),
+    return [...row(goal), ...lay([['    ']], [done ? `${done} done` : '', summary(below), likely[goal.number]].filter(Boolean).join(' · '), 'dim', width).filter(() => done || below.length || likely[goal.number]), ...shown.flatMap(row),
       ...(fold.open && rest.length ? lay([['    '], [mark(more.open), 'dim']], more.open ? 'fold these' : `${rest.length} more waiting`, 'dim', width, more) : []), BLANK]
-  })
+  })]
 }
 
 export const register: Register = on => {
@@ -341,7 +342,7 @@ export const register: Register = on => {
   on('ui.render', { component: 'Pane', requestId: 'teamwork-tasks' }, async ($, event) => {
     const { bodyColumns, isFocused } = event.props
     const { Box, Text, Button } = $.ui.resolve(event)
-    const [{ read: at, listed, tasks, choices }, error, shown, kept] = [await read($, board), await read($, failure), await read($, tab), await read($, marks)]
+    const [{ read: at, listed, tasks, choices, week, likely }, error, shown, kept] = [await read($, board), await read($, failure), await read($, tab), await read($, marks)]
     const width = Math.max(bodyColumns || 40, 12)
     const fold = (key: string): Fold => ({ mark: key, open: kept[key] ?? startsOpen(key, tasks) })
     const drawSpans = (spans: Span[]) => spans.map(([text, kind]) => <Text {...(kind ? STYLE[kind] : {})}>{text}</Text>)
@@ -363,7 +364,7 @@ export const register: Register = on => {
     const used = inbox.size + 2 + goals.size
     const said = summary(tasks, ['working', 'ready', 'waiting'])
     // a layout that fails says so instead of blanking the pane
-    const body = () => { try { return (shown === 'goals' ? layGoals : layInbox)({ tasks, choices, width, fold }).map(drawLine) } catch (failed) { return <Text wrap="wrap" color="error">{`The board could not be drawn: ${failed}`}</Text> } }
+    const body = () => { try { return (shown === 'goals' ? layGoals : layInbox)({ tasks, choices, week, likely, width, fold }).map(drawLine) } catch (failed) { return <Text wrap="wrap" color="error">{`The board could not be drawn: ${failed}`}</Text> } }
     return (
       <Box flexDirection="column">
         {error === STALE ? <Text wrap="wrap" color="error" weight="semibold">{STALE}</Text>

@@ -11,6 +11,10 @@ standing, and may pass on unread, as `COMPACT_WINDOW` does to claude."""
 TIERS = {"open": "fable", "deep": "opus", "mid": "sonnet", "light": "haiku"}  # each tier's model, the hardest work first
 CLEAR_TIERS = ("mid", "light")  # those a worker runs at only when its task names each file and the check
 MANAGER = ("opus", "low")  # the model and effort every manager runs at
+# dollars a million tokens of (input, cache read, output) cost by the public list, by the start of a model's name, the longest that fits; a cache write costs 1.25 times the input for
+# five minutes and 2 times for an hour (platform.claude.com/docs/en/about-claude/pricing, 30 December 2026). Left out: a Haiku 5.5 prompt over 100,000 tokens costs five times its row. A subscription pays none of it: it only weighs one reply against another
+PRICES = {"claude-fable-5-2": (8, 0.2, 40), "claude-fable-5-1": (10, 0.25, 50), "claude-fable": (10, 1, 50), "claude-opus-5-": (4, 0.2, 20), "claude-opus": (5, 0.5, 25),
+          "claude-sonnet-5-": (2, 0.1, 10), "claude-sonnet-5": (2, 0.2, 10), "claude-sonnet": (3, 0.3, 15), "claude-haiku-5-5": (0.1, 0.01, 0.5), "claude-haiku": (1, 0.1, 5)}
 COMPACT_WINDOW = 250000  # tokens at which a worker compacts where the owner chose no other
 
 # --- the team
@@ -25,6 +29,8 @@ WEEK_BOUND = 99  # percent of the week's usage at which the team starts nothing 
 # from `near` percent each worker saves its work; the rest are seconds: how often the week is read anew, sooner `renewed_near`, since six workers used up to 2% an hour, how long
 # one `renewal` may run, 40 to 62 seconds at a load of 23 and 173 at one of 54, and how old a reading is still `trusted`
 WEEK = {"near": 95, "renewed": 1800, "renewed_near": 300, "renewal": 280, "trusted": 7200}
+# how a forecast reads the past: the tasks closed in the last `days`, `least` of them; on 108 tasks of 22-29 December 2026 a longer past held no more true times
+FORECAST = {"days": 7, "least": 8}
 RETURN_DAYS = 7  # days since its last session ended, past which a manager starts anew instead of resuming it
 HELD_DAYS = 7  # days a closed worker's landed work stays held, to be brought back, before a later close deletes it
 # a look at where the team's last `hours` went, as often as `LIMITS` says: the larger of redo and the line is named when it took `share` percent of a team of `team` hours or more, and again only `grown` points higher;

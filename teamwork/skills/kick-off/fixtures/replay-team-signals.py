@@ -402,10 +402,10 @@ def hours_case(work, cases):
         transcript.write('{"type": "user", "message": {"content": "가'.encode()[:-1])
     asked = {words: team.sandbox.python(USE_SESSION, "hours", *words, pane="w1:p1") for words in ((), ("2",), ("0",))}
     rows = {words: done.stdout.splitlines() for words, done in asked.items()}
-    cases.step("hours", rows[("2",)][:9] == ["turn-worker: worked 25%, waited 0%, idle 75% of 2.0 hours", "judge-worker: worked 50%, waited 25%, idle 25% of 2.0 hours",
-                                             "stop-worker: worked 25%, waited 0%, idle 75% of 2.0 hours", "none-worker: no transcript of these hours",
-                                             *(f"{name}-worker: worked 25%, waited 0%, idle 75% of 2.0 hours" for name in ("pause", "hook", "beat", "limit", "slow"))]
-               and rows[("2",)][9].startswith("approximate, ") and rows[()][0] == "turn-worker: worked 25%, waited 0%, idle 75% of 4.0 hours" and asked[("0",)].returncode == 2, asked)
+    cases.step("hours", rows[("2",)][:9] == ["turn-worker: worked 25%, waited 0%, idle 75% of 2.0 hours, no dollars read", "judge-worker: worked 50%, waited 25%, idle 25% of 2.0 hours, no dollars read",
+                                             "stop-worker: worked 25%, waited 0%, idle 75% of 2.0 hours, no dollars read", "none-worker: no transcript of these hours",
+                                             *(f"{name}-worker: worked 25%, waited 0%, idle 75% of 2.0 hours, no dollars read" for name in ("pause", "hook", "beat", "limit", "slow"))]
+               and rows[("2",)][9].startswith("approximate, ") and rows[()][0] == "turn-worker: worked 25%, waited 0%, idle 75% of 4.0 hours, no dollars read" and asked[("0",)].returncode == 2, asked)
 
 
 def base_case(team, cases):

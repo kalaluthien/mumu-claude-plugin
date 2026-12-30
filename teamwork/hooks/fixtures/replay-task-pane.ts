@@ -7,13 +7,14 @@
 // With `--parked` in place of the file, it draws a board with parked tasks and checks that both tabs show each on a line of its own, with no press to show or open it.
 // With `--choices` in place of the file, it draws choices the team made alone, open and looked back on, and checks their lines, their press, when each leaves, and a board with no open task, and that the lister gives those a scratch board holds, printing each miss.
 // With `--odd` in place of the file, it draws a small board per unhappy case, such as a gone worker, an unread session list or a read that moves a task under a press, and prints each miss.
+// With `--forecast` in place of the file, it draws the Goals tab with a line of the week and the likely ends the lister gives, wide and narrow, with an unread week and a goal nothing is told of, printing each miss.
 // A lister that exits non-zero, or runs past 20 s, ends the run, exit 1, since the pane would retry its read for good; so does one that lists no task.
 // With no argument, it checks deep-task-nodes.json beside it, whose text rows must be the ones written here, and prints `PASS` when all of these hold: that is `same` (`ok known-rows`),
-// the same file drawn `--stale` shows the one line naming `/reload-plugins` and no task (`ok newer-lister`), `--odd`, `--parked` and `--choices` miss nothing (`ok odd-boards`, `ok parked-shown`, `ok choices-shown`), a run on a failing lister fails the
+// the same file drawn `--stale` shows the one line naming `/reload-plugins` and no task (`ok newer-lister`), `--odd`, `--parked`, `--choices` and `--forecast` miss nothing (`ok odd-boards`, `ok parked-shown`, `ok choices-shown`, `ok forecast-shown`), a run on a failing lister fails the
 // known rows so (`ok failed-lister`), a hung lister is ended with every process under it and one printing `[]` fails, even while a child it left holds its output open (`ok lister-gaps`), and no
 // hook file exports a function expression that takes `$`, else `FAIL <file or case>: <the failed run's error output, on one line>` for each, exit 1.
 // TEAMWORK_REPLAY_LISTER names a lister to run in place of `route-event.py rows`, as the broken ones are, which leaves their cases and the odd boards out.
-// usage: bun teamwork/hooks/fixtures/replay-task-pane.ts [--odd | --parked | --choices | <nodes-file> [--styled | --stale]]
+// usage: bun teamwork/hooks/fixtures/replay-task-pane.ts [--odd | --parked | --choices | --forecast | <nodes-file> [--styled | --stale]]
 import { drawPane, handlers, on, store } from './stand-in-modules.ts'
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -59,8 +60,12 @@ if (process.argv.length === 2) {
       .every(name => run.out.split('\n').some(line => line.startsWith(`FAIL ${name}: error: `) && line.includes('rows probe --json exited 3: boom')))
     if (!run.ok && named) console.log('ok failed-lister')
     else fail('failed-lister', run.out.replace(/\n/g, ' '))
+    const alive = (pid: string) => { try { process.kill(Number(pid), 0); return true } catch { return false } }
     const ended = (pid: string) => { try { process.kill(Number(pid), 'SIGKILL'); return false } catch { return true } }
-    const left = !ended(readFileSync(`${broken}/hung.pid`, 'utf8'))
+    const child = readFileSync(`${broken}/hung.pid`, 'utf8')
+    // asked without ending it, for 2 s, since one just killed takes longer to leave on a busy machine
+    for (let asked = 0; asked < 40 && alive(child); asked++) await Bun.sleep(50)
+    const left = !ended(child)
     readFileSync(`${broken}/empty.pid`, 'utf8').trim().split('\n').forEach(ended)
     rmSync(broken, { recursive: true, force: true })
     const gaps = [
@@ -73,7 +78,7 @@ if (process.argv.length === 2) {
   }
   const runs = [judge('known-rows', [`${import.meta.dir}/deep-task-nodes.json`, '--known']),
     judge('newer-lister', [`${import.meta.dir}/deep-task-nodes.json`, '--stale'], out => out === 'This pane is older than the board it reads: run /reload-plugins to draw it.')]
-  if (!standIn) runs.push(judge('odd-boards', ['--odd']), judge('parked-shown', ['--parked']), judge('choices-shown', ['--choices']), judgeBroken())
+  if (!standIn) runs.push(judge('odd-boards', ['--odd']), judge('parked-shown', ['--parked']), judge('choices-shown', ['--choices']), judge('forecast-shown', ['--forecast']), judgeBroken())
   await Promise.all(runs)
   // a stricter Claude Code follows `$` past an import only into a function declaration, and refuses to load the mod otherwise
   for (const file of new Bun.Glob('*.ts{,x}').scanSync(`${import.meta.dir}/..`))
@@ -94,10 +99,11 @@ const KNOWN = `! #17 Note a root with no sections                               
 ⊘ #19 Keep a long title readable when the pane wraps it                   unassigned  ← #15`
 const parked = process.argv[2] === '--parked'
 const choosing = process.argv[2] === '--choices'
-const odd = parked || choosing || process.argv[2] === '--odd'
+const likely = process.argv[2] === '--forecast'
+const odd = parked || choosing || likely || process.argv[2] === '--odd'
 let nodes = odd ? '' : process.argv[2]
 if (nodes.startsWith('-')) {
-  console.error('usage: bun teamwork/hooks/fixtures/replay-task-pane.ts [--odd | --parked | --choices | <nodes-file> [--styled | --stale]]')
+  console.error('usage: bun teamwork/hooks/fixtures/replay-task-pane.ts [--odd | --parked | --choices | --forecast | <nodes-file> [--styled | --stale]]')
   process.exit(2)
 }
 const lister = standIn ?? `${import.meta.dir}/../route-event.py`
@@ -141,6 +147,7 @@ const children = (node: unknown): unknown[] => [(node as Drawn).props?.children]
 let reads = 0
 const opened: object[] = []
 let failing = ''  // what the board read says as it fails
+let told = {}  // what the lister says of the week and the goals, which it tells only of a real board
 let again: (() => void) | undefined  // the read the pane plans after one that worked
 const $ = {
   plugin: { root: '/plugin' },
@@ -162,6 +169,7 @@ const $ = {
       reads++
       if (odd && failing) return { exitCode: 1, stdout: '', stderr: failing }
       const stdout = listed(...argv.slice(2))  // after the verb `rows`
+      if (likely) return { exitCode: 0, stdout: JSON.stringify({ ...JSON.parse(stdout), ...told }), stderr: '' }
       if (!process.argv.includes('--stale')) return { exitCode: 0, stdout, stderr: '' }
       const pane = JSON.parse(stdout)
       return { exitCode: 0, stdout: JSON.stringify({ ...pane, shape: pane.shape + 1 }), stderr: '' }
@@ -267,6 +275,32 @@ if (odd) {
     const held = Bun.spawnSync([`${import.meta.dir}/../../skills/kick-off/fixtures/replay-lone-choices.py`, '--case', 'rows'], { env: process.env, stdout: 'pipe', stderr: 'pipe' })
     expect('rows of a board', held.exitCode === 0, [`${held.stdout}${held.stderr}`.trim()])
     expect('no task open', says(said, 'DECIDED FOR YOU 1') && says(said, '#1 Leave the probe out') && !says(said, 'no open tasks') && !('choice:3#comment-1' in (store.get('marks') as object)), said)
+    if (missed.length) differ(missed.join(' | '))
+    console.log('same')
+    process.exit(0)
+  }
+  if (likely) {
+    listSessions({ 'a-worker': 'working' })
+    const [week, end] = ['Week 2.0% used · resets Tue 22:00 · open goals take 2.4–7.9%', 'finishes 22:54–Thu 03:26 · 0.1–1.3% of the week']
+    told = { week, likely: { 9: end, 3: 'finishes 23:10–23:50' } }
+    board(task(9, 'Root', { parts: [1, 2, 5] }), task(1, 'One', { by: ['a-worker'] }), task(2, 'Two', { on: [1] }), task(5, 'Five', { state: 'completed' }), task(3, 'Alone', { by: ['a-worker'] }), task(4, 'Untold'))
+    await handlers['session.start']($, { cwd: '/repo' }, async () => ({}))
+    await settle(1)
+    expect('not in the Inbox', !says(await seen(80), 'finishes') && !says(await seen(80), 'Week'), await seen(80))
+    await press(await show(), 'tab-goals')
+    let said = await seen(100)
+    const at = said.indexOf(week)
+    expect('the week on top', at >= 0 && said[at + 1] === ' ' && said.findIndex(line => line.includes('#')) === at + 2, said)
+    expect('at the end of the summary', said.includes(`    1 done · 1 working · 1 waiting · ${end}`) && said.includes('    finishes 23:10–23:50') && said.filter(line => line.includes('finishes')).length === 2, said)
+    expect('nothing told', said[said.findIndex(line => line.includes('#4 Untold')) + 1] === ' ', said)
+    for (const width of [18, 24, 36, 60]) {
+      said = await seen(width)
+      expect(`at ${width}`, said.every(line => Bun.stringWidth(line) <= width) && [week, end].every(piece => glued(said).includes(glued([piece]))), said)
+    }
+    told = { week: "The week's usage cannot be read, so no share of it is shown.", likely: { 9: 'finishes 22:54–03:26' } }
+    await read()
+    said = await seen(100)
+    expect('an unread week', says(said, 'cannot be read') && says(said, '1 waiting · finishes 22:54–03:26') && !says(said, '%'), said)
     if (missed.length) differ(missed.join(' | '))
     console.log('same')
     process.exit(0)

@@ -18,7 +18,7 @@ usage: use-board.py recall [<words>...] [--path <file>]...
 usage: use-board.py additions <task>
 usage: use-board.py status
 usage: use-board.py scope [<manager-name>]
-usage: use-board.py estimate <task>... [--restarts <n>] [--wait <name>=<hours>]...
+usage: use-board.py estimate [<task>...]
 
 `--repository <folder>` on any verb names the checkout whose board it acts on, a relative file read from it. `<task>` is a number, `#n` or this board's url; `<names>` and `<numbers>` split by spaces, `""` for none.
 A write prints its url; a refused one posts nothing, exits 2 and names the fix by references/task-grammar.md. The script writes each keyword line, so `--text` holds only what follows it.
@@ -34,7 +34,7 @@ A write prints its url; a refused one posts nothing, exits 2 and names the fix b
 `recall` prints the 10 earlier tasks most related to the words and to each path's history, best first, with their first records.
 `additions` prints the owner's decisions no body edit folded in yet, and the body sha.
 `scope` prints the folder a manager's roots are filed in, this session's with no name.
-`estimate` prints each task's p10-p90 hours from past tasks of its first label (every past task when fewer than 5 share it), then a total plus `--restarts` at a restart's median cost and each `--wait`.
+`estimate` prints, for the goal of each task or for every open one, when it likely ends, its share of the week and what holds it, from what like tasks of the last {DAYS} days took, then how often such ranges held.
 `file`, `edit`, `title` and `decide` refuse a write that breaks a plain words cap: a `--title` holds at most {TITLE_CHARS} characters; a body's first paragraph, a `--decision` and a criterion name at most {SENTENCE_WORDS} words and {SENTENCE_BREAKS} `,`, `;` or `:`, a criterion name at least {SENTENCE_MIN_WORDS} words; none names a task by its `#n`."""
 import collections
 import difflib
@@ -44,10 +44,12 @@ import pathlib
 import re
 import shlex
 import sys
+import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "lib"))
 import agent  # noqa: E402
 import board  # noqa: E402
+import forecast  # noqa: E402
 import landing  # noqa: E402
 import model  # noqa: E402
 import policy  # noqa: E402
@@ -56,7 +58,7 @@ import session  # noqa: E402
 import shell  # noqa: E402
 
 shell.require_values()
-__doc__ = __doc__.format(TITLE_CHARS=policy.TITLE_CHARS, SENTENCE_WORDS=policy.SENTENCE_WORDS, SENTENCE_BREAKS=policy.SENTENCE_BREAKS, SENTENCE_MIN_WORDS=policy.SENTENCE_MIN_WORDS)  # the caps the write path refuses by
+__doc__ = __doc__.format(TITLE_CHARS=policy.TITLE_CHARS, SENTENCE_WORDS=policy.SENTENCE_WORDS, SENTENCE_BREAKS=policy.SENTENCE_BREAKS, SENTENCE_MIN_WORDS=policy.SENTENCE_MIN_WORDS, DAYS=policy.FORECAST["days"])  # the caps the write path refuses by
 LINE_OPTIONS = {model.ASK: "--blocked", model.INFORM: "--reported", model.ANSWER: "--decision"}
 STOP = set("a an and as at be by for from in into is it its no not of on or the to with".split())
 # work continues what was filed just before it: a score grows up to 9x, halving per 5 tasks filed since; tuned on 30 past tasks against those each cites
@@ -469,29 +471,42 @@ def scope(options):
 
 
 def estimate(options):
-    history = rules.durations(board.history())
-    groups = []
-    print("task\tlow h\thigh h\tsamples\tnote")
-    for number in options.task:
-        hours, fallback = rules.group(history, task_of(number)["labels"])
-        if hours:
-            groups.append(hours)
-            print(f"#{number}\t{rules.bounds(hours)[0]:.1f}\t{rules.bounds(hours)[1]:.1f}\t{len(hours)}\t{'all past tasks' if fallback else 'same first label'}")
-        else:
-            print(f"#{number}\t-\t-\t0\tno past task")
-    extra = 0.0
-    if options.restarts:
-        each = rules.restart_hours(agent.session_times(shell.config_folder() / "projects"))
-        if each is None:
-            raise LookupError("no restart is recorded, so its hours are unknown; pass --wait instead")
-        extra += options.restarts * each
-        print(f"restarts\t{options.restarts * each:.1f}h\t({options.restarts:g} x {each:.1f}h median)")
-    for name, hours in options.wait:
-        extra += hours
-        print(f"wait {name}\t{hours:.1f}h")
-    low, high = rules.total_range(groups) if groups else (None, None)
-    print(f"total\t{low + extra:.1f}\t{high + extra:.1f}\t{rules.DRAWS} bootstrap sums{', plus the rows above' if extra else ''}" if groups else "total\t-\t-\tno past task")
+    now, week = time.time(), forecast.kept_week()
+    nodes = {node["number"]: node for node in board.tree(None)}
+    found, past = board.forecasts(nodes.values(), now)
+    goals = dict.fromkeys(goal_of(nodes, task_of(number)["number"]) for number in options.task) or [goal for goal in found if goal]
+    percent, share = forecast.week_share(found, past, week, now)
+    print(forecast.week_words(week, now, share))
+    for goal in goals:
+        one = found[goal]
+        said = [f"{one.hours[0]:.1f} to {one.hours[1]:.1f} hours from now, {forecast.finish_words(one.hours, now)}" if one.hours else "no end told"]
+        said += [f"{forecast.share_words(one.dollars, percent)} of the week" if percent else "its share of the week is unknown"] if one.dollars else ["no cost told"]
+        print(f"#{goal} {nodes[goal]['title']}: {'; '.join(said)}; {held_by(nodes, one)}")
+    for stage, waited in forecast.STAGES.items():
+        held, tried = forecast.held_rate(past, stage)
+        print(f"from its {waited} on: {held} of {tried} past ranges held the true hours" if tried else f"from its {waited} on: too few past tasks to tell")
+    print("An estimate from past tasks, never a promise. A task no worker holds counts from now, or once what it waits on ends, so its wait for a worker is left out. A share counts the workers' own sessions, not managers, other projects or work of several tasks at once, so it can be too low or counted twice.")
     return 0
+
+
+def goal_of(nodes, number):
+    """The open root above the open task NUMBER."""
+    if number not in nodes:
+        raise LookupError(f"#{number} is closed, so nothing of it is left to estimate")
+    while (above := model.parent_number(nodes[number])) in nodes:
+        number = above
+    return number
+
+
+def held_by(nodes, one):
+    """What the end of a goal waits on, by its `forecast.Range` ONE."""
+    if one.last is None:
+        named = lambda numbers: " ".join(f"#{number}" for number in numbers)
+        asked, stopped = [number for number in one.parked if number in nodes], [number for number in one.parked if number not in nodes]
+        return " and ".join(["held by the owner's word on " + named(asked)] * bool(asked) + ["held by the wait on the stopped " + named(stopped)] * bool(stopped)) or "too little past tells its end"
+    task = one.last
+    waits = f", which waits on {' '.join(f'#{number}' for number in task.waits)}" if task.waits else f" by {', '.join(task.workers) or 'no worker yet'}"
+    return f"held by the {forecast.STAGES[task.stage]} of #{task.number}{waits}"
 
 
 def cursor(text):
@@ -520,10 +535,6 @@ def link(text):
     return text
 
 
-def wait(text):
-    name, _, hours = text.partition("=")
-    return name, float(hours)
-
 
 TASK = "<task> "
 TEXT = " --text="
@@ -541,8 +552,8 @@ VERBS = {"read": (read, TASK + "--as=worker|judge --full --body --since="),
          "additions": (additions, TASK),
          "status": (status, ""),
          "scope": (scope, "<manager-name>?"),
-         "estimate": (estimate, "<task>+ --restarts= --wait=*")}
+         "estimate": (estimate, "<task>...")}
 
 if __name__ == "__main__":
     shell.command(__doc__, VERBS, at_home(sys.argv[1:]), types={"task": board.task_number, "parent": board.task_number, "since": cursor, "live_runs": count, "again": link, "supersedes": link,
-                                         "answers": link, "restarts": float, "wait": wait, "depends": numbers})
+                                         "answers": link, "depends": numbers})

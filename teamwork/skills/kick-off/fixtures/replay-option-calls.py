@@ -30,7 +30,7 @@ CALLS = {
         ["edit", "1", "--body", "diff", "--reason", "x", "--base", "abc"], ["title", "1", "--title", "Add thing"], ["resolve", "1", "--summary", "done", "--text", "body", "--not-planned"],
         ["reopen", "1"], ["decide", "1", "--decision", "ship it", "--text", "body", "--by", "owner", "--owner-said", "said", "--judge-note", "body", "--supersedes", "1", "--answers", "1", "--holders", "name",
                           "--live-runs", "1"], ["recall", "words", "--path", "file"], ["additions", "1"], ["scope", "name"],
-        ["estimate", "1", "--restarts", "1", "--wait", "name=1"]],
+        ["estimate", "1"]],
     "skills/kick-off/scripts/use-landing.py": [["add", "name", "main", "branch"], ["remove", "name", "other"], ["restore", "name"], ["change", "branch", "Add thing", "body", "main"],
                                                ["verdict", "document", "--change", "1", "--head", "abc", "--base", "abc"], ["verdict", "--since", "abc", "--change", "1"],
                                                ["merge", "1", "abc"], ["queue"], ["turn", "tablet", "--alone", "true"], ["abandon", "1", "reason"], ["accept", "1", "--owner-said", "said"], ["find", "1"], ["strategy", "--ref", "main", "--refactor", "file"], ["overlaps", "--ref", "main", "file"]],
@@ -127,7 +127,7 @@ NAMED = ((LANDING, [], "required: verb"),
          (K + "use-board.py", ["scope", "x"], "'x' is no `<project>-manager` name"),
          (K + "use-board.py", ["merge", "1"], "merge: a verb of use-landing.py"),
          (K + "use-board.py", ["read", "1x"], "argument task: '1x'"),
-         (K + "use-board.py", ["estimate", "1", "--wait", "name=x"], "argument --wait: 'name=x'"),
+         (K + "use-board.py", ["estimate", "1", "--wait", "name=1"], "unrecognized arguments: --wait"),
          ("hooks/route-event.py", ["rows"], "rows: missing <project> or --nodes <file>"),
          ("hooks/route-event.py", ["rows", "a", "b"], "unrecognized arguments: b"),
          ("hooks/route-event.py", ["rows", "a", "--width", "abc"], "--width: 'abc': is no number"),
@@ -153,7 +153,7 @@ NAMED = ((LANDING, [], "required: verb"),
 # a call whose input cannot be used ends in one line naming it, exit 1
 ENDED = ((K + "use-board.py", ["file", "--title", "x", "--body", "nosuch.md", "--scope", "", "--repository", "."], "resolves from --repository"),)
 # a call that is read and what it prints
-READ = ((K + "use-board.py", ["estimate", "1"], "total"),)
+READ = ((K + "use-board.py", ["estimate"], "never a promise"),)
 # a start, the model and effort it is asked for, and those it launches; only a manager asked for others is told so
 STARTS = (("a-manager", "hi", "other", "low", *policy.MANAGER), ("b-manager", "hi", policy.MANAGER[0], "other", *policy.MANAGER), ("c-manager", "hi", *policy.MANAGER, *policy.MANAGER),
           ("d-worker", "worker d-worker manager a-manager git+file:///tmp/board/.git/refs/teamwork-blackboard/teamwork/1", "sonnet", "high", "sonnet", "high"))
