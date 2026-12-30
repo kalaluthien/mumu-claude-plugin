@@ -438,13 +438,11 @@ class Session:
     @functools.cached_property
     def ending(self):
         """How it ended, as an `Ending`."""
-        began, summary, cut_off, stopped = None, None, None, None
+        began, cut_off, stopped = None, None, None
         with open(self.transcript, errors="replace") as lines:
             for record in (kept_line(line) for line in lines if not line.startswith('{"type":"api-request')):
                 began, content = began or record.get("timestamp"), str((record.get("message") or {}).get("content"))
-                if record.get("isCompactSummary"):  # relies on claude
-                    summary = content
-                elif record.get("isSidechain") or record.get("isMeta") or content.startswith(LOCAL):
+                if record.get("isCompactSummary") or record.get("isSidechain") or record.get("isMeta") or content.startswith(LOCAL):  # relies on claude
                     continue
                 elif INTERRUPTED in content[:80]:
                     cut_off, stopped = None, record.get("timestamp")
@@ -456,14 +454,14 @@ class Session:
                     cut_off, stopped = NEVER_ENDED, None
         work = {}
         running_work(self.transcript, called=work, until=self.wrote)
-        return Ending(began, summary, cut_off or ("its background work still ran" if work else None), stopped, tuple(work.values()))
+        return Ending(began, cut_off or ("its background work still ran" if work else None), stopped, tuple(work.values()))
 
     model = property(lambda self: self.told[0])
     effort = property(lambda self: self.told[1])
     manager = property(lambda self: self.told[2])
 
 
-Ending = collections.namedtuple("Ending", "began summary cut_off stopped died")  # `stopped` is when a person last ended its turn by Esc with nothing after, `died` what each background work it left was started as, `summary` what its last compaction wrote, `cut_off` why it ended in the middle of its work, each None for none
+Ending = collections.namedtuple("Ending", "began cut_off stopped died")  # `stopped` is when a person last ended its turn by Esc with nothing after, `died` what each background work it left was started as, `cut_off` why it ended in the middle of its work, each None for none
 NEVER_ENDED = "its last turn never ended"
 LOCAL = ("<command-name>", "<local-command-")  # relies on claude: `<command-name>`, `<local-command-`; what a person ran in the terminal, such as `/exit`, which no turn answers
 KICKED_OFF = re.compile(re.escape(kickoff("worker ")) + r"\S+ manager ([\w-]+)")

@@ -21,8 +21,8 @@ usage: use-session.py history <hand-off> [--grep <regex>] [--last <n>]
 `--repository <folder>` names the checkout whose repository a session joins.
 `start` places a worker in its manager's workspace, a successor `<p>-next` (`succeed <p>`) in p's unless another project's manager shares it, any other manager in one of its own, and sends its kick-off.
 `start` takes a worker only on `worker <name> manager <manager> <task url>`, in its own worktree `.claude/worktrees/<name>`, on the model of the tier `use-board.py decide --tier` recorded, refused when none is or `--model` names another; a manager runs at {MANAGER}. `start --allow` turns on a tool its role has off, unless a settings deny rule keeps it off.
-`start` writes a successor's `succession/<p>-next.md` in the repository's `.git/teamwork/`, named by `hand-off: <file>`: the open tasks, p's live team, the open questions, and the transcripts of p and those before, newest first; it refuses a field it cannot fill.
-`start` refuses a worker holding a task that `restore` can bring back, unless `--fresh`. For a manager that ended, `start` takes the first row that fits: one that ended in the middle of its work, or that waits for the answer to a question it asked in that session, is resumed and told the kick-off; one that ended more than {RETURN_DAYS} days ago, starts anew; any other is resumed. `--fresh` always starts anew. A new one gets a hand-off too, with the last summary the ended one left.
+`start` writes a successor's `succession/<p>-next.md` in the repository's `.git/teamwork/`, named by `hand-off: <file>`: the open tasks of p's own project, p's live team, the open questions, and the transcripts of p and those before, newest first; it refuses a field it cannot fill.
+`start` refuses a worker holding a task that `restore` can bring back, unless `--fresh`. For a manager that ended, `start` takes the first row that fits: one that ended in the middle of its work, or that waits for the answer to a question it asked in that session, is resumed and told the kick-off; one that ended more than {RETURN_DAYS} days ago, starts anew; any other is resumed. `--fresh` always starts anew. A new one gets no hand-off: it reads its own open work from the board.
 `close` waits while the session works, exits it once its prompt box reads empty, answers the dialogs that raises, closes its tab and drops its name from each open task's holders. `close` refuses while a task it holds has an open question or the board cannot be read, unless `--force`.
 `close` of itself runs detached and logs to `.git/teamwork/close-session/closed.log`. `close --remove-worktree` then runs `use-landing.py remove <name>`, as does a `close` of a worker that held no open task.
 `restore` prints a line per session of the team, whether it is back or missing, with the act that brings it back. `restore --all` does those acts, managers first, each manager by the rule of `start`, and `restore <name>` one, always resuming it, also restarting an idle session herdr resumed without its role's options; a second call changes nothing. For each worker brought back to a task it held, `restore` prints what to tell the owner.
@@ -179,7 +179,7 @@ def start(options):
     cwd, trusted, trees = str(pathlib.Path(options.cwd).resolve()), shell.main_checkout(), shell.worktrees()
     returns = team.root and role == "manager" and not args.startswith("succeed ")
     if returns:
-        os.chdir(team.root)  # so the board and the hand-off are those of its own repository, not the caller's
+        os.chdir(team.root)  # so the board and the state are those of its own repository, not the caller's
     if refusal := second_session(name, team, options):
         sys.exit(f"use-session.py: {refusal}")
     words, workspace = args.split(), None
@@ -209,10 +209,6 @@ def start(options):
         print(f"{ended.name}: {facts}" + ("; `--fresh` starts it anew." if options.fresh and not anew else "."), flush=True)
         if not (anew or options.fresh):
             return go_on(ended, told(), [tool for tool in off if tool not in options.allow])
-        try:
-            args = f"{args} — hand-off: {write_handoff(name, ended.name, listed, ended.last)}"
-        except ValueError as e:
-            sys.exit(f"use-session.py: no hand-off for {name}: {e}; nothing started.")
     text = told()
 
     def status():
@@ -245,6 +241,8 @@ def start(options):
                  f"{name} is live and its pane shows its kick-off, or it is working; read `{look}` before you send anything" if text[:40] in session.screen(name) or status() == "working" else
                  f"{name} is live and got no kick-off; look at `{look}` and send it: {text}")
         sys.exit(f"use-session.py: {e}. {state}; start no second one.")
+    if returns and (stale := handoff_path(name)):  # it began on none, so a later `succeed` must not take one left by a manager before it for its own; after a failed start that one may be resumed
+        stale.unlink(missing_ok=True)
     print(f"{name} started in {f'a new tab of workspace {workspace}' if workspace else 'a new workspace of its own'} (pane {pane}) and took its kick-off"
           + (f", {args.rsplit(' — ', 1)[1]}." if " — hand-off: " in args else "."))
 
@@ -376,43 +374,44 @@ def transcripts(handoff):
     return TRANSCRIPT_LINE.findall(handoff.partition(TRANSCRIPTS)[2])
 
 
-def write_handoff(name, peer, listed, ended=None):
-    """Write the hand-off NAME reads from PEER, the `Session` ENDED when it runs no more, and return its path; a ValueError names the field it cannot fill, so no successor starts on a partial one."""
+def handoff_path(name):
+    """Where the hand-off to the manager NAME, or to its successor, is kept; None in no repository."""
+    folder = store.data_folder("succession")
+    return folder and folder / f"{name.removesuffix('-next')}-next.md"
+
+
+def write_handoff(name, peer, listed):
+    """Write the hand-off NAME reads from the live PEER, and return its path; a ValueError names the field it cannot fill, so no successor starts on a partial one."""
     row = next((each for each in listed if each.get("name") == peer), {})
-    session_id = ended.id if ended else (row.get("agent_session") or {}).get("value")
+    session_id = (row.get("agent_session") or {}).get("value")
     if not session_id:
         raise ValueError(f"herdr gives {peer} no session id, so its transcript cannot be found")
     transcript = agent.transcript_of(session_id)
     if transcript is None:
         raise ValueError(f"{peer}'s session {session_id} has no transcript under {shell.config_folder() / 'projects'}")
-    if (folder := store.data_folder("succession")) is None:
+    if (path := handoff_path(name)) is None:
         raise ValueError(shell.broken_repository() or "this folder is in no repository, so it has no board to summarise")
     try:
-        tasks = board.tasks("open") or []
+        tasks = board.tasks("open", board.scope_of({"name": peer}))
     except LookupError as e:
         raise ValueError(f"the board cannot be read: {e}") from e
-    path = folder / f"{name.removesuffix('-next')}-next.md"
     try:  # the hand-off PEER itself started on, which this one replaces
         older = transcripts(path.read_text())
     except OSError:
         older = []
     holders = lambda task: ", ".join((model.holder_values(task) or [[]])[-1]) or "nobody"
     team = [each for each in listed if each.get("name") not in (None, peer, name) and each.get("workspace_id") == row.get("workspace_id")]
-    summary = ended.ending.summary if ended else None
     asked = [(task, question) for task in tasks for question in model.open_questions(task)]
     lines = [f"# Hand-off to {name} from {peer}", "",
              f"Read this summary first. Look up anything more by `use-session.py history {path}` with `--grep <regex>` or `--last <n>`, which prints only the "
              "owner's typed messages from the transcripts below; never read a transcript whole.", "", "## Summary", "",
              f"Open tasks ({len(tasks)}):", *([f"- #{task['number']} {task['title']}; held by {holders(task)}" for task in tasks] or ["- none"]), "",
-             *([f"Live team: not known, since {peer} ended; `use-session.py restore` names it."] if ended else
-               [f"Live team ({len(team)}):", *([f"- {each['name']}: {each.get('agent_status', '-')}" for each in team] or ["- none"])]), "",
+             f"Live team ({len(team)}):", *([f"- {each['name']}: {each.get('agent_status', '-')}" for each in team] or ["- none"]), "",
              f"Open questions ({len(asked)}):", *([f"- #{task['number']}, asked of {question['fields'].get('asks') or 'its manager'}: {model.first_line(question['ask'])}"
                                                    for task, question in asked] or ["- none"]), "",
              TRANSCRIPTS, "", f"Newest first: {peer}'s, then each it succeeded from.", "",
              f"- `{transcript}` ({peer}, session {session_id})", *[f"- `{each}`" for each in older if each != str(transcript)]]
-    if ended:  # last and quoted, so no line of it reads as a transcript's
-        lines += ["", f"## What {peer} knew at its last compaction", "", *([f"> {line}" for line in summary.splitlines()] if summary else ["It was never compacted, so it left no summary."])]
-    folder.mkdir(parents=True, exist_ok=True)
+    path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("\n".join(lines) + "\n")
     return path
 

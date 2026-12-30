@@ -218,7 +218,11 @@ def succeed_twice(box):
     """(the outputs, the two hand-off texts) of `teamwork-manager` succeeded twice, the owner having typed one sentence to the first manager and two more to its successor."""
     def use(*argv):
         return box.python(SCRIPTS / "use-board.py", *argv, pane="w1:p1").stdout.strip()
-    number = use("file", "--title", "Probe the hand-off task", "--body", replay_probe.write_text(box.work, "body.md", "Probe the hand-off.\n")).rsplit("/", 1)[1]
+    (box.repository / "teamwork").mkdir(exist_ok=True)  # the project's own folder
+    number = use("file", "--title", "Probe the hand-off task", "--scope", "teamwork", "--body", replay_probe.write_text(box.work, "body.md", "Probe the hand-off.\n")).rsplit("/", 1)[1]
+    (box.repository / "other").mkdir(exist_ok=True)
+    other = use("file", "--title", "Probe another manager's task", "--scope", "other", "--body", box.work / "body.md").rsplit("/", 1)[1]
+    use("comment", other, "--blocked", "may the other ship", "--asks", "owner", "--option", "yes", "--option", "no")
     use("comment", number, "--blocked", "may the probe ship", "--asks", "owner", "--option", "yes", "--option", "no")
     outs, texts = [], []
     for typed in (["Keep the export in csv only, said once."], ["Ship the pane narrow.", "Then rest."]):
@@ -238,6 +242,30 @@ def succession_handoff(box):
         and "protocol-split-worker" in summary and "fixture-asking-worker" in summary and "use-session.py history" in summary \
         and paths[0] in texts[0] and 0 <= deeper.find(paths[1]) < deeper.find(paths[0])
     return ok, "\n".join(out for _, out in outs) + "\n" + "\n---\n".join(texts)
+
+
+def succession_project(box):
+    """The hand-off names the open tasks and questions of the manager's own project, and none of another's; that of a manager of the whole repository names every folder's."""
+    _, outs, texts = succeed_twice(box)
+    box.herdr([agent("whole-manager", 1, "idle", **recorded(box, "whole-manager", "Keep it."))])
+    outs.append(start(box, "w1:p1", "whole-manager-next", "succeed whole-manager"))
+    found = re.search(r"hand-off: (\S+\.md)", outs[-1][1])
+    whole = pathlib.Path(found[1]).read_text() if found else ""
+    own = all("Open tasks (1):" in text and "Probe the hand-off task" in text and "Open questions (1):" in text and "may the probe ship" in text for text in texts)
+    return own and "Open tasks (2):" in whole and "Open questions (2):" in whole and "another manager's task" in whole, "\n".join(out for _, out in outs) + "\n" + "\n---\n".join([*texts, whole])
+
+
+def succession_broken(box):
+    """A manager started anew after a `succeed` has no hand-off, so its own successor's lists its transcript alone, not that of the manager before."""
+    _, outs, texts = succeed_twice(box)
+    box.herdr(TEAM[1:])
+    outs.append(start(box, "w1:p1", "teamwork-manager", "route the work", "--fresh"))
+    box.herdr([agent("teamwork-manager", 1, "idle", **recorded(box, "teamwork-manager-anew", "Begin anew.")), *TEAM[1:]])
+    outs.append(start(box, "w1:p1", "teamwork-manager-next", "succeed teamwork-manager"))
+    found = re.search(r"hand-off: (\S+\.md)", outs[-1][1])
+    text = pathlib.Path(found[1]).read_text() if found else ""
+    listed_after = [len(re.findall(r"^- `[^`]+\.jsonl`", each.partition("## Transcripts")[2], re.M)) for each in (texts[1], text)]
+    return listed_after == [2, 1] and all(code == 0 for code, _ in outs), "\n".join(out for _, out in outs) + "\n" + text
 
 
 def succession_history(box):
@@ -547,7 +575,7 @@ SCENARIOS = {
     "manager-placement": manager_placement,
     "moved-me": moved_me,
     "succession_handoff": succession_handoff,
-    "succession_history": succession_history,
+    "succession_project": succession_project, "succession_broken": succession_broken, "succession_history": succession_history,
     "succession_refused": succession_refused,
     "kept-draft": kept_draft, "draft-close": draft_close, "close-unread-board": close_unread_board, "close-broken-repository": close_broken_repository,
     "hinted-rename": hinted_rename,

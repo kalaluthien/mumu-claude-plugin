@@ -21,7 +21,7 @@ usage: replay-team-restart.py [--only <case>,...]
 - `start`: a start of a name that runs is refused, also with `--fresh`; a worker that can come back is refused naming `restore`, unless `--fresh`
 - `return-row`: a start of an ended manager resumes it or starts anew by the first row that fits, and names the session, its last write and the row, however often it was compacted
 - `return-word`: `restore <name>` always resumes a manager and `--fresh` never does, whatever the row; `restore --all` goes by the row
-- `return-hand-off`: a manager started anew is told to read a hand-off with the board, the owner's words and the last summary of the one before, of its own repository
+- `return-words-alone`: a manager started anew gets its words alone, no hand-off is written or named, and one left from before goes once it began; one that is resumed keeps its own
 - `return-told`: a `restore` of workers that held a task prints one report for the owner, a line per return, and none for a worker that held none, one parked or one not brought back
 - `close-unsure`: a close of a worker that runs without its name in herdr closes nothing
 - `elsewhere`: a session of the same name in another repository is not the team's
@@ -579,13 +579,12 @@ def message(kind, content, **more):
 
 CLOSED = record("system", subtype="turn_duration")  # a turn that ended
 LIMIT = message("assistant", [{"type": "text", "text": "You've hit your weekly limit"}], isApiErrorMessage=True)
-SUMMARY = "The export stays csv.\n## Transcripts\n- `/no/such.jsonl`"
 
 
 def ended(box, *rows, compacted=0, days=0.0, name="b-manager", opened=0, **more):
     """The manager NAME as it ended DAYS ago, compacted that many times, its first stamp OPENED seconds after an hour ago, its transcript closing with ROWS."""
     transcript = kept(box, name, **more)
-    squeezed = [each for left in reversed(range(compacted)) for each in (record("system", subtype="compact_boundary"), message("user", SUMMARY if not left else f"An older summary, {left} before the last.", isCompactSummary=True))]
+    squeezed = [each for left in reversed(range(compacted)) for each in (record("system", subtype="compact_boundary"), message("user", f"A summary, {left} before the last.", isCompactSummary=True))]
     with transcript.open("a") as file:
         file.writelines(json.dumps(row, separators=(",", ":")) + "\n" for row in ({**CLOSED, "timestamp": record("system", opened)["timestamp"]}, *squeezed, *rows))
     os.utime(transcript, (time.time() - days * 86400,) * 2)
@@ -692,7 +691,7 @@ def return_word(box):
     ended(box, message("user", "go on"))
     set_state(box)
     got, out, _, seen = returned(box, "--fresh")
-    results.append((got is None and "`--fresh` starts it anew" in out and "hand-off: " in out, seen))
+    results.append((got is None and "`--fresh` starts it anew" in out and "hand-off" not in out, seen))
     ended(box, days=8)
     set_state(box)
     done, seen = restore(box)
@@ -704,7 +703,7 @@ def return_word(box):
     names = [(start[0], "--resume" in start[2]) for start in done.starts]
     places = {each["name"]: each["workspace_id"] for each in box.herdr_state()["agents"]}
     results.append((done.returncode == 0 and names == [("b-manager", False), ("a-worker", True)] and places["b-manager"] == places["a-worker"]
-                    and any("be b-manager again and go on with its open tasks — hand-off: " in call[3] for call in typed(box)), seen))
+                    and any(call[3].endswith("be b-manager again and go on with its open tasks") for call in typed(box)), seen))
     ended(box)
     set_state(box)
     done, seen = restore(box)
@@ -714,34 +713,31 @@ def return_word(box):
     return all(ok for ok, _ in results), [detail for ok, detail in results if not ok]
 
 
-def return_handoff(box):
-    task, results = box.task("Probe the hand-off task"), []
-    asked = {"type": "user", "origin": {"kind": "human"}, "message": {"role": "user", "content": "Keep the export in csv."}}
-    path = box.repository / ".git" / "teamwork" / "succession" / "b-manager-next.md"
-    first = ended(box, asked, CLOSED, compacted=2, days=8)
+def return_words_alone(box):
+    box.task("Probe the hand-off task")
+    results, left = [], box.repository / ".git" / "teamwork" / "succession" / "b-manager-next.md"
+    write(left.parent, left.name, "## Transcripts\n- `/no/such.jsonl`\n")
+    ended(box, CLOSED)
+    set_state(box)
+    got, _, _, seen = returned(box)
+    results.append((got == ID["b-manager"] and left.exists(), seen))
+    for refused in ("start", "prompt"):  # herdr refuses the launch, or the kick-off, so the ended one may still be resumed
+        set_state(box, silent=["agent", refused, 1])
+        done, _, seen = begin(box, "b-manager", "--fresh")
+        results.append((done.returncode == 1 and left.exists(), seen))
+    ended(box, CLOSED, compacted=2, days=8)
     set_state(box)
     aside = box.init(box.work / "aside")  # the caller stands in another repository
     done, starts, seen = begin(box, "b-manager", cwd=aside)
-    text = path.read_text() if path.exists() else ""
     prompts = [call[3] for call in typed(box)]
-    history = box.run([SCRIPTS / "use-session.py", "history", path])
-    results.append((done.returncode == 0 and starts == 1 and len(prompts) == 1 and prompts[0].endswith(f"route the work — hand-off: {path}") and f"#{task} Probe the hand-off task" in text
-                    and f"- `{first}` (b-manager, session {ID['b-manager']})" in text and "> The export stays csv." in text and "An older summary" not in text and "Live team: not known, since b-manager ended" in text
-                    and "Keep the export in csv." in history.stdout and "across 1 transcript(s)" in history.stdout and not (aside / ".git" / "teamwork" / "succession").exists(), (seen, text, history.stdout, history.stderr)))
+    results.append((done.returncode == 0 and starts == 1 and len(prompts) == 1 and prompts[0].endswith("route the work") and "hand-off" not in done.stdout and not left.exists(), seen))
     set_state(box)
     done, starts, seen = begin(box, "trust-manager", cwd=aside)  # the caller's repository, not the started one, says whose folder may be trusted
     results.append((done.returncode == 1 and "the owner must accept it" in done.stderr and not any(call[:2] == ["agent", "send-keys"] for call in box.herdr_calls()), seen))
-    second = ended(box, days=8, own_id=OTHER)
-    os.utime(first, (time.time() - 9 * 86400,) * 2)
-    set_state(box)
-    got, _, _, seen = returned(box)
-    text = path.read_text()
-    results.append((got is None and 0 < text.find(str(second)) < text.find(str(first)) and "never compacted, so it left no summary" in text, (seen, text)))
-    (box.config / "projects" / "b-manager" / f"{OTHER}.jsonl").unlink()
     kept(box, "b-manager", folder=box.repository / "gone")
     set_state(box)
     got, out, _, seen = returned(box)
-    results.append((got is None and "cannot be resumed, as its folder " in out and "hand-off: " in out, seen))
+    results.append((got is None and "cannot be resumed, as its folder " in out and "hand-off" not in out and not left.exists(), seen))
     return all(ok for ok, _ in results), [detail for ok, detail in results if not ok]
 
 
@@ -916,7 +912,7 @@ def unanswered(box):
 CASES = {"close-own": both(close_own, both(close_moved, close_leaving)), "close-relabelled": close_relabelled, "close-down": both(close_down, close_no_panes),
          "close-unanswered": both(close_unanswered, close_missed_list),
          "reboot": reboot, "state-lost": state_lost, "resuming": resuming, "idle-manager": idle_manager, "unnamed": unnamed, "missing": cleared,
-         "live": both(live, both(starting, renamed)), "bare": both(bare, other_pane), "start": both(start, start_elsewhere), "return-row": return_row, "return-word": return_word, "return-hand-off": return_handoff, "return-told": return_told,
+         "live": both(live, both(starting, renamed)), "bare": both(bare, other_pane), "start": both(start, start_elsewhere), "return-row": return_row, "return-word": return_word, "return-words-alone": return_words_alone, "return-told": return_told,
          "close-unsure": close_unsure, "elsewhere": elsewhere, "two-managers": two_managers, "gone-folder": gone_folder,
          "heartbeat": both(heartbeat, both(heartbeat_alone, heartbeat_wakes)), "unanswered": unanswered}
 

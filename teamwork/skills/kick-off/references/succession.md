@@ -13,7 +13,7 @@ Hand a manager's work to a new session, restart a peer, or end yourself.
   | --- | --- |
   | runs | refuses: hand it the work |
   | ended in the middle of its work, or a question it asked in that session waits for an answer | resumes the session that wrote last |
-  | ended more than `RETURN_DAYS` days ago, a value of `use-session.py policy` | starts anew, with a hand-off |
+  | ended more than `RETURN_DAYS` days ago, a value of `use-session.py policy` | starts anew, with no hand-off: it reads its own open work from the board |
   | any other | resumes the session that wrote last |
 
 - **Started with `succeed <name>`**: read only until you have closed that session, then `rename` yourself `<name>` and go on by **Reconcile** of [manager.md](manager.md).
