@@ -5,14 +5,15 @@
 // With `--styled`, once that holds, it prints instead each colored piece of both tabs as first drawn, one per line, as `color:<name> <text>`.
 // With `--stale`, the lister's stated row shape is one higher than its own, as a lister newer than the pane module states it, and it prints the drawn lines.
 // With `--parked` in place of the file, it draws a board with parked tasks and checks that both tabs show each on a line of its own, with no press to show or open it.
+// With `--choices` in place of the file, it draws choices the team made alone, open and looked back on, and checks their lines, their press, when each leaves, and a board with no open task, and that the lister gives those a scratch board holds, printing each miss.
 // With `--odd` in place of the file, it draws a small board per unhappy case, such as a gone worker, an unread session list or a read that moves a task under a press, and prints each miss.
 // A lister that exits non-zero, or runs past 20 s, ends the run, exit 1, since the pane would retry its read for good; so does one that lists no task.
 // With no argument, it checks deep-task-nodes.json beside it, whose text rows must be the ones written here, and prints `PASS` when all of these hold: that is `same` (`ok known-rows`),
-// the same file drawn `--stale` shows the one line naming `/reload-plugins` and no task (`ok newer-lister`), `--odd` and `--parked` miss nothing (`ok odd-boards`, `ok parked-shown`), a run on a failing lister fails the
+// the same file drawn `--stale` shows the one line naming `/reload-plugins` and no task (`ok newer-lister`), `--odd`, `--parked` and `--choices` miss nothing (`ok odd-boards`, `ok parked-shown`, `ok choices-shown`), a run on a failing lister fails the
 // known rows so (`ok failed-lister`), a hung lister is ended with every process under it and one printing `[]` fails, even while a child it left holds its output open (`ok lister-gaps`), and no
 // hook file exports a function expression that takes `$`, else `FAIL <file or case>: <the failed run's error output, on one line>` for each, exit 1.
 // TEAMWORK_REPLAY_LISTER names a lister to run in place of `route-event.py rows`, as the broken ones are, which leaves their cases and the odd boards out.
-// usage: bun teamwork/hooks/fixtures/replay-task-pane.ts [--odd | --parked | <nodes-file> [--styled | --stale]]
+// usage: bun teamwork/hooks/fixtures/replay-task-pane.ts [--odd | --parked | --choices | <nodes-file> [--styled | --stale]]
 import { drawPane, handlers, on, store } from './stand-in-modules.ts'
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -72,7 +73,7 @@ if (process.argv.length === 2) {
   }
   const runs = [judge('known-rows', [`${import.meta.dir}/deep-task-nodes.json`, '--known']),
     judge('newer-lister', [`${import.meta.dir}/deep-task-nodes.json`, '--stale'], out => out === 'This pane is older than the board it reads: run /reload-plugins to draw it.')]
-  if (!standIn) runs.push(judge('odd-boards', ['--odd']), judge('parked-shown', ['--parked']), judgeBroken())
+  if (!standIn) runs.push(judge('odd-boards', ['--odd']), judge('parked-shown', ['--parked']), judge('choices-shown', ['--choices']), judgeBroken())
   await Promise.all(runs)
   // a stricter Claude Code follows `$` past an import only into a function declaration, and refuses to load the mod otherwise
   for (const file of new Bun.Glob('*.ts{,x}').scanSync(`${import.meta.dir}/..`))
@@ -92,10 +93,11 @@ const KNOWN = `! #17 Note a root with no sections                               
 ○ #18 Say why a task waits                                                gone-worker gone
 ⊘ #19 Keep a long title readable when the pane wraps it                   unassigned  ← #15`
 const parked = process.argv[2] === '--parked'
-const odd = parked || process.argv[2] === '--odd'
+const choosing = process.argv[2] === '--choices'
+const odd = parked || choosing || process.argv[2] === '--odd'
 let nodes = odd ? '' : process.argv[2]
 if (nodes.startsWith('-')) {
-  console.error('usage: bun teamwork/hooks/fixtures/replay-task-pane.ts [--odd | --parked | <nodes-file> [--styled | --stale]]')
+  console.error('usage: bun teamwork/hooks/fixtures/replay-task-pane.ts [--odd | --parked | --choices | <nodes-file> [--styled | --stale]]')
   process.exit(2)
 }
 const lister = standIn ?? `${import.meta.dir}/../route-event.py`
@@ -200,7 +202,7 @@ if (odd) {
   const expect = (name: string, ok: boolean, said: string[]) => { if (!ok) missed.push(`${name}: ${said.join(' / ')}`) }
   const under = (said: string[], head: string) => {  // the lines of a group, from its head to the next
     const at = said.findIndex(line => line.replace(/^[▸▾] /, '').startsWith(head))
-    const end = said.findIndex((line, k) => k > at && /^([▸▾] )?(NEEDS YOU|WORKING|READY|WAITING|PARKED) \d/.test(line))
+    const end = said.findIndex((line, k) => k > at && /^([▸▾] )?(NEEDS YOU|DECIDED FOR YOU|WORKING|READY|WAITING|PARKED) \d/.test(line))
     return at < 0 ? [] : said.slice(at, end < 0 ? undefined : end)
   }
   const says = (said: string[], piece: string) => said.some(line => line.includes(piece))
@@ -217,6 +219,54 @@ if (odd) {
     await press(await show(), 'tab-goals')
     const goals = await seen()
     expect('Goals', goals.flatMap(line => line.match(/. #\d/) ?? []).join() === '⊘ #9,● #3,‖ #1,‖ #2' && says(goals, '▸ 1 more waiting') && await keys() === 'tab-inbox,tab-goals,goal:9,more:9', goals)
+    if (missed.length) differ(missed.join(' | '))
+    console.log('same')
+    process.exit(0)
+  }
+  if (choosing) {
+    const ago = (hours: number) => new Date(Date.now() - hours * 3600000).toISOString().slice(0, 19) + 'Z'
+    // a task whose comments are CHOICES, each [what was decided, hours since a judge looked, what it found, hours since a decision superseded it, who made that one, what a judge found a day before]
+    const chosen = (node: Node, ...choices: [string, number?, string?, number?, string?, string?][]) => {
+      const add = (kind: string, line: string, created: string, fields: object) => {
+        const ref = `${node.number}#comment-${node.comments.nodes.length + 1}`
+        node.comments.nodes.push({ kind, line, text: '', author: 'o', created, ref, url: `u/${ref}`, fields } as any)
+        return ref
+      }
+      choices.forEach(([decision, looked, result, replaced, by, before], k) => {
+        const ref = add('decision', decision, ago(90 + node.number + k), { decision, by: 'probe-manager', undo: `go back ${k}`, wrong_if: `sign ${k}` })
+        if (result) add('report', 'looked', ago(looked!), { looks_at: ref, result, found: `saw ${k}` })
+        if (before) add('report', 'looked', ago(looked! + 24), { looks_at: ref, result: before, found: 'saw little' })
+        if (replaced !== undefined) add('decision', 'Not so', ago(replaced), { decision: 'Not so', by: by ?? 'probe-manager', supersedes: ref })
+      })
+      return node
+    }
+    listSessions({ 'a-worker': 'working' })
+    board(chosen(task(1, 'One', { asks: 'Which?' }), ['Leave the probe out']), task(2, 'Two', { by: ['a-worker'] }),
+      chosen(task(3, 'Three', { state: 'completed' }), ['Keep it here', 23, 'keep'], ['Kept for long', 25, 'keep'], ['Cut the list', 50, 'correct'], ['Name it so', 50, 'report'], ['Too soon to tell', 50, 'early'],
+        ['Mended now', 50, 'correct', 23], ['Mended long ago', 50, 'correct', 25], ['Undone by a word', undefined, undefined, 1], ['Undone once kept', 2, 'keep', 1], ['Confirmed though wrong', 50, 'correct', 1, 'owner'], ['Kept at the second look', 2, 'keep', undefined, undefined, 'early']))
+    await handlers['session.start']($, { cwd: '/repo' }, async () => ({}))
+    await settle(1)
+    const rows = ['DECIDED FOR YOU 7  say "undo 1"', '  ▸ #1 Leave the probe out', '  ▸ #3 Keep it here  kept', '  ▸ #3 Cut the list  to correct', '  ▸ #3 Name it so  reported',
+      '  ▸ #3 Too soon to tell  too early', '  ▸ #3 Mended now  corrected', '  ▸ #3 Kept at the second look  kept', ' ']
+    let said = await seen()
+    expect('a line each', under(said, 'DECIDED FOR YOU').join('\n') === rows.join('\n'), said)
+    expect('after the questions', said.findIndex(line => line.startsWith('NEEDS YOU')) < said.indexOf(rows[0]) && said.indexOf(rows[0]) < said.findIndex(line => line.startsWith('WORKING')), said)
+    await press(await show(), 'choice:1#comment-2')
+    await press(await show(), 'choice:3#comment-1')
+    said = await seen()
+    expect('a press opens it', said.join('\n').includes('  ▾ #1 Leave the probe out\n      undo      go back 0\n      wrong if  sign 0\n  ▾ #3 Keep it here  kept\n      undo      go back 0\n      wrong if  sign 0\n      found     saw 0\n  ▸'), said)
+    await read()
+    expect('a read keeps it open', (await seen()).join('\n') === said.join('\n'), await seen())
+    for (const width of [18, 24, 27, 28, 36]) {
+      said = await seen(width)
+      expect(`at ${width}`, said.every(line => Bun.stringWidth(line) <= width) && ['Leavetheprobeout', 'goback0', 'sign0', 'saw0', 'tocorrect'].every(piece => glued(said).includes(piece)), said)
+    }
+    board(chosen(task(1, 'One', { state: 'stopped' }), ['Leave the probe out']))
+    await read()
+    said = await seen()
+    const held = Bun.spawnSync([`${import.meta.dir}/../../skills/kick-off/fixtures/replay-lone-choices.py`, '--case', 'rows'], { env: process.env, stdout: 'pipe', stderr: 'pipe' })
+    expect('rows of a board', held.exitCode === 0, [`${held.stdout}${held.stderr}`.trim()])
+    expect('no task open', says(said, 'DECIDED FOR YOU 1') && says(said, '#1 Leave the probe out') && !says(said, 'no open tasks') && !('choice:3#comment-1' in (store.get('marks') as object)), said)
     if (missed.length) differ(missed.join(' | '))
     console.log('same')
     process.exit(0)

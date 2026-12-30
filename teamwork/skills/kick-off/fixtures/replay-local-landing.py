@@ -512,7 +512,7 @@ def case_pull_request(work):
     commit_in(sandbox, tree, "b.txt", "work\n", "work")
     approved = rev(sandbox, tree, "HEAD")
     sandbox.environment["GH_REPO"] = "probe/probe"
-    replay_probe.write_text(sandbox.bin, "gh", "#!/bin/sh\n[ \"$1 $2 $3\" = 'pr view 9' ] && echo '{\"baseRefName\": \"main\"}' && exit 0\nexit 1\n").chmod(0o755)
+    replay_probe.write_text(sandbox.bin, "gh", "#!/bin/sh\n[ \"$1 $2 $3\" = 'pr view 9' ] && echo '{\"title\": \"Probe\", \"body\": \"\", \"baseRefName\": \"main\"}' && exit 0\nexit 1\n").chmod(0o755)
     commit_in(sandbox, tree, "notes.md", "a note\n", "a document fix")
     document = script(sandbox, LANDING, "verdict", "--since", approved, "--change", "9", cwd=tree)
     gaps = script(sandbox, LANDING, "verdict", "document", "--change", "9", "--head", approved, "--base", rev(sandbox, tree, "main"), cwd=tree)

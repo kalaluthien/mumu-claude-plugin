@@ -30,7 +30,7 @@ The 30% and the 10 points were chosen on two days of one project, 24 and 25 Dece
 
 4. **Do it yourself** when it is a board or session command of minutes. Else `file` one root, its `Why:` the line as printed, its criterion the same share lower by the same command, and route it. One upkeep root is open at a time; a second mend waits for the first one's gain.
 5. **Read the gain** a look later by `use-session.py hours 3` and `decide` it on the root or the task: the share before and after. A mend that moved nothing is not repeated; leave that loss until its share grows 10 points. After a mend that speeds a shared run lands, each worker takes `main` in before its next build.
-6. **Ask the owner first** before you stop, slow or delete what is not the team's own, pass the worker cap, drop or loosen a rule or a bar the owner set, or change a design. A foreign process that takes the machine is told to the owner with its name and its share, and left running.
+6. **Ask the owner first** before you stop, slow or delete what is not the team's own, pass the worker cap, drop or loosen a rule or a bar the owner set, or change a design that [Alone](asking.md#alone) leaves to them. A foreign process that takes the machine is told to the owner with its name and its share, and left running.
 
 ## Streams
 

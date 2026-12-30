@@ -50,7 +50,7 @@ import shell  # noqa: E402
 
 PLAYBOOKS = ROOT / "skills" / "kick-off" / "references"
 WORKTREES = "/.claude/worktrees/"
-SHAPE = 4  # the pane's row shape; raise it with the pane's SHAPE when a field it reads changes, since a session keeps its pane module until /reload-plugins
+SHAPE = 5  # the pane's row shape; raise it with the pane's SHAPE when a field it reads changes, since a session keeps its pane module until /reload-plugins
 # a task as a reply names it, `#7` or a board's url, ended by its number, since a Korean particle, a mark or a period may follow at once
 NAMED = re.compile(r"git\+file://[!-~]*?/teamwork-blackboard/(?:[\w.%-]+/)*\d+(?:#comment-\d+)?(?!\d)|(?<![\w/&])#\d{1,6}(?!\d)", re.A)
 LOOKED_UP = 10  # names looked up, since each reads its task's whole tree and ten took 5 s of the hook's 30
@@ -417,7 +417,10 @@ def rows(options):
         sys.exit("route-event.py: the git board read failed, so no board is shown")
     live = session.live_names()
     if options.json:
-        print(json.dumps({"shape": SHAPE, "read": time.strftime("%H:%M"), "listed": live is not None, "tasks": rules.grouped(read, live)}))
+        choices = board.lone_choices(options.project if board.scoped(options.project) else None) if nodes is None else \
+            model.lone_choices([comment for node in nodes for comment in node["comments"]["nodes"]])
+        print(json.dumps({"shape": SHAPE, "read": time.strftime("%H:%M"), "listed": live is not None, "tasks": rules.grouped(read, live),
+                          "choices": rules.choice_rows(choices, time.time())}))
     else:
         print("\n".join(rules.layout(rules.tree(read, live))))
     return 0

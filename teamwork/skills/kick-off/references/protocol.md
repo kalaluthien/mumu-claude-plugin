@@ -12,7 +12,7 @@ The board keeps what outlives a session, as [task-grammar.md](task-grammar.md) s
 
 | role | decides alone | asks first |
 | --- | --- | --- |
-| manager, `<project>-manager` | roots, their outcomes and **limit**s, routes, orders, resource holders, workers' questions; never edits, judges or merges | the owner, on architecture, infrastructure, user experience, a wider permission or guard, and before `accept` |
+| manager, `<project>-manager` | roots, their outcomes and **limit**s, routes, orders, resource holders, workers' questions, and what passes each test of [Alone](asking.md#alone); never edits, judges or merges | the owner, on a choice that fails a test of [Alone](asking.md#alone), as architecture, infrastructure, user experience, a wider permission and a weaker guard do, and before `accept` |
 | worker, `<task>-worker` | design inside its task; its parts' and follow-ups' Goals and criteria until **frozen**; merging what a judge approved | its manager by `BLOCKED:`, when its step needs more or to change the owner's words, a frozen criterion or a `DECIDED:` |
 
 ## Rules

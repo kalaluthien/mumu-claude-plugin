@@ -9,6 +9,11 @@ Review what your caller hands you, which you did not write, in the words of [tas
 - **Strategy**: open only the playbook your brief's `Strategy:` names, and do its `Judge:` steps.
 - **No rerun**: run no repository whole check, and no fixture runner the worker ran at the head but as a criterion's own command.
 - **Light round**: with `Last judged: <sha>`, run `run-criteria.py since <sha> <task>` first and judge again only what it names, the gaps `read` lists, and the change's text when `read` says it changed, whose number `verdict` then takes; the rest keep their verdicts. With `Last round.`, only what **Rounds** of [policy-worker.md](policy-worker.md) names is a `fix`, any other gap `other`.
+- **Look back**: with `Look back on: <url>...`, your change closes a goal, so say how each choice the team made alone turned out. Read its record, open the thing itself, such as the file, the log or the command, and look for what its `wrong if` names, never taking its maker's word. Write a line for each in a file for `verdict --looks`, `<url> <result>: <what you saw>`, the result one of:
+  - `keep`: it was used and the sign is not there;
+  - `correct`: the sign is there, or another option is plainly better, and it can be undone; list its mend as a gap too, `other` where no kind fits;
+  - `report`: it is wrong and its mend fails a test of [Alone](asking.md#alone), so the owner decides;
+  - `early`: nothing shows yet; say what would.
 - **Stack**: with `Stands on: <sha>`, judge the diff above it, `<sha>` the `--ref` of `run-criteria.py base` and `sweep`, never the `--base` of `verdict`.
 
 ## Steps
@@ -16,7 +21,7 @@ Review what your caller hands you, which you did not write, in the words of [tas
 1. **Find** now every gap of the kinds [gaps.md](gaps.md) lists, beside the task's judge note:
    - run `run-criteria.py run <task>` at the head on a detached worktree under your folder, removed when you reply, `run-criteria.py base --ref <base> <task>`, and each mutant in a copy, long ones in the background, whose end you wait for;
    - score a `[score]` yourself, after every script check ran, at base and head, yes 2, ambiguous 1, no 0, against its pass mark.
-2. **Reply** the verdict that `use-landing.py verdict --change <n> --head <head> --base <base>` prints, with `--gaps <file>` when there are gaps, `<file>` under your folder holding one line per gap: the class [gaps.md](gaps.md) gives it, criterion, gap and the fix's direction, never its text; `<base>` the base's sha you noted before your first read, whatever the count or size of the gaps. When the head moved while you judged, start over only if its diff from the base changed beyond line numbers. Then:
+2. **Reply** the verdict that `use-landing.py verdict --change <n> --head <head> --base <base>` prints, with `--gaps <file>` when there are gaps, `<file>` under your folder holding one line per gap: the class [gaps.md](gaps.md) gives it, criterion, gap and the fix's direction, never its text; and with `--looks <file>` by **Look back**; `<base>` the base's sha you noted before your first read, whatever the count or size of the gaps. When the head moved while you judged, start over only if its diff from the base changed beyond line numbers. Then:
    - one row per scenario with its result at base, head and your mutant, per score with both scores, per probe with its result, no verdict without them;
    - the lines of `<file>`, headed `Fix before merging:` under an `approve`;
    - `not run: <command>, <reason>` for a check you could not run, and any `BLOCKED due` line `verdict` printed.

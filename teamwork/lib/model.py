@@ -528,6 +528,21 @@ def decision_gaps(found):
     return lines
 
 
+# what a judge finds as it looks back on a choice made alone
+LOOKS = ("keep", "correct", "report", "early")
+
+
+def lone_choices(comments):
+    """The choices the team made alone among COMMENTS, the newest first: each decision with an `undo`, with `look`, the newest record of what a judge found, and `replaced`, the later
+    decision that superseded it, each None for none."""
+    replaced = {stored(comment["fields"]["supersedes"]): comment for comment in comments if comment["kind"] == "decision" and comment["fields"].get("supersedes")}
+    looks = {stored(comment["fields"]["looks_at"]): comment for comment in sorted(comments, key=lambda comment: comment["created"]) if "looks_at" in comment["fields"]}
+    found = [{"task": stored(comment["ref"])[0], "ref": comment["ref"], "url": comment["url"], "created": comment["created"], **{key: comment["fields"][key] for key in ("decision", "undo", "wrong_if")},
+              "look": looks.get(stored(comment["ref"])), "replaced": replaced.get(stored(comment["ref"]))}
+             for comment in comments if comment["kind"] == "decision" and "undo" in comment["fields"]]
+    return sorted(found, key=lambda choice: (choice["created"], stored(choice["ref"])), reverse=True)
+
+
 def binding_lines(number, tasks, asked=True):
     """What binds NUMBER now: the decisions on it and its ancestors, then, when ASKED, their open questions."""
     bound = binding(number, tasks)

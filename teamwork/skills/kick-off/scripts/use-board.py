@@ -6,7 +6,7 @@
 
 usage: use-board.py read <task> [--as worker|judge] [--full] [--body | --since <k>]
 usage: use-board.py comment <task>... (--blocked [<question>] | --reported [<line>]) [--text <file>] [--asks owner --option <answer>...] [--again <url>]
-usage: use-board.py decide (<task>... | --every-root) --decision <sentence> [--text <file>] [--by owner --owner-said <file> [--typed-in <session>]] [--judge-note <file>] [--supersedes <url>] [--answers <url>] [--holders <names>] [--tier "<tier>: <reason>"] [--live-runs <n>]
+usage: use-board.py decide (<task>... | --every-root) --decision <sentence> [--text <file>] [--by owner --owner-said <file> [--typed-in <session>]] [--judge-note <file>] [--supersedes <url>] [--answers <url>] [--holders <names>] [--tier "<tier>: <reason>"] [--live-runs <n>] [--undo <way back> --wrong-if <sign>]
 usage: use-board.py hold <task> --holders <names>
 usage: use-board.py depend <task> --depends "<number> <number>"
 usage: use-board.py file --title <title> --body <file> [--scope <folder> | --parent <task>] [--depends "<number> <number>"]
@@ -26,6 +26,7 @@ A write prints its url; a refused one posts nothing, exits 2 and names the fix b
 `comment --blocked` or `comment --reported` with no words takes its line from the first line of `--text`.
 `comment` or `decide` on several tasks, or `decide --every-root` on the open roots of the manager's folder, posts on all or none. Each holder's heartbeat prints the record, a decision also to the holders of the parts below; a `tell <name>` line names a holder with no heartbeat, the only one to message.
 `decide --tier` records the tier a worker of the task runs at, for `use-session.py start`, with the reason that answers the test of references/policy-manager.md; it goes up one tier at a time.
+`decide --undo` with `--wrong-if` records a choice made alone in place of a question to the owner, by **Alone** of references/asking.md: one line on how to go back, one on what would show it wrong. The pane shows it, and the last judge of its goal looks back on it.
 `decide --typed-in` names the session, by name or id, of the manager or worker where the owner typed or picked the words, when it is not this one; its transcript is held to the same test.
 `resolve --not-planned` names each open task that waits on what it stopped, with the call that frees it.
 `file` puts a task in `--scope`, in the parent's folder with `--parent`, else in the manager's project folder or the root; numbers are unique across the repository, and `read` opens a url without `teamwork/store.git/` too. It also names, on stderr, the open tasks already on a code file the new criteria cover, where a small ask goes by `decide`.
@@ -225,7 +226,7 @@ def decide(options):
     options.task = list(dict.fromkeys(options.task or open_roots()))
     if not options.task:
         raise model.Refused("no root is open, so nothing was posted")
-    one_task("decide", options, "supersedes", "answers", "holders", "live_runs", "tier")
+    one_task("decide", options, "supersedes", "answers", "holders", "live_runs", "tier", "undo")
     said = composed("decide", model.ANSWER, options.decision, "--decision", options.text)
     if options.owner_said:  # the owner's words as `>` lines after the keyword line
         head, _, rest = said.partition("\n")
@@ -239,6 +240,10 @@ def decide(options):
     found = board.defects("decide", said) + ([] if not options.owner_said or options.by else ["`--owner-said` quotes the owner, so it goes only with `--by owner`"])
     found += ["`--typed-in` names where the owner typed what `--owner-said` quotes, so it goes only with that"] if options.typed_in and not options.owner_said else []
     found += [] if by else ["no session name tells who decides: decide from a team session, started or renamed as its name"]
+    if options.undo is not None or options.wrong_if is not None:
+        found += [f"`{flag}` takes one line that is not empty, beside the other of `--undo` and `--wrong-if`" for flag, value in (("--undo", options.undo), ("--wrong-if", options.wrong_if))
+                  if not (value or "").strip() or "\n" in value.strip()]
+        found += ["`--undo` and `--wrong-if` mark a choice the team made alone, never the owner's own"] if options.by == "owner" else []
     if options.tier:
         if (task := board.fresh(options.task[0])) is None:
             raise LookupError(f"no task #{options.task[0]} on this board")
@@ -247,7 +252,7 @@ def decide(options):
     fields = {"decision": options.decision.strip(), "by": by, **({"typed_in": typed_in} if typed_in else {}), **({"supersedes": options.supersedes} if options.supersedes else {}), **({"answers": [options.answers]} if options.answers else {}),
               **({"judge_note": pathlib.Path(options.judge_note).read_text().strip()} if options.judge_note else {}),
               **({"holders": named(options.holders)} if options.holders is not None else {}), **({"live_runs": options.live_runs} if options.live_runs is not None else {}),
-              **({"tier": options.tier.strip()} if options.tier else {})}
+              **({"tier": options.tier.strip()} if options.tier else {}), **({"undo": options.undo.strip(), "wrong_if": options.wrong_if.strip()} if options.undo else {})}
     before = holders_of(options.task, below=True)  # one this decision takes the task from hears of it too
     # inside the board's swap, so a write raced past them is checked again on the board it lands on
     print("\n".join(board.atomic(lambda: [board.comment(number, said, fields, lambda: refuse("decide", ([] if options.holders is None else board.park_refusals(number, options.holders.split(), by))
@@ -524,7 +529,7 @@ TASK = "<task> "
 TEXT = " --text="
 VERBS = {"read": (read, TASK + "--as=worker|judge --full --body --since="),
          "comment": (comment, "<task>+ --blocked=? --reported=? --asks=owner --option=* --again=" + TEXT),
-         "decide": (decide, "<task>... --every-root --decision=! --by= --owner-said= --typed-in= --judge-note= --supersedes= --answers= --holders= --tier= --live-runs=" + TEXT),
+         "decide": (decide, "<task>... --every-root --decision=! --by= --owner-said= --typed-in= --judge-note= --supersedes= --answers= --holders= --tier= --live-runs= --undo= --wrong-if=" + TEXT),
          "hold": (hold, TASK + "--holders=!"),
          "depend": (depend, TASK + "--depends=!"),
          "file": (file, "--title=! --body=! --scope= --parent= --depends="),

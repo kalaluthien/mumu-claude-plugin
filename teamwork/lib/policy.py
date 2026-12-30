@@ -30,6 +30,7 @@ HELD_DAYS = 7  # days a closed worker's landed work stays held, to be brought ba
 # a look at where the team's last `hours` went, as often as `LIMITS` says: the larger of redo and the line is named when it took `share` percent of a team of `team` hours or more, and again only `grown` points higher;
 # chosen on two days of one project, 24 and 25 December 2026, and tried unchanged on 9.8 days of two
 LOOK = {"hours": 3, "share": 30, "grown": 10, "team": 4}
+KEPT_SECONDS = 86400  # how long the pane shows a choice made alone once a judge kept it or its correction landed
 JOIN = 8  # tasks filed within an hour, from which those that cover a same file are named to join
 BATCHED = {"report", "event"}  # record kinds that wait for a batch; every other kind wakes the worker at once
 

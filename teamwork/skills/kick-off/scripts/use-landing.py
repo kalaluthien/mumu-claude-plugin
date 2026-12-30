@@ -9,7 +9,7 @@ usage: use-landing.py remove <name>...
 usage: use-landing.py restore [<held>]
 usage: use-landing.py change <branch> <title> <body-file> [<base>]
 usage: use-landing.py read <change>
-usage: use-landing.py verdict [<class>... | --gaps <file>] [--change <n> --head <sha> --base <sha> [--text <k>]]
+usage: use-landing.py verdict [<class>... | --gaps <file>] [--change <n> --head <sha> --base <sha> [--text <k>] [--looks <file>]]
 usage: use-landing.py verdict --since <sha> [--change <n>]
 usage: use-landing.py merge <change> <sha>
 usage: use-landing.py check
@@ -43,6 +43,7 @@ usage: use-landing.py strategy [--ref <base>] [--refactor] [<file>...]
 `accept` keeps the owner's words that a merge with no `approve` verdict stands; only a manager runs it, with words the owner typed or picked in its session.
 `verdict` prints `fix` for a gap of class `code-fault`, `failed-scenario` or `not-run`, else `approve` (`fixture-gap`, `document`, `form`, `scope`, `release`, `other`). `verdict --change <n>` names a change here or a GitHub pull request; it keeps the verdict on a change here at the judged tip, and prints `BLOCKED due: ...` once a task's changes got `fix` at {FIX_VERDICTS} heads.
 `verdict --gaps <file>` is the judge's, in place of classes: the file holds one line a gap, opening with its class, and `read` prints them until the next judge's verdict.
+`verdict --looks <file>` keeps on the board what the judge found of each choice the team made alone: one line each, `<url> keep|correct|report|early: <what it saw>`. An `approve` of a goal's last change is refused until each choice its brief names has one.
 `verdict` names by `--text <k>` the text the judge read, as `read` numbers it, once a change here had more than one.
 `verdict --since <sha>` prints `merge` when a fix since the approved sha changed only documents, fixtures and a `version`, and carries the approval to the tip; else `judge again`.
 `strategy` prints the playbook of references/check.md that fits the changed and named files, `--refactor` for a migration too, its `Strategy:` line, the judge's tier, the `brief:` to send the judge, filled in for a branch with an open change here and, for a playbook with a sweep, naming where the worker's is kept, and what `overlaps` finds.
@@ -76,6 +77,7 @@ __doc__ = __doc__.format(FIX_VERDICTS=policy.FIX_VERDICTS, HELD_DAYS=policy.HELD
 BLOCKING = ("code-fault", "failed-scenario", "not-run")
 ENDING = 15  # seconds a closed session's process may outlive its row in herdr
 LISTED = ("fixture-gap", "document", "form", "scope", "release", "other")
+LOOK = re.compile(rf"[\s>*-]*(\S+?):? ({'|'.join(model.LOOKS)}): *(\S.*?)\s*")
 OPENING = re.compile(rf"[\s>*_`#\d.)+-]*({'|'.join(BLOCKING + LISTED)})\b")  # a gap line's class, after any list mark
 ROW = re.compile(r"^\| [^|]+ \| (?P<patterns>[^|]+) \| \[[^]]+\]\((?P<playbook>[^)]+)\) \|$")
 TIER = re.compile(r"\*\*Judge tier\*\*: (?P<tier>[^;\n]+?)(?:; under (?P<lines>\d+) changed lines, (?P<small>[^\n]+?))?\.?$", re.M)
@@ -139,6 +141,23 @@ def kept(change, said, head, base=None, since=None, text=1, gaps=()):
     return line + "".join(f"\nBLOCKED due: a judge returned fix {count} times on #{task}; name what removes their cause; ask your manager by BLOCKED:" for task, count in due.items() if count >= policy.FIX_VERDICTS)
 
 
+def due(number):
+    """The choices made alone that the judge of change NUMBER, here or a GitHub pull request, looks back on."""
+    entry = (landing.record(number) if landing.is_record(number) else landing.gh("view", str(number), fields="title,body")) if number else None
+    return board.choices_due(rules.cited(entry)) if entry else []
+
+
+def looked(file):
+    """{ref: (result, what the judge saw)} of FILE, the judge's lines on choices made alone."""
+    known, found = {choice["ref"] for choice in board.lone_choices()}, {}
+    for line in filter(str.strip, pathlib.Path(file).read_text().splitlines()):
+        said = LOOK.fullmatch(line)
+        if not said or (ref := model.relative(said[1])) not in known:
+            shell.refuse(__doc__, f"use-landing.py: verdict: each line of {file} is `<url> {'|'.join(model.LOOKS)}: <what you saw>`, the url one of a choice made alone, and this one is not: {line.strip()}")
+        found[ref] = said[2], said[3]
+    return found
+
+
 def listed(file):
     """{gap line: its class} of FILE, the judge's list."""
     found = {}
@@ -157,11 +176,18 @@ def verdict(options):
         shell.refuse(__doc__, "use-landing.py: verdict: `--gaps` stands in place of classes, since its lines name the classes")
     lines = listed(options.gaps) if options.gaps else {}
     gaps = list(lines.values()) or gaps
-    if sha is None and number is not None and (options.head is None or options.base is None) or sha is not None and (gaps or options.head or options.base or options.text):
-        shell.refuse(__doc__, "use-landing.py: verdict: `--change` with classes takes `--head <sha> --base <sha>`, and `--since` takes no class, `--gaps`, `--head`, `--base` or `--text`")
+    if sha is None and number is not None and (options.head is None or options.base is None) or sha is not None and (gaps or options.head or options.base or options.text or options.looks) or options.looks and number is None:
+        shell.refuse(__doc__, "use-landing.py: verdict: `--change` with classes takes `--head <sha> --base <sha>`, and `--since` takes no class, `--gaps`, `--looks`, `--head`, `--base` or `--text`; `--looks` goes with `--change`")
     if sha is None:
         blocking = sorted({name for name in gaps if name in BLOCKING})
+        looks = looked(options.looks) if options.looks else {}
+        if not blocking and (left := [choice for choice in due(number) if choice["ref"] not in looks]):
+            raise model.Refused(f"nothing kept: this change closes its goal, so look back first on {len(left)} choices the team made alone, as judge.md's Look back says, each a line of `--looks <file>`:\n- "
+                                + "\n- ".join(f"{choice['url']}: {choice['decision']}; wrong if {choice['wrong_if']}" for choice in left))
         line = kept(number, "fix" if blocking else "approve", options.head, options.base, text=options.text or 1, gaps=list(lines) or gaps)
+        if looks:
+            board.look(looks)
+            line += f"\nKept what you found of {len(looks)} choices."
         print(f"fix\nA gap of class {', '.join(blocking)} sends the change back.{line}" if blocking else
               f"approve\nList the {len(gaps)} gaps under `Fix before merging:`; the worker fixes them, one about the change's text by a comment on its task, since a new text needs a new judge, and runs `use-landing.py verdict --since <this head>{f' --change {number}' if number else ''}` before it merges.{line}"
               if gaps else f"approve{line}")
@@ -301,8 +327,9 @@ def strategy(options):
             # a sweep costs a judge the same half hour its worker paid, so the brief hands over the worker's, which names the head it answers for
             swept = (f" Sweep log: <the file your sweep of {landing.git('rev-parse', '--short=12', 'HEAD').stdout.strip()} printed to, or drop this sentence>; "
                      "where its `sweep of` line names the head you judge, and after `changed since` no sha but your `Last judged:`, run no sweep of your own.") if "run-criteria.py sweep" in playbook else ""
+            choices = "".join(f" {choice['url']}" for choice in (due(entry["number"]) if entry else []))
             print(f"brief: Read {references / 'judge.md'}, then judge {subject}. Judge folder: <scratchpad>/judge-{len(judged) + 1 if entry else '<round>'}/. "
-                  f"Strategy: {row['playbook']}.{f' Last judged: {judged[-1]}.' if judged else ''}{swept}")
+                  f"Strategy: {row['playbook']}.{f' Last judged: {judged[-1]}.' if judged else ''}{swept}{f' Look back on:{choices}.' if choices else ''}")
             print("".join(f"overlap: {line}\n" for line in landing.overlaps(options.ref or "main", options.file)), end="")
             return 0
     raise LookupError("no row of references/check.md fits this change, so the table lacks a case")
@@ -321,6 +348,6 @@ def gap(text):
 
 
 shell.command(__doc__, {"add": (add, "<name> <base> <branch>?"), "remove": (remove, "<name>+"), "restore": (restore, "<held>?"), "change": (change, "<branch> <title> <body-file> <base>?"),
-                        "read": (read, "<change>"), "verdict": (verdict, "<class>... --change= --head= --base= --since= --text= --gaps="), "merge": (merge, "<change> <sha>"), "check": (check, ""), "queue": (queue, ""), "mend": (mend, "<change> <runner>+"), "turn": (turn, "<resource> --alone --light <command>+"), "abandon": (abandon, "<change> <reason>"), "accept": (accept, "<change> --owner-said=!"), "find": (find, "<task>+"),
+                        "read": (read, "<change>"), "verdict": (verdict, "<class>... --change= --head= --base= --since= --text= --gaps= --looks="), "merge": (merge, "<change> <sha>"), "check": (check, ""), "queue": (queue, ""), "mend": (mend, "<change> <runner>+"), "turn": (turn, "<resource> --alone --light <command>+"), "abandon": (abandon, "<change> <reason>"), "accept": (accept, "<change> --owner-said=!"), "find": (find, "<task>+"),
                         "overlaps": (overlaps, "--ref= <file>..."), "strategy": (strategy, "--ref= --refactor <file>...")},
               types={"change": landing.number_of, "task": number, "text": number, "class": gap})

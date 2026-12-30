@@ -118,6 +118,25 @@ def grouped(nodes, live=None):
     return sorted(out, key=lambda task: (GROUPS.index(task["group"]), leads(task), task["number"]))
 
 
+LOOKED = {"keep": "kept", "correct": "to correct", "report": "reported", "early": "too early"}  # a judge's look at a choice, as its row says it
+
+
+def choice_rows(choices, now):
+    """The rows of the `model.lone_choices` CHOICES the pane shows at NOW, in seconds. One goes at once when a later decision superseded it, but a while later where the team's own mended
+    what a judge found wrong, and as long after a judge kept it."""
+    rows = []
+    for choice in choices:
+        look = choice["look"]
+        result = look["fields"]["result"] if look else None
+        if choice["replaced"] and (result != "correct" or choice["replaced"]["fields"].get("by") == "owner"):
+            continue
+        settled = choice["replaced"]["created"] if choice["replaced"] else look["created"] if result == "keep" else None
+        if settled is None or now - model.seconds(settled) < policy.KEPT_SECONDS:
+            rows.append({"ref": choice["ref"], "number": choice["task"], "decision": choice["decision"], "undo": choice["undo"], "wrongIf": choice["wrong_if"],
+                         "result": "corrected" if choice["replaced"] else LOOKED.get(result, ""), "found": look["fields"]["found"] if look else ""})
+    return rows
+
+
 # --- the heartbeat
 
 GOAL_STATES = {"asks": "waits on your manager", "waits": "waits on a task", "open": "is open"}

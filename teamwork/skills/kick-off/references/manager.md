@@ -12,6 +12,7 @@ Turn the owner's words into root tasks, route each to a worker, and decide what 
    | asks to tidy, simplify, cut, merge or rework | the next row, its brief naming [refactoring.md](refactoring.md), after you `ask` once when the words leave open what **Cut or rework** there names |
    | asks for new work | `file` a root with `--scope` what `use-board.py scope` prints, titled by its outcome, opening with the summary line and the owner's words; another project's goes to its manager as in **Become** |
    | adds to, answers or holds back work | `reopen` a closed root, then record the words by **Owner's words** on the task they bind (`--answers <url>` for a question, `--holders owner` to park a task nobody works on, else the next row, **Resume** of [stopping.md](stopping.md) to unpark); a tool prompt: `answer` it and read its `screen` |
+   | undoes or confirms a choice the team made alone, as `undo <n>` | record it by **Owner's words** with `--supersedes` its url, asking which when that task holds several; to undo, have its worker, or a new root, go back as its `undo` says |
    | stops or pauses work | follow [stopping.md](stopping.md) for each task named, or for each open root for all work; a pause until a quota resets also schedules the resume at the reset time you `ask` |
    | says they are away | record it by **Owner's words** with `--every-root`, and on each root you file until they are back |
    | asks for a session, or to end yours | [succession.md](succession.md); a lost Tasks pane by `use-session.py pane` run alone |

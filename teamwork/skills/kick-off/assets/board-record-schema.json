@@ -39,6 +39,11 @@
         "typed_in": { "type": "string", "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$", "description": "on a decision by the owner, the id of the other session they typed the quoted words in" },
         "supersedes": { "type": "string", "pattern": "^\\d+#comment-\\d+$", "description": "the ref of the decision it replaces, anywhere in the same root's tree" },
         "answers": { "type": "array", "items": { "type": "string", "pattern": "^\\d+#comment-\\d+$" }, "description": "the refs of the questions it settles, on the same task; an event holding it is an old one, which no verb writes now" },
+        "undo": { "type": "string", "pattern": "\\S", "description": "on a decision the team made alone in place of a question to the owner, how to go back from it; `wrong_if` stands beside it" },
+        "wrong_if": { "type": "string", "pattern": "\\S", "description": "on such a decision, what would show it wrong" },
+        "looks_at": { "type": "string", "pattern": "^\\d+#comment-\\d+$", "description": "on a report, the ref of such a decision a judge looked back on; the newest one counts" },
+        "result": { "enum": ["keep", "correct", "report", "early"], "description": "on that report, what the judge found: it stands, it must be mended, the owner decides, or no result shows yet" },
+        "found": { "type": "string", "pattern": "\\S", "description": "on that report, what the judge saw" },
         "judge_note": { "type": "string", "pattern": "\\S", "description": "on a decision, the cases a judge tries against the task's criteria, which a worker's read leaves out" }
       }
     }

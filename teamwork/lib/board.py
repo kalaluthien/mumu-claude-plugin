@@ -250,6 +250,40 @@ def tasks(state="open", project=None, comments=True, since=None):
     return [record(number, comments, parents) for number in reversed(numbers()) if keep(number)]
 
 
+def lone_choices(project=None):
+    """The choices made alone on every task, closed ones too, or on those in PROJECT's folder and below, as `model.lone_choices` gives them."""
+    STORE.view()
+
+    def build():
+        marks = tuple(f'\n "{key}": ' for key in ("undo", "supersedes", "looks_at"))  # as `write_comment` lays a record out, so no other record is parsed
+        found = []
+        for path, text in {**STORE.files, **(STORE.pending or {})}.items():
+            if "/comments/" in path and any(mark in text for mark in marks):
+                comment = model.Comment.load(json.loads(text))
+                found.append(comment.view(f"{STORE.url(path.partition('/comments/')[0])}#comment-{model.stored(comment.ref)[1]}"))
+        return model.lone_choices(found)
+    scope = scoped(project) if project else None
+    return [choice for choice in STORE.derived("lone choices", build) if scope is None or within(STORE.place(choice["task"]), scope)]
+
+
+def choices_due(cited):
+    """The choices made alone that the judge of a change citing the tasks CITED looks back on: none while a task of their root is open beside them and those above them; else each with no
+    look yet in that root's tree, or under a root that closed with none in the same folder."""
+    waiting = [choice for choice in lone_choices() if not choice["look"] and not choice["replaced"]]
+    trees = [model.read_tree(number, fresh) for number in cited if exists(number)] if waiting else []
+    above = {one for tree in trees for number in cited if number in tree for one in model.chain(number, tree)}
+    closing = [tree for tree in trees if not any(task["state"] == "open" and number not in above for number, task in tree.items())]
+    folders = {task["scope"] for tree in closing for task in tree.values() if task["parent"] is None}
+
+    def due(choice):
+        if any(choice["task"] in tree for tree in closing):
+            return True
+        tree = model.read_tree(choice["task"], fresh)
+        root = tree[model.chain(choice["task"], tree)[-1]]
+        return root["state"] != "open" and root["scope"] in folders
+    return [choice for choice in waiting if closing and due(choice)]
+
+
 def fresh(number, comments=True):
     STORE.view()
     return exists(number, comments)
@@ -379,6 +413,14 @@ def parts_completed(text):
 def comment(number, text, fields=None, check=None):
     gate("comment", number, {"text": text, **(fields or {})})
     return write_comment(number, text, fields, check)
+
+
+def look(found):
+    """Keeps on the task of each choice made alone what a judge found of it, FOUND {its ref: (result, what it saw)}, in one commit."""
+    def change():
+        for ref, (result, saw) in found.items():
+            comment(model.stored(ref)[0], f"{model.INFORM}: a judge looked back on a choice made alone: {result}, {saw}", {"looks_at": ref, "result": result, "found": saw})
+    return atomic(change)
 
 
 def file(title, text, scope=None, depends=()):

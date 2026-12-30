@@ -1,16 +1,16 @@
 import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 
-import type { Board, BoardTask } from '../types'
+import type { Board, BoardTask, LoneChoice } from '../types'
 
 export const PANE = 'teamwork-tasks'
 const RETRY_MS = 120000
 const STATUS_MS = 30000  // a worker's turn starts and ends with no board change, so the rows are read again this often
 // the row shape `route-event.py rows` states; a lister of another shape is newer than this module, which a session keeps until /reload-plugins
-const SHAPE = 4
+const SHAPE = 5
 const STALE = 'This pane is older than the board it reads: run /reload-plugins to draw it.'
 // the board as last read, `read` its local time and '' before the first, so an empty board never looks like one not read; a shape stored by an older module is declined
-const board = atom({ plugin: 'teamwork', key: 'board' } as const, { read: '', listed: true, tasks: [] } as Board, { shape: `board-${SHAPE}` })
+const board = atom({ plugin: 'teamwork', key: 'board' } as const, { read: '', listed: true, tasks: [], choices: [] } as Board, { shape: `board-${SHAPE}` })
 const failure = atom({ plugin: 'teamwork', key: 'failure' } as const, '')  // why the last read failed, so a failed read never looks like an empty board
 const folder = atom({ plugin: 'teamwork', key: 'folder' } as const, '')  // the session's start folder, kept in state since a reload starts the module's variables over
 const dismissed = atom({ plugin: 'teamwork', key: 'dismissed' } as const, false)  // the person closed the pane; the next board change opens it again
@@ -63,7 +63,7 @@ function watch($: any, name: string) {
         const known = shape === SHAPE
         if (known) {
           await update($, board, () => listed)
-          await update($, marks, old => keepMarks(old, listed.tasks))
+          await update($, marks, old => keepMarks(old, listed.tasks, listed.choices))
         }
         await update($, failure, () => known ? '' : STALE)
         retry = $.clock.after(STATUS_MS, () => void load())
@@ -173,9 +173,9 @@ function waitsOf(task: BoardTask): string {
 const FOLDED = 'group:waiting'
 const startsOpen = (key: string, tasks: BoardTask[]) => key.startsWith('goal:') || key === FOLDED && tasks.every(task => task.group === 'waiting' || task.group === 'parked')
 
-// the marks still worth keeping: a closed task's is forgotten, the waiting group's stays while the group is empty
-export function keepMarks(old: Record<string, boolean>, tasks: BoardTask[]): Record<string, boolean> {
-  return Object.fromEntries(Object.entries(old).filter(([key]) => key === FOLDED || tasks.some(task => key.endsWith(`:${task.number}`))))
+// the marks still worth keeping: that of a closed task or of a choice no longer shown is forgotten, the waiting group's stays while the group is empty
+export function keepMarks(old: Record<string, boolean>, tasks: BoardTask[], choices: LoneChoice[]): Record<string, boolean> {
+  return Object.fromEntries(Object.entries(old).filter(([key]) => key === FOLDED || tasks.some(task => key.endsWith(`:${task.number}`)) || choices.some(choice => key === `choice:${choice.ref}`)))
 }
 
 // the marks after a press: a press back to how the line starts leaves no mark, so a group folded again still opens by itself later
@@ -184,7 +184,7 @@ function pressed(old: Record<string, boolean>, { mark, open }: Fold, tasks: Boar
   return !open === startsOpen(mark, tasks) ? others : { ...others, [mark]: !open }
 }
 
-type View = { tasks: BoardTask[]; width: number; fold: (key: string) => Fold }
+type View = { tasks: BoardTask[]; choices: LoneChoice[]; width: number; fold: (key: string) => Fold }
 
 // a task's parent and the tasks it waits on, in place under it
 function details({ tasks, width }: View, task: BoardTask): Line[] {
@@ -226,9 +226,32 @@ function why(tasks: BoardTask[], room: number): string {
   return text()
 }
 
+// what the team decided in place of a question to the owner, a line each, whose press shows how to go back, what would show it wrong and what a judge found
+function layChoices({ choices, width, fold }: View): Line[] {
+  if (!choices.length) return []
+  const rows = choices.flatMap(({ ref, number, decision, undo, wrongIf, result, found }) => {
+    const press = fold(`choice:${ref}`)
+    const kind: Kind = result === 'kept' || result === 'corrected' ? 'run' : 'park'
+    const row = lay([['  '], [mark(press.open), 'dim'], [`#${number} `, 'free']], decision, undefined, width, press)
+    const last = row[row.length - 1]
+    const beside = spanCells(last.spans) + 2 + cells(result) <= width
+    if (result && beside) last.spans.push(['  '], [result, kind])
+    const more = press.open ? [['undo', undo], ['wrong if', wrongIf], ['found', found]].filter(([, said]) => said) : []
+    return [...row, ...(result && !beside ? lay([['      ']], result, kind, width) : []),
+      // a pane too narrow for a column beside the word wraps the whole under it
+      ...more.flatMap(([word, said]) => width < 28 ? lay([['      ']], `${word} ${said}`, 'dim', width) : lay([['      '], [word.padEnd(10), 'dim']], said, undefined, width))]
+  })
+  const [head, hint] = [`DECIDED FOR YOU ${choices.length}`, `say "undo ${choices[0].number}"`]
+  return [...(cells(head) + 2 + cells(hint) <= width ? [{ spans: [[head, 'free'], [`  ${hint}`, 'dim']] } as Line] : [...lay([], head, 'free', width), ...lay([['  ']], hint, 'dim', width)]), ...rows, BLANK]
+}
+
 export function layInbox(view: View): Line[] {
+  return [...layGroups(view, ORDER.slice(0, 1)), ...layChoices(view), ...layGroups(view, ORDER.slice(1))]
+}
+
+function layGroups(view: View, groups: BoardTask['group'][]): Line[] {
   const { tasks, width } = view
-  return ORDER.filter(group => inGroup(tasks, group).length).flatMap(group => {
+  return groups.filter(group => inGroup(tasks, group).length).flatMap(group => {
     const [found, { head, kind }] = [inGroup(tasks, group), GROUPS[group]]
     const drawn = found.flatMap(task => inboxTask(view, task))
     if (group === 'parked') return [...lay([[`${head} ${found.length}  `, kind]], 'until your word', 'dim', width), ...drawn]
@@ -318,7 +341,7 @@ export const register: Register = on => {
   on('ui.render', { component: 'Pane', requestId: 'teamwork-tasks' }, async ($, event) => {
     const { bodyColumns, isFocused } = event.props
     const { Box, Text, Button } = $.ui.resolve(event)
-    const [{ read: at, listed, tasks }, error, shown, kept] = [await read($, board), await read($, failure), await read($, tab), await read($, marks)]
+    const [{ read: at, listed, tasks, choices }, error, shown, kept] = [await read($, board), await read($, failure), await read($, tab), await read($, marks)]
     const width = Math.max(bodyColumns || 40, 12)
     const fold = (key: string): Fold => ({ mark: key, open: kept[key] ?? startsOpen(key, tasks) })
     const drawSpans = (spans: Span[]) => spans.map(([text, kind]) => <Text {...(kind ? STYLE[kind] : {})}>{text}</Text>)
@@ -340,12 +363,12 @@ export const register: Register = on => {
     const used = inbox.size + 2 + goals.size
     const said = summary(tasks, ['working', 'ready', 'waiting'])
     // a layout that fails says so instead of blanking the pane
-    const body = () => { try { return (shown === 'goals' ? layGoals : layInbox)({ tasks, width, fold }).map(drawLine) } catch (failed) { return <Text wrap="wrap" color="error">{`The board could not be drawn: ${failed}`}</Text> } }
+    const body = () => { try { return (shown === 'goals' ? layGoals : layInbox)({ tasks, choices, width, fold }).map(drawLine) } catch (failed) { return <Text wrap="wrap" color="error">{`The board could not be drawn: ${failed}`}</Text> } }
     return (
       <Box flexDirection="column">
         {error === STALE ? <Text wrap="wrap" color="error" weight="semibold">{STALE}</Text>
           : error ? <Text wrap="wrap" color="error" weight="semibold">{`Board read failed${at ? `, so this is the board of ${at}` : ''}: ${error}`}</Text> : null}
-        {error === STALE || !at && error ? null : !at ? <Text dimColor>No board read yet.</Text> : tasks.length === 0 ? <Text dimColor>The board has no open tasks.</Text> : [
+        {error === STALE || !at && error ? null : !at ? <Text dimColor>No board read yet.</Text> : tasks.length + choices.length === 0 ? <Text dimColor>The board has no open tasks.</Text> : [
           <Box flexDirection={used <= width ? 'row' : 'column'} columnGap={2}>
             {inbox.drawn}{goals.drawn}
             {used + 3 + cells(said) <= width ? <Text dimColor>{' '.repeat(width - used - 2 - cells(said)) + said}</Text> : null}
