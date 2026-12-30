@@ -8,6 +8,10 @@ usage: replay-own-time.py [--case <name>]
 
 - `kept`: readings of real runs beside 30 busy processes, fed to the clock: the sound ones, past the limit by the wall alone, are not ended (`sound-stays`), and each hang is, within a look of it (`hang-ends`);
   a look that comes late counts little, and the words give each figure (`late-look`)
+- `late`: readings of a run at background QoS beside 12 busy processes that all go before it, of whose waits the system tells seconds later: past the limit by the clock that takes at most one look off, it stays (`told-late`);
+  of a live process each thread that computes is read as one that wants a core, and none that sleeps, is suspended or stands idle (`want`)
+- `late-hangs`: a hang is ended within its limit of the wall time and what it truly waited: one met just as it wakes (`wakes`), and one that sleeps after a wait told late, in one word (`after`), in two (`once`),
+  by two processes that waited together, told in two looks or in one (`shared`, `together`), of many threads ready at once, at a look or between two (`threads`, `woken`), beside one told at once (`beside`), or after it computed (`computed`)
 - `hangs`: a run that sleeps, polls or computes for ever is ended with all it started, by a message that gives its own time (`sleeps`, `polls`, `computes`), and so is one that waits for a child of its own that stands suspended (`stopped-child`);
   one suspended past its limit, a child of its own ended and not reaped, ends by itself (`suspended`)
 - `waits`: a run whose wait for a place outlasts its limit ends by itself once let in, as a fixture's run and command, a criterion's check and a turn's command (`fixture`, `command`, `criterion`, `turn`), and as a command given no environment (`command bare`), and one that hangs after its wait for a turn is ended (`hung-after`)
@@ -16,12 +20,14 @@ usage: replay-own-time.py [--case <name>]
   the turns log keeps the own time of a command shorter than the marks (`logged`), a machine that slept ends no turn (`slept`), and the command of a frozen turn that the next passed is ended once its keeper goes on (`frozen`)"""
 import concurrent.futures
 import functools
+import hashlib
 import json
 import os
 import pathlib
 import shlex
 import subprocess
 import sys
+import threading
 import time
 import unittest.mock
 
@@ -51,16 +57,88 @@ print("resumed")
 TOOL = 10  # seconds a tool gets in a merge's check, on top of the check's own, enough for a git beside a full machine
 
 
+def fed(looks):
+    """The clock told LOOKS, each a span and the readings at its end, until it reaches the limit."""
+    clock = own_time.Clock(0)  # no process has this id's tree, so only the readings count
+    clock.seen = looks[0][1]
+    for span, rows in looks[1:]:
+        if clock.own >= LIMIT:
+            break
+        clock.count(rows, span)
+    return clock
+
+
+def recorded():
+    """The looks of each run kept, by its name."""
+    return {name: [(span, {int(pid): own_time.Reading(*one) for pid, one in rows.items()}) for span, rows in trace] for name, trace in json.loads(TRACES.read_text()).items()}
+
+
+def seen(pid, wanted):
+    """How many threads of PID want a core, read until it is WANTED or ten seconds are over, since a full machine holds up a start."""
+    for _ in range(200):
+        if (count := own_time.reading(pid).want) == wanted:
+            break
+        time.sleep(0.05)
+    return count
+
+
+def late(_, cases):
+    looks = recorded()["late"]
+    clock, ran = fed(looks), looks[-1][1][0].ran
+    cases.step("told-late", clock.wall > LIMIT and clock.own < ran + 1, (clock.told(), ran))
+    read = {}
+    for name, text in {"computes": "while [ $SECONDS -lt 60 ]; do :; done", "sleeps": "exec sleep 60", "suspended": "kill -STOP $$; while [ $SECONDS -lt 60 ]; do :; done"}.items():
+        with replay_probe.Group(["/bin/sh", "-c", text]) as process:
+            try:
+                read[name] = seen(process.pid, int(name == "computes"))
+            finally:
+                process.kill()
+    done = threading.Event()
+    for name, target, args in (("idle", done.wait, ()), ("busy", hashlib.pbkdf2_hmac, ("sha256", b"", b"", 5_000_000))):  # the second computes without the lock of the interpreter
+        started = [threading.Thread(target=target, args=args) for _ in range(3)]
+        for thread in started:
+            thread.start()
+        read[name] = seen(os.getpid(), 1 if name == "idle" else 4)  # this thread reads, so it is one of them
+        done.set()
+        for thread in started:
+            thread.join()
+    cases.step("want", read == {"computes": 1, "sleeps": 0, "suspended": 0, "idle": 1, "busy": 4}, read)
+
+
+def told(*steps):
+    """Looks whose readings grow by STEPS, each a count of looks and, by process id, the seconds told ready and run in each, and how many of its threads want a core at its end; then the first process sleeps for ever."""
+    looks, sums = [(own_time.LOOK, {pid: own_time.Reading(0.0, 0.0, False, 1) for pid in steps[0][1]})], {}
+    for count, rows in (*steps, (100, {0: (0, 0, 0)})):
+        for _ in range(count):
+            for pid, (ready, ran, _) in rows.items():
+                before = sums.get(pid, (0.0, 0.0))
+                sums[pid] = before[0] + ready, before[1] + ran
+            looks.append((own_time.LOOK, {pid: own_time.Reading(*sums[pid], False, want) for pid, (_, _, want) in rows.items()}))
+    return looks
+
+
+def late_hangs(_, cases):
+    look = own_time.LOOK
+    waits, part, silent = (look, 0, 1), (0.1 * look, 0, 1), (0, 0, 1)
+    hangs = {  # by name: its looks and the seconds it truly waited
+        "wakes": (told(*[(4, {0: (0, 0, 0)}), (1, {0: (0, 0, 1)})] * 20), 0),
+        "after": (told((10, {0: silent}), (1, {0: (11 * look, 0, 1)})), 11 * look),
+        "once": (told((5, {0: part}), (5, {0: silent}), (1, {0: (5 * look, 0, 1)})), 5.5 * look),
+        "shared": (told((5, {0: part, 1: part}), (1, {0: (5.5 * look, 0, 1), 1: waits}), (1, {0: waits, 1: (5.5 * look, 0, 1)})), 7 * look),
+        "together": (told((5, {0: part, 1: part}), (1, {0: (3 * look, 0, 1), 1: (3 * look, 0, 1)})), 4 * look),
+        "threads": (told(*[(4, {0: (0.1 * look, 0.1 * look, 1)}), (1, {0: (8 * look, look, 8)}), (1, {0: (8 * look, look, 1)})] * 20), 5 * look),
+        "woken": (told((5, {0: part}), (1, {0: (0, 0, 0)}), (1, {0: (3 * look, 0, 0)})), 1.5 * look),
+        "beside": (told((5, {0: waits, 1: part}), (1, {0: waits, 1: (5.5 * look, 0, 1)})), 6 * look),
+        "computed": (told((5, {0: (0.9 * look, 0.9 * look, 1)}), (1, {0: (5 * look, 0, 1)})), 1.5 * look)}
+    for name, (looks, waited) in hangs.items():
+        clock = fed(looks)
+        cases.step(name, LIMIT <= clock.own and clock.wall <= LIMIT + waited + 1.5 * look, (clock.told(), round(clock.wall, 2), round(LIMIT + waited, 2)))
+
+
 def kept(_, cases):
     ended = {}
-    for name, trace in json.loads(TRACES.read_text()).items():
-        looks = [(span, {int(pid): own_time.Reading(*one) for pid, one in rows.items()}) for span, rows in trace]
-        clock = own_time.Clock(0)  # no process has this id's tree, so only the readings count
-        clock.seen = looks[0][1]
-        for span, rows in looks[1:]:
-            if clock.own >= LIMIT:
-                break
-            clock.count(rows, span)
+    for name, looks in recorded().items():
+        clock = fed(looks)
         wall = sum(span for span, _ in looks)
         ended[name] = clock.own >= LIMIT, wall > LIMIT, clock.own <= LIMIT + max(span for span, _ in looks), round(clock.own, 2), round(wall, 2)
     sound, hangs = [{name: ended[name] for name in names} for names in (("compute", "spawn"), ("sleeps", "polls", "spins"))]
@@ -244,7 +322,7 @@ with turns.hold("machine", "a-worker", ["check"], 600) as machine:
     turns(work / "turns", cases)
 
 
-CASES = {"kept": kept, "hangs": hangs, "waits": waits, "callers": callers}
+CASES = {"kept": kept, "late": late, "late-hangs": late_hangs, "hangs": hangs, "waits": waits, "callers": callers}
 
 
 def main():

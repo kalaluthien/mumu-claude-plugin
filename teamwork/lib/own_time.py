@@ -22,6 +22,10 @@ class Timebase(ctypes.Structure):
     _fields_ = [("numerator", ctypes.c_uint32), ("denominator", ctypes.c_uint32)]
 
 
+class Task(ctypes.Structure):  # relies on macOS: proc_taskinfo of <sys/proc_info.h>, of which only the threads that run or want a core are read
+    _fields_ = [("times", ctypes.c_uint64 * 6), ("counts", ctypes.c_int32 * 10), ("running", ctypes.c_int32), ("priority", ctypes.c_int32)]
+
+
 class Process(ctypes.Structure):  # relies on macOS: proc_bsdinfo of <sys/proc_info.h>, of which only the state is read
     _fields_ = [("flags", ctypes.c_uint32), ("status", ctypes.c_uint32), ("rest", ctypes.c_uint8 * 128)]
 
@@ -35,20 +39,22 @@ if sys.platform == "darwin":
 
 @dataclasses.dataclass(frozen=True)
 class Reading:
-    """What the system tells of one process since it began: the seconds it was `ready`, on a core or not, the seconds it `ran` on one, and whether it is `suspended` now."""
+    """What the system tells of one process since it began: the seconds it was `ready`, on a core or not, the seconds it `ran` on one, whether it is `suspended` now, and how many of its threads `want` a core now, whether or not they have one."""
     ready: float
     ran: float
     suspended: bool = False
+    want: int = 0
 
 
 def reading(pid):
     """The `Reading` of PID, None when it is gone, ended and not yet reaped, or not this user's."""
-    used, process = Usage(), Process()
+    used, process, task = Usage(), Process(), Task()
     if system.proc_pid_rusage(pid, 4, ctypes.byref(used)):
         return None
     if not system.proc_pidinfo(pid, 3, ctypes.c_uint64(0), ctypes.byref(process), ctypes.sizeof(process)):  # an ended one has none
         return None
-    return Reading(used.runnable * TICK, (used.user + used.system) * TICK, process.status == SUSPENDED)
+    system.proc_pidinfo(pid, 4, ctypes.c_uint64(0), ctypes.byref(task), ctypes.sizeof(task))
+    return Reading(used.runnable * TICK, (used.user + used.system) * TICK, process.status == SUSPENDED, task.running)
 
 
 def tree(pid):
@@ -64,24 +70,13 @@ def tree(pid):
     return found
 
 
-def held(before, now, span):
-    """The seconds of SPAN in which a tree was held up, by its readings BEFORE and NOW: all of it while each process of it is suspended, else the share of its processes' ready time in which none ran."""
-    if now and all(one.suspended for one in now.values()):  # one that stops alone never goes on by itself, so a run that waits for it hangs
-        return span
-    ready = ran = 0.0
-    for pid, one in now.items():
-        last = before.get(pid, Reading(0.0, 0.0))  # one not seen before began since
-        ready += max(0.0, one.ready - last.ready)
-        ran += max(0.0, one.ran - last.ran)
-    return min(span, ready) * max(0.0, 1 - ran / ready) if ready else 0.0
-
-
 class Clock:
     """The time a tree of processes had since the first look: `own`, beside the `wall`, what it was `held` up and what it `waited` in a line. WAITING tells of a set of process ids whether one waits there."""
 
     def __init__(self, pid, waiting=lambda pids: False):
         self.pid, self.waiting, self.looks, self.waits = pid, waiting, 0, False
         self.own = self.wall = self.held = self.waited = 0.0
+        self.ahead, self.missed = {}, 0.0  # seconds a process waited, counted before the system told of them, by process id; and those counted as own that a later word may still claim
         self.seen, self.at = tree(pid), time.monotonic()
 
     def look(self):
@@ -96,13 +91,40 @@ class Clock:
         self.looks += 1
         self.wall += span
         counted = min(span, GAP)
-        lost = counted if self.waits else held(self.seen, found, counted)
+        lost = counted if self.waits else self.lost(found, counted)
         if self.waits:
             self.waited += lost
         else:
             self.held += lost + span - counted
         self.own += counted - lost
         self.seen = found
+
+    def lost(self, found, span):
+        """The seconds in which the tree was held up, by its readings FOUND, SPAN after those seen last: all of SPAN while each process of it is suspended, else the share of its processes' ready time in which none ran.
+        macOS may tell of a wait for a core only once it is over, which takes seconds for a process that all others go before. So one that wanted a core at both looks and of which nothing was told between them waited all of SPAN, and what is told later is first set against that.
+        What an earlier look counted as own beside a wait told in part is given back once told, so the answer may pass SPAN."""
+        if found and all(one.suspended for one in found.values()):  # one that stops alone never goes on by itself, so a run that waits for it hangs
+            return span
+        ready = ran = short = late = 0.0
+        for pid, one in found.items():
+            last = self.seen.get(pid, Reading(0.0, 0.0))  # one not seen before began since
+            told = max(0.0, one.ready - last.ready)
+            paid = min(self.ahead.get(pid, 0.0), told)
+            since = told - paid
+            self.ahead[pid] = self.ahead.get(pid, 0.0) - paid
+            if last.want and one.want:  # one look alone may meet a process that polls just as it wakes
+                if not told:
+                    since = span
+                    self.ahead[pid] += span
+                short = max(short, span - since)
+            if last.want:  # a wait told late had begun by the last look; threads that are ready together are each told of, which is not late
+                late = max(late, since - span * max(last.want, one.want))
+            ready += since
+            ran += max(0.0, one.ran - last.ran)
+        claimed = min(self.missed, late)
+        lost = min(span + claimed, ready) * max(0.0, 1 - ran / ready) if ready else 0.0
+        self.missed += min(short, max(0.0, span - lost)) - claimed
+        return lost
 
     def end(self):
         """Counts what passed since the last look at a run that ended."""
