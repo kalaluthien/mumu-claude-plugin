@@ -43,6 +43,7 @@ usage: replay-local-landing.py [--case <name>]   (no argument: every one in turn
   nothing; a tip whose hunk is the approved one at other lines is refused
 - new-text: `change` on a filed branch gives its change a new title and body, twice, and the number, the verdicts and each earlier text with its writer stay for `read`; the same text,
   another base, another worker, a merge under way or about to take its ticket, a landed change whose record says open, and a merged one are refused; its branch is filed into another base, and an abandoned one's branch is filed anew
+- gone-base: a new text on a change whose base branch was removed is refused naming that base, with another base too, and the change stays as it was
 - empty-title: `change` refuses a title with no words, on a new branch and on a filed one, whose text stays
 - text-approval: a head approved before its text changed neither merges nor carries its approval, whatever the fix changed, a verdict lands on the newest text alone, by its number, and one
   kept before texts were numbered counts for the first
@@ -1030,6 +1031,23 @@ def case_new_text(work):
     return 0
 
 
+def case_gone_base(work):
+    """A change whose base branch was removed keeps its text, and the refusal says so."""
+    sandbox = setup(work)
+    tree, _ = worker(sandbox)
+    script(sandbox, LANDING, "abandon", "1", "filed onto a branch", cwd=tree, claude=["--name", "probe-worker"], check=True)
+    sandbox.git("branch", "fed", "main")
+    onto = retell(sandbox, tree, "Onto fed", "Onto fed.\n", "fed")
+    sandbox.git("branch", "-D", "fed")
+    if not (first := sandbox.change(2)):
+        return replay_probe.fail(f"a change onto fed exited {onto.returncode}: {onto.stderr}")
+    for base in ((), ("main",)):
+        gone = retell(sandbox, tree, "New", "New.\n", *base)
+        if gone.returncode != 1 or "its base fed is gone" not in gone.stderr or "Traceback" in gone.stderr or sandbox.change(2) != first:
+            return replay_probe.fail(f"a new text on a change whose base is gone, with base {base}, exited {gone.returncode}: {gone.stderr}; the change is {sandbox.change(2)}")
+    return 0
+
+
 def case_empty_title(work):
     """A change is neither filed nor told anew under a title with no words."""
     sandbox = setup(work)
@@ -1130,7 +1148,7 @@ def case_verdict_gaps(work):
     return 0
 
 
-CASES = {"verdict-gaps": case_verdict_gaps, "new-text": case_new_text, "empty-title": case_empty_title, "text-approval": case_text_approval, "version-line": case_version_line, "version-trees": case_version_trees, "draft": case_draft, "release": case_release, "hook-timeout": case_hook_timeout, "finder": case_finder, "fix-count": case_fix_count, "pushes": case_pushes, "heard": case_heard, "race": case_race, "push-refused": case_push_refused, "no-gh": case_no_gh, "no-origin": case_no_origin, "swap-retired": case_swap_retired, "rebased": case_rebased, "merged-base": case_merged_base,
+CASES = {"verdict-gaps": case_verdict_gaps, "new-text": case_new_text, "gone-base": case_gone_base, "empty-title": case_empty_title, "text-approval": case_text_approval, "version-line": case_version_line, "version-trees": case_version_trees, "draft": case_draft, "release": case_release, "hook-timeout": case_hook_timeout, "finder": case_finder, "fix-count": case_fix_count, "pushes": case_pushes, "heard": case_heard, "race": case_race, "push-refused": case_push_refused, "no-gh": case_no_gh, "no-origin": case_no_origin, "swap-retired": case_swap_retired, "rebased": case_rebased, "merged-base": case_merged_base,
          "dirty-base": case_dirty_base, "owned-branches": case_owned_branches,
          "moved-base-breaks": case_moved_base_breaks, "closed": case_closed, "gathered": case_gathered, "strategy": case_strategy, "brief": case_brief, "brief-sweep": case_brief_sweep, "approved": case_approved, "pull-request": case_pull_request, "old-record": case_old_record}
 

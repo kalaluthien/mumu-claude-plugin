@@ -18,6 +18,7 @@ usage: replay-team-restart.py [--only <case>,...]
 - `live`: a live session is `back`, `bare` with its lost limits first, or `unsure` where its signs disagree, never ended
 - `bare`: `--all` leaves a bare session alone; its name restarts it once idle with no background command, never when it could not come back
 - `unnamed`: a live session herdr lists with no name gets it back
+- `unheld`: an ended worker that holds no open task is not brought back until the command the refusal prints gives it back a task it worked on, and a board that cannot be read is told as that
 - `start`: a start of a name that runs is refused, also with `--fresh`; a worker that can come back is refused naming `restore`, unless `--fresh`
 - `return-row`: a start of an ended manager resumes it or starts anew by the first row that fits, and names the session, its last write and the row, however often it was compacted
 - `return-word`: `restore <name>` always resumes a manager and `--fresh` never does, whatever the row; `restore --all` goes by the row
@@ -33,6 +34,7 @@ import concurrent.futures
 import json
 import os
 import pathlib
+import re
 import shlex
 import subprocess
 import sys
@@ -454,6 +456,7 @@ def gone_folder(box):
 
 
 def bare(box):
+    held_task(box, "a-worker")
     kept(box, "a-worker")
     kept(box, "b-manager")
     manager, worker, results = row(box, "b-manager", 1), row(box, "a-worker", 2), []
@@ -496,6 +499,7 @@ def idle_manager(box):
 
 
 def unnamed(box):
+    held_task(box, "a-worker")
     kept(box, "a-worker")
     kept(box, "b-manager", ago=60)
     results = []
@@ -516,7 +520,29 @@ def unnamed(box):
     return all(ok for ok, _ in results), results
 
 
+def unheld(box):
+    task = held_task(box, "a-worker")
+    kept(box, "a-worker")
+    box.board("hold", task, "--holders", "")
+    kept(box, "b-manager")
+    set_state(box, row(box, "b-manager", 1))
+    refused, seen_refused = restore(box, "a-worker")
+    asked = re.search(r"an open task it was the last to hold by `use-board\.py (decide <task> [^`]+)`", refused.stdout)
+    if not asked:
+        return False, seen_refused
+    box.board(*(task if word == "<task>" else word for word in shlex.split(asked[1])), claude=["--name", "b-manager"])
+    done, seen = restore(box, "a-worker")
+    set_state(box, row(box, "b-manager", 1))
+    (box.repository / ".git" / "teamwork" / "store.git" / "HEAD").unlink()  # git takes the folder for no repository
+    unread, seen_unread = restore(box, "a-worker")
+    if unread.returncode == 0 or unread.starts or "holds no open task" in unread.stdout + unread.stderr or not unread.stderr.strip():
+        return False, seen_unread
+    return refused.returncode == 1 and not refused.starts and "missing a-worker: not brought back: it holds no open task" in refused.stdout \
+        and done.returncode == 0 and whole(resumed(done), "a-worker", *WORKER), (seen_refused, seen)
+
+
 def other_pane(box):
+    held_task(box, "a-worker")
     kept(box, "a-worker")
     kept(box, "b-manager")
     results = []
@@ -784,7 +810,7 @@ def return_told(box):
     again, seen = restore(box, "--all")
     results.append((asked not in again.stdout and not again.starts, seen))
     done, seen = restore(box, "e-worker")
-    results.append((len(done.starts) == 1 and asked not in done.stdout, seen))
+    results.append((not done.starts and asked not in done.stdout, seen))
     set_state(box)
     done, seen = restore(box, "a-worker")
     results.append((done.returncode == 1 and asked not in done.stdout, seen))
@@ -911,7 +937,7 @@ def unanswered(box):
 
 CASES = {"close-own": both(close_own, both(close_moved, close_leaving)), "close-relabelled": close_relabelled, "close-down": both(close_down, close_no_panes),
          "close-unanswered": both(close_unanswered, close_missed_list),
-         "reboot": reboot, "state-lost": state_lost, "resuming": resuming, "idle-manager": idle_manager, "unnamed": unnamed, "missing": cleared,
+         "reboot": reboot, "state-lost": state_lost, "resuming": resuming, "idle-manager": idle_manager, "unnamed": unnamed, "unheld": unheld, "missing": cleared,
          "live": both(live, both(starting, renamed)), "bare": both(bare, other_pane), "start": both(start, start_elsewhere), "return-row": return_row, "return-word": return_word, "return-words-alone": return_words_alone, "return-told": return_told,
          "close-unsure": close_unsure, "elsewhere": elsewhere, "two-managers": two_managers, "gone-folder": gone_folder,
          "heartbeat": both(heartbeat, both(heartbeat_alone, heartbeat_wakes)), "unanswered": unanswered}

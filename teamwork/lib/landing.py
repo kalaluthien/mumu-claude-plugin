@@ -317,6 +317,8 @@ def retold(entry, title, body, writer, base):
     number, branch = entry["number"], entry["headRefName"]
     if (title, body) == (entry["title"], entry["body"]):
         raise LookupError(f"change {number} is open on {branch} with this text, and a branch holds one open change: push to it, or merge or abandon it first")
+    if not tip(f"refs/heads/{entry['base']}"):
+        raise LookupError(f"change {number} keeps its text, since its base {entry['base']} is gone; abandon it, then file {branch} again into a branch that is there")
     if base and base != entry["base"]:
         raise LookupError(f"change {number} is open on {branch} into {entry['base']}, not {base}; abandon it to file one into {base}")
     if number in [ticket["change"] for ticket in tickets()]:  # the merge may have written the old text into its commit already
