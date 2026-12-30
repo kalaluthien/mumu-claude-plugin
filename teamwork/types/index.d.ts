@@ -4,7 +4,7 @@ export type BoardTask = {
 }
 // a choice the team made alone, `result` what a judge found of it, '' before that
 export type LoneChoice = { ref: string; number: number; decision: string; undo: string; wrongIf: string; result: string; found: string }
-// `week` is the line of the week's usage, `likely` a goal's likely end and share by its number
+// `week` is the line of the week's usage, `likely` where a goal stands and the time it usually still takes, by its number
 export type Board = { read: string; listed: boolean; tasks: BoardTask[]; choices: LoneChoice[]; week: string; likely: Record<string, string> }
 
 declare module 'claude-code' {

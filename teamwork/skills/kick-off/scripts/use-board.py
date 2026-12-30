@@ -34,7 +34,7 @@ A write prints its url; a refused one posts nothing, exits 2 and names the fix b
 `recall` prints the 10 earlier tasks most related to the words and to each path's history, best first, with their first records.
 `additions` prints the owner's decisions no body edit folded in yet, and the body sha.
 `scope` prints the folder a manager's roots are filed in, this session's with no name.
-`estimate` prints, for the goal of each task or for every open one, when it likely ends, its share of the week and what holds it, from what like tasks of the last {DAYS} days took, then how often such ranges held.
+`estimate` prints, for the goal of each task or for every open one, the stage it stands at and the time usually left, the median of what tasks closed in the last {DAYS} days took from that stage, or what it waits for; of a goal with several open parts, the part that usually still takes the longest.
 `file`, `edit`, `title` and `decide` refuse a write that breaks a plain words cap: a `--title` holds at most {TITLE_CHARS} characters; a body's first paragraph, a `--decision` and a criterion name at most {SENTENCE_WORDS} words and {SENTENCE_BREAKS} `,`, `;` or `:`, a criterion name at least {SENTENCE_MIN_WORDS} words; none names a task by its `#n`."""
 import collections
 import difflib
@@ -471,21 +471,14 @@ def scope(options):
 
 
 def estimate(options):
-    now, week = time.time(), forecast.kept_week()
+    now, week, past = time.time(), forecast.kept_week(), board.past()
     nodes = {node["number"]: node for node in board.tree(None)}
-    found, past = board.forecasts(nodes.values(), now)
+    found = board.standing(nodes.values())
     goals = dict.fromkeys(goal_of(nodes, task_of(number)["number"]) for number in options.task) or [goal for goal in found if goal]
-    percent, share = forecast.week_share(found, past, week, now)
-    print(forecast.week_words(week, now, share))
+    print(forecast.week_words(week, now, forecast.week_share(past, found[None], week, now)))
     for goal in goals:
-        one = found[goal]
-        said = [f"{one.hours[0]:.1f} to {one.hours[1]:.1f} hours from now, {forecast.finish_words(one.hours, now)}" if one.hours else "no end told"]
-        said += [f"{forecast.share_words(one.dollars, percent)} of the week" if percent else "its share of the week is unknown"] if one.dollars else ["no cost told"]
-        print(f"#{goal} {nodes[goal]['title']}: {'; '.join(said)}; {held_by(nodes, one)}")
-    for stage, waited in forecast.STAGES.items():
-        held, tried = forecast.held_rate(past, stage)
-        print(f"from its {waited} on: {held} of {tried} past ranges held the true hours" if tried else f"from its {waited} on: too few past tasks to tell")
-    print("An estimate from past tasks, never a promise. A task no worker holds counts from now, or once what it waits on ends, so its wait for a worker is left out. A share counts the workers' own sessions, not managers, other projects or work of several tasks at once, so it can be too low or counted twice.")
+        print(f"#{goal} {nodes[goal]['title']}: {forecast.goal_words(found[goal], past, now)}")
+    print("A usual time is the median past tasks took from that stage, never a promise. The share of the week counts the workers' own sessions, not managers or other projects.")
     return 0
 
 
@@ -496,17 +489,6 @@ def goal_of(nodes, number):
     while (above := model.parent_number(nodes[number])) in nodes:
         number = above
     return number
-
-
-def held_by(nodes, one):
-    """What the end of a goal waits on, by its `forecast.Range` ONE."""
-    if one.last is None:
-        named = lambda numbers: " ".join(f"#{number}" for number in numbers)
-        asked, stopped = [number for number in one.parked if number in nodes], [number for number in one.parked if number not in nodes]
-        return " and ".join(["held by the owner's word on " + named(asked)] * bool(asked) + ["held by the wait on the stopped " + named(stopped)] * bool(stopped)) or "too little past tells its end"
-    task = one.last
-    waits = f", which waits on {' '.join(f'#{number}' for number in task.waits)}" if task.waits else f" by {', '.join(task.workers) or 'no worker yet'}"
-    return f"held by the {forecast.STAGES[task.stage]} of #{task.number}{waits}"
 
 
 def cursor(text):

@@ -412,9 +412,9 @@ def forecast_rows(shown):
     """The pane's line for the week and, by goal of the nodes SHOWN, the end of its summary line, read from the whole board, since a goal may wait on another folder's; a forecast that fails says so in the first and never costs the board."""
     now, week = time.time(), forecast.kept_week()
     try:
-        found, past = board.forecasts(board.tree(None), now, shown)
-        percent, share = forecast.week_share(found, past, week, now)
-        return {"week": forecast.week_words(week, now, share), "likely": {goal: said for goal, one in found.items() if goal and (said := forecast.goal_words(one, percent, now))}}
+        found, past = board.standing(board.tree(None), shown), board.past()
+        return {"week": forecast.week_words(week, now, forecast.week_share(past, found[None], week, now)),
+                "likely": {goal: forecast.goal_words(tasks, past, now) for goal, tasks in found.items() if goal}}
     except Exception as e:
         return {"week": f"No forecast is shown: {e!r}", "likely": {}}
 

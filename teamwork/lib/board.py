@@ -357,18 +357,15 @@ def past():
             for number in numbers() if (task := meta(number))["state"] == "completed" and (kept := task.get("took"))]
 
 
-def forecasts(nodes, now, shown=None):
-    """({goal: its `forecast.Range`} of the roots among SHOWN, some of NODES, else among all, the open tasks as `tree` gives them, and of None, all of them together, the past they are read from)."""
+def standing(nodes, shown=None):
+    """{goal: its open tasks with no open part, each a `forecast.Task`} of the roots among SHOWN, some of NODES, else among all, the open tasks as `tree` gives them, and of None, all of them together."""
     known = {node["number"]: node for node in map(model.as_task, nodes)}
-    changes, leaves = landing.by_task(), {}
+    changes, now = landing.by_task(), time.time()
 
     def below(number):
         """The open tasks with no open part at or under NUMBER."""
-        if number not in leaves:
-            leaves[number] = []
-            parts = [part for part in model.parts(known[number]["body"]) if part in known]
-            leaves[number] = [leaf for part in parts for leaf in below(part)] or [number]
-        return leaves[number]
+        parts = [part for part in model.parts(known[number]["body"]) if part in known]
+        return dict.fromkeys(leaf for part in parts for leaf in below(part)) or [number]
 
     def above(number):
         """The open task NUMBER and each open one above it, whose waits hold it too."""
@@ -379,12 +376,11 @@ def forecasts(nodes, now, shown=None):
         workers = tuple(name for name in model.status(known[number]).recorded or () if name != model.PARK_HOLDER)
         at = forecast.reached(known[number], changes.get(number, []), meta(number).get("reopenedAt"))
         stage = list(at)[-1] if at else "held"
-        waits = dict.fromkeys(leaf for one in above(number) for wait in known[one]["depends"] if wait in known for leaf in below(wait))
-        held = [one for one in above(number) if model.status(known[one]).wait in (model.Wait.OWNER, model.Wait.PARKED)]
-        held += [wait["number"] for one in above(number) for wait in known[one]["blockedBy"]["nodes"] if wait["state"] == "stopped"]
-        tasks[number] = forecast.Task(number, workers, stage, at.get(stage, now) if workers and not waits else now, tuple(waits), tuple(held))
-    closed, goals = past(), known if shown is None else {node["number"]: known[node["number"]] for node in shown if node["number"] in known}
-    return forecast.ranges(closed, tasks, {number: below(number) for number, node in goals.items() if model.parent_number(node) not in goals} | {None: list(tasks)}, now), closed
+        waits = tuple(dict.fromkeys(wait for one in above(number) for wait in known[one]["depends"] if wait in known))
+        parked = any(model.status(known[one]).wait in (model.Wait.OWNER, model.Wait.PARKED) or any(wait["state"] == "stopped" for wait in known[one]["blockedBy"]["nodes"]) for one in above(number))
+        tasks[number] = forecast.Task(number, workers, stage, now if waits or not workers and stage == "held" else at.get(stage, now), waits, parked)
+    goals = known if shown is None else {node["number"]: known[node["number"]] for node in shown if node["number"] in known}
+    return {number: [dataclasses.replace(tasks[leaf], outside=tuple(wait for wait in tasks[leaf].waits if number not in above(wait))) for leaf in below(number)] for number, node in goals.items() if model.parent_number(node) not in goals} | {None: list(tasks.values())}
 
 
 # --- writes, each through the gate, every write of one call one commit
@@ -524,9 +520,8 @@ def keep_took():
     """Keeps what it took in the record of each task completed lately that has none: the one just closed, and one an older teamwork closed. What a first close kept stays after a reopen, since the time
     the task then stood closed is no work and its transcripts may be gone."""
     now, week = time.time(), forecast.kept_week()
-    since = now - 2 * policy.FORECAST["days"] * 86400  # a past range is tried on those that closed in the days before it
     changes, found = landing.by_task(), {}
-    for task in tasks("closed", since=shell.stamp(since)):
+    for task in tasks("closed", since=shell.stamp(now - policy.FORECAST["days"] * 86400)):
         if task["state"] == "completed" and not model.parts(task["body"]) and "took" not in meta(task["number"]):
             if at := forecast.reached(task, changes.get(task["number"], []), meta(task["number"]).get("reopenedAt")):
                 found[task["number"]] = task, at

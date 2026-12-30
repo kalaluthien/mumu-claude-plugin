@@ -9,6 +9,7 @@ import os
 import random
 import re
 import signal
+import statistics
 import subprocess
 import tempfile
 import time
@@ -145,7 +146,7 @@ def bounded(lines, manager, week, now, told, failed=False):
 
 # --- what a task took, kept in its record as it closes, since its worker's transcripts go
 
-STAGES = {"held": "build", "filed": "judge", "approved": "merge"}  # each stage a task reaches in turn, and what it then waits on
+STAGES = {"held": "being built", "filed": "in review", "approved": "being merged"}  # each stage a task reaches in turn, in the words a goal is told by
 
 
 def reached(task, changes, reopened=None):
@@ -196,7 +197,7 @@ def took(at, closed, replies, rate):
     return {**found, **({"dollars": costs} if costs["held"] else {}), **({"percentDollars": rate} if rate else {})}
 
 
-# --- the range a goal still takes, from what like past tasks took from the same stage
+# --- what a goal still takes, from what like past tasks took from the same stage
 
 LEVELS = (0.1, 0.9)
 DRAWS = 1000
@@ -213,23 +214,14 @@ class Past:
 
 @dataclasses.dataclass(frozen=True)
 class Task:
-    """An open task with no parts: its `workers`, the `stage` it last reached and `since` when, and the tasks it `waits` on;
-    `parked` names what only a person can move: a task that waits on the owner's word, or a stopped one waited on."""
+    """An open task with no parts: its `workers`, the `stage` it last reached and `since` when, the open tasks it `waits` on, those of them `outside` the goal it is told for, and whether it is `parked`, so that only a person can move it."""
     number: int
     workers: tuple
     stage: str
     since: float
     waits: tuple
-    parked: tuple
-
-
-@dataclasses.dataclass(frozen=True)
-class Range:
-    """What a goal still takes: `hours` from now and `dollars`, each (low, high) or None when unknown, `last`, the task that most often ends it, and `parked`, the tasks for which no end is told."""
-    hours: tuple | None
-    dollars: tuple | None
-    last: Task | None
-    parked: tuple
+    parked: bool
+    outside: tuple = ()
 
 
 def bounds(values, levels=LEVELS):
@@ -249,61 +241,22 @@ def like(past, stage, before):
     return found if len(found) >= policy.FORECAST["least"] else []
 
 
-def held_rate(past, stage):
-    """(how many past ranges from STAGE held the true hours, of how many), each range made from what had closed when its task reached the stage."""
-    tried = [(bounds([task.hours[stage] for task in known]), one.hours[stage]) for one in past
-             if stage in one.hours and (known := like(past, stage, one.closed - one.hours[stage] * 3600))]
-    return sum(low <= true <= high for (low, high), true in tried), len(tried)
+def usual(past, task, now):
+    """The hours TASK usually still takes, by the median of what like PAST tasks took from its stage; None when too few tell, below 0 when it already took longer."""
+    known = like(past, task.stage, now)
+    return statistics.median(one.hours[task.stage] for one in known) - (now - task.since) / 3600 if known else None
 
 
-def still_left(past, task, now):
-    """([hours], [dollars]) the like past tasks took from TASK's stage, those that took longer than it has spent there, without that time, or all of them when none did; no dollars when too few tell them."""
-    known, gone = like(past, task.stage, now), (now - task.since) / 3600
-    longer = [one for one in known if one.hours[task.stage] > gone]
-    return ([one.hours[task.stage] - (gone if longer else 0) for one in longer or known],
-            [one.dollars[task.stage] for one in longer or known if task.stage in one.dollars] if sum(task.stage in one.dollars for one in known) >= policy.FORECAST["least"] else [])
-
-
-def ordered(tasks):
-    """TASKS, by number, with each after those it waits on."""
-    out = {}
-
-    def place(number, above=()):
-        if number in tasks and number not in out and number not in above:
-            for wait in tasks[number].waits:
-                place(wait, (*above, number))
-            out[number] = tasks[number]
-    for number in sorted(tasks):
-        place(number)
-    return list(out.values())
-
-
-def ranges(past, tasks, goals, now, seed=0):
-    """{goal: its `Range`} of GOALS, {goal: the numbers of its tasks} among TASKS, every open one by number. A bootstrap over whole past tasks, never a sum of bounds: a task starts when those it waits on end,
-    and dollars add up. One worker's tasks do not follow each other here, since the hours from a past hold already hold the wait behind the worker's earlier
-    tasks. No hours for a goal whose end waits on the owner or on a stopped task, or while too little past tells."""
-    line = ordered(tasks)
-    left = {task.number: still_left(past, task, now) for task in line}
-    stuck = {}  # each task whose end cannot be told, and the parked ones it cannot be told for
-    for task in line:
-        if task.parked or not left[task.number][0] or any(wait in stuck for wait in task.waits):
-            stuck[task.number] = {*task.parked, *(number for wait in task.waits for number in stuck.get(wait, ()))}
+def share(past, tasks, now, seed=0):
+    """The (low, high) dollars TASKS still take together, None when one of them has too little past: a bootstrap over whole past tasks, never a sum of bounds. Each draws from those that took longer than it has, or from all when none did."""
+    left = []
+    for task in tasks:
+        known = [one for one in like(past, task.stage, now) if task.stage in one.dollars]
+        if len(known) < policy.FORECAST["least"]:
+            return None
+        left.append([one.dollars[task.stage] for one in known if one.hours[task.stage] > (now - task.since) / 3600] or [one.dollars[task.stage] for one in known])
     generator = random.Random(seed)
-    hours, costs, last = ({goal: [] for goal in goals} for _ in range(3))
-    for _ in range(DRAWS):
-        ends = {}
-        for task in line:
-            if task.number not in stuck:
-                ends[task.number] = max((ends[wait] for wait in task.waits if wait in ends), default=0.0) + generator.choice(left[task.number][0])
-        for goal, numbers in goals.items():
-            if numbers and not stuck.keys() & numbers:
-                last[goal].append(max(numbers, key=ends.get))
-                hours[goal].append(ends[last[goal][-1]])
-            if numbers and all(left[number][1] for number in numbers):
-                costs[goal].append(sum(generator.choice(left[number][1]) for number in numbers))
-    return {goal: Range(bounds(hours[goal]) if hours[goal] else None, bounds(costs[goal]) if costs[goal] else None,
-                        tasks[max(set(last[goal]), key=last[goal].count)] if last[goal] else None,
-                        tuple(sorted({parked for number in numbers for parked in stuck.get(number, ())}))) for goal, numbers in goals.items()}
+    return bounds([sum(map(generator.choice, left)) for _ in range(DRAWS)]) if left else None
 
 
 def rate(past):
@@ -314,29 +267,29 @@ def rate(past):
 # --- the words the pane and `use-board.py estimate` say it in
 
 
-def clock(at, now):
-    """AT as a local time, with its weekday from twenty hours after NOW on, when the time alone would read as today's."""
-    return time.strftime("%H:%M" if at - now < 72000 else "%a %H:%M", time.localtime(at))
+def time_words(hours):
+    """HOURS, as `usual` gives them, as the end of a goal's line; empty for None."""
+    if hours is None:
+        return ""
+    minutes = max(10, round(hours * 6) * 10)
+    return " · longer than usual" if hours <= 0 else f" · usually {f'{minutes} min' if minutes < 60 else f'{round(hours)} h'} left"
 
 
-def finish_words(hours, now):
-    return f"finishes {clock(now + hours[0] * 3600, now)}–{clock(now + hours[1] * 3600, now)}"
+def goal_words(tasks, past, now):
+    """Where a goal stands by TASKS, its open ones: of those that can go on, the one that usually still takes the longest, named when it is not alone, one of unknown time first and one past its time last; else what they wait for outside the goal, or that it is parked."""
+    moving = [task for task in tasks if not task.waits and not task.parked]
+    if not moving:
+        waits = sorted({wait for task in tasks if not task.parked for wait in task.outside})
+        return f"after {' '.join(f'#{number}' for number in waits)}" if waits else "parked"
+    left, _, task = max(((usual(past, task, now), -task.number, task) for task in moving), key=lambda one: (one[0] is None, one[0] or 0, one[1]))
+    stage = STAGES[task.stage] if task.workers or task.stage != "held" else "not started"
+    return (f"#{task.number} " if len(tasks) > 1 else "") + stage + time_words(left)
 
 
-def share_words(costs, percent):
-    """COSTS, a range of dollars, as a share of the week by PERCENT, the dollars one percent stands for."""
-    return f"{costs[0] / percent:.1f}–{costs[1] / percent:.1f}%"
-
-
-def week_share(found, past, week, now):
-    """(the dollars a percent of WEEK stands for, None when unknown, the share all open goals take by FOUND, `ranges` with its None)."""
-    percent = rate(past) if stand(week, now) != Stand.UNREAD else None
-    return percent, share_words(found[None].dollars, percent) if percent and found[None].dollars else ""
-
-
-def goal_words(found, percent, now):
-    """The end of a goal's summary line in the pane by its `Range` FOUND; PERCENT None leaves the share out."""
-    return " · ".join(([finish_words(found.hours, now)] if found.hours else []) + ([f"{share_words(found.dollars, percent)} of the week"] if found.dollars and percent else []))
+def week_share(past, tasks, week, now):
+    """The share of WEEK that TASKS, every open one, still take; empty when unknown."""
+    percent, costs = rate(past) if stand(week, now) != Stand.UNREAD else None, share(past, tasks, now)
+    return f"{costs[0] / percent:.1f}–{costs[1] / percent:.1f}%" if percent and costs else ""
 
 
 def week_words(week, now, share=""):

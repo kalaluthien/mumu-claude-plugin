@@ -7,7 +7,7 @@
 // With `--parked` in place of the file, it draws a board with parked tasks and checks that both tabs show each on a line of its own, with no press to show or open it.
 // With `--choices` in place of the file, it draws choices the team made alone, open and looked back on, and checks their lines, their press, when each leaves, and a board with no open task, and that the lister gives those a scratch board holds, printing each miss.
 // With `--odd` in place of the file, it draws a small board per unhappy case, such as a gone worker, an unread session list or a read that moves a task under a press, and prints each miss.
-// With `--forecast` in place of the file, it draws the Goals tab with a line of the week and the likely ends the lister gives, wide and narrow, with an unread week and a goal nothing is told of, printing each miss.
+// With `--forecast` in place of the file, it draws the Goals tab with a line of the week and where each goal stands as the lister gives it, wide and narrow, with an unread week and a goal nothing is told of, printing each miss.
 // A lister that exits non-zero, or runs past 20 s, ends the run, exit 1, since the pane would retry its read for good; so does one that lists no task.
 // With no argument, it checks deep-task-nodes.json beside it, whose text rows must be the ones written here, and prints `PASS` when all of these hold: that is `same` (`ok known-rows`),
 // the same file drawn `--stale` shows the one line naming `/reload-plugins` and no task (`ok newer-lister`), `--odd`, `--parked`, `--choices` and `--forecast` miss nothing (`ok odd-boards`, `ok parked-shown`, `ok choices-shown`, `ok forecast-shown`), a run on a failing lister fails the
@@ -280,27 +280,32 @@ if (odd) {
     process.exit(0)
   }
   if (likely) {
-    listSessions({ 'a-worker': 'working' })
-    const [week, end] = ['Week 2.0% used · resets Tue 22:00 · open goals take 2.4–7.9%', 'finishes 22:54–Thu 03:26 · 0.1–1.3% of the week']
-    told = { week, likely: { 9: end, 3: 'finishes 23:10–23:50' } }
-    board(task(9, 'Root', { parts: [1, 2, 5] }), task(1, 'One', { by: ['a-worker'] }), task(2, 'Two', { on: [1] }), task(5, 'Five', { state: 'completed' }), task(3, 'Alone', { by: ['a-worker'] }), task(4, 'Untold'))
+    listSessions({ 'a-worker': 'working', 'b-worker': 'blocked' })
+    const [week, end] = ['Week 2.0% used · resets Tue 22:00 · open goals take 2.4–7.9%', '#1 in review · usually 2 h left']
+    told = { week, likely: { 9: end, 3: 'being built · longer than usual', 6: 'after #3', 7: 'after #3', 10: 'parked', 11: 'parked', 12: 'being merged', 13: 'after #3' } }
+    board(task(9, 'Root', { parts: [1, 2, 5] }), task(1, 'One', { by: ['a-worker'] }), task(2, 'Two', { on: [1] }), task(5, 'Five', { state: 'completed' }), task(3, 'Alone', { by: ['a-worker'] }), task(4, 'Untold'), task(6, 'Held behind', { by: ['a-worker'], on: [3] }), task(7, 'Behind', { on: [3] }),
+      task(10, 'Kept', { by: ['owner'] }), task(11, 'Asking', { asks: 'Which?' }), task(12, 'Prompted', { by: ['b-worker'] }), task(13, 'Prompted behind', { by: ['b-worker'], on: [3] }))
     await handlers['session.start']($, { cwd: '/repo' }, async () => ({}))
     await settle(1)
-    expect('not in the Inbox', !says(await seen(80), 'finishes') && !says(await seen(80), 'Week'), await seen(80))
+    expect('not in the Inbox', !says(await seen(80), 'usual') && !says(await seen(80), 'Week'), await seen(80))
     await press(await show(), 'tab-goals')
     let said = await seen(100)
     const at = said.indexOf(week)
     expect('the week on top', at >= 0 && said[at + 1] === ' ' && said.findIndex(line => line.includes('#')) === at + 2, said)
-    expect('at the end of the summary', said.includes(`    1 done · 1 working · 1 waiting · ${end}`) && said.includes('    finishes 23:10–23:50') && said.filter(line => line.includes('finishes')).length === 2, said)
+    expect('at the end of the summary', said.includes(`    1 done · 1 working · 1 waiting · ${end}`) && said.includes('    being built · longer than usual') && said.filter(line => line.includes('usual')).length === 2, said)
+    expect('a wait told once', said.filter(line => line.includes('after #3')).length === 2 && said[said.findIndex(line => line.includes('#6 Held behind')) + 1] === '    after #3', said)
+    const below = (title: string) => said.slice(said.findIndex(line => line.includes(title)) + 1)
+    expect('its row says it', ['#7 Behind', '#10 Kept', '#11 Asking'].every(title => says(said, title) && below(title)[0] === ' ' && (below(title).length < 2 || below(title)[1].includes('#'))), said)
+    expect('stopped on a prompt', below('#12 Prompted')[0] === '    being merged' && below('#13 Prompted behind')[0] === '    after #3', said)
     expect('nothing told', said[said.findIndex(line => line.includes('#4 Untold')) + 1] === ' ', said)
     for (const width of [18, 24, 36, 60]) {
       said = await seen(width)
       expect(`at ${width}`, said.every(line => Bun.stringWidth(line) <= width) && [week, end].every(piece => glued(said).includes(glued([piece]))), said)
     }
-    told = { week: "The week's usage cannot be read, so no share of it is shown.", likely: { 9: 'finishes 22:54–03:26' } }
+    told = { week: "The week's usage cannot be read, so no share of it is shown.", likely: { 9: end } }
     await read()
     said = await seen(100)
-    expect('an unread week', says(said, 'cannot be read') && says(said, '1 waiting · finishes 22:54–03:26') && !says(said, '%'), said)
+    expect('an unread week', says(said, 'cannot be read') && says(said, `1 waiting · ${end}`) && !says(said, '%'), said)
     if (missed.length) differ(missed.join(' | '))
     console.log('same')
     process.exit(0)

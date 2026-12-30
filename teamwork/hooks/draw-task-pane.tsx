@@ -284,12 +284,15 @@ export function layGoals(view: View): Line[] {
     // the notes of one goal share a column where every row of it holds its own, else each stands under its title
     const column = Math.max(...[goal, ...shown].map(task => spanCells(head(task)) + cells(task.title))) + 2
     const beside = [goal, ...shown].every(task => column + cells(note(task)[0]) <= width)
+    // the row of a goal with no parts says such a wait beside its title; one that needs the owner may only have a worker stopped on a prompt, which tells no stage
+    const told = !below.length && (goal.group === 'waiting' || goal.group === 'parked' || goal.group === 'owner' && likely[goal.number] === 'parked')
+    const stands = told ? '' : likely[goal.number]
     const row = (task: BoardTask): Line[] => {
       const [lead, kind, press] = [head(task), task === goal ? 'big' as const : undefined, task === goal && below.length ? fold : undefined]
       if (beside) return [{ spans: [...lead, [task.title, kind], [' '.repeat(column - spanCells(lead) - cells(task.title))], note(task)], fold: press }]
       return [...lay(lead, task.title, kind, width, press), ...lay([[task === goal ? '    ' : '      ']], ...note(task), width)]
     }
-    return [...row(goal), ...lay([['    ']], [done ? `${done} done` : '', summary(below), likely[goal.number]].filter(Boolean).join(' · '), 'dim', width).filter(() => done || below.length || likely[goal.number]), ...shown.flatMap(row),
+    return [...row(goal), ...lay([['    ']], [done ? `${done} done` : '', summary(below), stands].filter(Boolean).join(' · '), 'dim', width).filter(() => done || below.length || stands), ...shown.flatMap(row),
       ...(fold.open && rest.length ? lay([['    '], [mark(more.open), 'dim']], more.open ? 'fold these' : `${rest.length} more waiting`, 'dim', width, more) : []), BLANK]
   })]
 }
