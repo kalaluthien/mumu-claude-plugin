@@ -23,12 +23,14 @@ Each check runs in that checkout's root, or in a copy of it, and is killed with 
 `sweep` runs the `[check]`s that pass in a clone of the head, then reverts each file the change made and each hunk of a file some check needs, and prints `<file>:<line>: unneeded hunk` for each revert no check fails, exit 1 on any, and in its summary the head it swept, by which a judge knows a kept answer for the one it would get. `sweep --since <sha>` reverts only the hunks changed since that sha. `sweep` leaves a Markdown hunk to the judge.
 `sweep` runs a check saying `paid: <n>` at most n times, its head run among them, and a live check up to its cap; a revert only such a check could judge prints `<file>:<line>: not swept by <n>`.
 `sweep`, started again after a stop on the same head, base, options and criteria, goes on from each pass or fail it kept.
+`sweep` keeps its clones in `run-criteria-clones-<first commit>` of the temporary folder, where the next one of the same repository or a clone of it makes them anew at its own head and gives them what the last ones built in `target/`, unless a check was killed there; removing that folder frees its disk and costs one cold build.
 `sweep` waits until no other of the same repository runs, first come first served, those of its clones too, and says whose go before it, as `progress` says that it waits; it sweeps the head it was started at, and one started inside a turn waits for none.
 `progress` prints what each `run`, `base`, `sweep` and whole check of this repository did, runs now and has left, one stopped within the last day as partial, and disturbs none.
 `since` prints `<n>: judge again` with the parts of its `covers:` that changed since the sha, or `<n>: unchanged since <sha>: keep its verdict`; a part is a path, a folder or `<path>#<section>`, a Markdown heading's anchor. `since` has a criterion with no `covers:` judged again, and when every one has it, prints `<file>:<line>: covered by no criterion` for each changed line outside them.
 `sample` runs criterion n at the head with its first pipe stage replaced by `cat <sample-file>`: `pass ok` when it passes, `wrong pass` when it does not, `unclear` with no sample or a first stage it cannot split surely, or as `run` says; exit 1 on any `wrong pass`."""
 import concurrent.futures
 import contextlib
+import filecmp
 import hashlib
 import json
 import os
@@ -116,11 +118,14 @@ def run_placed(command, cwd, environment):
     process = subprocess.Popen(["bash", "-c", command], cwd=cwd, env=environment, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                encoding="utf-8", errors="backslashreplace", start_new_session=True)
     running.add(process.pid)
+    cut.append(cwd)
     if ending.is_set():  # a job thread started it as the signal came
         os.killpg(process.pid, signal.SIGKILL)
     try:
         out, _ = own_time.finish(process, policy.CHECK_SECONDS, waiting=turns.waits)
         status = process.returncode
+        if not ending.is_set():
+            cut.remove(cwd)
     except own_time.Spent as e:
         out, status = f"timed out after {policy.CHECK_SECONDS} s of its own time; make the check faster: {e.clock.told()}", None
     with contextlib.suppress(ProcessLookupError, PermissionError):  # macOS answers a group whose last process just ended with the second
@@ -131,6 +136,7 @@ def run_placed(command, cwd, environment):
 
 
 running, ending = set(), threading.Event()
+cut = []  # the folder of each check that runs or was killed, whose build may be half written
 kept_run = []
 STARTED = os.getcwd()  # before `--repository` moves the process
 
@@ -421,14 +427,33 @@ def clone(copy, root, head, refs):
                 or subprocess.run(["git", "-C", copy, "checkout", "-q", head], capture_output=True).returncode)
 
 
+def take_build(copy, left):
+    """Gives the new clone COPY the `target` of LEFT, the clone before it at the same path, and each file that is as it was there its time there, so a build sees just the change."""
+    for name in git("ls-files", "-z", cwd=copy).split("\0"):
+        new, old = copy / name, left / name
+        if new.is_file() and old.is_file() and not (new.is_symlink() or old.is_symlink()) and filecmp.cmp(old, new, shallow=False):
+            os.utime(new, ns=(old.stat().st_atime_ns, old.stat().st_mtime_ns))
+    git("update-index", "-q", "--refresh", cwd=copy)  # else `git diff-index` takes each such file for a changed one
+    if (left / "target").is_dir() and not (copy / "target").exists():
+        (left / "target").rename(copy / "target")
+
+
+def built(copy):
+    return {str(path) for path in (copy / "target").rglob("*")}
+
+
+def first_commit(root, head):
+    """What names the repository of ROOT: a clone, such as a judge's, shares its first commit and nothing else that does."""
+    return "".join(git("rev-list", "--max-parents=0", head, cwd=root).split()[-1:])[:12]
+
+
 @contextlib.contextmanager
 def sweeps_turn(root, head, kept):
     """The turn of a sweep of HEAD, held inside, its wait shown in KEPT; yields what starts its time anew at each check, so the limit is one check's and a long sweep keeps its turn."""
     if os.environ.get(turns.HELD):  # one that waits inside a turn could wait for the very session that waits for that turn
         yield lambda: None
         return
-    # a clone, such as a judge's, shares the first commit and nothing else that names the repository
-    line, asked = "sweep-" + "".join(git("rev-list", "--max-parents=0", head, cwd=root).split()[-1:])[:12], time.time()
+    line, asked = f"sweep-{first_commit(root, head)}", time.time()
     kept.note(start=(wait := f"wait for the turn at {line}"))
     with turns.hold(line, agent.writer().name, ["run-criteria.py"], turns.most()) as turn:
         kept.note(over=wait)
@@ -457,11 +482,6 @@ def sweep(options):
         if not refs:
             refs = git("for-each-ref", "--format=create %(refname) %(objectname)", cwd=root) + "\n"
             kept.note(refs=refs)
-        for n in range(max(1, (os.cpu_count() or 2) // 2)):
-            copy = pathlib.Path(folder, str(n))
-            if not clone(copy, root, head, refs):
-                sys.exit(f"run-criteria.py: could not clone {root} at {head}")
-            clones.put(copy)
 
         def judged(label, detail, copy, *change):
             """The check's verdict on COPY, whose CHANGE from the head is a file and what stands in it, the one a stopped sweep kept if any; None when its paid runs or the live cap are spent."""
@@ -482,6 +502,26 @@ def sweep(options):
             return None if status is None and out.startswith("live-run cap") or verdict == "unclear" else verdict
 
         renew = holding.enter_context(sweeps_turn(root, head, kept))  # only now, so it sweeps what it was asked at, whatever is committed while it waits
+        # beside the temporary folders and not in the repository, whose own `mise.toml` or cargo config a tool would read above the clone
+        (home := pathlib.Path(tempfile.gettempdir(), f"run-criteria-clones-{first_commit(root, head)}")).mkdir(exist_ok=True)
+        if (held := progress.locked(home / "lock")) is None:  # another sweep is in them, as one inside a turn waits for none
+            home = pathlib.Path(folder)
+        else:
+            holding.callback(os.close, held)  # before the turn goes on to a sweep that wants them
+        own_copies(home)
+        for n in range(max(1, (os.cpu_count() or 2) // 2)):
+            copy, told, left = home / str(n), home / f"{n}.built", pathlib.Path(folder, f"left-{n}")
+            # the system clears the temporary folder file by file, and a build that lost one may fail where a new one passes
+            whole = told.exists() and built(copy).issuperset(told.read_text().splitlines())
+            told.unlink(missing_ok=True)
+            if copy.exists():
+                copy.rename(left)
+            if not clone(copy, root, head, refs):
+                sys.exit(f"run-criteria.py: could not clone {root} at {head}")
+            if whole:
+                take_build(copy, left)
+            holding.callback(lambda copy=copy, told=told: copy in cut or told.write_text("\n".join(built(copy))))
+            clones.put(copy)
         copy = clones.get()
         passing, unjudged = [], []
         files = list(dict.fromkeys(file for file, _, _ in hunks))

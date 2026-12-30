@@ -17,7 +17,22 @@ usage: replay-hunk-revert.py
 - `cargo-target`: a sweep's check gets no `CARGO_TARGET_DIR`
 - `moved-checkout`: `run` says when its checks run in another checkout
 - `mise-trust`: a check can run `mise` in its clone
-- `mode-kept`: a file taken back and put back stays executable, so a check can start it by its path"""
+- `mode-kept`: a file taken back and put back stays executable, so a check can start it by its path
+- `build-kept`: the next sweep, of another head, finds what the last one built in `target/` and an unchanged file with its old time, which git takes for unchanged, and nothing else a check left
+- `not-stale`: a file the new head changed is newer than the last build, so a build by file times makes it again
+- `shared`: a clone of the repository sweeps in the same clones
+- `beside`: a sweep started while another holds the clones makes its own and leaves them alone
+- `cleared`: a clone that lost a file of its build, one of `.git` and a source file is made anew
+- `cut-short`: so is one whose sweep a SIGKILL ended before it listed the build
+- `stopped`: so is one whose sweep a SIGTERM ended in the middle of a build, at the head or of a revert
+- `timed-out`: so is one in which a check was killed at its time limit
+- `sealed`: what a check left read-only goes, and the build stays
+- `renamed`: a file renamed only in the case of its letters stands under its new name
+- `submodule`: a submodule a check filled is empty for the next sweep
+- `tracked`: a repository that tracks a file in `target/` gets that alone there
+- `queued`: a sweep that waited for another's turn builds on it, though the other still removes its temporary folder
+- `two-clones`: each of two clones keeps its own build"""
+import fcntl
 import os
 import pathlib
 import shutil
@@ -44,6 +59,8 @@ def main():
 def replay(folder):
     cases = replay_probe.Cases()
     sandbox = replay_probe.Sandbox(folder, commit=False)
+    (folder / "clones").mkdir()
+    sandbox.environment["TMPDIR"] = str(folder / "clones")  # so the clones a sweep keeps go with the rest
     work, git = sandbox.repository, sandbox.git
     (work / "check.py").write_text(CHECK + "\n")
     for name, text in (("a.txt", "old\n"), ("b.txt", "one\nold\n"), ("two.txt", "1\n2\n3\n4\n5\n6\n7\n8\n"), ("notes.md", "Old words.\n")):
@@ -103,6 +120,7 @@ def replay(folder):
     body = replay_probe.write_text(folder, "script.md", BODY.format(command="./run.sh", more=""))
     done = sandbox.python(SCRIPT, "sweep", "--ref", "script~1", body, cwd=work, timeout=600)
     cases.step("mode-kept", done.stdout.count("unneeded hunk") == notes and f"run.sh:{2 * notes + 2}:" not in done.stdout, (done.returncode, done.stdout, done.stderr))
+    kept_clones(cases, sandbox, folder)
     if shutil.which("mise"):
         git("checkout", "-q", "-b", "pinned", "main")
         (work / "mise.toml").write_text('[env]\nPROBE = "1"\n')
@@ -122,6 +140,143 @@ def replay(folder):
     return cases.finish()
 
 
+def kept_clones(cases, sandbox, folder):
+    """Each check builds as a compiler does, only what is newer than its last build, and tells what it found before."""
+    work, git, log = folder / "built", sandbox.git, folder / "seen"
+    git("clone", "-q", sandbox.repository, work, cwd=folder)
+    git("checkout", "-q", "-B", "main", "origin/main", cwd=work)
+    (work / "build.py").write_text(f"""import os, pathlib, shutil, subprocess, sys
+target, junk = pathlib.Path("target"), pathlib.Path("junk")
+with open({str(log)!r}, "a") as handle:
+    print(os.getcwd(), ",".join(sorted(path.name for path in target.glob("*"))), junk.exists() or pathlib.Path("../0.built").exists(), os.stat("b.txt").st_mtime_ns, subprocess.run(["git", "diff-index", "--quiet", "HEAD"]).returncode, file=handle)
+if not (target / "out").exists() or os.stat("a.txt").st_mtime_ns > (target / "out").stat().st_mtime_ns:
+    (target / "deep").mkdir(parents=True, exist_ok=True)
+    (target / "deep/header").touch()
+    shutil.copy("a.txt", target / "out")
+junk.mkdir(exist_ok=True)
+print("PASS" if sys.argv[1] in (target / "out").read_text() and (target / "deep/header").exists() else "FAIL")
+""")
+    (work / "outside").symlink_to("/etc/hosts")  # whose time only root can set
+    git("add", ".", cwd=work)
+    git("commit", "-qm", "build", cwd=work)
+
+    def sweep(text, where=work, commit=True, **more):
+        """The answer of a sweep of a commit that writes TEXT in a.txt, and each line its checks told: the folder, what stood in `target`, whether a leftover or the list a sweep writes at its end stood, the time of b.txt, what `git diff-index` exited with."""
+        if commit:
+            (work / "a.txt").write_text(text + "\n")
+            git("commit", "-qam", text, cwd=work)
+        log.write_text("")
+        body = replay_probe.write_text(folder, "built.md", BODY.format(command=f"python3 build.py {text}", more=""))
+        done = sandbox.python(SCRIPT, "sweep", "--ref", "HEAD~1", body, cwd=where, timeout=600, **{"PYTHON_CPU_COUNT": "2", **more})
+        return done, [line.split(" ") for line in log.read_text().splitlines()]
+    first, was = sweep("first")
+    os.utime(pathlib.Path(was[0][0], "b.txt"), ns=(10**18, 10**18))
+    second, now = sweep("second")
+    cases.step("build-kept", first.returncode == second.returncode == 0 and was[0][1:3] == ["", "False"] and now[0][:3] == [was[0][0], "deep,out", "False"] and now[0][3:] == [str(10**18), "0"], (first, was, second, now))
+    cases.step("not-stale", ": 0 unneeded" in second.stdout and "fails at the head" not in second.stdout, second)
+    git("clone", "-q", work, folder / "judge", cwd=folder)
+    third, there = sweep("second", folder / "judge", commit=False)
+    cases.step("shared", third.returncode == 0 and there[0][:2] == [was[0][0], "deep,out"], (third, there))
+    home = pathlib.Path(was[0][0]).parent
+    with (home / "lock").open() as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        beside, own = sweep("second", commit=False)
+    cases.step("beside", beside.returncode == 0 and own and all(pathlib.Path(one[0]).parent != home for one in own) and own[0][1] == "", (beside, own))
+    (home / "0" / "target" / "deep" / "header").unlink()
+    (home / "0" / ".git" / "HEAD").unlink()
+    (home / "0" / "b.txt").unlink()
+    again, whole = sweep("second", commit=False)
+    cases.step("cleared", again.returncode == 0 and whole[0][:2] == [was[0][0], ""], (again, whole))
+    (home / "0.built").unlink()
+    after, own = sweep("second", commit=False)
+    cases.step("cut-short", after.returncode == 0 and own[0][:2] == [was[0][0], ""], (after, own))
+    sealed = home / "0" / "sealed"
+    (sealed / "inner").mkdir(parents=True)
+    sealed.chmod(0o500)
+    mended, anew = sweep("second", commit=False)
+    cases.step("sealed", mended.returncode == 0 and anew[0][:2] == [was[0][0], "deep,out"] and not sealed.exists() and [path.name for path in home.parent.glob("run-criteria-*")] == [home.name], (mended, anew))
+    several, _ = sweep("second", commit=False, PYTHON_CPU_COUNT="4")
+    lists = {path.name: path.read_text().splitlines() for path in home.glob("*.built")}
+    cases.step("two-clones", several.returncode == 0 and str(home / "0" / "target" / "out") in lists["0.built"] and str(home / "1" / "target" / "out") in lists["1.built"] and not set(lists["0.built"]) & set(lists["1.built"]), (several, lists))
+
+    for text in ("second", "changed"):  # in a commit before the swept one, so no revert gives a.txt a new time
+        (work / "a.txt").write_text(text + "\n")
+        (work / "b.txt").write_text(text + "\n")
+        git("add", "a.txt", cwd=work)
+        git("commit", "--allow-empty", "-qm", text, cwd=work)
+        git("commit", "-qam", "beside", cwd=work)
+        unswept, _ = sweep(text, commit=False)
+    cases.step("not-stale", "b.txt:1: unneeded hunk" in unswept.stdout, unswept)
+
+    slow, script = folder / "slow", work / "build.py"
+    script.write_text(script.read_text().replace('    shutil.copy("a.txt", target / "out")\n', f"""    (target / "out").write_text("")
+    try:
+        while pathlib.Path({str(slow)!r}).read_text() in pathlib.Path("a.txt").read_text():
+            pass
+    except FileNotFoundError:
+        pass
+    shutil.copy("a.txt", target / "out")
+"""))
+    git("commit", "-qam", "slow", cwd=work)
+    (work / "a.txt").write_text("third\n")
+    git("commit", "-qam", "third", cwd=work)
+    body = replay_probe.write_text(folder, "built.md", BODY.format(command="python3 build.py third", more=""))
+    for part, text in (("the check at the head", "third"), ("a revert", "changed")):
+        slow.write_text(text)
+        log.write_text("")
+        process = sandbox.start([sys.executable, SCRIPT, "sweep", "--ref", "HEAD~1", body], folder / "stopped.log", cwd=work, PYTHON_CPU_COUNT="2")
+        replay_probe.until(lambda: log.read_text() and (source := home / "0/a.txt").exists() and text in source.read_text() and (home / "0/target/out").exists() and not (home / "0/target/out").read_text())
+        # in this replay's own folder by name, else a sweep that takes the TMPDIR back would be the one stopped
+        os.kill(int(next((folder / "clones").glob("run-criteria-sweep-*")).name.split("-")[3]), signal.SIGTERM)
+        process.wait(60)
+        slow.unlink()
+        again, seen = sweep("third", commit=False)
+        cases.step("stopped", again.returncode == 0 and seen[0][:2] == [was[0][0], ""], (part, again, seen, (folder / "stopped.log").read_text()[-300:]))
+
+    slow.write_text("third")
+    short = f"import runpy, sys; sys.path.insert(0, {str(SCRIPT.parents[3] / 'lib')!r}); import policy; policy.CHECK_SECONDS = 1; sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name='__main__')"
+    spent = sandbox.run([sys.executable, "-c", short, SCRIPT, "sweep", "--ref", "HEAD~1", body], cwd=work, timeout=600, PYTHON_CPU_COUNT="2")
+    slow.unlink()
+    again, seen = sweep("third", commit=False)
+    cases.step("timed-out", "fails at the head" in spent.stdout and again.returncode == 0 and seen[0][:2] == [was[0][0], ""], (spent, again, seen))
+
+    (folder / "slow-end").mkdir()
+    replay_probe.write_text(folder, "slow-end/sitecustomize.py", """import functools, shutil, time
+remove = shutil.rmtree
+shutil.rmtree = functools.wraps(remove)(lambda *argv, **options: (time.sleep(3), remove(*argv, **options))[1])
+""")
+    slow.touch()
+    log.write_text("")
+    both = [sandbox.start([sys.executable, SCRIPT, "sweep", "--ref", "HEAD~1", body], folder / "queued-0.log", cwd=work, PYTHON_CPU_COUNT="2", PYTHONPATH=folder / "slow-end")]
+    replay_probe.until(log.read_text)
+    both.append(sandbox.start([sys.executable, SCRIPT, "sweep", "--ref", "HEAD~1", body], folder / "queued-1.log", cwd=work, PYTHON_CPU_COUNT="2"))
+    replay_probe.until(lambda: "turn at sweep-" in (folder / "queued-1.log").read_text())
+    slow.unlink()
+    codes = [each.wait(120) for each in both]
+    where = {line.split(" ")[0] for line in log.read_text().splitlines()}
+    cases.step("queued", codes == [0, 0] and where == {was[0][0]}, (codes, where))
+
+    git("-c", "protocol.file.allow=always", "submodule", "add", "-q", sandbox.repository, "part", cwd=work)
+    (work / "util.txt").write_text("a\n")
+    (work / "target").mkdir()
+    (work / "target/kept").touch()
+    git("add", ".", cwd=work)
+    git("commit", "-qm", "part", cwd=work)
+    fill = "test -z \"$(ls part)\" && ls | grep -qx {name} && touch part/filled && mkdir -p target && grep -q {text} a.txt && echo PASS || echo FAIL"
+    answers = []
+    for name, text in (("util.txt", "fourth"), ("Util.txt", "fifth")):
+        if name != "util.txt":
+            git("mv", "util.txt", name, cwd=work)
+            git("commit", "-qm", "rename", cwd=work)
+        (work / "a.txt").write_text(text + "\n")
+        git("commit", "-qam", text, cwd=work)
+        part = replay_probe.write_text(folder, "part.md", BODY.format(command=fill.format(name=name, text=text), more=""))
+        answers.append(sandbox.python(SCRIPT, "sweep", "--ref", "HEAD~1", part, cwd=work, timeout=600, PYTHON_CPU_COUNT="2"))
+    cases.step("submodule", answers[0].returncode == 0 and "fails at the head" not in answers[1].stdout, answers)
+    cases.step("tracked", [path.name for path in (home / "0/target").iterdir()] == ["kept"], answers)
+    cases.step("renamed", answers[1].returncode == 0, answers)
+
+
 def killed(cases, sandbox, folder):
     temporary, marker = folder / "tmp", folder / "sleeper.pid"
     dead = subprocess.Popen([sys.executable, "-c", ""])
@@ -132,7 +287,7 @@ def killed(cases, sandbox, folder):
     body = replay_probe.write_text(folder, "killed.md", BODY.format(command=command, more=""))
     process = sandbox.start([sys.executable, SCRIPT, "sweep", "--ref", "main", body], folder / "killed.log", TMPDIR=temporary)
     replay_probe.until(lambda: marker.exists() and marker.read_text().strip())
-    held = [path.name for path in temporary.iterdir()]
+    held = [path.name for path in temporary.glob("run-criteria-sweep-*")]
     for name in held:  # the run itself, since the stand-in `claude` above it would not pass the signal on
         os.kill(int(name.split("-")[3]), signal.SIGTERM)
     try:
@@ -146,7 +301,7 @@ def killed(cases, sandbox, folder):
         gone = not sleeper
     except ProcessLookupError:
         gone = True
-    left = [path.name for path in temporary.iterdir()]
+    left = [path.name for path in temporary.glob("run-criteria-sweep-*")]
     cases.step("killed", code == 143 and len(held) == 1 and not left and gone, (code, held, left, gone, (folder / "killed.log").read_text()[-300:]))
 
 

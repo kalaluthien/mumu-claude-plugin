@@ -624,6 +624,7 @@ def light_case(turns, cases):
 
 def sweep_case(turns, cases):
     git, clone = turns.sandbox.git, turns.work / "clone"
+    turns.sandbox.environment["TMPDIR"] = str(turns.work)  # so the clones a sweep keeps go with the rest
     git("checkout", "-q", "--orphan", "main-there", cwd=turns.there)
     git("commit", "-q", "--allow-empty", "-m", "another start", cwd=turns.there)  # both are copies of one template, so of one first commit
     git("branch", "-M", "main", cwd=turns.there)

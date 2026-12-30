@@ -78,6 +78,8 @@ class Probe:
         self.folder, self.work, self.git = folder, self.box.repository, self.box.git
         self.state = folder / "state"
         self.state.mkdir()
+        (folder / "clones").mkdir()
+        self.box.environment["TMPDIR"] = str(folder / "clones")  # so the clones a sweep keeps go with the rest
         (self.work / "check.py").write_text(CHECK)
         self.write("old", "1\n2\n3\n4\n5\n")
         self.git("checkout", "-q", "-b", "change")
