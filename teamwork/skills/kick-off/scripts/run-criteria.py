@@ -24,6 +24,7 @@ Each check runs in that checkout's root, or in a copy of it, and is killed with 
 `sweep` runs a check saying `paid: <n>` at most n times, its head run among them, and a live check up to its cap; a revert only such a check could judge prints `<file>:<line>: not swept by <n>`.
 `sweep`, started again after a stop on the same head, base, options and criteria, goes on from each pass or fail it kept.
 `sweep` keeps its clones in `run-criteria-clones-<first commit>` of the temporary folder, where the next one of the same repository or a clone of it makes them anew at its own head and gives them what the last ones built in `target/`, unless a check was killed there; removing that folder frees its disk and costs one cold build.
+`sweep` runs {PACE[start]} checks at once at first, never more than half of the cores or of `PYTHON_CPU_COUNT`; every {PACE[every]} s it takes one more while the loads of one and five minutes are below {PACE[up]}% of a core for each core, one fewer above {PACE[down]}%.
 `sweep` waits until no other of the same repository runs, first come first served, those of its clones too, and says whose go before it, as `progress` says that it waits; it sweeps the head it was started at, and one started inside a turn waits for none.
 `progress` prints what each `run`, `base`, `sweep` and whole check of this repository did, runs now and has left, one stopped within the last day as partial, and disturbs none.
 `since` prints `<n>: judge again` with the parts of its `covers:` that changed since the sha, or `<n>: unchanged since <sha>: keep its verdict`; a part is a path, a folder or `<path>#<section>`, a Markdown heading's anchor. `since` has a criterion with no `covers:` judged again, and when every one has it, prints `<file>:<line>: covered by no criterion` for each changed line outside them.
@@ -35,7 +36,6 @@ import hashlib
 import json
 import os
 import pathlib
-import queue
 import re
 import shlex
 import shutil
@@ -49,6 +49,7 @@ import time
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "lib"))
 import agent  # noqa: E402
 import board  # noqa: E402
+import machine  # noqa: E402
 import model  # noqa: E402
 import own_time  # noqa: E402
 import policy  # noqa: E402
@@ -59,7 +60,7 @@ import store  # noqa: E402
 import turns  # noqa: E402
 
 shell.require_values()
-__doc__ = __doc__.format(CHECK_SECONDS=policy.CHECK_SECONDS, LIVE_RUNS=policy.LIVE_RUNS, SAME_FAILS=policy.SAME_FAILS)
+__doc__ = __doc__.format(CHECK_SECONDS=policy.CHECK_SECONDS, LIVE_RUNS=policy.LIVE_RUNS, SAME_FAILS=policy.SAME_FAILS, PACE=policy.PACE)
 HEADER = f"{model.INFORM}: {model.CRITERIA_REPORT}"
 CELL = 160
 NO_FORM = "no `[check]` in the scenario form"
@@ -442,6 +443,38 @@ def built(copy):
     return {str(path) for path in (copy / "target").rglob("*")}
 
 
+class Pace:
+    """The clones of a sweep, at most MOST at once, each made by MAKE of its number when first needed: as many run as `policy.PACE` lets the machine's load give, looked at before each check starts."""
+
+    def __init__(self, most, make):
+        self.most, self.make, self.spare, self.made, self.out = most, make, [], 0, 0
+        self.allowed = 1 if max(machine.loads()) > policy.PACE["down"] else min(policy.PACE["start"], most)
+        self.looked, self.changed = time.time(), threading.Condition()
+
+    def look(self):
+        if time.time() - self.looked >= policy.PACE["every"]:
+            self.looked, load = time.time(), max(machine.loads())
+            self.allowed = max(1, self.allowed - 1) if load > policy.PACE["down"] else min(self.most, self.allowed + (load < policy.PACE["up"]))
+
+    @contextlib.contextmanager
+    def clone(self):
+        """A clone no other check uses, inside."""
+        with self.changed:
+            while self.look() or self.out >= self.allowed:
+                self.changed.wait(10)  # the load may fall while no check ends
+            self.out += 1
+            copy, number = self.spare.pop() if self.spare else None, self.made
+            self.made += copy is None
+        try:
+            copy = copy or self.make(number)
+            yield copy
+        finally:
+            with self.changed:
+                self.out -= 1
+                self.spare += [copy] if copy else []
+                self.changed.notify_all()
+
+
 def first_commit(root, head):
     """What names the repository of ROOT: a clone, such as a judge's, shares its first commit and nothing else that does."""
     return "".join(git("rev-list", "--max-parents=0", head, cwd=root).split()[-1:])[:12]
@@ -475,7 +508,7 @@ def sweep(options):
     live, runs, lock = Live(root, task), dict(kept.was.begun), threading.Lock()
     with tempfile.TemporaryDirectory(prefix=f"run-criteria-sweep-{os.getpid()}-") as folder, contextlib.ExitStack() as holding:
         own_copies(folder)
-        clones, refs = queue.Queue(), kept.was.refs
+        refs = kept.was.refs
         if refs and not clone(pathlib.Path(folder, "tried"), root, head, refs):
             kept.restart()
             refs, runs = "", {}
@@ -509,7 +542,8 @@ def sweep(options):
         else:
             holding.callback(os.close, held)  # before the turn goes on to a sweep that wants them
         own_copies(home)
-        for n in range(max(1, (os.cpu_count() or 2) // 2)):
+
+        def set_up(n):
             copy, told, left = home / str(n), home / f"{n}.built", pathlib.Path(folder, f"left-{n}")
             # the system clears the temporary folder file by file, and a build that lost one may fail where a new one passes
             whole = told.exists() and built(copy).issuperset(told.read_text().splitlines())
@@ -520,14 +554,14 @@ def sweep(options):
                 sys.exit(f"run-criteria.py: could not clone {root} at {head}")
             if whole:
                 take_build(copy, left)
-            holding.callback(lambda copy=copy, told=told: copy in cut or told.write_text("\n".join(built(copy))))
-            clones.put(copy)
-        copy = clones.get()
+            holding.callback(lambda: copy in cut or told.write_text("\n".join(built(copy))))
+            return copy
+        pace = Pace(max(1, (os.cpu_count() or 2) // 2), set_up)
         passing, unjudged = [], []
         files = list(dict.fromkeys(file for file, _, _ in hunks))
         kept.plan([f"check {label} at the head" for label, _ in checks] + files, more=True)
         for label, detail in checks:
-            with kept.item(f"check {label} at the head") as said:
+            with pace.clone() as copy, kept.item(f"check {label} at the head") as said:
                 verdict = judged(label, detail, copy)
                 said.append(verdict or "unclear")
             if verdict == "pass":
@@ -536,21 +570,20 @@ def sweep(options):
                 print(f"{label}: {'fails' if verdict else 'could not be judged'} at the head, not swept")
             if verdict is None:  # it may need what the others do not, so that is named not swept and never unneeded
                 unjudged.append(label)
-        clones.put(copy)
         if not passing:
             print("no check passes at the head, so nothing was swept")
             kept.end()
             return 1
 
         def revert(item, file, text):
-            with kept.item(item) as said:
-                result = reverted(file, text)
+            with pace.clone() as copy, kept.item(item) as said:
+                result = reverted(copy, file, text)
                 said.append(result if result in ("needed", "unneeded") else f"not swept by {result}")
             return result
 
-        def reverted(file, text):
-            """`needed`, `unneeded` or the label of a check that could not judge it, of writing TEXT, or removing FILE for None, in a clone."""
-            copy, change = clones.get(), (file, None if text is None else hashlib.sha256(text).hexdigest())
+        def reverted(copy, file, text):
+            """`needed`, `unneeded` or the label of a check that could not judge it, of writing TEXT, or removing FILE for None, in the clone COPY."""
+            change = (file, None if text is None else hashlib.sha256(text).hexdigest())
             path, skipped = copy / file, next(iter(unjudged), None)
             kept, mode = (path.read_bytes(), path.stat().st_mode) if path.exists() else (None, None)
             try:
@@ -571,10 +604,9 @@ def sweep(options):
                 if kept is not None:
                     path.write_bytes(kept)
                     path.chmod(mode)
-                clones.put(copy)
 
         found = []
-        with concurrent.futures.ThreadPoolExecutor(clones.qsize()) as pool:
+        with concurrent.futures.ThreadPoolExecutor(pace.most) as pool:
             def whole(file):
                 shown = subprocess.run(["git", "show", f"{base}:{file}"], cwd=root, capture_output=True)
                 return revert(file, file, None if shown.returncode else shown.stdout)

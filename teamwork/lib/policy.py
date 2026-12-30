@@ -36,6 +36,12 @@ HELD_DAYS = 7  # days a closed worker's landed work stays held, to be brought ba
 # a look at where the team's last `hours` went, as often as `LIMITS` says: the larger of redo and the line is named when it took `share` percent of a team of `team` hours or more, and again only `grown` points higher;
 # chosen on two days of one project, 24 and 25 December 2026, and tried unchanged on 9.8 days of two
 LOOK = {"hours": 3, "share": 30, "grown": 10, "team": 4}
+# when the machine is short, tried on the loads of 24 to 30 December 2026: from `load` percent of a core for each core over five minutes, a program of no session that holds `held` gigabytes, less than `disk` gigabytes
+# free or `left` hours until none is, `processes` percent of the most a person may run, or `battery` percent left with the power off. It is read every `every` seconds, its folders every `sizes`; what was told
+# is forgotten after `calm` seconds without want. A reading keeps the `kept` largest programs, and an alert names `shown`
+MACHINE = {"load": 400, "held": 8, "disk": 30, "left": 3, "processes": 80, "battery": 30, "every": 120, "sizes": 21600, "calm": 1800, "kept": 8, "shown": 3}
+# a sweep starts with `start` checks at once, and every `every` seconds runs one more while the loads of one and five minutes are below `up` percent of a core for each core, one fewer above `down` (owner, 30 December 2026)
+PACE = {"start": 2, "every": 600, "up": 150, "down": 300}
 KEPT_SECONDS = 86400  # how long the pane shows a choice made alone once a judge kept it or its correction landed
 JOIN = 8  # tasks filed within an hour, from which those that cover a same file are named to join
 BATCHED = {"report", "event"}  # record kinds that wait for a batch; every other kind wakes the worker at once

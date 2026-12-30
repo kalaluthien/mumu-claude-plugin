@@ -155,6 +155,16 @@ def members(me, listed):
             and model.role_of(agent.get("name")) == model.Role.WORKER]
 
 
+def tasks_at_hand(data):
+    """The number of the one open task of a manager's DATA that each holder works on now, by its name; none for a holder of several that wait on nothing."""
+    held, open_tasks = {}, {task["number"]: task for task in data["everything"]}
+    for number, task in open_tasks.items():
+        if not waiting(task, open_tasks, data["blockers"]):
+            for name in model.status(task).holders or ():
+                held.setdefault(name, []).append(number)
+    return {name: numbers[0] for name, numbers in held.items() if len(numbers) == 1}
+
+
 def watching(me, listed):
     """A worker always watches, a manager while a worker lives in its workspace."""
     kind = model.role_of(me.get("name"))

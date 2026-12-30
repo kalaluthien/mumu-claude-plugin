@@ -234,6 +234,9 @@ def real_uv():
     return found if os.path.isfile(found) else None
 
 
+CALM = {"load": [1, 1, 1], "cores": 10, "system": None, "pressure": 1, "free": 80, "swap": None, "disk": [150, 460], "battery": None, "processes": [900, 2666], "busy": 1, "users": [], "teams": {}}
+
+
 class Sandbox:
     """A scratch git repository `repository` on `main` in the folder WORK, and the `environment` its scripts run in, with `fake-herdr/herdr` serving the AGENTS `herdr` sets."""
 
@@ -254,6 +257,14 @@ class Sandbox:
         self.herdr(agents)
         self.gh()
         self.repository = self.init(self.work / "repo", commit)
+        self.reading(CALM)
+
+    def reading(self, one):
+        """Has each heartbeat take ONE for the machine, and measure no folder of it, for as long as a case runs, so the load of the real one adds no line."""
+        (folder := self.config / "teamwork" / "turns").mkdir(parents=True, exist_ok=True)
+        (folder / "new").write_text(json.dumps({**one, "at": time.time() + 86400}) + "\n")
+        (folder / "new").replace(folder / ".readings.jsonl")
+        (folder / ".sizes.json").write_text(json.dumps({"at": time.time() + 86400, "folders": []}))
 
     def init(self, folder, commit=True):
         return copy_template(commit, folder, lambda built: self.build(built, commit))

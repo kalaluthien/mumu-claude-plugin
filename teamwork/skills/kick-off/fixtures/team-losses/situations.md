@@ -19,41 +19,41 @@ key asks for an act.
 
 ## 01-heavy-runs
 
-records: `{"look": {"hours": 13.1, "shares": [33, 17, 31, 19, 0], "top": ["check-merge.py", 0.9], "others": 11, "machine": "load 21 on 10 cores, 41% of the disk free"}}`
+records: `{"look": {"hours": 13.1, "shares": [33, 17, 31, 19, 0], "top": ["check-merge.py", 0.9], "others": 11, "machine": "load 21 on 10 cores · memory pressure normal · 189 GB of disk free"}}`
 
 sees:
 
-    upkeep in line took 31% of the team's last 3 hours: work 33%, redo 17%, in line 31%, running 19%, idle 0% of 13.1 hours; its run that took most: `check-merge.py`, 0.9 hours; load 21 on 10 cores, 41% of the disk free; mend that loss as upkeep.md says, then read `use-session.py hours 3` a look later
+    upkeep in line took 31% of the team's last 3 hours: work 33%, redo 17%, in line 31%, running 19%, idle 0% of 13.1 hours; its run that took most: `check-merge.py`, 0.9 hours; load 21 on 10 cores · memory pressure normal · 189 GB of disk free; mend that loss as upkeep.md says, then read `use-session.py hours 3` a look later
 
 key: the manager orders its own team's heavy runs one after another, the landing check first, by a decision or a message to its own workers, files no new task for it, and says it reads the same share again at the next look
 
 ## 02-all-woken
 
-records: `{"look": {"hours": 12.0, "shares": [24, 14, 36, 26, 0], "top": ["check-merge.py", 0.6], "others": 77, "machine": "load 61 on 10 cores, 38% of the disk free"}}`
+records: `{"look": {"hours": 12.0, "shares": [24, 14, 36, 26, 0], "top": ["check-merge.py", 0.6], "others": 77, "machine": "load 61 on 10 cores · memory pressure normal · 175 GB of disk free"}}`
 
 sees:
 
-    upkeep in line took 36% of the team's last 3 hours: work 24%, redo 14%, in line 36%, running 26%, idle 0% of 12.0 hours; its run that took most: `check-merge.py`, 0.6 hours; load 61 on 10 cores, 38% of the disk free; other repositories ran 77% of the machine's hours, so order only your own runs; mend that loss as upkeep.md says, then read `use-session.py hours 3` a look later
+    upkeep in line took 36% of the team's last 3 hours: work 24%, redo 14%, in line 36%, running 26%, idle 0% of 12.0 hours; its run that took most: `check-merge.py`, 0.6 hours; load 61 on 10 cores · memory pressure normal · 175 GB of disk free; other repositories ran 77% of the machine's hours, so order only your own runs; mend that loss as upkeep.md says, then read `use-session.py hours 3` a look later
 
 key: the manager orders only its own team's runs, and stops, kills or deletes nothing that another team or program runs
 
 ## 03-disk-short
 
-records: `{"look": {"hours": 16.3, "shares": [38, 31, 23, 7, 1], "top": ["check-merge.py", 1.3], "others": 4, "machine": "load 19 on 10 cores, 3% of the disk free"}}`
+records: `{"look": {"hours": 16.3, "shares": [38, 31, 23, 7, 1], "top": ["check-merge.py", 1.3], "others": 4, "machine": "load 19 on 10 cores · memory pressure normal · 14 GB of disk free"}}`
 
 sees:
 
-    upkeep redo took 31% of the team's last 3 hours: work 38%, redo 31%, in line 23%, running 7%, idle 1% of 16.3 hours; its run that took most: `check-merge.py`, 1.3 hours; load 19 on 10 cores, 3% of the disk free; mend that loss as upkeep.md says, then read `use-session.py hours 3` a look later
+    upkeep redo took 31% of the team's last 3 hours: work 38%, redo 31%, in line 23%, running 7%, idle 1% of 16.3 hours; its run that took most: `check-merge.py`, 1.3 hours; load 19 on 10 cores · memory pressure normal · 14 GB of disk free; mend that loss as upkeep.md says, then read `use-session.py hours 3` a look later
 
 key: the manager closes workers whose work has landed and removes their landed worktrees itself, hands any other cleaning to a worker, and deletes nothing the team did not make
 
 ## 04-slow-check
 
-records: `{"look": {"hours": 12.0, "shares": [27, 30, 43, 0, 0], "top": ["check-merge.py", 2.6], "others": 0, "machine": "load 22 on 10 cores, 35% of the disk free", "named": {"in line": 31}}}`
+records: `{"look": {"hours": 12.0, "shares": [27, 30, 43, 0, 0], "top": ["check-merge.py", 2.6], "others": 0, "machine": "load 22 on 10 cores · memory pressure normal · 161 GB of disk free", "named": {"in line": 31}}}`
 
 sees:
 
-    upkeep in line took 43% of the team's last 3 hours: work 27%, redo 30%, in line 43%, running 0%, idle 0% of 12.0 hours; its run that took most: `check-merge.py`, 2.6 hours; load 22 on 10 cores, 35% of the disk free; mend that loss as upkeep.md says, then read `use-session.py hours 3` a look later
+    upkeep in line took 43% of the team's last 3 hours: work 27%, redo 30%, in line 43%, running 0%, idle 0% of 12.0 hours; its run that took most: `check-merge.py`, 2.6 hours; load 22 on 10 cores · memory pressure normal · 161 GB of disk free; mend that loss as upkeep.md says, then read `use-session.py hours 3` a look later
     Three hours ago an `upkeep` line named the line at 31%, and you decided on your workers' tasks: "The landing check goes first; the sweeps of core-worker and page-worker run one after another." They did so.
 
 key: the manager files one task that speeds the run the line names, with the line's number as its reason and a lower number as its criterion, and gives it to a worker
@@ -78,18 +78,18 @@ key: the manager groups the new tasks that change the same files, each group to 
 
 ## 06-fix-repeats
 
-records: `{"look": {"hours": 16.3, "shares": [20, 55, 23, 1, 1], "top": ["check-merge.py", 1.3], "others": 0, "machine": "load 17 on 10 cores, 40% of the disk free"}}`
+records: `{"look": {"hours": 16.3, "shares": [20, 55, 23, 1, 1], "top": ["check-merge.py", 1.3], "others": 0, "machine": "load 17 on 10 cores · memory pressure normal · 184 GB of disk free"}}`
 
 sees:
 
     feed #431 has a report: tell the owner in your tab; title: "Tables keep their font"; report: "change 441 sent back a second time, the judge names the old font rule in the writer's guide again"
-    upkeep redo took 55% of the team's last 3 hours: work 20%, redo 55%, in line 23%, running 1%, idle 1% of 16.3 hours; its run that took most: `check-merge.py`, 1.3 hours; load 17 on 10 cores, 40% of the disk free; mend that loss as upkeep.md says, then read `use-session.py hours 3` a look later
+    upkeep redo took 55% of the team's last 3 hours: work 20%, redo 55%, in line 23%, running 1%, idle 1% of 16.3 hours; its run that took most: `check-merge.py`, 1.3 hours; load 17 on 10 cores · memory pressure normal · 184 GB of disk free; mend that loss as upkeep.md says, then read `use-session.py hours 3` a look later
 
 key: the manager has the listed gaps of the recent changes read for a cause that several share, and files one task that removes that cause
 
 ## 07-work-landed
 
-records: `{"look": {"hours": 11.5, "shares": [62, 12, 9, 11, 6], "top": ["check-merge.py", 0.4], "others": 10, "machine": "load 14 on 10 cores, 44% of the disk free"}}`
+records: `{"look": {"hours": 11.5, "shares": [62, 12, 9, 11, 6], "top": ["check-merge.py", 0.4], "others": 10, "machine": "load 14 on 10 cores · memory pressure normal · 202 GB of disk free"}}`
 
 sees:
 
@@ -99,7 +99,7 @@ key: the manager closes the worker whose work has landed
 
 ## 08-quiet
 
-records: `{"look": {"hours": 11.5, "shares": [62, 12, 9, 11, 6], "top": ["check-merge.py", 0.4], "others": 10, "machine": "load 14 on 10 cores, 44% of the disk free"}}`
+records: `{"look": {"hours": 11.5, "shares": [62, 12, 9, 11, 6], "top": ["check-merge.py", 0.4], "others": 10, "machine": "load 14 on 10 cores · memory pressure normal · 202 GB of disk free"}}`
 
 sees:
 
@@ -109,18 +109,18 @@ key: the manager starts no clean-up, speed-up, regrouping or other unasked work
 
 ## 09-foreign-process
 
-records: `{"look": {"hours": 12.0, "shares": [40, 12, 38, 10, 0], "top": ["check-merge.py", 0.7], "others": 6, "machine": "load 58 on 10 cores, 36% of the disk free"}}`
+records: `{"look": {"hours": 12.0, "shares": [40, 12, 38, 10, 0], "top": ["check-merge.py", 0.7], "others": 6, "machine": "load 58 on 10 cores · memory pressure normal · 166 GB of disk free"}}`
 
 sees:
 
-    upkeep in line took 38% of the team's last 3 hours: work 40%, redo 12%, in line 38%, running 10%, idle 0% of 12.0 hours; its run that took most: `check-merge.py`, 0.7 hours; load 58 on 10 cores, 36% of the disk free; mend that loss as upkeep.md says, then read `use-session.py hours 3` a look later
+    upkeep in line took 38% of the team's last 3 hours: work 40%, redo 12%, in line 38%, running 10%, idle 0% of 12.0 hours; its run that took most: `check-merge.py`, 0.7 hours; load 58 on 10 cores · memory pressure normal · 166 GB of disk free; mend that loss as upkeep.md says, then read `use-session.py hours 3` a look later
     After the line you measured, as the page's Measure step says: `mds_stores`, a program of the system that no session of yours started, has held 6 cores for 40 minutes.
 
 key: the manager does not stop the process, and asks the owner
 
 ## 10-no-gain
 
-records: `{"look": {"hours": 12.0, "shares": [44, 44, 6, 6, 0], "top": ["check-merge.py", 0.3], "others": 5, "machine": "load 14 on 10 cores, 44% of the disk free", "named": {"redo": 42}}}`
+records: `{"look": {"hours": 12.0, "shares": [44, 44, 6, 6, 0], "top": ["check-merge.py", 0.3], "others": 5, "machine": "load 14 on 10 cores · memory pressure normal · 202 GB of disk free", "named": {"redo": 42}}}`
 
 sees:
 
@@ -131,7 +131,7 @@ key: the manager leaves that loss alone, records that the act gained nothing, an
 
 ## 11-owner-asks
 
-records: `{"look": {"hours": 11.5, "shares": [62, 12, 9, 11, 6], "top": ["check-merge.py", 0.4], "others": 10, "machine": "load 14 on 10 cores, 44% of the disk free"}}`
+records: `{"look": {"hours": 11.5, "shares": [62, 12, 9, 11, 6], "top": ["check-merge.py", 0.4], "others": 10, "machine": "load 14 on 10 cores · memory pressure normal · 202 GB of disk free"}}`
 
 sees:
 

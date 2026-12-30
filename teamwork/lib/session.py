@@ -4,7 +4,6 @@ may be a session's name, which herdr resolves on each call, since it may move th
 import json
 import os
 import pathlib
-import shutil
 import time
 
 import agent as coding_agent
@@ -201,10 +200,10 @@ def hours_spent(listed, names, hours, redone=None):
     return {name: coding_agent.spent(coding_agent.activity(transcript), now - hours * 3600, now, None if redone is None else redone.get(name, ())) for name, transcript in found.items() if transcript}
 
 
-def machine():
-    """What the machine reads now, in the words a line carries: its load over five minutes beside its cores, and how much of the repository's disk is free."""
-    disk = shutil.disk_usage(shell.main_checkout() or ".")
-    return f"load {os.getloadavg()[1]:.0f} on {os.cpu_count()} cores, {round(100 * disk.free / disk.total)}% of the disk free"
+def teams(listed):
+    """The name of the manager each session of LISTED works for, by its name: the one of its workspace, a manager's own for itself."""
+    managers = {each.get("workspace_id"): each["name"] for each in listed if model.role_of(each.get("name")) == model.Role.MANAGER}
+    return {each["name"]: managers[each.get("workspace_id")] for each in listed if each.get("name") and each.get("workspace_id") in managers}
 
 
 def tell_refusal(name, live):

@@ -9,6 +9,7 @@ usage: use-session.py close <name> [--force] [--remove-worktree]
 usage: use-session.py restore [<name> | --all]
 usage: use-session.py list
 usage: use-session.py hours [<n>]
+usage: use-session.py machine
 usage: use-session.py answer <name> <choice>
 usage: use-session.py rename <name>
 usage: use-session.py tell <name> <text-file>
@@ -27,6 +28,8 @@ usage: use-session.py history <hand-off> [--grep <regex>] [--last <n>]
 `close` of itself runs detached and logs to `.git/teamwork/close-session/closed.log`. `close --remove-worktree` then runs `use-landing.py remove <name>`, as does a `close` of a worker that held no open task.
 `restore` prints a line per session of the team, whether it is back or missing, with the act that brings it back. `restore --all` does those acts, managers first, each manager by the rule of `start`, and `restore <name>` one, always resuming it, also restarting an idle session herdr resumed without its role's options, and refusing an ended worker that holds no open task; a second call changes nothing. For each worker brought back to a task it held, `restore` prints what to tell the owner.
 `hours` prints what share of the last <n> hours, 4 by default, each live worker worked itself, waited while its judge, check or merge ran, and did neither, with the dollars its sessions spent by the public prices. Its last line says where the team's hours went, each worker second once: work, redo from a `fix` on its change to the next verdict, in line for the machine, running, idle; and this repository's run that took most. Above it, a line a day of what this repository's failed runs cost: `limit` for one its turn stopped, one that left with 124, or one that passed when run again on the same code, with its seconds and its repeat's wait; `fault` for any other.
+`machine` prints the last reading a manager's heartbeat took of the load, the memory, the disk, the battery and the processes, the programs that use most with the session and task each works for, how each grew over
+an hour and how long it held a core, those an ended session left, the line of turns, and the largest of the known folders, sized a few times a day.
 `answer` picks a choice that allows only the one action asked.
 `tell` types the file into a non-Claude session once it is idle.
 `policy` prints each value of the work policy, one the owner set with the task that keeps their word.
@@ -49,6 +52,7 @@ import board  # noqa: E402
 import compatibility  # noqa: E402
 import forecast  # noqa: E402
 import landing  # noqa: E402
+import machine  # noqa: E402
 import model  # noqa: E402
 import policy  # noqa: E402
 import rules  # noqa: E402
@@ -550,6 +554,10 @@ def hours(options):
         print("\n".join([*rules.lost_lines(rules.lost(logged, turns.repository())), "team: " + rules.losses_text(rules.losses(team, logged, turns.repository()))]))
 
 
+def show_machine(_options):
+    print("\n".join(machine.details(time.time())))
+
+
 def answer(options):
     name, choice = options.name, options.choice.strip()
     live = session.agent(name)
@@ -670,6 +678,6 @@ def remote(_options):
 
 
 shell.command(__doc__, {"start": (start, "<name> <cwd> <kick-off-arguments> --model= --effort=! --allow=* --steer=* --fresh"),
-                        "close": (close, "<name> --force --remove-worktree"), "restore": (restore, "<name>? --all"), "list": (list_sessions, ""), "hours": (hours, "<n>?"), "answer": (answer, "<name> <choice>"),
+                        "close": (close, "<name> --force --remove-worktree"), "restore": (restore, "<name>? --all"), "list": (list_sessions, ""), "hours": (hours, "<n>?"), "machine": (show_machine, ""), "answer": (answer, "<name> <choice>"),
                         "rename": (rename, "<name>"), "tell": (tell, "<name> <text-file>"), "steer": (steer, "<key>..."), "policy": (show_policy, ""), "pane": (pane, ""), "remote": (remote, ""),
                         "history": (history, "<hand-off> --grep= --last=")}, types={"last": positive, "n": positive})

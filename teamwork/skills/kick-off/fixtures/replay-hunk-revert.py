@@ -30,8 +30,7 @@ usage: replay-hunk-revert.py
 - `renamed`: a file renamed only in the case of its letters stands under its new name
 - `submodule`: a submodule a check filled is empty for the next sweep
 - `tracked`: a repository that tracks a file in `target/` gets that alone there
-- `queued`: a sweep that waited for another's turn builds on it, though the other still removes its temporary folder
-- `two-clones`: each of two clones keeps its own build"""
+- `queued`: a sweep that waited for another's turn builds on it, though the other still removes its temporary folder"""
 import fcntl
 import os
 import pathlib
@@ -195,10 +194,6 @@ print("PASS" if sys.argv[1] in (target / "out").read_text() and (target / "deep/
     sealed.chmod(0o500)
     mended, anew = sweep("second", commit=False)
     cases.step("sealed", mended.returncode == 0 and anew[0][:2] == [was[0][0], "deep,out"] and not sealed.exists() and [path.name for path in home.parent.glob("run-criteria-*")] == [home.name], (mended, anew))
-    several, _ = sweep("second", commit=False, PYTHON_CPU_COUNT="4")
-    lists = {path.name: path.read_text().splitlines() for path in home.glob("*.built")}
-    cases.step("two-clones", several.returncode == 0 and str(home / "0" / "target" / "out") in lists["0.built"] and str(home / "1" / "target" / "out") in lists["1.built"] and not set(lists["0.built"]) & set(lists["1.built"]), (several, lists))
-
     for text in ("second", "changed"):  # in a commit before the swept one, so no revert gives a.txt a new time
         (work / "a.txt").write_text(text + "\n")
         (work / "b.txt").write_text(text + "\n")

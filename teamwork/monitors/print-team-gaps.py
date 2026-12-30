@@ -17,6 +17,8 @@ One `rebalance` line at most names a worker that worked most of its last hours a
 one per set names the changes with no verdict and the tasks not begun that one worker has on the same code file, again only when one more joins.
 One `upkeep` line at most names, at a look each LOOK ({look}), the larger of redo and the line when it took `policy.LOOK`'s share of the team's last hours, again only when it grew; and one names
 the open tasks that cover a same file once `policy.JOIN` were filed within an hour.
+A manager gets one `machine short` line, with a second that names who uses most, when the load, the memory, the disk, the processes or the battery runs short, again only when it is shorter;
+`use-session.py machine` prints the whole reading.
 Near the end of the week's usage a worker gets one `near` line; at the owner's bound it gets `full`, as its manager does, who then gets no line that asks for work until it may go on; each gets `go on`
 once the week no longer stands there, or that came near was reset, a manager with no team left too. A manager's heartbeat has Claude Code read the week anew, and prints `unread` when that fails; an unread week stops nothing.
 When its own code changes it goes on by the new code from its next poll, as the same process; code that does not load leaves it on the old.
@@ -49,6 +51,7 @@ import agent  # noqa: E402
 import board  # noqa: E402
 import forecast  # noqa: E402
 import landing  # noqa: E402
+import machine  # noqa: E402
 import model  # noqa: E402
 import policy  # noqa: E402
 import rules  # noqa: E402
@@ -111,11 +114,12 @@ def main(options):
         if message not in errors:
             errors.add(message)
             print(message, flush=True)
-    before, renewal, told = {}, forecast.Renewal(), forecast.Told()
+    before, renewal, told, short = {}, forecast.Renewal(), forecast.Told(), machine.Told()
     try:
         before = handed()
         errors, shown, gone = (before.get(name, value) for name, value in (("errors", errors), ("shown", shown), ("gone", gone)))
         told = forecast.Told(**before.get("told", {}))
+        short = machine.Told(**before.get("short", {}))
     except Exception as e:
         report(e)
     try:
@@ -126,7 +130,7 @@ def main(options):
     while (polls is None or polls > 0) and (claude is None or shell.alive(claude)):
         try:
             if not before:  # what was handed is taken up first, so a second change right after the first loses none of it
-                run_new_code(polls, {"errors": errors, "shown": shown, "gone": gone, "told": vars(told), **({} if fresh else {"memory": vars(memory), "read_at": read_at, "looked": looked, "awake": awake})})
+                run_new_code(polls, {"errors": errors, "shown": shown, "gone": gone, "told": vars(told), "short": vars(short), **({} if fresh else {"memory": vars(memory), "read_at": read_at, "looked": looked, "awake": awake})})
         except Exception as e:
             report(e)
         polls = polls and polls - 1
@@ -172,14 +176,17 @@ def main(options):
                             data = board.heartbeat_read(me, manager, since if manager else shell.stamp(now - limits["midway"])) or data
                             read_at, signal = (now, seen) if data is not None else (read_at, signal)
                     if data is not None and manager:
+                        readings = machine.renew(time.time(), me["name"], session.teams(listed), rules.tasks_at_hand(data))
+                        machine.measure_when_due(time.time(), sorted({row["repository"] for row in turns.logged(time.time() - 86400) if row.get("repository")}))
                         if time.time() - hours_at >= HOURS_REFRESH:
                             hours, hours_at = session.hours_spent(listed, rules.members(me, listed), policy.UNEVEN["hours"]), time.time()
                         live = {**session.team_live(me, listed, data["scoped"], data["feed"]), "hours": hours, "committed": landing.committed, "lost": seats.lost(data["everything"], listed, shell.main_checkout())}
                         if time.time() // limits["look"] != looked:
                             looked, names = time.time() // limits["look"], rules.members(me, listed)
                             spent = session.hours_spent(listed, names, policy.LOOK["hours"], rules.redone(landing.records(skip=True) or [], names, time.time()))
-                            live |= {"losses": rules.losses(spent, turns.logged(time.time() - policy.LOOK["hours"] * 3600), turns.repository()), "machine": session.machine()}
+                            live |= {"losses": rules.losses(spent, turns.logged(time.time() - policy.LOOK["hours"] * 3600), turns.repository()), "machine": machine.state(readings[-1], readings[:-1])}
                         lines = rules.manager_gaps(me, listed, data, live, time.monotonic(), time.time(), limits, memory)
+                        lines += filter(None, [machine.alert(readings, short, machine.sizes())])
                     elif data is not None:
                         lines = rules.worker_gaps(me, data, time.monotonic(), time.time(), limits, memory)
                         # read at each poll, since a merge that joins the queue changes no record
