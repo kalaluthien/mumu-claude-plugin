@@ -170,6 +170,13 @@ def last_manager(name, team, tasks):
     return seat if seat.last else None
 
 
+def told(seat):
+    """What the manager tells the owner of the worker of SEAT, ended while it held a task and brought back; read before it is, since its transcript then goes on."""
+    ending = seat.last.ending
+    died = [*(["its last turn"] if ending.cut_off and "turn" in ending.cut_off else []), *ending.died]
+    return model.line(f"{seat.name} is back with {' '.join(f'#{number}' for number in seat.tasks)}, {past(seat)}; their word to hold one parks it by `stop-work.py pause <task> --owner-said <file>`;") + f" died: {', '.join(map(model.quote, died)) or 'nothing'}"
+
+
 def shown(row):
     """The id of the session herdr's ROW shows, None when it gives none."""
     return (row.get("agent_session") or {}).get("value")

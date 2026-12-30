@@ -25,7 +25,7 @@ usage: use-session.py history <hand-off> [--grep <regex>] [--last <n>]
 `start` refuses a worker holding a task that `restore` can bring back, unless `--fresh`. For a manager that ended, `start` takes the first row that fits: one that ended in the middle of its work, or that waits for the answer to a question it asked in that session, is resumed and told the kick-off; one that ended more than {RETURN_DAYS} days ago, starts anew; any other is resumed. `--fresh` always starts anew. A new one gets a hand-off too, with the last summary the ended one left.
 `close` waits while the session works, exits it once its prompt box reads empty, answers the dialogs that raises, closes its tab and drops its name from each open task's holders. `close` refuses while a task it holds has an open question or the board cannot be read, unless `--force`.
 `close` of itself runs detached and logs to `.git/teamwork/close-session/closed.log`. `close --remove-worktree` then runs `use-landing.py remove <name>`, as does a `close` of a worker that held no open task.
-`restore` prints a line per session of the team, whether it is back or missing, with the act that brings it back. `restore --all` does those acts, managers first, each manager by the rule of `start`, and `restore <name>` one, always resuming it, also restarting an idle session herdr resumed without its role's options; a second call changes nothing.
+`restore` prints a line per session of the team, whether it is back or missing, with the act that brings it back. `restore --all` does those acts, managers first, each manager by the rule of `start`, and `restore <name>` one, always resuming it, also restarting an idle session herdr resumed without its role's options; a second call changes nothing. For each worker brought back to a task it held, `restore` prints what to tell the owner.
 `hours` prints what share of the last <n> hours, 4 by default, each live worker worked itself, waited while its judge, check or merge ran, and did neither. Its last line says where the team's hours went, each worker second once: work, redo from a `fix` on its change to the next verdict, in line for the machine, running, idle; and this repository's run that took most. Above it, a line a day of what this repository's failed runs cost: `limit` for one its turn stopped, one that left with 124, or one that passed when run again on the same code, with its seconds and its repeat's wait; `fault` for any other.
 `answer` picks a choice that allows only the one action asked.
 `tell` types the file into a non-Claude session once it is idle.
@@ -283,7 +283,7 @@ def restore(options):
             sys.exit("use-session.py: herdr gives no list, so who lives is unknown; start herdr, then run this again.")
         found = seats.Team(root, listed).look(board.tasks("open") or [], [options.name] if options.name else [])
         return [seat for seat in found if options.name in (None, seat.name)]
-    found, failed = look(), False
+    found, failed, back = look(), False, []
     if (options.all or options.name) and any(seat.state == "missing" for seat in found):
         time.sleep(RESUMING)
         found = look()
@@ -298,12 +298,16 @@ def restore(options):
                         start(argparse.Namespace(name=name, cwd=seat.last.folder, kick_off_arguments=f"be {name} again and go on with its open tasks", model=None, effort=policy.MANAGER[1], allow=[], steer=[], fresh=False))
                         continue
                     facts += "; `restore <name>` resumes it all the same; " if anew else "; "
+                told = seats.told(seat) if seat.state == "missing" and seat.tasks else None
                 print(f"{'bare' if seat.bare else seat.state} {seat.name}: {facts}{revive(seat, bool(options.name))}", flush=True)
+                back += [told] if told else []
             except (RuntimeError, SystemExit) as e:
                 failed = True
                 print(f"{'bare' if seat.bare else seat.state} {seat.name}: not brought back: {e}", flush=True)
         else:
             print(seats.described(seat), flush=True)
+    if back:
+        print("\n- ".join(["Once each goes on, tell the owner in one report, a line for each, asking nothing:", *back]))
     if not found:
         print("use-session.py: no open task has a holder and no session of this repository is live or a manager's, so no session is expected.")
     return 1 if failed else 0

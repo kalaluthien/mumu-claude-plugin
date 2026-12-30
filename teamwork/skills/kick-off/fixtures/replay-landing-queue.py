@@ -144,11 +144,36 @@ for name in ("one", "two"):
         print(name + "-v" + version)
 """
 LIMIT = "6"  # seconds a turn may take in a case that outlasts it
+STILL_LOOKS = 120  # how many looks in a row find nothing written before a case is ended, far more than the git starts between two writes of a sound merge
+
+
+class Still:
+    """Called again and again, True once STILL_LOOKS looks in a row found no file written in the case's `folder`, where each step of a merge and of its check writes one. Git's objects and uv's cache are left out, since a mere question about the queue writes there. A look comes a second after the last and
+    starts a git, so the time allowed grows with the load all along. The processes that run tell nothing here, since a merge that waits in line starts some again and again."""
+    folder = None
+
+    def __init__(self):
+        self.seen, self.looks, self.looked = None, 0, time.monotonic()
+
+    def __call__(self):
+        if time.monotonic() - self.looked < 1:
+            return False
+        subprocess.run(["git", "--version"], stdout=subprocess.DEVNULL, check=True)
+        found = {}
+        for path, folders, names in os.walk(self.folder):
+            folders[:] = [name for name in folders if name not in ("objects", ".cache")]
+            for each in (os.path.join(path, name) for name in names):
+                with contextlib.suppress(FileNotFoundError):  # removed meanwhile
+                    found[each] = os.lstat(each).st_mtime_ns
+        self.looks = self.looks + 1 if found == self.seen else 0
+        self.seen, self.looked = found, time.monotonic()
+        return self.looks >= STILL_LOOKS
 
 
 class Team:
     def __init__(self, work):
         self.work, self.log = work, work / "checks.log"
+        Still.folder = work
         self.log.touch()
         self.sandbox = replay_probe.Sandbox(work)
         self.repository, self.origin = self.sandbox.repository, work / "origin.git"
@@ -259,12 +284,12 @@ class Team:
             started, ended, most = started + line.startswith("start"), ended + line.startswith("end"), max(most, now)
         return started, most, ended
 
-    def until(self, done, seconds=120):  # far past what a loaded machine takes, since only a wait in vain lasts that long
-        end = time.time() + seconds
-        while time.time() < end and not done():
+    def until(self, done):
+        still = Still()
+        while not done():
+            if still():
+                raise RuntimeError(f"line {sys._getframe(1).f_lineno} waited for what never came, while nothing was written for {STILL_LOOKS} looks")
             time.sleep(0.05)
-        if not done():
-            raise RuntimeError(f"line {sys._getframe(1).f_lineno} waited {seconds} s for what never came")
 
     def landed(self):
         """The numbers of the changes on `origin`'s main, first landed first, when the local main is the same commit."""
@@ -273,14 +298,20 @@ class Team:
         return [subject.split()[1] for subject in subjects if subject.startswith("Probe ")] if same else ["local main is not origin's"]
 
 
-def ends(runs, timeout=120):
-    """The last words and exit code of each of RUNS, all killed when one outlasts TIMEOUT."""
-    try:
-        return [(run.communicate(timeout=timeout)[0].strip()[-900:], run.returncode) for run in runs]
-    except subprocess.TimeoutExpired:
-        for run in runs:
-            run.kill()
-        raise
+def ends(runs):
+    """The last words and exit code of each of RUNS, all killed when they stand `Still`."""
+    still, said = Still(), []
+    for run in runs:
+        while True:
+            try:
+                said.append((run.communicate(timeout=1)[0].strip()[-900:], run.returncode))
+                break
+            except subprocess.TimeoutExpired:
+                if still():
+                    for each in runs:
+                        each.kill()
+                    raise RuntimeError(f"line {sys._getframe(1).f_lineno} waited for merges that wrote nothing for {STILL_LOOKS} looks") from None
+    return said
 
 
 def turns(team, cases):

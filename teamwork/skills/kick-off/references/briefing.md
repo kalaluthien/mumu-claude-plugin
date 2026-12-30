@@ -21,4 +21,4 @@ Brief a subagent or a peer, and take back what it reports, so that neither side 
 - **A fault in another project**: comment it on the open task there it belongs to and tell that task's worker and its project's manager, filing none of your own and asking nobody first.
 - **Over for both**: tell another project's manager in one line when what it asked of you, or made room for, is done.
 - **The owner's words from a peer**: record as the decision only what they say, by `--typed-in <the session they typed them in>`, and which thing they mean, when you worked that out, as your own guess in the text.
-- **Interrupting a peer**: before you point an idle worker at a task, read what the owner last typed there, and ask the owner first, unless you answer the worker's own question or the owner just asked you for the task.
+- **Interrupting a peer**: before you point an idle worker at a task, read what the owner last typed there, and ask the owner first, unless you answer the worker's own question, a heartbeat line says to tell them after, or the owner just asked you for the task.

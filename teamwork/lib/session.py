@@ -184,7 +184,9 @@ def team_live(me, listed, scoped, feed):
     team = rules.members(me, listed)
     by_name = {session.get("name"): session for session in listed}
     session_of = {name: (by_name[name].get("agent_session") or {}).get("value") for name in team}
+    stopped = lambda name: (last := coding_agent.session(session_of[name])) and last.ending.stopped
     return {"labels": labels(me, listed, scoped),
+            "stopped": {name: stopped(name) for name in team if by_name[name].get("agent_status") in ("idle", "done")},
             "screens": {name: screen(by_name[name].get("pane_id")) for name in team if by_name[name].get("agent_status") == "blocked"},
             "background": {name: coding_agent.background(session_of[name]) for name in team
                            if by_name[name].get("agent_status") in ("idle", "done")},

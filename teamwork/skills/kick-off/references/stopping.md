@@ -29,7 +29,7 @@ End or pause work before it lands, with nothing made lost.
 
 **Week's end**: the heartbeat tells each session by itself: `near`, save; `full`, stop at a sound point and start nothing; `go on`, take the next act your task notes, whether you stopped or the limit cut you off. A session that is gone comes back as **Cut off** says.
 
-**Cut off**: `use-session.py restore <worker>`, `restore --all` for a whole team, or for a manager alone **Bring a manager back** of [succession.md](succession.md), then `tell` it to go on from its last report on the task and to start again what died with it: its runs, turns, subagents and `merge`. When it cannot come back, `stop-work.py hand` keeps the edits left in its worktree for the worker you `start`.
+**Cut off**: `use-session.py restore <worker>`, `restore --all` for a whole team, or for a manager alone **Bring a manager back** of [succession.md](succession.md), then `tell` it to go on from its last report on the task and to start again what died with it: its runs, turns, subagents and `merge`. Ask nobody first, whatever ended it, then tell the owner what `restore` prints, once. When it cannot come back, `stop-work.py hand` keeps the edits left in its worktree for the worker you `start`.
 
 **Changed course** and **Split**:
 

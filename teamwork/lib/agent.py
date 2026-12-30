@@ -177,6 +177,7 @@ def draft(screen):
 # --- background work: a tool's record names what it started, a task notification what ended
 RECORDED = {"Bash": "backgroundTaskId", "Monitor": "taskId", "Workflow": "taskId"}  # relies on claude
 STARTED = {"Agent": r"^agentId: (\w+)", "SendMessage": r"\"resumedAgentId\":\s*\"(\w+)\""}  # relies on claude: `resumedAgentId`
+KILLED = "<status>killed</status>"  # relies on claude: `killed`; a session that is closed tells it of each work it ran
 ENDING = r"<status>(?:completed|failed|killed|stopped)</status>"
 # a monitor's end told as an event with no status, by each notice of Claude Code's own that ends one, in the words of its own pattern for them
 CLOSED = r"<task-id>(\w+)</task-id>\s*<summary>(?:(?!</summary>).)*</summary>\s*<event>\[(?:Monitor (?:stopped|timed out|expired)|Subscription (?:ended|stopped): |WebSocket (?:closed|error|upgrade rejected): |Dropped \d+-byte frame )"  # relies on claude: `Monitor stopped`, `Monitor timed out`, `Monitor expired`, `Subscription ended: `, `Subscription stopped: `, `WebSocket closed: `, `WebSocket error: `, `WebSocket upgrade rejected: `, `-byte frame `
@@ -196,10 +197,11 @@ HEARTBEAT = "/monitors/print-team-gaps.py"
 HEARTBEAT_RUN = re.compile(r"(?:\S*/)?(?:uv run|[Pp]ython[\d.]*)(?: -\S+)* \S*" + re.escape(HEARTBEAT) + " ")
 
 
-def running_work(transcript, before=lambda record, running: None):
+def running_work(transcript, before=lambda record, running: None, called=None, until=None):
     """Ids of the background agents, commands, monitors and workflows a transcript started that no task notification has ended yet; BEFORE sees each record, then None,
-    with the ids running until it, a heartbeat's left out, since it runs as long as its session."""
-    running, waiting, tools, beating, heartbeats, over = set(), {}, {}, set(), set(), set()
+    with the ids running until it, a heartbeat's left out, since it runs as long as its session. CALLED, a dict, is given what each id was started as, in that order,
+    those the session's own end killed included and a heartbeat's left out. An agent's wait expires as of UNTIL, when an ended session last wrote, else of now."""
+    running, waiting, tools, beating, heartbeats, over, asked, begun, killed = set(), {}, {}, set(), set(), set(), {}, {}, set()
     try:
         records = [record for line in open(transcript, errors="replace") if (record := kept_line(line))]  # its last line may be half written
     except OSError:
@@ -210,12 +212,16 @@ def running_work(transcript, before=lambda record, running: None):
         before(record, running - heartbeats)
         if record.get("type") not in ("user", "assistant", "queue-operation") or replayed(record):
             continue
+        if record["type"] != "queue-operation":
+            killed.clear()  # the session went on, so what was killed before was not killed by its end
         content = record.get("content") if record.get("type") == "queue-operation" else (record.get("message") or {}).get("content")
         if isinstance(content, str):  # a notification arrives as plain text, never inside a tool result
             ended = set(re.findall(CLOSED, content, re.S)) | (set(re.findall(MESSAGE, content, re.M)) & waiting.keys())
             for note in content.split("<task-notification>"):
                 if re.search(ENDING, header := note.split("<summary>")[0]):
                     told = re.findall(r"<task-id>(\w+)</task-id>", header)
+                    if KILLED in header and record["type"] == "queue-operation":
+                        killed.update(told)
                     if WAITING in note.split("<result>")[0]:
                         waiting.update(dict.fromkeys(told, record.get("timestamp")))
                     else:
@@ -230,20 +236,25 @@ def running_work(transcript, before=lambda record, running: None):
             said = said if isinstance(said := block.get("content"), str) else " ".join(item.get("text", "") for item in said or [] if isinstance(item, dict))
             if block.get("type") == "tool_use":
                 tools[block.get("id")] = block.get("name")
+                asked[block.get("id")] = (block.get("input") or {}).get("description") or block.get("name")
                 if HEARTBEAT in str((block.get("input") or {}).get("command")):
                     beating.add(block.get("id"))
                 running.discard((block.get("input") or {}).get("task_id") if block.get("name") == "TaskStop" else None)
             elif name in RECORDED and isinstance(result := record.get("toolUseResult"), dict) and result.get(RECORDED[name]) not in (None, "", *over):  # the end of a quick one is told before its start
                 running.add(result[RECORDED[name]])
+                begun[result[RECORDED[name]]] = block["tool_use_id"]
                 if block["tool_use_id"] in beating:
                     heartbeats.add(result[RECORDED[name]])
             # a foreground agent's result names its id too, but it has ended and no notification follows
             elif name in STARTED and not (isinstance(result := record.get("toolUseResult"), dict) and result.get("status") == "completed") \
                     and (found := re.search(STARTED[name], said, re.M)):
                 running.add(found.group(1))
+                begun.setdefault(found.group(1), block["tool_use_id"])  # an agent resumed by a message keeps its first name
                 waiting.pop(found.group(1), None)
-    left = running - {task for task, since in waiting.items() if since and time.time() - rules.parse_time(since).timestamp() > WAIT_SECONDS}
+    left = running - {task for task, since in waiting.items() if since and (until or time.time()) - rules.parse_time(since).timestamp() > WAIT_SECONDS}
     before(None, left - heartbeats)
+    if called is not None:
+        called.update({task: asked[call] for task, call in begun.items() if task in (left | killed) - heartbeats})
     return left
 
 
@@ -396,7 +407,7 @@ class Session:
     @functools.cached_property
     def ending(self):
         """How it ended, as an `Ending`."""
-        began, summary, cut_off = None, None, None
+        began, summary, cut_off, stopped = None, None, None, None
         with open(self.transcript, errors="replace") as lines:
             for record in (kept_line(line) for line in lines if not line.startswith('{"type":"api-request')):
                 began, content = began or record.get("timestamp"), str((record.get("message") or {}).get("content"))
@@ -405,21 +416,23 @@ class Session:
                 elif record.get("isSidechain") or record.get("isMeta") or content.startswith(LOCAL):
                     continue
                 elif INTERRUPTED in content[:80]:
-                    cut_off = None
+                    cut_off, stopped = None, record.get("timestamp")
                 elif record.get("subtype") in TURN_ENDS:  # an error's turn may be told ended too, after the error
                     cut_off = None if cut_off == NEVER_ENDED else cut_off
                 elif record.get("isApiErrorMessage"):
                     cut_off = "an error, such as a usage limit, cut its last turn off"
                 elif record.get("type") in ("user", "assistant"):
-                    cut_off = NEVER_ENDED
-        return Ending(began, summary, cut_off or ("its background work still ran" if running_work(self.transcript) else None))
+                    cut_off, stopped = NEVER_ENDED, None
+        work = {}
+        running_work(self.transcript, called=work, until=self.wrote)
+        return Ending(began, summary, cut_off or ("its background work still ran" if work else None), stopped, tuple(work.values()))
 
     model = property(lambda self: self.told[0])
     effort = property(lambda self: self.told[1])
     manager = property(lambda self: self.told[2])
 
 
-Ending = collections.namedtuple("Ending", "began summary cut_off")  # `summary` is what its last compaction wrote, `cut_off` why it ended in the middle of its work, each None for none
+Ending = collections.namedtuple("Ending", "began summary cut_off stopped died")  # `stopped` is when a person last ended its turn by Esc with nothing after, `died` what each background work it left was started as, `summary` what its last compaction wrote, `cut_off` why it ended in the middle of its work, each None for none
 NEVER_ENDED = "its last turn never ended"
 LOCAL = ("<command-name>", "<local-command-")  # relies on claude: `<command-name>`, `<local-command-`; what a person ran in the terminal, such as `/exit`, which no turn answers
 KICKED_OFF = re.compile(re.escape(kickoff("worker ")) + r"\S+ manager ([\w-]+)")

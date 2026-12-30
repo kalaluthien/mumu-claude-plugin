@@ -22,6 +22,7 @@ usage: replay-team-restart.py [--only <case>,...]
 - `return-row`: a start of an ended manager resumes it or starts anew by the first row that fits, and names the session, its last write and the row, however often it was compacted
 - `return-word`: `restore <name>` always resumes a manager and `--fresh` never does, whatever the row; `restore --all` goes by the row
 - `return-hand-off`: a manager started anew is told to read a hand-off with the board, the owner's words and the last summary of the one before, of its own repository
+- `return-told`: a `restore` of workers that held a task prints one report for the owner, a line per return, and none for a worker that held none, one parked or one not brought back
 - `close-unsure`: a close of a worker that runs without its name in herdr closes nothing
 - `elsewhere`: a session of the same name in another repository is not the team's
 - `two-managers`: of a manager and its successor the live one is right, else the one that wrote last
@@ -148,7 +149,7 @@ def both(first, second):
     return case
 
 
-ID = {name: str(uuid.uuid4()) for name in ("a-worker", "b-manager", "b-manager-next", "c-worker", "d-worker", "e-worker")}
+ID = {name: str(uuid.uuid4()) for name in ("a-worker", "b-manager", "b-manager-next", "c-worker", "d-worker", "e-worker", "f-worker", "g-worker")}
 OTHER = str(uuid.uuid4())  # new ids each run, since a process list shows the stand-ins of a run beside this one too
 
 
@@ -609,12 +610,14 @@ def told_start(task_id, notice_first):
 def return_row(box):
     set_state(box)
     mine, results = ID["b-manager"], []
-    never, error, work, other = "its last turn never ended", "cut its last turn off", "its background work still ran", "it had finished its work and ended no more than 7 days ago"
+    never, error, ran, other = "its last turn never ended", "cut its last turn off", "its background work still ran", "it had finished its work and ended no more than 7 days ago"
     old = "it ended more than 7 days ago"
+    heartbeat = json.loads(json.dumps(work("b1")).replace("sleep 9", "python3 /x/monitors/print-team-gaps.py me"))  # it runs as long as its session, so it is no work left
     local = [message("user", "<command-name>/exit</command-name>"), message("user", "<local-command-stdout>Bye</local-command-stdout>")]
     for rows, days, expected, why in (
             ([message("user", "go on")], 8, mine, never), ([message("user", "go on"), message("assistant", [])], 8, mine, never), ([message("user", "go on"), LIMIT], 8, mine, error), ([message("user", "go on"), LIMIT, CLOSED], 8, mine, error), ([LIMIT, message("user", "go on"), CLOSED], 8, None, old),
-            (told_start("b1", False), 8, mine, work), (told_start("b1", True), 8, None, old), (local, 8, None, old),
+            (told_start("b1", False), 8, mine, ran), ([*work("b1"), CLOSED, work("b1", ends="killed")[-1]], 8, mine, ran), ([*heartbeat, CLOSED], 8, None, old), ([*heartbeat, CLOSED, work("b1", ends="killed")[-1]], 8, None, old), (told_start("b1", True), 8, None, old),
+            ([*work("a1", tool="Agent"), waiting("a1", 8 * 86400 + 100), CLOSED], 8, mine, ran), ([*work("a1", tool="Agent"), waiting("a1", 8 * 86400 + 4000), CLOSED], 8, None, old), (local, 8, None, old),
             ([message("user", "[Request interrupted by user]")], 8, None, old), ([LIMIT, message("user", "[Request interrupted by user]")], 8, None, old), ([message("user", "sub", isSidechain=True)], 8, None, old),
             ([], 7.1, None, old), ([], 6.9, mine, other), ([], 0, mine, other)):
         written = ended(box, *rows, compacted=30, days=days).stat().st_mtime
@@ -742,6 +745,60 @@ def return_handoff(box):
     return all(ok for ok, _ in results), [detail for ok, detail in results if not ok]
 
 
+def work(task_id, description=None, tool="Bash", ends=None):
+    """The rows of background work TASK_ID that TOOL started, called DESCRIPTION, and the notice of its status ENDS, if any, as the session's own queue keeps it."""
+    call, result = f"toolu_{task_id}", {"backgroundTaskId": task_id} if tool == "Bash" else {"status": "async_launched", "agentId": task_id}
+    notice = record("queue-operation", operation="enqueue", content=f"<task-notification>\n<task-id>{task_id}</task-id>\n<status>{ends}</status>\n<summary>x</summary>\n</task-notification>")
+    return [message("assistant", [{"type": "tool_use", "id": call, "name": tool, "input": {"command": "sleep 9", **({"description": description} if description else {})}}]),
+            message("user", [{"type": "tool_result", "tool_use_id": call, "content": f"agentId: {task_id} (internal)"}], toolUseResult=result), *([notice] if ends else [])]
+
+
+def waiting(task_id, ago):
+    """The notice, told AGO seconds before now, that the agent TASK_ID stopped while its own background work runs."""
+    return record("queue-operation", 3600 - ago, operation="enqueue", content=f"<task-notification>\n<task-id>{task_id}</task-id>\n<status>completed</status>\n<summary>Agent \"x\" is waiting on its own background work</summary>\n</task-notification>")
+
+
+def return_told(box):
+    asked = "tell the owner in one report"
+    names = ("a-worker", "c-worker", "f-worker", "g-worker")
+    first, second, parked, failed, quiet, more = (held_task(box, name) for name in ("a-worker", "c-worker", "d-worker", "f-worker", "g-worker", "a-worker"))
+    box.python(SCRIPTS / "use-board.py", "hold", parked, "--holders", "owner")
+    by_its_end = [*work("b3", "Run the sweep of every criterion of the task", ends="killed"), *work("b4", ends="killed")]  # a session that is closed tells each work it ran as killed, after all it said
+    resumed = [message("assistant", [{"type": "tool_use", "id": "toolu_again", "name": "SendMessage", "input": {"to": "a1"}}]),
+               message("user", [{"type": "tool_result", "tool_use_id": "toolu_again", "content": '{"success": true, "resumedAgentId": "a1"}'}])]
+    busy = [*work("b0", "Build the page", ends="completed"), *work("b1", "Stop me", ends="killed"), *work("a2", "Look long ago", "Agent"), waiting("a2", 30 * 86400),
+            *work("a1", "Judge the change that brings a worker back", "Agent"), *resumed, *[row for row in by_its_end if row["type"] != "queue-operation"], *work("b5", "End by itself", ends="completed")[:2],
+            *work("b6", "Told as killed", ends="killed")[:2], message("user", work("b6", ends="killed")[-1]["content"]), CLOSED, work("b5", ends="completed")[-1], *[row for row in by_its_end if row["type"] == "queue-operation"]]
+    for name, rows in zip(names, ([CLOSED, message("user", "go on")], busy, [message("user", "go on"), LIMIT, CLOSED], [CLOSED])):
+        with kept(box, name).open("a") as file:
+            file.writelines(json.dumps(row) + "\n" for row in rows)
+    for name in ("d-worker", "e-worker"):
+        kept(box, name)
+    results = []
+    set_state(box, row(box, "b-manager", 1))
+    listed, seen = restore(box)
+    results.append((asked not in listed.stdout, seen))
+    done, seen = restore(box, "--all")
+    lines = [line for line in done.stdout.splitlines() if line.startswith("- ")]
+    told = {line.split()[1]: line for line in lines}
+    died = {"a-worker": '"its last turn"', "c-worker": '"Judge the change that brings a worker back", "Run the sweep of every criterion of the task", "Bash"', "f-worker": '"its last turn"', "g-worker": "nothing"}
+    held = {"a-worker": f"#{more} #{first}", "c-worker": f"#{second}", "f-worker": f"#{failed}", "g-worker": f"#{quiet}"}
+    results.append((done.returncode == 0 and {start[0] for start in done.starts} == set(names) and done.stdout.count(asked) == 1 and len(lines) == len(told) == len(names)
+                    and all(told[name].startswith(f"- {name} is back with {held[name]}, its session ended 20") and told[name].endswith(f" died: {died[name]}") and "stop-work.py pause <task>" in told[name] for name in names), seen))
+    again, seen = restore(box, "--all")
+    results.append((asked not in again.stdout and not again.starts, seen))
+    done, seen = restore(box, "e-worker")
+    results.append((len(done.starts) == 1 and asked not in done.stdout, seen))
+    set_state(box)
+    done, seen = restore(box, "a-worker")
+    results.append((done.returncode == 1 and asked not in done.stdout, seen))
+    with running_as(box, "a-worker", "--disallowedTools", "x"):
+        set_state(box, row(box, "b-manager", 1), {**row(box, "a-worker", 2), "name": None})
+        done, seen = restore(box, "a-worker")
+    results.append((done.returncode == 0 and "unnamed a-worker: " in done.stdout and not done.starts and asked not in done.stdout, seen))
+    return all(ok for ok, _ in results), [detail for ok, detail in results if not ok]
+
+
 def start_elsewhere(box):
     box.route_task("deep")
     results = []
@@ -859,7 +916,7 @@ def unanswered(box):
 CASES = {"close-own": both(close_own, both(close_moved, close_leaving)), "close-relabelled": close_relabelled, "close-down": both(close_down, close_no_panes),
          "close-unanswered": both(close_unanswered, close_missed_list),
          "reboot": reboot, "state-lost": state_lost, "resuming": resuming, "idle-manager": idle_manager, "unnamed": unnamed, "missing": cleared,
-         "live": both(live, both(starting, renamed)), "bare": both(bare, other_pane), "start": both(start, start_elsewhere), "return-row": return_row, "return-word": return_word, "return-hand-off": return_handoff,
+         "live": both(live, both(starting, renamed)), "bare": both(bare, other_pane), "start": both(start, start_elsewhere), "return-row": return_row, "return-word": return_word, "return-hand-off": return_handoff, "return-told": return_told,
          "close-unsure": close_unsure, "elsewhere": elsewhere, "two-managers": two_managers, "gone-folder": gone_folder,
          "heartbeat": both(heartbeat, both(heartbeat_alone, heartbeat_wakes)), "unanswered": unanswered}
 

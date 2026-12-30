@@ -579,7 +579,8 @@ def manager_gaps(me, listed, data, live, clock, epoch, limits, memory=None):
             lines.append(f"merged {' '.join(f'#{number}' for number in merged)} by {name}: it holds nothing open; close it and clean its worktree")
         elif status in ("idle", "done") and not live["background"].get(name) \
                 and (not held or any(not waiting(task, open_tasks, blockers) and not model.status(task).asking for task in held)):
-            lines.append(f"idle {name}: holds {' '.join(f'#{task['number']}' for task in held) or 'nothing open'}; give it its next step, answer what it waits on, or close it when it holds nothing open")
+            lines.append(f"idle {name}: holds {' '.join(f'#{task['number']}' for task in held) or 'nothing open'}; give it its next step, answer what it waits on, or close it when it holds nothing open"
+                         + (f"; the owner stopped it by Esc at {since}: carry out first what they typed there, then tell them in one line that it goes on, with its tasks, and that their word parks one" if (since := live.get("stopped", {}).get(name)) else ""))
     lines += rebalance_lines(team, found, open_tasks, blockers, memory.led)
     lines += fold_lines(team, found, open_tasks, data["unlanded"], data["changed"], memory.folded)
     lines += uneven_line(team, found, open_tasks, blockers, data["changed"], live.get("hours", {}), live.get("committed"), memory)

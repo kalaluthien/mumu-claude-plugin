@@ -4,7 +4,7 @@
 # ///
 """Replay the lines a manager's heartbeat once printed to no purpose, with a git board, the fake herdr and the real heartbeat for a set number of polls, and print `ok` or `fail` per case, then `PASS` or `FAIL`.
 
-usage: replay-heartbeat-lines.py [--verbose] [--case <group>]   (a group: prompts, landing, transcript, notices, feed, parked-task-silent)
+usage: replay-heartbeat-lines.py [--verbose] [--case <group>]   (a group: prompts, landing, transcript, stopped, notices, feed, parked-task-silent)
 
 `--verbose` prints each use-board.py call on stderr and runs the groups one by one.
 - idle-again, blocked-again: a worker back to idle, or to the same prompt, is named again; a countdown or footer that changes is no new line
@@ -16,6 +16,7 @@ usage: replay-heartbeat-lines.py [--verbose] [--case <group>]   (a group: prompt
 - accepted: `accept` by the manager with the owner's words ends that line alone; any other caller, words or change is refused
 - idle-waits: no `idle` line for a worker whose tasks wait on a task or an answer
 - idle-background, idle-moved: nor while a background command runs, however it was moved there; output that only quotes the move starts nothing
+- idle-stopped: the `idle` line of a worker whose last turn a person ended by Esc says so, and to tell the owner
 - idle-failed-call: a failed command leaves its worker idle
 - idle-agent: no `idle` line while an agent started or resumed has not ended
 - idle-agent-waits: nor while an agent waits on its own background work, until its last notice, a message or an hour
@@ -170,6 +171,22 @@ def harness(team):
     transcript.parent.mkdir(parents=True)
     team.file("Probe a task a harness runs", holder="b-worker")
     return transcript
+
+
+def stopped_cases(team, cases):
+    transcript = harness(team)
+    stop = {"type": "user", "timestamp": "2026-12-29T01:02:03.000Z", "message": {"content": [{"type": "text", "text": "[Request interrupted by user]"}]}}
+    ask, reply = ({"type": kind, "message": {"content": "go on"}} for kind in ("user", "assistant"))
+    over = {"type": "system", "subtype": "turn_duration"}
+    seen = []
+    for rows in ([ask, reply, stop], [ask, reply, stop, over], [ask, reply, stop, ask, reply, over], [ask, reply, over], [ask, reply, stop, reply, over],
+                 [{"type": "user", "message": {"content": "<command-name>/clear</command-name>"}}]):
+        transcript.write_text("".join(json.dumps(record) + "\n" for record in rows))
+        seen.append(about(team.heartbeat(BACKGROUND), "idle b-worker"))
+    transcript.write_text("".join(json.dumps(record) + "\n" for record in (ask, reply, stop)))
+    seen.append(about(team.heartbeat({**BACKGROUND, "agent_status": "done"}), "idle b-worker"))
+    words = "the owner stopped it by Esc at 2026-12-29T01:02:03.000Z: carry out first what they typed there, then tell them"
+    cases.step("idle-stopped", all(len(lines) == 1 for lines in seen) and [words in lines[0] for lines in seen] == [True, True, False, False, False, False, True], seen)
 
 
 def transcript_cases(team, cases):
@@ -330,7 +347,7 @@ def parked_cases(team, cases):
                f"route, idle, queue, shared seen before {before} {first_out} parked {parked} {parked_out} behind {behind} after {after} {after_out}")
 
 
-GROUPS = {"prompts": monitor_cases, "landing": line_cases, "transcript": transcript_cases, "notices": notice_cases, "feed": feed_cases, "parked-task-silent": parked_cases}
+GROUPS = {"prompts": monitor_cases, "landing": line_cases, "transcript": transcript_cases, "stopped": stopped_cases, "notices": notice_cases, "feed": feed_cases, "parked-task-silent": parked_cases}
 
 
 def main(args):
