@@ -98,10 +98,7 @@ class Runs:
         return said and not self.begun(name)
 
     def until(self, done, within=WAIT):
-        end = time.monotonic() + within
-        while not done() and time.monotonic() < end:
-            time.sleep(0.05)
-        return bool(done())
+        return bool(replay_probe.until(done, within))
 
     def end(self):
         for run in self.started:
@@ -114,7 +111,7 @@ def bound_case(runs, cases):
     landing = subprocess.Popen(["sh", "-c", checks, str(SCRIPTS / "use-landing.py")], cwd=runs.sandbox.repository, env=runs.environment, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
     nine = [runs.start(f"run{n}") for n in range(9)]
     ended = runs.until(lambda: all(run.poll() is not None for run in nine))
-    codes, (_, refused) = [run.poll() for run in nine], landing.communicate(timeout=WAIT)
+    codes, (_, refused) = [run.poll() for run in nine], replay_probe.own_time.finish(landing, WAIT)
     now = most = 0
     for line in runs.notes():
         now += 1 if " start " in line else -1
@@ -164,7 +161,7 @@ def spared_case(runs, cases):
     cases.step("by-hand", spared("hand", runs.start("hand", CHECK_RUNNER="1")) and "hand start 19" in runs.notes(), f"{runs.notes()} {runs.said('hand')}")
     cases.step("unwritable", spared("barred", runs.start("barred", TEAMWORK_PLACES="/dev/null/places")), f"{runs.notes()} {runs.said('barred')}")
     cases.step("nested", runs.until(lambda: "inner end" in runs.notes()) and not runs.said("outer"), f"{runs.notes()} {runs.said('outer')}")
-    cases.step("usage", subprocess.run([sys.executable, str(runs.runner), "--help"], cwd=runs.sandbox.repository, env=runs.environment, capture_output=True, timeout=20).stdout == b"usage\n")
+    cases.step("usage", replay_probe.sh(sys.executable, runs.runner, "--help", cwd=runs.sandbox.repository, environment=runs.environment, check=False, timeout=20).stdout == "usage\n")
     runs.start("cargo", wrap=lambda argv: [str(SCRIPTS / "use-landing.py"), "turn", "cargo", "--", "sh", "-c", f'echo "$MACHINE_HELD" > {runs.work}/other; exec "$@"', "sh", *argv])
     cases.step("other-turn", runs.waits("cargo") and (runs.work / "other").read_text() == "\n", f"{runs.notes()} {runs.said('cargo')}")
     fault.mkdir(parents=True)
@@ -198,7 +195,7 @@ def criteria_case(runs, cases):
     (again / "sitecustomize.py").write_text(AGAIN)
     (site / "sitecustomize.py").write_text("import os\ndef refused(*_):\n    raise PermissionError(1, 'Operation not permitted')\nos.killpg = refused\n")
     plain = replay_probe.write_text(runs.work, "plain.md", replay_probe.BODY)
-    refused = subprocess.run([str(SCRIPTS / "run-criteria.py"), "run", str(plain)], cwd=runs.sandbox.repository, env={**runs.environment, "TEAMWORK_PLACE": "1", "PYTHONPATH": str(site)}, capture_output=True, text=True, timeout=WAIT)
+    refused = replay_probe.sh(str(SCRIPTS / "run-criteria.py"), "run", str(plain), cwd=runs.sandbox.repository, environment={**runs.environment, "TEAMWORK_PLACE": "1", "PYTHONPATH": str(site)}, timeout=WAIT, check=False)
     cases.step("refused-kill", refused.returncode == 0 and "Operation not permitted" not in refused.stdout + refused.stderr, f"{refused.returncode} {refused.stdout} {refused.stderr}")
     cut = ask("cut", PYTHONPATH=str(again))
     held = runs.until(lambda: "waits for one of" in runs.said("cut"))
@@ -206,13 +203,13 @@ def criteria_case(runs, cases):
         os.kill(int(pid), signal.SIGTERM)
     cases.step("stopped", held and runs.until(lambda: cut.poll() is not None, 20) and cut.returncode and not runs.begun("checked"), f"{held} {cut.poll()} {runs.said('cut')} {runs.notes()}")
     code = "import turns\nwith turns.place('a job thread', lambda: True): print('in')"
-    thread = subprocess.run([sys.executable, "-c", code], cwd=runs.work, env={**runs.environment, "PYTHONPATH": str(ROOT / "lib")}, capture_output=True, text=True, timeout=WAIT)
+    thread = replay_probe.sh(sys.executable, "-c", code, cwd=runs.work, environment={**runs.environment, "PYTHONPATH": str(ROOT / "lib")}, timeout=WAIT, check=False)
     cases.step("thread", thread.stdout == "in\n", thread.stderr)
     asked = ask("checked")
     waited = runs.waits("checked")
     for one in hung[:1]:
         one.kill()
-    out, _ = asked.communicate(timeout=WAIT)
+    out, _ = replay_probe.own_time.finish(asked, WAIT)
     cases.step("waits", waited and asked.returncode == 0 and "checked end" in runs.notes() and runs.said("checked").count("waits for") == 1 and "waits for" not in out,
                f"{waited} {asked.returncode} {out} {runs.said('checked')} {runs.notes()}")
 

@@ -19,6 +19,7 @@ import urllib.parse
 import agent
 import compatibility
 import model
+import own_time
 import policy
 import rules
 import shell
@@ -907,7 +908,7 @@ def run_hook(number, base, commit, machine, *runners, started=None, all_failed=F
         machine.about = {**machine.about, "tree": git("rev-parse", f"{commit}^{{tree}}").stdout.strip(), "args": turns.hashed(CHECK_HOOK, *(() if all_failed else runners))}
         try:
             return machine.run([sys.executable, CHECK_HOOK, base, commit, *runners], lambda argv, environment: (started or shell.run)(
-                argv, CHECK_SECONDS, whole=True, cwd=tree, env=environment, close_fds=False, capture_output=True, text=True, errors="replace"))
+                argv, CHECK_SECONDS, whole=True, looked=machine.looked, cwd=tree, env=environment, close_fds=False, capture_output=True, text=True, errors="replace"))
         except GaveWay:
             raise
         except shell.NoAnswer as e:
@@ -970,18 +971,20 @@ def wanted():
     return any(one.get("checks") and not passed(one) for one in tickets()) or any(one["command"] == pathlib.Path(CHECK_HOOK).name and not turns.outlasted(one) for one in line)
 
 
-def yielding(argv, seconds, **options):
+def yielding(argv, seconds, looked, **options):
     """`shell.run` of ARGV as `run_hook` calls it, ended by a GaveWay once a merge is `wanted`."""
     for name in ("whole", "capture_output", "text", "errors"):
         options.pop(name)
-    end = time.monotonic() + seconds
     with tempfile.TemporaryFile("w+", errors="replace") as out, tempfile.TemporaryFile("w+", errors="replace") as err, \
          subprocess.Popen(argv, stdout=out, stderr=err, **options) as process:
+        clock = own_time.Clock(process.pid)
         while process.poll() is None:
-            if (late := time.monotonic() > end) or wanted():
+            clock.look()
+            if (late := looked(clock) or clock.own > seconds) or wanted():
                 shell.stop_all(process)
-                raise shell.NoAnswer(f"no answer within {seconds:g}s") if late else GaveWay("a merge waits for its check")
+                raise shell.NoAnswer(f"no answer within {seconds:g}s: {clock.told()}") if late else GaveWay("a merge waits for its check")
             time.sleep(0.5)
+        clock.end()
         out.seek(0)
         err.seek(0)
         return subprocess.CompletedProcess(argv, process.returncode, out.read(), err.read())
@@ -1152,6 +1155,7 @@ def merge(number, sha, writer, holds_now):
             if checks and not machine:
                 start(queued=True, checks=True)  # its wait for the machine is no part of its own time, and a mend named meanwhile still waits for it
                 machine = holding.enter_context(turns.hold(policy.WHOLE_MACHINE, writer.name, [CHECK_HOOK], CHECK_SECONDS + turns.GRACE))
+                machine.holds.append(start.hold)
                 own = start(queued=False)
                 continue  # others may have asked, or the base moved, meanwhile
             if others:

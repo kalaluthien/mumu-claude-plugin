@@ -258,7 +258,7 @@ def broken_case(cases, swap, policy):
         hook({"CLAUDE_PID": str(ended.pid)}, hook_event_name="PostToolUse", tool_name="Bash", tool_input={"command": wait, "run_in_background": True},
              tool_response={"backgroundTaskId": "b1", "backgroundOutputPath": str(output)})
         try:
-            loop.wait(60)
+            replay_probe.ended(loop, 60)
         except subprocess.TimeoutExpired:
             os.killpg(loop.pid, signal.SIGKILL)
             loop.wait()

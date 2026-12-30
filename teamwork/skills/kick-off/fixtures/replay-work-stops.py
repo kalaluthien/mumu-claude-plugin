@@ -267,11 +267,8 @@ def queue(team):
 
 
 def wait_for(done):
-    until = time.monotonic() + 120
-    while not done():
-        if time.monotonic() > until:
-            raise RuntimeError("the queue never showed the merge")
-        time.sleep(0.2)
+    if not replay_probe.until(done):
+        raise RuntimeError("the queue never showed the merge")
 
 
 def rebase(team):

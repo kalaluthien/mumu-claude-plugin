@@ -16,6 +16,7 @@ import sys
 import time
 
 import model
+import own_time
 import policy
 
 FLAG = "--repository"
@@ -207,9 +208,10 @@ class NoAnswer(RuntimeError):
     """A call stopped at its limit, which may have done part of what it was asked."""
 
 
-def run(argv, extra=0, whole=False, **options):
+def run(argv, extra=0, whole=False, looked=lambda clock: None, **options):
     """subprocess.run of ARGV, stopped at its tool's limit plus EXTRA seconds, the wait the call itself asks of the tool, by a NoAnswer naming the call and the limit.
-    WHOLE stops every process below it too, for a script that starts only what it waits on; a tool such as herdr may start a server that must live on."""
+    WHOLE stops every process below it too, for a script that starts only what it waits on; a tool such as herdr may start a server that must live on. Such a script's limit counts its own time,
+    and LOOKED is told its clock."""
     # git and gh move whole repositories over the network
     # kept TEAMWORK_TOOL_TIMEOUT as a seam: a replay waits seconds on a stand-in that never answers
     seconds = float(os.environ.get("TEAMWORK_TOOL_TIMEOUT") or (300 if pathlib.Path(str(argv[0])).name in ("git", "gh") else 20)) + extra
@@ -221,9 +223,9 @@ def run(argv, extra=0, whole=False, **options):
         options["stdin"] = subprocess.PIPE
     with subprocess.Popen(argv, **options) as process:
         try:
-            out, err = process.communicate(sent, timeout=seconds)
+            out, err = own_time.finish(process, seconds, sent, looked=looked) if whole else process.communicate(sent, timeout=seconds)
         except subprocess.TimeoutExpired as e:
-            ended = f", so it and the {stop_all(process)} processes below it were ended" if whole else stop(process) or ""
+            ended = f", so it and the {stop_all(process)} processes below it were ended: {e.clock.told()}" if whole else stop(process) or ""
             raise NoAnswer(f"{' '.join(str(word) for word in argv[:3])}: no answer within {seconds:g}s{ended}; check the state it acts on before you retry") from e
     done = subprocess.CompletedProcess(argv, process.returncode, out, err)
     if check:

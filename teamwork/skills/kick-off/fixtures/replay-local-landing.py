@@ -188,7 +188,7 @@ def case_race(work):
     sandbox.git("branch", "race-worker", "main")
     body = replay_probe.write_text(sandbox.work, "body.md", "Closes #1\n")
     racers = [sandbox.start([LANDING, "change", "race-worker", "Race", body], sandbox.work / f"{n}.log", claude=[]) for n in range(6)]
-    codes = [racer.wait(60) for racer in racers]
+    codes = [replay_probe.ended(racer) for racer in racers]
     filed = sandbox.evaluate("import json, landing; print(json.dumps(len(landing.records())))")
     return 0 if codes.count(0) == filed == 1 else replay_probe.fail(f"{filed} filed, exits {codes}: {[(sandbox.work / f'{n}.log').read_text() for n in range(6)]}")
 
@@ -793,9 +793,8 @@ def hang(work, hook):
     sandbox.environment["TEAMWORK_TOOL_TIMEOUT"] = "4"
     run = sandbox.run(sandbox.command([sys.executable, "-c", SHORT, replay_probe.PLUGIN / "lib", LANDING, "merge", "1", head], claude=["--name", "probe-worker"]), cwd=tree)
     started = [path.name for path in folder.glob("[0-9]*")]
-    end = time.monotonic() + 2  # a killed one at nice 10 takes a moment to go under load; one that was missed sleeps on for minutes
-    while (left := [pid for pid in started if alive(pid)]) and time.monotonic() < end:
-        time.sleep(0.05)
+    replay_probe.until(lambda: not any(map(alive, started)), 2)  # a killed one at nice 10 takes a moment to go under load; one that was missed sleeps on for minutes
+    left = [pid for pid in started if alive(pid)]
     for pid in left:
         subprocess.run(["kill", "-9", pid])
     if len(started) != 7 or left or not (folder / "cleaned").exists() or run.returncode != 1 or "it and the 6 processes below it were ended" not in run.stderr or bases(sandbox) != before:

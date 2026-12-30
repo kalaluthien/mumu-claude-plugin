@@ -236,12 +236,10 @@ def claims(sandbox, work):
     ask(sandbox, "ls", work)
     wrong += ["a plain Bash call looked its session up"] if len(sandbox.herdr_calls()) != asked else []
     replay_probe.write_text(sandbox.bin, "herdr", "#!/bin/sh\nexec sleep 15\n").chmod(0o755)
-    began = time.monotonic()
     slow = ask(sandbox, "", work, {"hook_event_name": "UserPromptSubmit", "cwd": str(work), "prompt": "hi"})
-    wrong += [f"with a herdr that hangs a prompt got {slow} after {time.monotonic() - began:.0f} s"] if slow != ({}, 0, "") or time.monotonic() - began > 8 else []
-    began = time.monotonic()
+    wrong += [f"with a herdr that hangs a prompt got {slow} after {sandbox.had:.0f} s of its own time"] if slow != ({}, 0, "") or sandbox.had > 8 else []
     denied = ask(sandbox, "gh issue create", work)
-    wrong += [f"with a herdr that hangs a guarded call got {denied} after {time.monotonic() - began:.0f} s"] if not denied[1] or time.monotonic() - began < 9 else []
+    wrong += [f"with a herdr that hangs a guarded call got {denied} after {sandbox.had:.0f} s of its own time"] if not denied[1] or sandbox.had < 9 else []
     (sandbox.bin / "herdr").unlink()
     # the router answers only the events Claude Code is told to send it
     listed = json.loads((PLUGIN / "hooks" / "hooks.json").read_text())["hooks"]
@@ -368,15 +366,15 @@ def ended(sandbox, command, seconds, change=None, cwd=None, named=True, **variab
         if change:
             time.sleep(1)
             change(session)
-        end = time.monotonic() + seconds
-        while time.monotonic() < end:
+
+        def gone():
             code = session.poll()
             try:
                 os.killpg(group, 0)
             except OSError:
-                if code is not None:
-                    return code if follower.poll() is None else "a reader of the output was ended too", pathlib.Path(output).read_text()
-            time.sleep(0.2)
+                return code is not None
+        if replay_probe.until(gone, seconds):
+            return session.returncode if follower.poll() is None else "a reader of the output was ended too", pathlib.Path(output).read_text()
         os.killpg(group, signal.SIGKILL)
         session.kill()
         return None, pathlib.Path(output).read_text()
@@ -450,11 +448,11 @@ def uv_free(sandbox, work):
         time.sleep(2)  # as long as a `uv run` takes to take the cache's lock
         beside = watchers(output)
         try:
-            cleaned = subprocess.run(["uv", "cache", "clean"], env=environment, capture_output=True, text=True, timeout=15).returncode
+            cleaned = replay_probe.sh("uv", "cache", "clean", cwd=work, environment=environment, check=False, timeout=15).returncode
         except subprocess.TimeoutExpired:
             cleaned = "still waiting on the cache lock after 15 s"
         stop.touch()
-        session.wait(30)
+        replay_probe.ended(session, 30)
     finally:
         if session.poll() is None:
             os.killpg(group, signal.SIGKILL)

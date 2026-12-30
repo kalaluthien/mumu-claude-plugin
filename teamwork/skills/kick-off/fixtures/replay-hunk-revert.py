@@ -131,14 +131,12 @@ def killed(cases, sandbox, folder):
     command = f"if grep -q new a.txt; then echo PASS; else echo $$ > {marker}; exec sleep 600; fi"
     body = replay_probe.write_text(folder, "killed.md", BODY.format(command=command, more=""))
     process = sandbox.start([sys.executable, SCRIPT, "sweep", "--ref", "main", body], folder / "killed.log", TMPDIR=temporary)
-    end = time.monotonic() + 120
-    while not (marker.exists() and marker.read_text().strip()) and time.monotonic() < end:
-        time.sleep(0.05)
+    replay_probe.until(lambda: marker.exists() and marker.read_text().strip())
     held = [path.name for path in temporary.iterdir()]
     for name in held:  # the run itself, since the stand-in `claude` above it would not pass the signal on
         os.kill(int(name.split("-")[3]), signal.SIGTERM)
     try:
-        code = process.wait(timeout=120)
+        code = replay_probe.ended(process)
     except subprocess.TimeoutExpired:
         code = process.kill()
     sleeper = int(marker.read_text()) if marker.exists() else 0

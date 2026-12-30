@@ -5,7 +5,7 @@
 """Check every tracked file: Python compiles, manifests parse, Markdown links resolve, to an anchor where they name one (only an unquoted ATX heading gives one: a quoted heading, a setext heading, one on a list marker's line and an HTML `id` or `name` give none, one in an HTML comment still gives one, and a reference link or a combining mark in a heading is not slugged as GitHub does; emphasis around a code span, a double-backtick code span, an HTML comment inside a heading and a heading indented four spaces under a list item are not slugged as GitHub does either), each plugin's manifest names its folder and the marketplace lists it, each hook, monitor and module path a manifest names exists, a command's file executable, each skill or `.github` script answers an unknown flag with exit 2, `usage:` on stderr and nothing on stdout, and `--help` with exit 0, `usage:` on stdout and nothing on stderr, no plugin file, function or import is unreached, no plugin file names another plugin's file or skill or is a symlink resolving outside its plugin, no skill file sits outside the skill folder hierarchy, no plugin file name or environment variable it reads breaks its kind's form, no plugin holds a change its `version` does not cover, no script a plugin replays takes an unknown option as data, and every fixture runner passes: each `replay-*.py` or `replay-*.ts` directly in a `fixtures/` folder, each run with no argument, each `scripts/` script whose usage lists a `fixtures` call, run with it, and each step a skill script lists by a `steps` call in its usage, one per line, run as its own call with that step's word and replayed while its skill's folder and its plugin's `lib/` stay the same, one at a time and more while the machine's 1-minute load is below its CPU count, each start waiting for a fixture job's end on the machine, as LoadGate says, and each run holding one of the machine's job slots, half the CPU count of them or the number in `check-job-slots/count` under `CLAUDE_CONFIG_DIR`, else under `~/.claude`, but for the copies `--only` runs at once, with stand-in `claude` and `herdr` first on PATH so none starts a live session. A `fixtures/replay-option-calls.py` calls each script of its part with `--help` and an unknown option at each word position and must exit 0 and print a summary line, its run holding a job slot too.
 
 usage: check-repository.py [--skip-fixtures] [--fresh [runner]...] [root]   (--skip-fixtures: no fixture runner, for a runner that checks a copy; --fresh: run each runner named, or every runner when none is named, even when it passed on the same files; a runner is its path from root, or its path and step, as a `fixture` line prints it)
-usage: check-repository.py --only <runner>... [root]   (no other check: each runner named alone, then, if it passed, many times at once, to tell a fault that shows only under load)
+usage: check-repository.py --only <runner>... [root]   (no other check: each runner named alone, then, if it passed, many times at once, to tell a fault that shows only under load; each copy is told by CHECK_CASES how many of its cases to run at once, so that all together stay within a few a core)
 With MACHINE_HELD set, as a turn at the machine sets it, runners start as fast as the machine's job slots let them, whatever the load of others.
 
 Prints one failure per line as `<kind> <path>: <detail>`, `unreached` lines being list-unreached.py's, `shared` lines
@@ -674,6 +674,7 @@ JOB_WAKE_SECONDS = 30  # the longest a waiting pool sleeps without a job end, as
 JOB_SPACING = 1  # seconds between one pool's starts once the load reaches half the CPU count, since the 1-minute load lags the jobs just started
 # a heavy job holds one of the machine's slots while it runs: a lock on one numbered file there, which the kernel frees when its holder dies
 JOB_SLOTS = os.path.join(os.path.dirname(JOB_ENDS), "check-job-slots")
+CASES_A_CORE = 4  # how many cases a core the copies of `--only` may run at once, all together: about what the runner of the most cases starts alone in a whole check
 SLOT_SECONDS = 1  # how long a job waiting for a slot sleeps before it tries each again
 
 
@@ -967,6 +968,8 @@ def run_fixtures(root, files, failures, fresh, only=None, progress=None, own=Fal
         if folder:
             calls.sort(key=seconds_of, reverse=True)  # else one that starts late keeps the whole check waiting for it alone
         crowd = only is not None and len(only) > 1  # its copies are the load, so none waits for the machine's
+        if crowd:
+            offline["CHECK_CASES"] = str(max(1, CASES_A_CORE * (os.cpu_count() or 1) // len(only)))
         replayed = []
         # a runner reads the folder as it is, so a file not yet added counts
         untracked = subprocess.run(["git", "-C", root, "ls-files", "-z", "--others", "--exclude-standard"], capture_output=True, text=True).stdout.split("\0")

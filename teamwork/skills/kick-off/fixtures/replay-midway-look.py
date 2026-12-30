@@ -63,8 +63,7 @@ def lines(live, word="midway "):
 
 
 def within(live, count, seconds, word="midway "):
-    end = time.monotonic() + seconds
-    live.until(lambda: len(lines(live, word)) >= count or time.monotonic() > end)
+    live.until(lambda: len(lines(live, word)) >= count, seconds)
     return lines(live, word)
 
 

@@ -43,10 +43,7 @@ def sums(folder):
 
 
 def until(done, seconds=WAIT):
-    deadline = time.time() + seconds
-    while not done() and time.time() < deadline:
-        time.sleep(0.5)
-    return done()
+    return replay_probe.until(done, seconds)
 
 
 def marked(folder):

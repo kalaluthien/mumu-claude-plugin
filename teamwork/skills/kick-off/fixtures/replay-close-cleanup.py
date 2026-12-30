@@ -989,9 +989,9 @@ def close_first(team):
     tree, task = team.tree(), team.box.task("Probe a held task", holders=NAME)
     team.commit(tree, "work.txt", "unmerged\n")
     closing = team.box.python(SCRIPTS / "use-session.py", "close", NAME, "--remove-worktree", pane="w1:p2", cwd=tree, TEAMWORK_CLOSE_SESSION_TIMEOUT="20")
-    log, end = team.root / ".git" / "teamwork" / "close-session" / "closed.log", time.monotonic() + 120
-    while "kept" not in (text := log.read_text() if log.exists() else "") and time.monotonic() < end:  # the detached close runs on after the call
-        time.sleep(0.2)
+    log = team.root / ".git" / "teamwork" / "close-session" / "closed.log"
+    replay_probe.until(lambda: log.exists() and "kept" in log.read_text())  # the detached close runs on after the call
+    text = log.read_text() if log.exists() else ""
     live, held = team.box.herdr_state()["agents"], team.script("use-board.py", "read", task)
     return closing.returncode == 0 and not live and tree.exists() and team.branches() == {NAME} and 0 <= text.find(f"{NAME} exited") < text.find(f"branch {NAME} kept") \
         and "\nholders: \n" in held, [closing.stdout, closing.stderr, live, text, held]

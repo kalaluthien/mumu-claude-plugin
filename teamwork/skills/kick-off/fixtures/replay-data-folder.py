@@ -219,7 +219,7 @@ def case_foreign_url(work):
 def case_race(work):
     sandbox = setup(work)
     filers = [sandbox.start([sys.executable, BOARD, "file", "--title", f"Probe racer {n}", "--body", sandbox.work / "body.md"], sandbox.work / f"{n}.log") for n in range(10)]
-    codes = [filer.wait(100) for filer in filers]
+    codes = [replay_probe.ended(filer) for filer in filers]
     tasks = {task["number"]: task["title"] for task in records(sandbox)[0]}
     expect(not any(codes) and sorted(tasks) == list(range(1, 11)) and len(set(tasks.values())) == 10, codes, tasks, *[(sandbox.work / f"{n}.log").read_text() for n in range(10)])
     expect([path.name for path in (common(sandbox) / "teamwork").glob("store.git*")] == ["store.git"], "a draft of the store stays")

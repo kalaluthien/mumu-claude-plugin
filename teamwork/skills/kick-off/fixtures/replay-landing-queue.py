@@ -49,6 +49,7 @@ usage: replay-landing-queue.py [--case <name>]...   (no argument: every one in t
 - killed: a merge killed while its check runs frees its place: the next one lands, and the killed change lands when merged again
 - stalled: a merge whose check runs past the limit exits 1 naming it, and the next one lands
 - frozen: a merge stopped by a signal past the limit is passed by the next one, and once it goes on it lands nothing over what landed
+- held-up: a merge whose check is suspended past the limit is not told as passed, and it and the next one land in the order they asked
 - merged-base: a head that merged the moved base in, with an approval for the merge, still has the whole check run on it, and a failing check refuses it
 - crash-line: a case that crashes gets a `fail <case>` line with its error, which a refused merge then prints, and one that says its own `fail` line keeps that alone
 - repository-decides: on a moved base a merge lands with no check and no turn at the machine once the repository's file answers `behind`, and names `check` to its worker; `first` and a file that
@@ -394,6 +395,24 @@ def frozen(team, cases):
         os.killpg(run.pid, signal.SIGCONT)
     late = ends([run])
     cases.step("frozen", said[0][1] == 0 and alone == [next_one] and late[0][1] == 1 and team.landed() == [next_one], f"{said} {alone} | {late} {team.landed()}")
+
+
+def held_up(team, cases):
+    limit = 12  # more than two marks of what a turn was held up, so that a merge that marks none is passed well before the check goes on
+    numbers = [team.ready({"b.txt": "held\n"}), team.ready({"c.txt": "next\n"})]
+    team.move()
+    runs = [team.merge(numbers[0], TEAMWORK_CHECK_SECONDS=str(limit))]
+    team.until(lambda: team.checks()[0] == 1)
+    check = int(team.log.read_text().split()[1])
+    os.kill(check, signal.SIGSTOP)
+    try:
+        runs.append(team.merge(numbers[1], TEAMWORK_CHECK_SECONDS=str(limit)))
+        time.sleep(1.5 * limit)
+        shown = team.use("queue", TEAMWORK_CHECK_SECONDS=limit)
+    finally:
+        os.kill(check, signal.SIGCONT)
+    said = ends(runs)
+    cases.step("held-up", [code for _, code in said] == [0, 0] and "past its limit" not in shown and team.landed() == numbers, f"{shown} | {said} {team.landed()}")
 
 
 def crash_line(team, cases):
@@ -1360,7 +1379,7 @@ def early_mend(team, cases):
     cases.step("early-mend", "conflicts" not in shown[mend] and f"conflicts with change {mend} in a.txt" in shown[plain] and told(), f"{shown} {heard}")
 
 
-CASES = {"apart": apart, "apart-way": apart_way, "apart-free": apart_free, "apart-heads": apart_heads, "apart-unlogged": apart_unlogged, "crash-line": crash_line, "early-word": early_word, "early-hidden": early_hidden, "early-order": early_order, "early-mend": early_mend, "base-fault": base_fault, "fault-owner": fault_owner, "fault-gone": fault_gone, "mend-first": mend_first, "mend-at-times": mend_at_times, "mend-late": mend_late, "newer": newer, "untagged": untagged, "left-out": left_out, "unmoved": unmoved, "mended": mended, "shared": shared, "shared-failure": shared_failure, "shared-push": shared_push, "withdrawn": withdrawn, "asked": asked, "together": together, "turns": turns, "order": order, "conflict": conflict, "killed": killed, "stalled": stalled, "frozen": frozen, "merged-base": merged_base, "older-code": older_code, "repository-decides": repository_decides, "checked-behind": checked_behind, "crossed": crossed, "passes-by": passes_by, "passes-at-turn": passes_at_turn}
+CASES = {"apart": apart, "apart-way": apart_way, "apart-free": apart_free, "apart-heads": apart_heads, "apart-unlogged": apart_unlogged, "crash-line": crash_line, "early-word": early_word, "early-hidden": early_hidden, "early-order": early_order, "early-mend": early_mend, "base-fault": base_fault, "fault-owner": fault_owner, "fault-gone": fault_gone, "mend-first": mend_first, "mend-at-times": mend_at_times, "mend-late": mend_late, "newer": newer, "untagged": untagged, "left-out": left_out, "unmoved": unmoved, "mended": mended, "shared": shared, "shared-failure": shared_failure, "shared-push": shared_push, "withdrawn": withdrawn, "asked": asked, "together": together, "turns": turns, "order": order, "conflict": conflict, "killed": killed, "stalled": stalled, "frozen": frozen, "held-up": held_up, "merged-base": merged_base, "older-code": older_code, "repository-decides": repository_decides, "checked-behind": checked_behind, "crossed": crossed, "passes-by": passes_by, "passes-at-turn": passes_at_turn}
 
 
 if __name__ == "__main__":

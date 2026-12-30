@@ -109,10 +109,7 @@ class Probe:
         return self.call("sweep", "--ref", "main", *options, body)
 
     def until(self, done):
-        end = time.monotonic() + 120
-        while not done() and time.monotonic() < end:
-            time.sleep(0.02)
-        return done()
+        return replay_probe.until(done)
 
     def start(self, at, body, *words):
         self.fresh()
@@ -135,7 +132,7 @@ class Probe:
         time.sleep(settle)
         if pid:
             os.kill(pid, number)
-        process.wait(timeout=120)
+        replay_probe.ended(process)
         begun = self.log()
         (self.state / "hold").unlink()
         self.until(lambda: subprocess.run(["pgrep", "-f", str(self.folder)], stdout=subprocess.DEVNULL).returncode == 1)  # under load a check begun before the signal logs late
@@ -337,7 +334,7 @@ def progress(probe, cases):
     before, out, after = path.read_bytes(), shown(probe), path.read_bytes()
     first = out.splitlines()[0]
     probe.fresh()
-    process.wait(timeout=120)
+    replay_probe.ended(process)
     counts = [int(part.split()[0]) for part in first.partition(": running for ")[2].partition(": ")[2].split(", ")[:3]]
     cases.step("during", before == after and first.startswith("sweep of body file ") and sum(counts) == 5 and counts[0] >= 2 and counts[1] >= 1 and first.endswith("more may follow")
                and "- pass: check 1 at the head, check 2 at the head" in out and "- running: " in out and "partial" not in out and not list(probe.runs.glob("*.jsonl")),
@@ -349,7 +346,7 @@ def progress(probe, cases):
     probe.clear()
     process, pid = probe.start(1, body)
     os.kill(pid, signal.SIGKILL)
-    process.wait(timeout=120)
+    replay_probe.ended(process)
     child = int((probe.state / "held").read_text())
     out, lives = shown(probe), not ended(child)
     probe.fresh()
@@ -374,7 +371,7 @@ def progress(probe, cases):
         process, pid = probe.start(2, body, *words)
         out = shown(probe)
         probe.fresh()
-        process.wait(timeout=120)
+        replay_probe.ended(process)
         cases.step(verb, f"{verb} of body file" in out and "1 done, 1 running, 0 left" in out.splitlines()[0] and "2. The second file" in out and not list(probe.runs.glob("*.jsonl")), out)
 
     process, pid = probe.start(3, body)
@@ -384,7 +381,7 @@ def progress(probe, cases):
     names = len(list(probe.runs.glob("*.jsonl")))
     alive = shown(probe)
     probe.fresh()
-    process.wait(timeout=120)
+    replay_probe.ended(process)
     cases.step("beside", code == 1 and "c:1: unneeded hunk" in out and names == 1 and len((second / "log").read_text().splitlines()) == 7 and alive.count("running for") == 1 and not list(probe.runs.glob("*.jsonl")), (code, out, names, alive))
 
     other = probe.work / ".git" / "other-passes" / "runs"

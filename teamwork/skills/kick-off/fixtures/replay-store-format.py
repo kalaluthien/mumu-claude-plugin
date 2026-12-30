@@ -305,7 +305,7 @@ def case_together(work):
     team = Team(work)
     argv = lambda plugin, n: [sys.executable, plugin / BOARD, "file", "--title", f"Probe racer {n}", "--body", team.body]
     writers = {n: team.box.start(argv(team.later if n % 2 else PLUGIN, n), work / f"{n}.log") for n in range(12)}
-    codes = {n: writer.wait(100) for n, writer in writers.items()}
+    codes = {n: replay_probe.ended(writer) for n, writer in writers.items()}
     said = {n: (work / f"{n}.log").read_text() for n in writers}
     expect(all(not codes[n] for n in codes if n % 2), "a writer of the later version failed:", said)
     expect(all("7.2.0 and later" in said[n] for n in codes if codes[n]), "a writer failed for another cause:", said)

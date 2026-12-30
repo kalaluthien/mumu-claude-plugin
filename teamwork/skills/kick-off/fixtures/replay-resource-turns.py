@@ -103,10 +103,7 @@ class Turns:
         return self.log.read_text().splitlines()
 
     def until(self, done):
-        end = time.monotonic() + WAIT
-        while not (found := done()) and time.monotonic() < end:
-            time.sleep(0.1)
-        return bool(found)
+        return bool(replay_probe.until(done, WAIT))
 
     def end(self):
         for run in self.started:
@@ -140,7 +137,7 @@ def line_case(turns, cases):
     time.sleep(1.5)  # three looks of a waiting turn, in which one that passes the lone turn would show
     held = turns.notes()[before:]
     turns.release("e-worker", "b-worker", "c-worker", "f-worker")
-    codes = [run.wait(WAIT) for run in (first, second, third, alone, last)]
+    codes = [replay_probe.ended(run) for run in (first, second, third, alone, last)]
     order = [note for note in turns.notes()[before - 1:] if note.split()[0] in ("a-worker", "b-worker", "c-worker")]
     cases.step("alone", held == ["a-worker end", "e-worker start"] and turns.notes()[before + 2] == "e-worker end", turns.notes()[before:])
     cases.step("order", order[-5:] == ["a-worker end", "b-worker start", "b-worker end", "c-worker start", "c-worker end"], turns.notes())
@@ -194,7 +191,7 @@ def lost_case(turns, cases):
         interrupted.append(gone)
         if not gone:
             os.kill(command, signal.SIGKILL)
-        holder.wait(WAIT)
+        replay_probe.ended(holder)
     cases.step("signals", interrupted == [True, False, True], interrupted)
     pids.unlink()
     code = """import os, pathlib, signal, subprocess, sys, time, turns
@@ -227,7 +224,7 @@ with turns.hold("machine", "c-worker", ["sleep"], 600) as turn:
     turns.ask("d-worker", "machine", label="next")
     turns.until(lambda: any("by d-worker: waiting" in line for line in turns.queue()))
     os.kill(turn, signal.SIGKILL)
-    parted.wait(WAIT)
+    replay_probe.ended(parted)
     time.sleep(2)  # four looks of the one waiting
     held = lives(command) and "next start" not in turns.notes()
     replay_probe.sh("pkill", "-KILL", "-P", str(command), cwd=turns.work, environment=os.environ, check=False)
@@ -292,7 +289,7 @@ def limit_case(turns, cases):
     turns.until(lambda: "a-worker start" in turns.notes())
     turns.ask("b-worker", "machine")
     ran = turns.until(lambda: "b-worker start" in turns.notes())
-    cases.step("stopped", ran and long.wait(WAIT) == 124 and "a-worker end" not in turns.notes() and "limit of 4 seconds" in turns.said("a-worker")
+    cases.step("stopped", ran and replay_probe.ended(long) == 124 and "a-worker end" not in turns.notes() and "limit of 4 seconds" in turns.said("a-worker")
                and [line["stopped"] for line in turns.costs()] == [True], f"{turns.notes()}; {turns.said('a-worker')}; {turns.costs()}")
     turns.release("b-worker")
     turns.until(lambda: "b-worker end" in turns.notes())
@@ -325,7 +322,7 @@ with turns.hold("machine", "e-worker", ["sh"], 5) as turn:
     turns.until(lambda: "one" in turns.notes())
     turns.ask("f-worker", "machine")
     turns.until(lambda: "f-worker start" in turns.notes())
-    twice.wait(WAIT)
+    replay_probe.ended(twice)
     cases.step("between", turns.notes()[-3:] == ["one", "two", "f-worker start"], turns.notes())
     cases.step("passed", "three" not in turns.notes() and "went to the next in line" in (turns.work / "twice.log").read_text(), (turns.work / "twice.log").read_text())
     turns.release("f-worker")
@@ -351,11 +348,11 @@ def cost_case(turns, cases):
     turns.until(lambda: "waits for machine by a-worker" in turns.said("burn"))
     time.sleep(1)
     turns.release("a-worker")
-    codes = [first.wait(WAIT), second.wait(WAIT)]
+    codes = [replay_probe.ended(first), replay_probe.ended(second)]
     costs = turns.costs()
     cost = costs[-1]
     cases.step("cost", codes == [124, 0] and f"nice {lowered()}" in turns.notes() and [line["command"] for line in costs] == ["sh", "burn.py"] and "a-secret" not in json.dumps(costs)
-               and set(cost) == {"at", "resource", "repository", "command", "waited", "ran", "cpu", "load", "stopped", "exit", "tree", "args"} and [line["exit"] for line in costs] == codes and cost["resource"] == "machine" and pathlib.Path(cost["repository"]).samefile(turns.there)
+               and set(cost) == {"at", "resource", "repository", "command", "waited", "ran", "own", "cpu", "load", "stopped", "exit", "tree", "args"} and [line["exit"] for line in costs] == codes and cost["resource"] == "machine" and pathlib.Path(cost["repository"]).samefile(turns.there)
                and cost["waited"] >= 1 and not any(line["stopped"] for line in costs) and 1 <= cost["cpu"] <= cost["ran"] + 1, f"{codes}; {turns.notes()}; {costs}")
     caller_case(turns, cases)
 
@@ -437,13 +434,13 @@ def merge_case(turns, cases):
     for pid in merges(third, end):
         with contextlib.suppress(ProcessLookupError):
             os.kill(pid, signal.SIGTERM)
-    impatient.wait(WAIT)
+    replay_probe.ended(impatient)
     cases.step("unpassed", behind, turns.said("impatient"))
     companion = sandbox.start([USE_LANDING, "merge", second, tip], turns.work / "beside.log", cwd=beside)
     turns.started.append(companion)
     turns.until(lambda: any(line.startswith(f"change {second}") for line in turns.queue()))
     turns.release("a-worker")
-    code = merge.wait(WAIT) or companion.wait(WAIT)
+    code = replay_probe.ended(merge) or replay_probe.ended(companion)
     cost = turns.costs()[-1]
     cases.step("waits", told and waited and code == 0 and turns.notes()[1:] == ["a-worker end", f"check nice {lowered()} in machine of [3630.0]"] and cost["command"] == "check-merge.py" and cost["waited"] >= 1
                and (turns.here / "part.txt").exists() and (turns.here / "beside.txt").exists(), f"{turns.said('merge')}; {turns.notes()}; {cost}")
@@ -579,7 +576,7 @@ def light_case(turns, cases):
     light("five")
     cases.step("fifth", filled and waits("five", "waits for one of"), f"{turns.notes()}; {said('five')}")
     turns.release("one", second)
-    beside = beside and begun("five") and pair.wait(WAIT) == 0
+    beside = beside and begun("five") and replay_probe.ended(pair) == 0
     turns.until(lambda: len(turns.costs()) >= 3)
     cost = next(line for line in turns.costs() if line.get("light"))
     cases.step("beside", beside and cost["resource"] == "machine" and cost["command"] == "sh", f"{turns.notes()}; {said('one')}; {turns.costs()}")
@@ -591,7 +588,7 @@ def light_case(turns, cases):
     turns.until(lambda: "three end" in turns.notes())
     held = held and waits(late, "waits for one of")  # a place is free, yet its session has one
     hold.unlink()
-    held = check.wait(WAIT) == 0 and held
+    held = replay_probe.ended(check) == 0 and held
     merged = turns.sandbox.git("rev-parse", "main^{tree}").strip()  # what the check ran on, which landed as it was
     cases.step("logged", [(line["changes"], line["tree"]) for line in turns.costs() if line["command"] == "check-merge.py"] == [([int(change)], merged)], turns.costs())
     cases.step("turn-ended", held and begun(late), f"{turns.notes()}; {said(late)}")
@@ -616,7 +613,7 @@ def light_case(turns, cases):
     turns.started.append(runner := turns.sandbox.start([sys.executable, "-c", "import turns\nwith turns.place('a runner'): print('in')"], turns.work / "runner.log", PYTHONPATH=ROOT / "lib"))
     cases.step("no-place-idle", turns.until(lambda: runner.poll() == 0) and "b-worker end" not in turns.notes(), (turns.work / "runner.log").read_text())
     turns.release("b-worker", *more)
-    cases.step("quiet", held and quiet.wait(WAIT) == 0 and begun("after"), f"{turns.notes()}; {said('after')}")
+    cases.step("quiet", held and replay_probe.ended(quiet) == 0 and begun("after"), f"{turns.notes()}; {said('after')}")
     wrong = [turns.sandbox.run([TAKE_TURN, *words, "--", "echo", "ran"]) for words in (("tablet", "--light"), ("machine", "--light", "--alone"))]
     inner = turns.sandbox.run([TAKE_TURN, "machine", "--light", "--", TAKE_TURN, "machine", "--", "echo", "ran"])
     other = turns.sandbox.run([TAKE_TURN, "machine", "--light", "--", TAKE_TURN, "tablet", "--", "echo", "ran"])
@@ -676,7 +673,7 @@ def sweep_case(turns, cases):
     cases.step("renewed", now > was, f"{was} then {now}")
     go("a-worker", "on")
     go("b-worker", "go", "on")
-    codes = first.wait(WAIT), second.wait(WAIT)
+    codes = replay_probe.ended(first), replay_probe.ended(second)
     notes = [note for note in turns.notes() if note[0] in "ab"]
     cases.step("one-each", waits and codes == (1, 1) and notes[:4] == ["a-worker start", "a-worker end"] * 2 and set(notes[4:]) == {"b-worker start", "b-worker end"}, f"{codes}; {notes}; {turns.said('b-worker')}")
     cases.step("head", f" at {asked} against " in turns.said("b-worker"), f"{asked}: {turns.said('b-worker')}")

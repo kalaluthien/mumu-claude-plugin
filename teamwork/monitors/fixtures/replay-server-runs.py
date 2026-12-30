@@ -11,7 +11,8 @@ Prints `ok` or `fail` per case, then `PASS` or `FAIL`.
 - servers-unnamed: no server and no hook does
 - nothing-else-named: nor does anything else
 - stuck-pipeline-stage: nor a stage or shell whose pipeline or child is busy
-- reused-pid-unnamed: nor a new process under the pid and CPU reading of one that ended, seen gone between them or not, until it is hung for the limit itself"""
+- reused-pid-unnamed: nor a new process under the pid and CPU reading of one that ended, seen gone between them or not, until it is hung for the limit itself
+- deep-tree-named: beside a chain of 2,000 processes, each the parent of the next, the chain and a hung command each get a `stuck` line"""
 import os
 import pathlib
 import re
@@ -123,14 +124,35 @@ def main(args):
     if cases.wanted("reused-pid-unnamed"):
         with replay_probe.scratch("reused-pid-") as work:
             cases.step("reused-pid-unnamed", *reused_pid(work))
+    if cases.wanted("deep-tree-named"):
+        with replay_probe.scratch("deep-tree-") as work:
+            cases.step("deep-tree-named", *deep_tree(work))
     return cases.finish()
 
 
-def reused_pid(work):
-    """(whether no young process was named under a pid whose hung process ended, and one was once it hung itself, what was seen), by a `ps` that adds a row of ours, since no script can choose a pid."""
-    row, pid = work / "row", 9999999
-    sandbox = replay_probe.Sandbox(work, [replay_probe.agent("x-manager", 1, "working"), replay_probe.agent("r-worker", 2, "working", agent_session={"value": "reused-pid"})])
+def with_rows(work, session_id):
+    """(a sandbox whose `ps` adds the rows of a file, that file), its worker's session being SESSION_ID, since no script can choose a pid."""
+    row = work / "row"
+    sandbox = replay_probe.Sandbox(work, [replay_probe.agent("x-manager", 1, "working"), replay_probe.agent("r-worker", 2, "working", agent_session={"value": session_id})])
     replay_probe.write_text(sandbox.bin, "ps", f"#!/bin/sh\n{shutil.which('ps')} \"$@\" || exit\ncase \"$*\" in *etime=*) cat '{row}' 2>/dev/null;; esac\ntrue\n").chmod(0o755)
+    return sandbox, row
+
+
+def deep_tree(work):
+    """(whether the first process of a chain and a command beside it were both named, what was seen)."""
+    sandbox, row = with_rows(work, "deep-tree")
+    first, beside = 9000001, 9999999
+    rows = [(first + at, first + at - 1 if at else 1, "chain.py") for at in range(2000)] + [(beside, 1, "hung.py")]
+    row.write_text("".join(f"{pid} {parent} {pid} 10:00 0:00.10 python3 {script} CLAUDE_CODE_SESSION_ID=deep-tree\n" for pid, parent, script in rows))
+    with sandbox.monitor("w1:p1", POLLS, work / "heartbeat.log", TEAMWORK_STUCK_SECONDS="2") as live:
+        named = live.until(lambda: all(f"stuck r-worker: pid {pid} (`python3 {script}`)" in live.text() for pid, script in ((first, "chain.py"), (beside, "hung.py"))), within=60)
+        return named, live.text()
+
+
+def reused_pid(work):
+    """(whether no young process was named under a pid whose hung process ended, and one was once it hung itself, what was seen)."""
+    sandbox, row = with_rows(work, "reused-pid")
+    pid = 9999999
 
     def runs(script, age):
         replay_probe.write_text(work, "next", f"{pid} 1 {pid} {age} 0:00.10 python3 {script} CLAUDE_CODE_SESSION_ID=reused-pid\n").rename(row)

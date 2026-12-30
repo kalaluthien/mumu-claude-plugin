@@ -19,6 +19,7 @@ import time
 
 import agent
 import model
+import own_time
 import policy
 import shell
 import store
@@ -30,6 +31,7 @@ ALONE, SHARED = "alone", "shared"
 CHECK_RUNNER = "CHECK_RUNNER"  # set by a repository's whole check for its runners, which hold one of its job slots each
 PLACE = "TEAMWORK_PLACE"  # set for what a run with a place starts, or it could wait for the place that run holds; and for all the whole check runs
 CALLER_VENV = "TEAMWORK_CALLER_VENV"  # the VIRTUAL_ENV `take-turn` was called with, which uv replaces with its own
+MARKS = 5  # seconds of the run between two marks of what a turn's command was held up
 GRACE = 30  # seconds past the limit in which a turn ends its own command; one that has not is frozen, and the next passes it
 STOPPED = 124  # the exit code of a command stopped at the limit, as `timeout` gives
 WHY_LINES, WHY_LETTERS = 5, 600  # how much of a failed check's output the log keeps
@@ -52,12 +54,14 @@ def write(handle, ticket):
 
 @contextlib.contextmanager
 def ticket(folder, fields, cut=None):
-    """Takes a ticket holding FIELDS in the line FOLDER and keeps the place inside; yields a function that starts the turn's time anew, writes the fields it is given and returns the ticket, and the ticket's path.
+    """Takes a ticket holding FIELDS in the line FOLDER and keeps the place inside; yields a function that starts the turn's time anew, writes the fields it is given and returns the ticket, and the ticket's path;
+    its `hold` writes the seconds that time was held up, which `outlasted` leaves out.
     With CUT, a child started with `close_fds=False` holds the place too, and keeps it past the inside when CUT says that its command was cut off."""
     def start(**changed):
-        held = {**json.loads(path.read_text()), "turn": time.time(), **changed}  # read anew, since another process may have marked it
+        held = {**json.loads(path.read_text()), "turn": time.time(), "clock": time.monotonic(), "held": 0, **changed}  # read anew, since another process may have marked it
         write(handle, held)
         return {**held, "path": path}
+    start.hold = lambda seconds: write(handle, {**json.loads(path.read_text()), "held": seconds})
     with store.alone(folder):  # so no ticket appears ahead of one that already looked, and no number is taken while its old ticket goes
         for old in list(folder.iterdir()):
             with old.open() as handle:
@@ -117,7 +121,17 @@ def name_of(ticket):
 
 
 def outlasted(ticket):
-    return bool(ticket["turn"]) and time.time() - ticket["turn"] > ticket["limit"]
+    """Whether the turn of TICKET had its limit of its own time, or its keeper is frozen, which then marks no more of what it was held up."""
+    # `clock` is the same for each process of the machine and stands still while it sleeps, unlike the time of `turn`, which a ticket of an older session has alone
+    ran = time.monotonic() - ticket["clock"] if ticket.get("clock") else time.time() - (ticket["turn"] or 0)
+    return bool(ticket["turn"]) and ran - ticket.get("held", 0) > ticket["limit"]
+
+
+def waits(pids, roots=None, places=None):
+    """Whether a process of PIDS waits now for a turn or a place that this account's sessions share, or in a line of the folders ROOTS and PLACES."""
+    roots = [root for root in (machine_folder(), store.data_folder(FOLDER)) if root] if roots is None else roots
+    lines = [*(folder for root in roots if root.is_dir() for folder in root.iterdir() if folder.is_dir()), places or places_folder()]
+    return any(one.get("pid") in pids and not one["turn"] for folder in lines for one in tickets(folder))
 
 
 def most():  # not at import, since a hook imports this file and must outlive a broken policy file
@@ -129,17 +143,29 @@ class Turn:
     """A turn at RESOURCE held by this process: `run` hands a command, given way to the person's own work, and its environment to a caller's function, which starts it with `close_fds=False`, and logs what it cost."""
 
     def __init__(self, resource, alone, limit, begin, asked):
-        self.resource, self.limit, self.begin, self.asked, self.begun, self.cut = resource, limit, begin, asked, None, False
+        self.resource, self.limit, self.begin, self.asked, self.begun, self.since, self.cut = resource, limit, begin, asked, None, None, False
+        self.clock = None  # its command's, which says at the end what time it had
+        self.lost_time, self.holds = 0.0, [begin.hold]  # what the command was held up, and who is told it, such as a merge's own ticket
         self.nice, self.about = policy.TURN_NICE, {}  # `about`: what else the log keeps of its commands, such as the changes a check is for
         self.environment = {**os.environ, HELD: f"{ALONE if alone else SHARED} {folder_of(resource)}"} | ({PLACE: "1", "MACHINE_HELD": "1"} if resource == policy.WHOLE_MACHINE else {})
 
     def lost(self):
         """Whether the next in line passed this turn, be it in a command or idle between two."""
-        return outlasted({"turn": self.begun, "limit": self.limit})
+        return outlasted({"turn": self.begun, "clock": self.since, "limit": self.limit, "held": self.lost_time})
 
     def mark(self):
         self.begin()
-        self.begun = time.time()
+        self.begun, self.since, self.lost_time = time.time(), time.monotonic(), 0.0
+
+    def looked(self, clock):
+        """Marks what CLOCK, the running command's, was held up, so the next in line passes no turn that only the machine kept from its end; whether the next passed this
+        one already, as it does while this process is frozen, whose command must then end."""
+        self.clock, passed = clock, self.lost()
+        if not passed and clock.held + clock.waited - self.lost_time >= MARKS:
+            self.lost_time = clock.held + clock.waited
+            for hold in self.holds:
+                hold(round(self.lost_time, 1))
+        return passed
 
     def run(self, command, started):
         if self.lost():
@@ -164,8 +190,9 @@ class Turn:
             code = e.code
             raise
         finally:
+            ran = time.time() - began
             log({"at": shell.stamp(), "resource": self.resource, "repository": repository(), "command": name_in(command), "waited": round(began - self.asked, 1),
-                 "ran": round(time.time() - began, 1), "cpu": round(cpu_seconds() - used, 1), "load": round(load, 1), "stopped": stopped, "exit": code, **({"gave": True} if gave else {}), **({"why": why} if why else {}), **about})
+                 "ran": round(ran, 1), "own": round(self.clock.own if self.clock else ran, 1), "cpu": round(cpu_seconds() - used, 1), "load": round(load, 1), "stopped": stopped, "exit": code, **({"gave": True} if gave else {}), **({"why": why} if why else {}), **about})
             self.asked = time.time()
             if not self.lost():
                 self.mark()  # so the next does not pass it between two commands
@@ -173,7 +200,6 @@ class Turn:
 
 def places_folder():
     """The line of the places, one for the account: a check gives its runners an empty home, and a judge its runs a Claude config of their own, yet all share the machine."""
-    # kept TEAMWORK_PLACES as a seam: a replay fills a line of its own
     return pathlib.Path(os.environ.get("TEAMWORK_PLACES") or pathlib.Path(pwd.getpwuid(os.getuid()).pw_dir, ".claude", "teamwork", "places"))
 
 
@@ -318,7 +344,7 @@ def logged(since):
 def hold(resource, by, command, limit, alone=False):
     """The `Turn` at RESOURCE of the session BY, held inside, once no turn asked before is under way there, nor one on the machine that bars it;
     the next passes it LIMIT seconds after its command began, as a frozen process's must be."""
-    fields = {"resource": resource, "by": by, "alone": alone, "limit": limit, "command": name_in(command)}
+    fields = {"resource": resource, "by": by, "alone": alone, "limit": limit, "command": name_in(command), "pid": os.getpid()}
     asked = time.time()
 
     def say(ahead):
@@ -332,6 +358,7 @@ def hold(resource, by, command, limit, alone=False):
         def start():
             begin()
             begin_machine()
+        start.hold = lambda seconds: (begin.hold(seconds), begin_machine.hold(seconds))
         turn = Turn(resource, alone, limit, start, asked)
         yield turn
 
@@ -340,7 +367,7 @@ def hold(resource, by, command, limit, alone=False):
 def beside(resource, by, command, limit):
     """The `Turn` of a light COMMAND of the session BY, held inside: a place at the whole machine in place of its line, so that a turn there bars it only when that one asked to be alone.
     It asks for its place once none does, or those that wait would hold the places that a run in the lone turn needs."""
-    fields = {"resource": resource, "by": by, "alone": False, "limit": limit, "command": name_in(command)}
+    fields = {"resource": resource, "by": by, "alone": False, "limit": limit, "command": name_in(command), "pid": os.getpid()}
     asked, turn = time.time(), None
 
     def cut():
@@ -367,7 +394,7 @@ def run(resource, command, alone, light=False):
             return start(["nice", "-n", "0", *command], callers(os.environ))  # lowered already, and `nice` gives its codes here too
     try:
         with beside(resource, agent.writer().name, command, most() + GRACE) if light else hold(resource, agent.writer().name, command, most() + GRACE, alone) as turn:
-            return turn.run(command, lambda argv, environment: start(argv, callers(environment), most()))
+            return turn.run(command, lambda argv, environment: start(argv, callers(environment), most(), turn.looked))
     except shell.NoAnswer as e:
         print(e, file=sys.stderr, flush=True)
         return STOPPED
@@ -387,12 +414,13 @@ def callers(environment):
     return kept
 
 
-def start(command, environment, limit=None):
-    """COMMAND's exit code, 128 and the signal's number when one ended it, a NoAnswer past LIMIT seconds."""
+def start(command, environment, limit=float("inf"), looked=lambda clock: None):
+    """COMMAND's exit code, 128 and the signal's number when one ended it, a NoAnswer once it had LIMIT seconds of its own; LOOKED is told its clock."""
     with subprocess.Popen(command, env=environment, close_fds=False) as process:  # it keeps the turn's place by the inherited lock
         try:
-            code = process.wait(limit)
-        except subprocess.TimeoutExpired as e:
+            own_time.finish(process, limit, waiting=waits, looked=looked)
+            code = process.returncode
+        except own_time.Spent as e:
             shell.stop_all(process)
-            raise shell.NoAnswer(f"the turn's limit of {limit:g} seconds passed, so its command was stopped") from e
+            raise shell.NoAnswer(f"the turn's limit of {limit:g} seconds passed, so its command was stopped: {e.clock.told()}") from e
     return code if code >= 0 else 128 - code

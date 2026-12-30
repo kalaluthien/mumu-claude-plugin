@@ -18,6 +18,8 @@ import tempfile
 import time
 import uuid
 
+import own_time
+
 PLUGIN = pathlib.Path(__file__).resolve().parents[1]
 FAKE_HERDR = PLUGIN / "skills" / "kick-off" / "fixtures" / "fake-herdr"
 ROUTER = PLUGIN / "hooks" / "route-event.py"
@@ -31,6 +33,7 @@ GIT_CONFIG = "[user]\n\tname = probe\n\temail = probe@example.com\n[init]\n\tdef
 # a session's own variables, which would let a script under test reach the live herdr or hc, the session's transcript or another repository
 SESSION_PREFIXES = ("HERDR_", "HC_", "CLAUDE", "TEAMWORK_", "GH_", "GIT_")
 PLACE = "TEAMWORK_PLACE"  # as `turns` sets it, which a plugin copy with no policy file could not import
+CASES = "CHECK_CASES"  # how many cases a runner may run at once, set by a repository's whole check for the copies of a runner it starts together
 KEPT = ("GIT_ALLOW_PROTOCOL", PLACE)  # set by a caller that bars the network, and by a run that holds a place for all it starts
 DETAIL = 1500
 _refusal_logs, _refused = [], []
@@ -147,9 +150,45 @@ that skips CLAUDE_CONFIG_DIR finds nothing, no system or global git config but a
             "GIT_CONFIG_GLOBAL": str(work / "gitconfig"), "PYTHONDONTWRITEBYTECODE": "1"}
 
 
-def sh(*argv, cwd, environment, check=True, timeout=120):
+def line_waits(environment, folder):
+    """Whether a process of the ids it is given waits in a line for a turn or a place, as a run in FOLDER with ENVIRONMENT finds the lines."""
+    @functools.lru_cache
+    def lines():
+        common = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=folder, env=environment, capture_output=True, text=True).stdout.strip()
+        homes = [environment.get("CLAUDE_CONFIG_DIR") or pathlib.Path(environment.get("HOME") or pathlib.Path.home(), ".claude"), *([common] if common else [])]
+        return [pathlib.Path(home, "teamwork", "turns") for home in homes], environment.get("TEAMWORK_PLACES") and pathlib.Path(environment["TEAMWORK_PLACES"])
+
+    def waits(pids):
+        import turns  # not above, since a plugin copy with no policy file could not import it
+        return turns.waits(pids, *lines())
+    return waits
+
+
+def until(done, within=120, process=None):
+    """What DONE last answered: once that is true, or once PROCESS, else this replay, with all it started had WITHIN seconds of its own time, so that what never comes fails a case instead of holding it."""
+    clock = own_time.Clock(process or os.getpid())
+    while not (found := done()) and clock.own < within:
+        time.sleep(0.05)
+        clock.look()
+    return found
+
+
+def ended(process, within=120):
+    """The exit code of PROCESS once it ends; a `Spent` when it had WITHIN seconds of its own time and goes on."""
+    own_time.finish(process, within)
+    return process.returncode
+
+
+def sh(*argv, cwd, environment, check=True, timeout=120, input=None):
     """The finished command ARGV; a nonzero exit raises RuntimeError with its output unless CHECK is false."""
-    done = subprocess.run([str(word) for word in argv], cwd=cwd, env=environment, capture_output=True, text=True, timeout=timeout)
+    argv = [str(word) for word in argv]
+    with subprocess.Popen(argv, cwd=cwd, env=environment, stdin=subprocess.PIPE if input else None, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as process:
+        try:
+            out, err = own_time.finish(process, timeout, input, line_waits(environment, cwd))
+        except BaseException:
+            process.kill()
+            raise
+    done = subprocess.CompletedProcess(argv, process.returncode, out, err)
     if check and done.returncode:
         raise RuntimeError(f"{' '.join(map(str, argv))}: {done.stdout}{done.stderr}")
     return done
@@ -301,17 +340,18 @@ class Sandbox:
         return self.session(manager, said), ["--by", "owner", "--owner-said", write_text(self.work, "owner-said.txt", said + "\n")]
 
     def run(self, argv, pane=None, claude=None, cwd=None, input=None, timeout=120, **variables):
-        """ARGV finished as `command` runs it; a run past TIMEOUT seconds is ended with all it started and has returncode None."""
+        """ARGV finished as `command` runs it; a run that had TIMEOUT seconds of its own time is ended with all it started, has returncode None and says its time at the end of its stderr. `had` keeps the own time of the last."""
         environment = {**self.environment, **({"HERDR_PANE_ID": pane} if pane else {}), **{key: str(value) for key, value in variables.items()}}
         argv = self.command(argv, pane, claude)
         process = Group(argv, cwd=cwd or self.repository, env=environment, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.had = 0.0
         try:
-            out, err = process.communicate(input, timeout=timeout)
+            out, err = own_time.finish(process, timeout, input, line_waits(environment, cwd or self.repository), lambda clock: setattr(self, "had", clock.own))
             return subprocess.CompletedProcess(argv, process.returncode, out, err)
-        except subprocess.TimeoutExpired:
+        except own_time.Spent as e:
             process.kill()
             out, err = process.communicate()
-            return subprocess.CompletedProcess(argv, None, out, err)
+            return subprocess.CompletedProcess(argv, None, out, f"{err}ended past {timeout:g} s: {e.clock.told()}\n")
 
     def python(self, script, *argv, **options):
         return self.run([sys.executable, script, *argv], **options)
@@ -414,10 +454,8 @@ class Monitor:
         return self.calls.read_text().count('["agent", "list"]') if self.calls.exists() else 0
 
     def until(self, done, within=120):
-        """Whether DONE came true before the monitor ended or WITHIN seconds passed, so a line that never comes fails a case instead of holding it."""
-        end = time.monotonic() + within
-        while not done() and self.process.poll() is None and time.monotonic() < end:
-            time.sleep(0.05)
+        """Whether DONE came true before the monitor ended or had WITHIN seconds of its own time, so a line that never comes fails a case instead of holding it."""
+        until(lambda: done() or self.process.poll() is not None, within, self.process.pid)
         return done()
 
     def polls(self, count):
@@ -426,19 +464,23 @@ class Monitor:
         return self.until(lambda: self.lists() >= began + 2 * count + 2)
 
     def end(self, timeout=60):
-        """The monitor's exit code once it ends, None when it runs past TIMEOUT seconds and is ended."""
+        """The monitor's exit code once it ends, None when it has TIMEOUT seconds of its own time and goes on."""
         try:
-            return self.process.wait(timeout=timeout)
-        except subprocess.TimeoutExpired:
+            return ended(self.process, timeout)
+        except own_time.Spent:
             return None
 
 
 def run_every(script, flag, names):
-    """Run SCRIPT once per name of NAMES as `SCRIPT FLAG <name>`, all at once, since the longest case alone then sets the wall time; print each failing run's last lines and `FAIL <name>`, then the verdict; 0 when all pass, else 1."""
-    names = list(names)
+    """Run SCRIPT once per name of NAMES as `SCRIPT FLAG <name>`, all at once, since the longest case alone then sets the wall time, or as many as CASES says; print each failing run's last lines and `FAIL <name>`,
+    then the verdict; 0 when all pass, else 1. A SCRIPT that such a run started ends here, since it would start itself without end."""
+    names, own = list(names), str(pathlib.Path(script).resolve())
+    above, _, case = os.environ.get("TEAMWORK_CASE", "").partition("\n")
+    if above == own:
+        sys.exit(f"{own}: it was started for `{case}` alone, yet asks for its cases again, so it lost its arguments, as by a change of `sys.argv`")
     failed = []
-    for name, done in zip(names, concurrent.futures.ThreadPoolExecutor(max(len(names), 1)).map(
-            lambda name: subprocess.run([sys.executable, str(script), flag, name], capture_output=True, text=True), names)):
+    for name, done in zip(names, concurrent.futures.ThreadPoolExecutor(int(os.environ.get(CASES) or max(len(names), 1))).map(
+            lambda name: subprocess.run([sys.executable, str(script), flag, name], capture_output=True, text=True, env={**os.environ, "TEAMWORK_CASE": f"{own}\n{flag} {name}"}), names)):
         if done.returncode:
             failed.append(name)
             said = (done.stdout + done.stderr).strip().splitlines()[-20:]

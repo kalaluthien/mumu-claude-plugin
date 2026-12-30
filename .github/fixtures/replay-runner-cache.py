@@ -18,6 +18,7 @@ or `fail <case>: <detail>` per case, then `PASS` or `FAIL`, and exit 1 on any fa
 - `locked-git-dir-runs`: a git dir the run cannot write still runs every runner and prints a summary with 0 failures;
 - `failure-runs`: a failing runner runs on every call, and its `fixture` line is printed each time;
 - `only-named-runs`: `--only <runner>...` runs those runners afresh and nothing else, names one that fails, also one that fails only beside a copy of itself and while a script fails to list its steps, keeps no pass and leaves out a runner the root lacks;
+- `only-bounded`: its copies are told how many cases to run at once, all together between one and four a core, and a runner alone is told none;
 - `left-behind-passes`: a check whose runner leaves a process that still writes in the check's temporary folder ends with its summary and exit 0, and with exit 1 once that runner fails;
 - `case-lines-shown`: the check prints the `fail <case>` line of a runner that failed a case and the error line of one that crashed after a case line;
 - `skip-noted`: the `skip` line of a runner that passed is a `note` line of the check, which it does not fail, also when the pass is replayed, and none once the runner skips nothing, replayed or not.
@@ -185,6 +186,12 @@ def main(args):
     ran = (shown / "sound.log").read_text().split()
     step("only-named-runs", [one.returncode for one in done] == [1, 0, 0, 1] and [line for line in done[0].stdout.splitlines() if not line.startswith(" ")] == [
         f"fixture {names[0]}: exit 1, two at once", f"fixture {names[2]}: exit 1, ok first", "4 runners, 2 failed"] and f"fixture {steps}: exit 1" in done[3].stdout and len(ran) >= 6 and len(ran) % 3 == 0, ([one.stdout for one in done], ran))
+    (shown / "p" / "fixtures" / "replay-told.py").write_text(f"import os\nopen({str(shown / 'told.log')!r}, 'a').write(os.environ.get('CHECK_CASES', 'none') + ' ')\n")
+    subprocess.run(["git", "add", "."], cwd=shown, check=True)
+    bare = {key: value for key, value in os.environ.items() if key != "CHECK_CASES"}
+    said = subprocess.run([sys.executable, str(CHECK), "--only", "p/fixtures/replay-told.py", str(shown)], env=bare, capture_output=True, text=True)
+    alone, *told = (shown / "told.log").read_text().split()
+    step("only-bounded", said.returncode == 0 and alone == "none" and "none" not in told and os.cpu_count() <= sum(map(int, told)) <= 4 * os.cpu_count(), (alone, told, said))
     left = pathlib.Path(tempfile.mkdtemp(prefix="runner-left-"))
     (left / "p" / "fixtures").mkdir(parents=True)
     leaver = left / "p" / "fixtures" / "replay-leaver.py"
@@ -213,4 +220,5 @@ def main(args):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="runner-cache-", ignore_cleanup_errors=True) as scratch:
         os.environ["TMPDIR"] = tempfile.tempdir = scratch  # so all this run and its checks make goes with it
+        os.environ["CLAUDE_CONFIG_DIR"] = os.path.join(scratch, "config")  # job slots of its own, or each check here would wait behind the machine's
         sys.exit(main(sys.argv[1:]))

@@ -14,7 +14,7 @@ usage: run-criteria.py since <sha> <task | body-file>
 usage: run-criteria.py sample <n>=<sample-file>... <body-file>
 
 A task is its number, `#n` or url, read from the board of the checkout `--repository <folder>` names, else of the current one; a body file is read from that folder.
-Each check runs in that checkout's root, or in a copy of it, and is killed with its process group past {CHECK_SECONDS} s, which is a `fail`; in a copy `CARGO_TARGET_DIR` is unset, so each builds in its own `target/`. A stopped call kills its checks and removes its temporary folders.
+Each check runs in that checkout's root, or in a copy of it, and is killed with its process group past {CHECK_SECONDS} s of its own time, which is a `fail`; in a copy `CARGO_TARGET_DIR` is unset, so each builds in its own `target/`. A stopped call kills its checks and removes its temporary folders.
 `lint` prints `<position>: <defects>` per criterion or line of the body's form task-grammar.md refuses, each defect's fix once, and a `write: <defect>` line for each that `use-board.py file` would refuse in the body or `--title`, or `edit` in `--reason`; exit 1 on any but `no covers` and `no failure path`, which warn.
 `run` prints `REPORTED: criteria at <sha>` and a row per criterion: `pass` or `fail` for a `[check]` in the scenario form (exit 0, last line `PASS`, no line `FAIL` or opening `fail `), `judged` for a `[score]`, `unclear` for one in no scenario form or printing a line that opens `UNCLEAR:`. `run` also calls `unclear`, and never starts, a check saying `slot: <command in a code span>` whose command, a test that the caller holds a scarce resource, exits non-zero.
 `run` then prints `BLOCKED due: <name>` for a criterion that failed {SAME_FAILS} times with the same output, the task's earlier tables counted, and how many criteria were `added or reworded` or `dropped since the first table`; exit 1 on any `fail`. `run` keys a criterion's kind, name and details by its `sha-256`.
@@ -48,6 +48,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "lib"))
 import agent  # noqa: E402
 import board  # noqa: E402
 import model  # noqa: E402
+import own_time  # noqa: E402
 import policy  # noqa: E402
 import progress  # noqa: E402
 import rules  # noqa: E402
@@ -106,7 +107,7 @@ def sample_of(text):
 
 
 def run(command, cwd):
-    """(exit status, or None past policy.CHECK_SECONDS, stdout and stderr as one text) of COMMAND in bash. It takes a place on the machine first, so its time starts after the wait."""
+    """(exit status, or None once it had policy.CHECK_SECONDS of its own time, stdout and stderr as one text) of COMMAND in bash. It takes a place on the machine first, so its time starts after the wait."""
     with turns.place("run-criteria.py", ending.is_set) as environment:
         return run_placed(command, cwd, {**os.environ, **environment})
 
@@ -118,10 +119,10 @@ def run_placed(command, cwd, environment):
     if ending.is_set():  # a job thread started it as the signal came
         os.killpg(process.pid, signal.SIGKILL)
     try:
-        out, _ = process.communicate(timeout=policy.CHECK_SECONDS)
+        out, _ = own_time.finish(process, policy.CHECK_SECONDS, waiting=turns.waits)
         status = process.returncode
-    except subprocess.TimeoutExpired:
-        out, status = f"timed out after {policy.CHECK_SECONDS} s; make the check faster", None
+    except own_time.Spent as e:
+        out, status = f"timed out after {policy.CHECK_SECONDS} s of its own time; make the check faster: {e.clock.told()}", None
     with contextlib.suppress(ProcessLookupError, PermissionError):  # macOS answers a group whose last process just ended with the second
         os.killpg(process.pid, signal.SIGKILL)
     process.wait()  # never the output after a timeout, which a process that left the group may hold open

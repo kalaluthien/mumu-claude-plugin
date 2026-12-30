@@ -13,7 +13,6 @@ import re
 import shlex
 import sys
 import threading
-import time
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "lib"))
 import replay_probe  # noqa: E402
@@ -330,10 +329,8 @@ def draft_close(box):
     def self_kept():
         screen(BOX.format(draft="my own words"))
         run(box, argv, "w9:p1", seconds=60, **box.session("draft-manager"))
-        log, until = pathlib.Path(box.repository) / ".git" / "teamwork" / "close-session" / "closed.log", time.monotonic() + 120
-        while time.monotonic() < until and not (log.exists() and "'my own words'" in log.read_text()):
-            time.sleep(0.2)
-        return log.exists() and "'my own words'" in log.read_text() and bool(listed(box, "draft-manager")), "self close logged no refusal"
+        log = pathlib.Path(box.repository) / ".git" / "teamwork" / "close-session" / "closed.log"
+        return replay_probe.until(lambda: log.exists() and "'my own words'" in log.read_text()) and bool(listed(box, "draft-manager")), "self close logged no refusal"
 
     menu = lambda title: "─" * 40 + f"\n  {title}\n  ❯ 1. first\n  enter to confirm · esc to cancel"
     scrolled = BOX.format(draft="").replace("─ teamwork-manager ─", "─ ↑ 50 more ─")
@@ -366,10 +363,9 @@ def close_unread_board(box):
     refused, own = close(names[0]), close(names[0], pane="w1:p2")
     kept = bool(listed(box, names[0]))
     forced, outside = close(names[0], "--force"), close(names[1], cwd=box.work)
-    left, end = close(names[2], "--force", pane="w1:p4", TEAMWORK_CLOSE_SESSION_TIMEOUT=120), time.monotonic() + 120
+    left = close(names[2], "--force", pane="w1:p4", TEAMWORK_CLOSE_SESSION_TIMEOUT=120)
     log = store.parent / "close-session" / "closed.log"
-    while f"use-landing.py remove {names[2]}" not in (log.read_text() if log.exists() else "") and time.monotonic() < end:  # its close runs on after the call, up to these last words
-        time.sleep(0.2)
+    replay_probe.until(lambda: log.exists() and f"use-landing.py remove {names[2]}" in log.read_text())  # its close runs on after the call, up to these last words
     ok = all(code == 0 for code, _ in set_up) and kept and left[0] == 0 and not listed(box, names[2]) and all(code == 1 and "is damaged" in out and "nothing closed" in out for code, out in (*damaged, refused, own)) and tree.exists() \
         and forced[0] == 0 and not listed(box, names[0]) and outside[0] == 0 and not listed(box, names[1])
     return ok, "\n".join(f"{code} {out}" for code, out in (*set_up, *damaged, refused, own, forced, outside, left)) + f"\nkept: {kept}"

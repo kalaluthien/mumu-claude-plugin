@@ -113,8 +113,7 @@ def lines_of(live, kind="changed "):
 
 def settled(live, done=None, kind="changed "):
     """The lines of KIND of each heartbeat once DONE, when given, holds for them or WAIT seconds passed, and five polls more, in which a stray line would show."""
-    end = time.monotonic() + WAIT
-    next(iter(live.values())).until(lambda: done is None or done(lines_of(live, kind)) or time.monotonic() > end)
+    next(iter(live.values())).until(lambda: done is None or done(lines_of(live, kind)), WAIT)
     for monitor in live.values():
         monitor.polls(5)
     return lines_of(live, kind)
@@ -293,8 +292,7 @@ class Uneven:
 def uneven_lines(live, count=0):
     """The lines about uneven work once COUNT of them are there or WAIT seconds passed, and three polls more."""
     found = lambda: [line for line in live.text().splitlines() if " hours and shows no start on " in line]
-    end = time.monotonic() + WAIT
-    live.until(lambda: live.lists() >= 4 and (len(found()) >= count or time.monotonic() > end))
+    live.until(lambda: live.lists() >= 4 and len(found()) >= count, WAIT)
     live.polls(3)
     return found()
 
@@ -667,8 +665,7 @@ def reexec_case(team, cases):
     team.use("w-manager", "depend", team.file("Use the second part"), "--depends", team.second)  # its `order` line comes once, by the memory alone
     with team.sandbox.monitor(team.panes["w-manager"], POLLS, team.work / "reexec.log", script=script, CLAUDE_CODE_SESSION_ID=f"{team.work.name}-w-manager") as monitor:
         def until(word):
-            end = time.monotonic() + WAIT
-            monitor.until(lambda: word in monitor.text() or time.monotonic() > end)
+            monitor.until(lambda: word in monitor.text(), WAIT)
             monitor.polls(5)
             return [line for line in monitor.text().splitlines() if word in line]
         ordered = until(f"order #{team.second}: ")

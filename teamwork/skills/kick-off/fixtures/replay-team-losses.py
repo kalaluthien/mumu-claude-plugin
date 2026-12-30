@@ -148,8 +148,7 @@ class Team:
 def upkeep(live, count=0, polls=15):
     """The `upkeep` lines of the heartbeat LIVE once COUNT of them are there or WAIT seconds passed, and POLLS polls more, which hold three looks."""
     found = lambda: [line for line in live.text().splitlines() if line.startswith("upkeep ")]
-    end = time.monotonic() + WAIT
-    live.until(lambda: len(found()) >= count or time.monotonic() > end)
+    live.until(lambda: len(found()) >= count, WAIT)
     live.polls(polls)
     return found()
 
@@ -277,25 +276,20 @@ def place_case(work, cases):
         return subprocess.Popen([sys.executable, "-c", HOLDS, name], cwd=team.sandbox.repository, env=environment, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                 stderr=(work / f"{name}.err").open("w"), text=True)
 
-    def until(done):
-        end = time.monotonic() + WAIT
-        while not done() and time.monotonic() < end:
-            time.sleep(0.1)
-        return done()
     full = [holder(f"holder{at}.py") for at in range(policy.RUNNER_PLACES)]
     for one in full:
         one.stdout.readline()
     asked, waiter = time.monotonic(), holder("waiter.py")
-    waited = until(lambda: "waits for one of" in (work / "waiter.py.err").read_text())
+    waited = replay_probe.until(lambda: "waits for one of" in (work / "waiter.py.err").read_text())
     time.sleep(2.5)  # the wait this case holds the place back for, and below the two seconds it holds the run in it, so that neither passes for the other;
     # each has a bound no load breaks from below, and one from above by this process's own clock, a second wide where a pipe's lag may shorten it
-    full[0].communicate("\n", timeout=WAIT)
+    replay_probe.own_time.finish(full[0], WAIT, "\n")
     entered, inside_at = waiter.stdout.readline(), time.monotonic()
     time.sleep(2)
-    waiter.communicate("\n", timeout=WAIT)
+    replay_probe.own_time.finish(waiter, WAIT, "\n")
     left = time.monotonic()
     for one in full[1:]:
-        one.communicate("\n", timeout=WAIT)
+        replay_probe.own_time.finish(one, WAIT, "\n")
     log = team.sandbox.config / "teamwork" / "turns" / ".log.jsonl"
     rows = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
     own = [row for row in rows if row["command"] == "waiter.py"]
@@ -307,9 +301,9 @@ def place_case(work, cases):
                              environment={**environment, "HERDR_PANE_ID": team.panes["line-worker"]}, check=False)
     light = replay_probe.sh(sys.executable, USE_LANDING, "turn", "machine", "--light", "--", sys.executable, replay_probe.write_text(work, "light.py", ""), cwd=team.sandbox.repository,
                             environment={**environment, "HERDR_PANE_ID": team.panes["line-worker"]}, check=False)
-    checked = subprocess.run([sys.executable, "-c", HOLDS, "checked.py"], cwd=team.sandbox.repository, env={**environment, "CHECK_RUNNER": "1"}, input="\n", capture_output=True, text=True, timeout=WAIT)
-    barred = subprocess.run([sys.executable, "-c", HOLDS, "barred.py"], cwd=team.sandbox.repository, input="\n", capture_output=True, text=True, timeout=WAIT,
-                            env={**environment, "CLAUDE_CONFIG_DIR": replay_probe.write_text(work, "no-folder", "")})  # a file where the log's folder would be made
+    checked = replay_probe.sh(sys.executable, "-c", HOLDS, "checked.py", cwd=team.sandbox.repository, environment={**environment, "CHECK_RUNNER": "1"}, input="\n", timeout=WAIT, check=False)
+    barred = replay_probe.sh(sys.executable, "-c", HOLDS, "barred.py", cwd=team.sandbox.repository, input="\n", timeout=WAIT,
+                            environment={**environment, "CLAUDE_CONFIG_DIR": replay_probe.write_text(work, "no-folder", "")}, check=False)  # a file where the log's folder would be made
     cases.step("place-barred", barred.returncode == 0 and barred.stdout == "in\n", (barred.returncode, barred.stderr[-300:]))
     rows = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
     cases.step("place-silent", light.returncode == 0 and checked.returncode == 0 and [row.get("light") for row in rows if row["command"] == "light.py"] == [True]
@@ -368,11 +362,9 @@ def limit_case(work, cases):
     flag = work / "begun"
     waits = replay_probe.write_text(work, "waits.py", "import pathlib, sys, time\nflag = pathlib.Path(sys.argv[1])\nif not flag.exists():\n    flag.write_text('')\n    time.sleep(60)\n")
     cut = subprocess.Popen([sys.executable, USE_LANDING, "turn", "probe", "--", sys.executable, waits, flag], cwd=repository, env=environment)
-    until = time.time() + 60
-    while not flag.exists() and time.time() < until:
-        time.sleep(0.1)
+    replay_probe.until(flag.exists)
     cut.terminate()  # as a caller's own limit ends it
-    ends = [cut.wait(30), run(waits, flag)]
+    ends = [replay_probe.ended(cut, 30), run(waits, flag)]
     cases.step("limit-signal", ends == [143, 0] and [row.get("exit") for row in read()[-2:]] == ends and [cause for _day, cause, _seconds, _command in rules.lost(read()[-2:], str(repository))] == ["limit"], (ends, read()[-2:]))
     # the same lines with minutes for their seconds, and more made of them: a second failure of the fault, which waited; a second repeat of the limit's; a run its turn stopped; one that
     # left as `timeout` does; a fault of the day before; one that gave way; one of another repository; and a failure and a pass from before the log kept a tree

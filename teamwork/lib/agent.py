@@ -321,7 +321,12 @@ def runs(session_ids):
             group_of[int(fields[0])] = int(fields[2])
     for pid, (parent, *_) in processes.items():
         children.setdefault(parent, []).append(pid)
-    tree = lambda pid: [pid] + [member for child in children.get(pid, []) for member in tree(child)]
+
+    def tree(pid):
+        found = [pid]
+        for member in found:  # by no recursion, which a runaway chain of processes would end
+            found += children.get(member, [])
+        return found
     owner = {pid: next((sid for sid in session_ids if sid and f" CLAUDE_CODE_SESSION_ID={sid}" in command), None) for pid, (*_, command) in processes.items()}
     for pid, (parent, *_) in processes.items():  # a system shell shows no environment, so it takes its child's session, or a pipeline's stages would each be a run
         if parent in processes and SYSTEM_SHELL.match(processes[parent][3]):
