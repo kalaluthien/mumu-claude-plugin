@@ -879,14 +879,20 @@ def first(fork, base, commit):
 
 
 def due(base, entry, commit):
-    """Whether CHECK_HOOK runs before COMMIT lands on BASE: as it answers itself when BASE moved since a judge first read ENTRY's change, also when the head took the move in."""
+    """Whether CHECK_HOOK runs before COMMIT lands on BASE: as it answers itself for what BASE took since a judge first read ENTRY's change, nothing or more, but not when a whole check passed on this very tree."""
     forks = entry["verdicts"][0].get("forks") or []
-    if forks == [base] or not hook(commit):
+    if not hook(commit) or checked_tree(commit):
         return False
     if len(forks) != 1 or first(forks[0], base, commit):
         return True
     keep_checked(entry["base"], base, first=True)
     return False
+
+
+def checked_tree(commit):
+    """Whether the turns log holds a whole run of CHECK_HOOK that passed within a day on the tree of COMMIT. A check started by hand is not known from another command there, so it does not count."""
+    tree = git("rev-parse", f"{commit}^{{tree}}").stdout.strip()
+    return any(row.get("whole") and row["tree"] == tree and row["exit"] == 0 for row in turns.logged(time.time() - 86400))
 
 
 def hook(commit):
@@ -905,7 +911,7 @@ def run_hook(number, base, commit, machine, *runners, started=None, all_failed=F
             raise LookupError(f"{whose}: no worktree of the merged tree for {CHECK_HOOK}, so {left}: {added.stderr.strip()}")
         # the log tells two runs on the same code by the tree's own sha, since a merge played again is another commit, and by the runners chosen, but for all that failed, which
         # passing alone show the whole check's failure as the hour's
-        machine.about = {**machine.about, "tree": git("rev-parse", f"{commit}^{{tree}}").stdout.strip(), "args": turns.hashed(CHECK_HOOK, *(() if all_failed else runners))}
+        machine.about = {**machine.about, "tree": git("rev-parse", f"{commit}^{{tree}}").stdout.strip(), "args": turns.hashed(CHECK_HOOK, *(() if all_failed else runners)), "whole": not runners}
         try:
             return machine.run([sys.executable, CHECK_HOOK, base, commit, *runners], lambda argv, environment: (started or shell.run)(
                 argv, CHECK_SECONDS, whole=True, looked=machine.looked, cwd=tree, env=environment, close_fds=False, capture_output=True, text=True, errors="replace"))
@@ -927,7 +933,7 @@ def check(number, base, commit, machine):
     done = run_hook(number, base, commit, machine)
     if done.returncode:
         said = "\n".join((done.stdout + done.stderr).strip().splitlines()[-10:])
-        failed = CheckFailed(f"change {number}: the base moved since a judge first read it, and the merged tree fails {CHECK_HOOK} (exit {done.returncode}), so nothing was merged:\n{said}")
+        failed = CheckFailed(f"change {number}: the merged tree fails {CHECK_HOOK} (exit {done.returncode}), so nothing was merged:\n{said}")
         failed.runners, failed.loose = failures(done.stdout)
         raise failed
 
@@ -958,7 +964,7 @@ def unchecked():
     found = []
     for name, commit in checked().items():
         at = tip(f"refs/heads/{name}")
-        if at and at != commit and hook(at):
+        if at and at != commit and hook(at) and not checked_tree(at):
             bodies = git("log", "--reverse", "-z", "--format=%B", f"{commit}..{at}", errors="replace").stdout.split("\0")
             lines = [body.strip().split("\n")[-1].split() for body in bodies if body.strip()]
             found.append((name, commit, at, [words[1] for words in lines if words[:1] == [MERGE_LINE] and len(words) == 4]))

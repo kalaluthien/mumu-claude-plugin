@@ -52,6 +52,8 @@ usage: replay-landing-queue.py [--case <name>]...   (no argument: every one in t
 - held-up: a merge whose check is suspended past the limit is not told as passed, and it and the next one land in the order they asked
 - merged-base: a head that merged the moved base in, with an approval for the merge, still has the whole check run on it, and a failing check refuses it
 - crash-line: a case that crashes gets a `fail <case>` line with its error, which a refused merge then prints, and one that says its own `fail` line keeps that alone
+- unchecked-tree: on a base that did not move a merge runs the check too, and one it fails lands nothing; one that passed and whose push was refused lands later with no second check, but not on a pass of another tree, of some
+  runners alone or of an earlier day, nor on a failed one; one the repository's file lets go first lands with none and names `check` in one line, till a tree with it passes
 - repository-decides: on a moved base a merge lands with no check and no turn at the machine once the repository's file answers `behind`, and names `check` to its worker; `first` and a file that
   knows no such question have it checked, as does a `behind` with a failing exit, and a repository that never answered `behind` is told of no check behind;
   one with no such file lands with none, and one that drops it is told of no check behind either
@@ -442,6 +444,40 @@ def merged_base(team, cases):
                f"{refused} | {passed} {team.landed()} {team.checks()}")
 
 
+def unchecked_tree(team, cases):
+    bad, fine = team.ready({"sick.txt": "sick\n"}), team.ready({"b.txt": "b\n"})
+    refused = team.merged(bad)
+    cases.step("a failing check on an unmoved base refuses", refused[1] == 1 and "fixture sick.py" in refused[0] and "the merged tree fails" in refused[0] and "the base moved" not in refused[0] and team.landed() == [], (refused, team.landed()))
+    log, hook = team.sandbox.config / "teamwork" / "turns" / ".log.jsonl", team.origin / "hooks" / "pre-receive"
+    hook.parent.mkdir(exist_ok=True)
+
+    def unpushed(number):
+        """The exit of the merge of NUMBER when `origin` refuses its push, and how many checks began by then."""
+        replay_probe.write_text(hook.parent, hook.name, '#!/bin/sh\nrm "$0"\nexit 1\n').chmod(0o755)
+        return team.merged(number)[1], team.checks()[0]
+    before = team.checks()[0]
+    said = [unpushed(fine)]
+    *rest, whole = [json.loads(line) for line in log.read_text().splitlines()]
+    older = {key: value for key, value in whole.items() if key != "whole"}  # a row from before the log told of it
+    for spoiled in ({**whole, "whole": False}, {**whole, "tree": "0" * 40}, {**whole, "exit": 1}, {**whole, "exit": None, "stopped": True}, {**whole, "at": "2020-01-01T00:00:00Z"}, older):  # each stands for the pass in turn
+        log.write_text("".join(json.dumps(line) + "\n" for line in [*rest, spoiled]))
+        said.append(unpushed(fine))
+    cases.step("only a whole pass of today on this tree counts", whole.get("whole") is True and said == [(1, before + n) for n in range(1, 8)], (whole, said))
+    with log.open("a") as lines:  # another turn since
+        lines.write(json.dumps({**whole, "tree": "0" * 40}) + "\n")
+    landed = team.merged(fine)
+    cases.step("a tree that passed lands with no second check", landed[1] == 0 and team.landed() == [fine] and team.checks()[0] == before + 7 and "use-landing.py check" not in landed[0], (landed, team.checks()))
+    (team.work / "answer").write_text("behind")
+    late = team.ready({"c.txt": "c\n"})
+    first = team.merged(late)
+    cases.step("one let go first names its check", first[1] == 0 and team.checks()[0] == before + 7 and f"no whole check covers change {late} yet: run `use-landing.py check`" in first[0], (first, team.checks()))
+    (team.work / "answer").write_text("first")
+    covering = team.ready({"d.txt": "d\n"})
+    stopped = unpushed(covering)
+    covered = team.merged(covering)
+    cases.step("a pass on what lands covers the one let go first", stopped == (1, before + 8) and covered[1] == 0 and team.checks()[0] == before + 8 and "use-landing.py check" not in covered[0], (stopped, covered, team.checks()))
+
+
 def repository_decides(team, cases):
     numbers = [team.ready({f"{name}.txt": f"{name}\n"}) for name in "bcdef"]
     team.move()
@@ -469,8 +505,8 @@ def repository_decides(team, cases):
     said += ends([team.merge(numbers[3])])
     wrong = [name for name, right in {
         "all land": [code for _, code in said] == [0] * 5 and team.landed() == [*numbers[:2], unmoved, numbers[4], *numbers[2:4]],
-        "no answer, `first` and a failing `behind` are checked": checks == 3,
-        "`behind` and no file are not": behind == 3 and team.checks()[0] == 3,
+        "no answer, `first`, on an unmoved base too, and a failing `behind` are checked": checks == 4,
+        "`behind` and no file are not": behind == 4 and team.checks()[0] == 4,
         "only `behind` names the check, while there is one": [told in one for one, _ in said] == [False, False, False, True, False] and told not in told_unmoved[0] and f"covers change {numbers[2]} yet" in said[3][0]
         and "covers all" in team.use("check")}.items() if not right]
     cases.step("repository-decides", not wrong, f"{wrong}: {said} {team.landed()} {team.checks()}")
@@ -527,7 +563,7 @@ def checked_behind(team, cases):
     answer.write_text("behind")
     ends([team.merge(flaky)])
     retried = ends([behind()])[0]
-    once, alone = [[row.get(key) for key in ("tree", "args", "exit")] for row in map(json.loads, (team.sandbox.config / "teamwork" / "turns" / ".log.jsonl").read_text().splitlines()[-2:])]
+    once, alone = [[row.get(key) for key in ("tree", "args", "exit", "whole")] for row in map(json.loads, (team.sandbox.config / "teamwork" / "turns" / ".log.jsonl").read_text().splitlines()[-2:])]
     ends([team.merge(sick)])
     ends([team.merge(after)])
     fault = ends([behind()])[0]
@@ -566,7 +602,7 @@ def checked_behind(team, cases):
         "the log names both": logged == [int(one), int(two)],
         "a second call ends at once": second[1] == 0 and "another call checks" in second[0],
         "it gives way": stopped == 1 and [code for _, code in gave] == [0, 0] and covered[::2] == (3, 2) and "covers all" in gave[1][0] and marked.count(True) == 1,
-        "a fault that shows at times is none": retried[1] == 0 and "flaky.py failed once and passed" in retried[0] and "fail busy: seen at times" in retried[0] and once[:2] == alone[:2] and (bool(once[2]), alone[2]) == (True, 0),  # one run again in the log
+        "a fault that shows at times is none": retried[1] == 0 and "flaky.py failed once and passed" in retried[0] and "fail busy: seen at times" in retried[0] and once[:2] == alone[:2] and (bool(once[2]), alone[2]) == (True, 0) and (once[3], alone[3]) == (True, False),  # one run again in the log
         "a fault names where it may come from": fault[1] == 1 and "main fails sick.py" in fault[0] and f"change {sick}, {after}" in fault[0]
         and f"the base fails sick.py, as the check behind change {sick}, {after} found" in shown and "flaky" not in shown and kept["said"].startswith("fixture sick.py: exit 1") and "fail again: seen" in kept["said"] and kept["said"] in fault[0]
         and "flaky.py failed once and passed" in fault[0] and "fail busy: seen at times" in fault[0],
@@ -1379,7 +1415,7 @@ def early_mend(team, cases):
     cases.step("early-mend", "conflicts" not in shown[mend] and f"conflicts with change {mend} in a.txt" in shown[plain] and told(), f"{shown} {heard}")
 
 
-CASES = {"apart": apart, "apart-way": apart_way, "apart-free": apart_free, "apart-heads": apart_heads, "apart-unlogged": apart_unlogged, "crash-line": crash_line, "early-word": early_word, "early-hidden": early_hidden, "early-order": early_order, "early-mend": early_mend, "base-fault": base_fault, "fault-owner": fault_owner, "fault-gone": fault_gone, "mend-first": mend_first, "mend-at-times": mend_at_times, "mend-late": mend_late, "newer": newer, "untagged": untagged, "left-out": left_out, "unmoved": unmoved, "mended": mended, "shared": shared, "shared-failure": shared_failure, "shared-push": shared_push, "withdrawn": withdrawn, "asked": asked, "together": together, "turns": turns, "order": order, "conflict": conflict, "killed": killed, "stalled": stalled, "frozen": frozen, "held-up": held_up, "merged-base": merged_base, "older-code": older_code, "repository-decides": repository_decides, "checked-behind": checked_behind, "crossed": crossed, "passes-by": passes_by, "passes-at-turn": passes_at_turn}
+CASES = {"apart": apart, "apart-way": apart_way, "apart-free": apart_free, "apart-heads": apart_heads, "apart-unlogged": apart_unlogged, "crash-line": crash_line, "early-word": early_word, "early-hidden": early_hidden, "early-order": early_order, "early-mend": early_mend, "base-fault": base_fault, "fault-owner": fault_owner, "fault-gone": fault_gone, "mend-first": mend_first, "mend-at-times": mend_at_times, "mend-late": mend_late, "newer": newer, "untagged": untagged, "left-out": left_out, "unmoved": unmoved, "mended": mended, "shared": shared, "shared-failure": shared_failure, "shared-push": shared_push, "withdrawn": withdrawn, "asked": asked, "together": together, "turns": turns, "order": order, "conflict": conflict, "killed": killed, "stalled": stalled, "frozen": frozen, "held-up": held_up, "merged-base": merged_base, "older-code": older_code, "unchecked-tree": unchecked_tree, "repository-decides": repository_decides, "checked-behind": checked_behind, "crossed": crossed, "passes-by": passes_by, "passes-at-turn": passes_at_turn}
 
 
 if __name__ == "__main__":

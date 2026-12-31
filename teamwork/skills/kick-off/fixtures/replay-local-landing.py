@@ -22,8 +22,8 @@ usage: replay-local-landing.py [--case <name>]   (no argument: every one in turn
 - release: a merge in a repository with a release hook commits the file the hook writes and pushes the tag it prints;
 - hook-timeout: a merge or release hook past its time limit ends with each process it started, one that starts another on SIGTERM and goes on, one in a session of its own that
   does so and ends, and one that ends at once, leaving a child, among them; the merge exits 1 saying how many it ended, and nothing moves; a server another tool call started outlives that call's limit
-- moved-base-breaks: of two changes from one base, one renaming a definition and one adding a caller of the old name in another file, the first merges without
-  running the repository's merge check, as its base did not move, and the second, rebased onto the moved base with no text conflict, is refused naming the check's failure and a byte no UTF-8 reads, the check handed the base first, main unchanged here and on `origin` and only the check's last lines named, while a third, onto the moved base, passes the check, slower than a tool call's limit, run on the merged tree and not its own unrebased one, and merges,
+- moved-base-breaks: of two changes from one base, one renaming a definition and one adding a caller of the old name in another file, the first merges
+  once the repository's merge check passed on it, though its base did not move, and the second, rebased onto the moved base with no text conflict, is refused naming the check's failure and a byte no UTF-8 reads, the check handed the base first, main unchanged here and on `origin` and only the check's last lines named, while a third, onto the moved base, passes the check, slower than a tool call's limit, run on the merged tree and not its own unrebased one, and merges,
   leaving no worktree of the merged tree;
 - version-line: a change that conflicts with the base on a manifest's `version` line alone lands, with the version the release hook sets above the base's and
   both sides' other edits; one that also conflicts on another line of the manifest or in another file, or in a repository with no release hook, is refused and moves nothing
@@ -315,20 +315,21 @@ def case_moved_base_breaks(work):
         script(sandbox, LANDING, "verdict", "--change", str(number), "--head", rev(sandbox, tree, "HEAD"), "--base", noted(sandbox, str(number)), cwd=tree, check=True)
         heads.append((tree, rev(sandbox, tree, "HEAD")))
     sandbox.environment["TEAMWORK_TOOL_TIMEOUT"] = "3"
+    start = bases(sandbox)[0]
     first = merged(sandbox, *heads[0], number="1")
     checked_first = log.read_text() if log.exists() else ""
     before = bases(sandbox)
     # the second change rebased onto the moved base, as after a refused push: the tip then holds the base, yet no judge read its tree
     sandbox.git("rebase", "-q", "main", cwd=heads[1][0])
     second = merged(sandbox, *heads[1], number="2")
-    if first.returncode or checked_first:
+    if first.returncode or checked_first.split() != [start]:
         return replay_probe.fail(f"the first change, on an unmoved base, exited {first.returncode} with the check run {checked_first.count(chr(10))} times: {first.stderr.strip()[-300:]}")
     if (second.returncode != 1 or "check-merge.py" not in second.stderr or "undefined: old" not in second.stderr or "checked part 0\n" in second.stderr
-            or "byte \ufffd" not in second.stderr or log.read_text().split() != [before[0]] or bases(sandbox) != before):
+            or "byte \ufffd" not in second.stderr or log.read_text().split() != [start, before[0]] or bases(sandbox) != before):
         return replay_probe.fail(f"the second change, onto the moved base, exited {second.returncode}, main {before} then {bases(sandbox)}: {second.stdout}{second.stderr.strip()[-400:]}")
     third = merged(sandbox, *heads[2], number="3")
     worktrees = sandbox.git("worktree", "list").count("\n")
-    if third.returncode or log.read_text().count("\n") != 2 or not (sandbox.repository / "note.txt").exists() or worktrees != 4:
+    if third.returncode or log.read_text().count("\n") != 3 or not (sandbox.repository / "note.txt").exists() or worktrees != 4:
         return replay_probe.fail(f"the third change, onto the moved base and passing the check, exited {third.returncode}, leaving {worktrees} worktrees: {third.stderr.strip()[-300:]}")
     return 0
 
