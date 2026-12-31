@@ -19,7 +19,8 @@
 - `limit`: a command past the turn's limit is stopped with exit 124, marked in the log, and the next one runs (`stopped`), a turn whose process is frozen is passed (`frozen`),
   and one that runs two commands keeps its place between them (`between`), but once passed runs no other (`passed`), nor
   after it was idle past its limit (`idle`);
-- `cost`: a command `take-turn` starts from another repository runs at nice 10, and the log keeps its resource, repository, program name, the seconds it waited, ran and used, the load, its exit code, the tree it ran on and a hash of its arguments, but none of them;
+- `light-named`: the line that tells a wait names `--light` where that way is open, so not to a turn asked alone, at another resource or behind a lone one;
+- `cost`: a command `take-turn` starts from another repository runs at nice 10, and the log keeps its resource, repository, program name, the seconds it waited, ran and used, the load, its exit code, the tree it ran on and a hash of its arguments, but none of them, and the line that tells its wait names `--light`;
   a command finds the Python and the VIRTUAL_ENV its caller had, with one active and with none (`caller`);
 - `merge`: the check of a merge waits for a whole check of another repository, saying whose, `queue` showing it as waiting meanwhile, runs in a turn of its own at nice 10, which outlasts
   the check's own limit, takes in a merge that asked meanwhile, and is logged (`waits`), and no merge behind passes it while it waits (`unpassed`); a merge started
@@ -337,6 +338,23 @@ def lowered():
     return int(replay_probe.sh("nice", "-n", "10", sys.executable, "-c", code, cwd=ROOT, environment=os.environ).stdout)
 
 
+def named_case(turns, cases):
+    def hinted(*asked):
+        """{label: whether its wait line names `--light`} of each (name, resource, flags, label) of ASKED, all of them ended after."""
+        runs, named = [], {}
+        for name, resource, flags, label in asked:
+            runs.append(turns.ask(name, resource, *flags, label=label))
+            turns.until(lambda: "waits for" in turns.said(label) or f"{label} start" in turns.notes())
+            named[label] = "--light" in turns.said(label)
+        turns.release(*(label for *_, label in asked))
+        return named, [replay_probe.ended(run) for run in runs]
+    first = hinted(("a-worker", "machine", (), "runs"), ("d-worker", "tablet", (), "runs there"), ("b-worker", "machine", (), "shared"), ("f-worker", "tablet", (), "elsewhere"), ("c-worker", "machine", ("--alone",), "lone"))
+    # the lone turn at `quiet` is none of those the last one waits for, yet bars a light run
+    behind = hinted(("a-worker", "machine", (), "again"), ("c-worker", "quiet", ("--alone",), "lone there"), ("b-worker", "machine", (), "behind"))
+    cases.step("light-named", [label for named, _ in (first, behind) for label in named if named[label]] == ["shared"] and not any(first[1] + behind[1])
+               and "waits for" in turns.said("lone") and "waits for" in turns.said("elsewhere") and "waits for" in turns.said("behind"), f"{first}; {behind}")
+
+
 def cost_case(turns, cases):
     first = turns.ask("a-worker", "machine", code=124)
     turns.until(lambda: "a-worker start" in turns.notes())
@@ -345,13 +363,13 @@ def cost_case(turns, cases):
     second = turns.sandbox.start([TAKE_TURN, "machine", "--", sys.executable, script, turns.log, "a-secret"], turns.work / "burn.log", pane=turns.pane("b-worker"),
                                  cwd=turns.there)
     turns.started.append(second)
-    turns.until(lambda: "waits for machine by a-worker" in turns.said("burn"))
+    named = turns.until(lambda: re.search(r"waits for machine by a-worker; .* by `--light`$", turns.said("burn"), re.MULTILINE))
     time.sleep(1)
     turns.release("a-worker")
     codes = [replay_probe.ended(first), replay_probe.ended(second)]
     costs = turns.costs()
     cost = costs[-1]
-    cases.step("cost", codes == [124, 0] and f"nice {lowered()}" in turns.notes() and [line["command"] for line in costs] == ["sh", "burn.py"] and "a-secret" not in json.dumps(costs)
+    cases.step("cost", codes == [124, 0] and named and f"nice {lowered()}" in turns.notes() and [line["command"] for line in costs] == ["sh", "burn.py"] and "a-secret" not in json.dumps(costs)
                and set(cost) == {"at", "resource", "repository", "command", "waited", "ran", "own", "cpu", "load", "stopped", "exit", "tree", "args"} and [line["exit"] for line in costs] == codes and cost["resource"] == "machine" and pathlib.Path(cost["repository"]).samefile(turns.there)
                and cost["waited"] >= 1 and not any(line["stopped"] for line in costs) and 1 <= cost["cpu"] <= cost["ran"] + 1, f"{codes}; {turns.notes()}; {costs}")
     caller_case(turns, cases)
@@ -421,7 +439,7 @@ def merge_case(turns, cases):
     cases.step("inside", inside.returncode == 2 and "outside" in inside.stderr, inside)
     merge = sandbox.start([USE_LANDING, "merge", change, head], turns.work / "merge.log", cwd=tree)
     turns.started.append(merge)
-    told = turns.until(lambda: "turn at machine waits for machine by a-worker" in turns.said("merge"))
+    told = turns.until(lambda: "turn at machine waits for machine by a-worker\n" in turns.said("merge"))  # no command, so told of no `--light`
     time.sleep(1)
     line = [line for line in turns.queue() if line.startswith(f"change {change}")]
     waited = len(line) == 1 and ": waiting, asked" in line[0] and merge.poll() is None and turns.notes() == ["a-worker start"]
@@ -709,7 +727,7 @@ def path_case(turns, cases):
     cases.step("path", claude == str(stand_in) and linked and kept, f"claude {claude!r}, uv {uv!r}, real kept {kept}")
 
 
-GROUPS = {"line": line_case, "lost": lost_case, "limit": limit_case, "cost": cost_case, "merge": merge_case, "light-beside": light_case, "path": path_case, "sweep": sweep_case}
+GROUPS = {"line": line_case, "lost": lost_case, "limit": limit_case, "light-named": named_case, "cost": cost_case, "merge": merge_case, "light-beside": light_case, "path": path_case, "sweep": sweep_case}
 
 
 if __name__ == "__main__":

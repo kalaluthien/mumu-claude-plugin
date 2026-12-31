@@ -195,7 +195,10 @@ def verdict(options):
         return 0
     if number and landing.is_record(number):
         landing.check_approved(number, sha)
-    files = landing.fix_files(sha, landing.base_of(number) if number else "main")
+    base = landing.base_of(number) if number else "main"
+    if number:
+        landing.check_here(number)
+    files = landing.fix_files(sha, base)
     if files:
         print(f"judge again\nThe fix changes what no judge read: {', '.join(files)}. Brief the judge with `Last judged: {sha}`;"
               f" or, for a gap the approval listed, merge {sha} as approved, each such fix going as policy-worker.md's Filing bar says.")

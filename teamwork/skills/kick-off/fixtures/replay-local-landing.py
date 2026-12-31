@@ -520,16 +520,19 @@ def case_pull_request(work):
     commit_in(sandbox, tree, "b.txt", "work\n", "work")
     approved = rev(sandbox, tree, "HEAD")
     sandbox.environment["GH_REPO"] = "probe/probe"
-    replay_probe.write_text(sandbox.bin, "gh", "#!/bin/sh\n[ \"$1 $2 $3\" = 'pr view 9' ] && echo '{\"title\": \"Probe\", \"body\": \"\", \"baseRefName\": \"main\"}' && exit 0\nexit 1\n").chmod(0o755)
+    pull = "[ \"$1 $2 $3\" = 'pr view {}' ] && echo '{{\"title\": \"Probe\", \"body\": \"\", \"baseRefName\": \"main\", \"headRefName\": \"{}\"}}' && exit 0\n"
+    replay_probe.write_text(sandbox.bin, "gh", "#!/bin/sh\n" + pull.format(9, "probe-worker") + pull.format(7, "a-branch-not-fetched") + "exit 1\n").chmod(0o755)
     commit_in(sandbox, tree, "notes.md", "a note\n", "a document fix")
     document = script(sandbox, LANDING, "verdict", "--since", approved, "--change", "9", cwd=tree)
     gaps = script(sandbox, LANDING, "verdict", "document", "--change", "9", "--head", approved, "--base", rev(sandbox, tree, "main"), cwd=tree)
     commit_in(sandbox, tree, "b.txt", "work, fixed\n", "a code fix")
     code = script(sandbox, LANDING, "verdict", "--since", approved, "--change", "9", cwd=tree)
     unknown = script(sandbox, LANDING, "verdict", "--since", approved, "--change", "8", cwd=tree)
-    said = [(done.returncode, done.stdout.split("\n", 1)[0]) for done in (document, gaps, code, unknown)]
-    if said != [(0, "merge"), (0, "approve"), (0, "judge again"), (1, "")] or sandbox.change(1) or "as policy-worker.md's Filing bar says" not in code.stdout:
-        return replay_probe.fail(f"the verdicts on pull request 9 and on no change 8 were {said}: {[done.stderr for done in (document, gaps, code, unknown)]}")
+    elsewhere = script(sandbox, LANDING, "verdict", "--since", approved, "--change", "9")
+    unfetched = script(sandbox, LANDING, "verdict", "--since", approved, "--change", "7", cwd=tree)
+    said = [(done.returncode, done.stdout.split("\n", 1)[0]) for done in (document, gaps, code, unknown, elsewhere, unfetched)]
+    if said != [(0, "merge"), (0, "approve"), (0, "judge again"), (1, ""), (1, ""), (0, "judge again")] or "run it in the worktree of probe-worker" not in elsewhere.stderr or sandbox.change(1) or "as policy-worker.md's Filing bar says" not in code.stdout:
+        return replay_probe.fail(f"the verdicts on pull request 9 and on no change 8 were {said}: {[done.stderr for done in (document, gaps, code, unknown, elsewhere, unfetched)]}")
     return 0
 
 
@@ -721,7 +724,7 @@ def case_approved(work):
     rebased = rev(sandbox, tree, "HEAD")
     run = merged(sandbox, tree, noted, "2")  # the rebased tip has the approved diff
     took = sandbox.change(2).get("headRefOid")
-    if elsewhere.returncode != 1 or not carried.stdout.startswith("merge") or rewritten.returncode != 1 or "judge the tip again" not in rewritten.stderr \
+    if elsewhere.returncode != 1 or "run it in the worktree of probe-worker" not in elsewhere.stderr or not carried.stdout.startswith("merge") or rewritten.returncode != 1 or "judge the tip again" not in rewritten.stderr \
             or run.returncode or took != rebased:
         return replay_probe.fail(f"the document fix: read elsewhere exited {elsewhere.returncode}, the verdict said {carried.stdout!r}, a rewritten tip's merge"
                                  f" exited {rewritten.returncode}: {rewritten.stderr}; the rebased tip's merge exited {run.returncode}, taking {took} for {rebased}:"

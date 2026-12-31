@@ -341,14 +341,15 @@ def logged(since):
 
 
 @contextlib.contextmanager
-def hold(resource, by, command, limit, alone=False):
+def hold(resource, by, command, limit, alone=False, hint=""):
     """The `Turn` at RESOURCE of the session BY, held inside, once no turn asked before is under way there, nor one on the machine that bars it;
-    the next passes it LIMIT seconds after its command began, as a frozen process's must be."""
+    the next passes it LIMIT seconds after its command began, as a frozen process's must be. HINT, of a way beside the turns, ends the line that tells its wait while no turn asked alone bars that way too."""
     fields = {"resource": resource, "by": by, "alone": alone, "limit": limit, "command": name_in(command), "pid": os.getpid()}
     asked = time.time()
 
     def say(ahead):
-        print(f"turn at {resource} waits for {', '.join(map(name_of, ahead))}", file=sys.stderr, flush=True)
+        lone = any(one["alone"] and not outlasted(one) for one in tickets(machine_folder() / MACHINE))
+        print(f"turn at {resource} waits for {', '.join(map(name_of, ahead))}{'' if lone else hint}", file=sys.stderr, flush=True)
     turn = None
 
     def cut():
@@ -392,8 +393,9 @@ def run(resource, command, alone, light=False):
             raise model.Refused(f"this command runs in a turn at {pathlib.Path(held).name}, so it can take no other: end that turn first, or ask for both under one name")
         with shell.stoppable():
             return start(["nice", "-n", "0", *command], callers(os.environ))  # lowered already, and `nice` gives its codes here too
+    hint = "; one that keeps at most two cores busy and is no timing goes beside it by `--light`" if resource == policy.WHOLE_MACHINE and not alone else ""
     try:
-        with beside(resource, agent.writer().name, command, most() + GRACE) if light else hold(resource, agent.writer().name, command, most() + GRACE, alone) as turn:
+        with beside(resource, agent.writer().name, command, most() + GRACE) if light else hold(resource, agent.writer().name, command, most() + GRACE, alone, hint) as turn:
             return turn.run(command, lambda argv, environment: start(argv, callers(environment), most(), turn.looked))
     except shell.NoAnswer as e:
         print(e, file=sys.stderr, flush=True)

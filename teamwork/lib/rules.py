@@ -786,7 +786,7 @@ def write_refusals(verb, number, fields, writer):
         if not said:
             found.append(f"{'an acceptance' if what == 'accept' else 'a decision by the owner'} quotes the owner's words as its `>` lines: pass them by `--owner-said <file>`{wordless}")
         elif not all_typed(said, writer.typed):
-            found.append(f"the `>` lines are no words the owner typed or picked in {'the session ' + fields['typed_in'] + ', where only a manager or a worker counts' if 'typed_in' in fields else 'this session'}; quote the owner's prompt as they typed it, with no `>` of your own, "
+            found.append(f"the `>` lines are no words the owner typed or picked in {'the session ' + fields['typed_in'] + ', where only a manager or a worker counts' if 'typed_in' in fields else 'this session'}; quote the owner's prompt as they typed it, with no `>` of your own and an empty line between the words of two prompts or picks, "
                          f"or the answer they picked{'' if 'typed_in' in fields or what == 'accept' else ', and name the session they typed it in by `--typed-in <its name or id>` of `use-board.py decide`, the one call that takes it, when that is another'}; "
                          "a row marked as sent by another session, a subagent, a hook, a notification, a coordinator or a channel never counts, nor does a kick-off prompt" + wordless)
     return found

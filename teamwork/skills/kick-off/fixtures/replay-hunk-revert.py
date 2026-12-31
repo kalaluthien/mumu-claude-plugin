@@ -14,6 +14,7 @@ usage: replay-hunk-revert.py
 - `table-same`: `run` prints the criteria table alone
 - `killed`: SIGTERM ends a sweep, its check and its folders
 - `base-last-fail`: `base` reads the last line of a check
+- `swapped`: a file, a folder and a link that took the place of one another stop no sweep: a file or a link is taken back and put back as it was, and one whose place another has is named `not swept`
 - `cargo-target`: a sweep's check gets no `CARGO_TARGET_DIR`
 - `moved-checkout`: `run` says when its checks run in another checkout
 - `mise-trust`: a check can run `mise` in its clone
@@ -119,6 +120,7 @@ def replay(folder):
     body = replay_probe.write_text(folder, "script.md", BODY.format(command="./run.sh", more=""))
     done = sandbox.python(SCRIPT, "sweep", "--ref", "script~1", body, cwd=work, timeout=600)
     cases.step("mode-kept", done.stdout.count("unneeded hunk") == notes and f"run.sh:{2 * notes + 2}:" not in done.stdout, (done.returncode, done.stdout, done.stderr))
+    swapped(cases, sandbox, folder)
     kept_clones(cases, sandbox, folder)
     if shutil.which("mise"):
         git("checkout", "-q", "-b", "pinned", "main")
@@ -270,6 +272,44 @@ shutil.rmtree = functools.wraps(remove)(lambda *argv, **options: (time.sleep(3),
     cases.step("submodule", answers[0].returncode == 0 and "fails at the head" not in answers[1].stdout, answers)
     cases.step("tracked", [path.name for path in (home / "0/target").iterdir()] == ["kept"], answers)
     cases.step("renamed", answers[1].returncode == 0, answers)
+
+
+def swapped(cases, sandbox, folder):
+    work, git = sandbox.repository, sandbox.git
+
+    def lay(name, text):
+        (work / name).parent.mkdir(exist_ok=True)
+        (work / name).write_text(text)
+    git("checkout", "-q", "-b", "swapped", "main")
+    for name in ("file", "folder/inner", "linked/inner"):
+        lay(name, "old\n")
+    for name in ("tool", "to-link"):
+        lay(name, "#!/bin/sh\necho old\n")
+    (work / "tool").chmod(0o755)
+    for name, target in (("link", "a.txt"), ("unlinked", "a.txt"), ("gone", "a.txt"), ("to-file", "a.txt")):
+        (work / name).symlink_to(target)
+    git("add", "-A")
+    git("update-index", "--add", "--cacheinfo", f"160000,{git('rev-parse', 'HEAD').strip()},part")  # a submodule
+    git("commit", "-qm", "before")
+    (work / "tool").rename(work / "real")
+    for name in ("file", "link", "unlinked", "gone", "to-file", "to-link"):
+        (work / name).unlink()
+    for name in ("folder", "linked"):
+        shutil.rmtree(work / name)
+    for name, text in (("file/inner", "new\n"), ("folder", "new\n"), ("unlinked", "new\n"), ("elsewhere/inner", "new\n"), ("to-file", "new\n"), ("newer", "new\n"), ("a.txt", "new\n")):
+        lay(name, text)
+    for name, target in (("link", "b.txt"), ("added", "b.txt"), ("linked", "elsewhere"), ("tool", "real"), ("to-link", "newer")):
+        (work / name).symlink_to(target)
+    git("add", "-A")
+    git("commit", "-qm", "swap")
+    # `link`, `to-file` and `to-link` are needed whole, though one hunk of the last two taken back alone would pass, and `./tool` runs before and after; a folder's listing in `folder`, a target written as the bytes of `gone`, or a link put back as a file would fail the check for another file
+    command = "! grep -q inner folder 2>/dev/null && test $(readlink link) = b.txt && test ! -e gone -o -L gone && test ! -e added -o -L added && ./tool && grep -q new to-link && grep -q new to-file && test ! -L to-file && python3 check.py a.txt new"
+    body = replay_probe.write_text(folder, "swapped.md", BODY.format(command=command, more=""))
+    done = sandbox.python(SCRIPT, "sweep", "--ref", "swapped~1", body, cwd=work, timeout=600)
+    told = [line.split(": ", 1) for line in done.stdout.splitlines()[1:]]
+    left = {line[0] for line in told if line[1:] == ["not swept: a folder, a submodule or another file has its place"]}
+    unneeded = {line[0].split(":")[0] for line in told if line[1:] == ["unneeded hunk"]}
+    cases.step("swapped", done.returncode == 1 and left == {"file:1", "folder/inner:1", "linked/inner:1", "part:1"} and unneeded == {"added", "elsewhere/inner", "file/inner", "folder", "gone", "linked", "tool", "unlinked"} and len(told) == 14, (done.returncode, done.stdout, done.stderr))
 
 
 def killed(cases, sandbox, folder):

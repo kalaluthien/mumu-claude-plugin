@@ -354,10 +354,18 @@ def runs(session_ids):
             if is_claude(processes.get(parent, ("",))[-1].split(" ", 1)[0]):
                 return not any(f" CLAUDE_PID={parent} " in (line := processes[member][3] + " ") and " CLAUDE_CODE_EXECPATH=" in line for member in tree(pid))
             pid = parent
+
+    def beats(pid):
+        """Whether PID is a heartbeat, or a shell that runs nothing but one, read from what runs, since the shell's own line only names it in quotes."""
+        while SYSTEM_SHELL.match(processes[pid][3]) and len(below := children.get(pid, [])) == 1:
+            pid = below[0]
+        return bool(HEARTBEAT_RUN.match(processes[pid][3] + " "))
     found = {sid: [] for sid in session_ids}
     shown = lambda command: re.sub(r"\S*/", "", re.sub(r" [A-Z][A-Z0-9_]*=.*", "", command))[:100]
     for pid, (parent, age, _, command) in processes.items():
-        if owner[pid] is None or owner.get(parent) == owner[pid] or HEARTBEAT + " " in command or served(pid):
+        if owner[pid] is None or owner.get(parent) == owner[pid] or served(pid):
+            continue
+        if beats(pid):
             continue
         members = tree(pid)
         criteria = max(((processes[member][1], shown(processes[member][3])) for member in members if CRITERIA_RUN.match(processes[member][3])), default=None)

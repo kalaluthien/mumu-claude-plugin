@@ -450,6 +450,15 @@ def verdict(number, said, read_at, base=None, since=None, text=1, gaps=()):
     return head
 
 
+def check_here(number):
+    """LookupError when this folder stands at no tip of the change NUMBER, whose fix a comparison made here would not see."""
+    here = tip("HEAD")
+    branch = (opened(number) if is_record(number) else gh("view", str(number), fields="headRefName") or {}).get("headRefName")
+    head = tip(f"refs/heads/{branch}") if branch else None
+    if head and here != head:  # a clone need not have the branch of a pull request
+        raise LookupError(f"change {number}: this folder stands at {here[:9]}, not at the tip of {branch} ({head[:9]}); run it in the worktree of {branch}")
+
+
 def check_approved(number, since):
     """The commit SINCE names, whose approval on the open change NUMBER can carry; LookupError naming why none can."""
     entry, approved = opened(number), tip(since)

@@ -52,6 +52,7 @@ def main(args):
         (work / "monitors").mkdir()
         beat = replay_probe.write_text(work / "monitors", "print-team-gaps.py", idle.read_text())
         waiting = replay_probe.write_text(work, "waiting.py", "import subprocess\nsubprocess.run(['/bin/sleep', '600'])\n")
+        starter = replay_probe.write_text(work, "starter.py", "import subprocess, sys\nsubprocess.run([sys.executable, sys.argv[1]])\n")
         splitter = replay_probe.write_text(work, "splitter.py", "import os, subprocess, sys\n"
                                            f"subprocess.run([sys.executable, {str(idle)!r}], env=os.environ | {{'CLAUDE_PID': '1', 'CLAUDE_CODE_EXECPATH': 'x'}})\n")
         pids, relayed, inner, spun = work / "pids", work / "relayed", work / "inner", work / "spun"  # `inner`: the inner shell's pid, the root, since the outer one shows no session
@@ -76,6 +77,9 @@ def main(args):
             "deep": f"{CALL}=$$ /bin/zsh -c {shlex.quote('/bin/bash -c ' + shlex.quote(f'echo $$ > {inner}; {python}; true') + '; true')}",
             "mention": f"{CALL}=$$ /bin/zsh -c {shlex.quote(python + '; : ' + chr(39) + str(beat) + chr(39))}",
             "beat": f"{CALL}=$$ {shlex.join([sys.executable, str(beat)])}",
+            "monitor": f"{CALL}=$$ /bin/zsh -c {shlex.quote(shlex.quote(sys.executable) + f' {chr(34)}{work}{chr(34)}/monitors/print-team-gaps.py; true')}",  # as Claude Code starts one
+            "beside": f"{CALL}=$$ /bin/zsh -c {shlex.quote(shlex.join([sys.executable, str(beat)]) + f' & {python}; true')}",  # work beside a heartbeat is work
+            "starter": f"{CALL}=$$ {shlex.join([sys.executable, str(starter), str(beat)])}",  # so is a program that starts one
             "pipe": f"{CALL}=$$ {OWN_GROUP} /bin/zsh -c {shlex.quote('sh -c ' + shlex.quote(spin) + '; true')}",
             "spawner": f"{CALL}=$$ {OWN_GROUP} /bin/zsh -c {shlex.quote(OWN_GROUP + ' ' + shlex.join([sys.executable, '-c', 'while 1: pass']) + f' & echo $! > {spun}; {python}; true')}",
         }
@@ -95,7 +99,7 @@ def main(args):
                 time.sleep(0.05)
             pid = dict(line.split() for line in pids.read_text().splitlines()) | {"relayed": relayed.read_text().strip(), "inner": inner.read_text().strip(), "detached": detached, "helped": helped.read_text().strip()}
             with sandbox.monitor("w1:p1", POLLS, work / "heartbeat.log", TEAMWORK_STUCK_SECONDS="2") as live:
-                hung = {pid[name] for name in ("called", "mention", "execed", "inner", "detached", "helped")}
+                hung = {pid[name] for name in ("called", "mention", "beside", "starter", "execed", "inner", "detached", "helped")}
                 named = live.until(lambda: hung <= set(re.findall(r"stuck r-worker: pid (\d+) ", live.text())))
                 live.polls(3)
                 text = live.text()

@@ -65,6 +65,7 @@ HEADER = f"{model.INFORM}: {model.CRITERIA_REPORT}"
 CELL = 160
 NO_FORM = "no `[check]` in the scenario form"
 CAPPED = "live-run cap of {} reached"
+EXECUTABLE, LINK, SUBMODULE = "100755", "120000", "160000"  # the modes git gives them
 # only a program that runs the missing file says so; a read of it names its own program first
 MISSING_FILE = re.compile(r"can't open file '(?P<python>[^']+)': \[Errno 2\]|^(?:ba|z)?sh(?:: \w+ \d+)?: (?P<shell>[^:]+): No such file or directory$"
                           r'|^error: Module not found "(?P<bun>[^"]+)"$')
@@ -585,50 +586,63 @@ def sweep(options):
             kept.end()
             return 1
 
-        def revert(item, file, text):
+        def revert(item, file, text, form=""):
             with pace.clone() as copy, kept.item(item) as said:
-                result = reverted(copy, file, text)
-                said.append(result if result in ("needed", "unneeded") else f"not swept by {result}")
+                result = reverted(copy, file, text, form)
+                said.append(result)
             return result
 
-        def reverted(copy, file, text):
-            """`needed`, `unneeded` or the label of a check that could not judge it, of writing TEXT, or removing FILE for None, in the clone COPY."""
+        def reverted(copy, file, text, form):
+            """`needed`, `unneeded` or `not swept` and why, of writing TEXT, by git's mode FORM a link's target or a file's bytes, or removing FILE for None, in the clone COPY."""
             change = (file, None if text is None else hashlib.sha256(text).hexdigest())
             path, skipped = copy / file, next(iter(unjudged), None)
-            kept, mode = (path.read_bytes(), path.stat().st_mode) if path.exists() else (None, None)
+            link = os.readlink(path) if path.is_symlink() else None
+            # none of these could be taken back and put back, and one below a link would be written elsewhere
+            if form == SUBMODULE or link is None and path.is_dir() or any(folder.is_symlink() or folder.is_file() for folder in path.parents if folder.is_relative_to(copy) and folder != copy):
+                return "not swept: a folder, a submodule or another file has its place"
+            kept, mode = (path.read_bytes(), path.stat().st_mode) if link is None and path.exists() else (None, None)
             try:
                 path.unlink(missing_ok=True)
                 if text is not None:
                     path.parent.mkdir(parents=True, exist_ok=True)
-                    path.write_bytes(text)
-                    if mode is not None:  # a check may start the file by its path
-                        path.chmod(mode)
+                    if form == LINK:
+                        path.symlink_to(os.fsdecode(text))
+                    else:
+                        path.write_bytes(text)
+                        if mode is not None or form == EXECUTABLE:  # a check may start the file by its path
+                            path.chmod(mode or 0o755)
                 for label, detail in passing:
                     verdict = judged(label, detail, copy, *change)
                     if verdict == "fail":
                         return "needed"
                     skipped = skipped or (label if verdict is None else None)
-                return skipped or "unneeded"
+                return f"not swept by {skipped}" if skipped else "unneeded"
             finally:
                 path.unlink(missing_ok=True)
-                if kept is not None:
+                if link is not None:
+                    path.symlink_to(link)
+                elif kept is not None:
                     path.write_bytes(kept)
                     path.chmod(mode)
 
         found = []
         with concurrent.futures.ThreadPoolExecutor(pace.most) as pool:
+            def form(commit, file):
+                return git("ls-tree", commit, "--", file, cwd=root).partition(" ")[0]
+
             def whole(file):
-                shown = subprocess.run(["git", "show", f"{base}:{file}"], cwd=root, capture_output=True)
-                return revert(file, file, None if shown.returncode else shown.stdout)
+                shown = subprocess.run(["git", "cat-file", "blob", f"{base}:{file}"], cwd=root, capture_output=True)  # `git show` would list a folder that stood there
+                return revert(file, file, None if shown.returncode else shown.stdout, form(base, file))
             wholes = dict(zip(files, pool.map(whole, files)))
-            each = [hunk for hunk in hunks if wholes[hunk[0]] == "needed" and sum(other[0] == hunk[0] for other in hunks) > 1]
+            each = [hunk for hunk in hunks if wholes[hunk[0]] == "needed" and sum(other[0] == hunk[0] for other in hunks) > 1
+                    and LINK not in (form(base, hunk[0]), form(head, hunk[0]))]  # a link is one line, taken back whole
             kept.plan(f"{file} line {line}" for file, line, _ in each)
             heads = {file: subprocess.run(["git", "show", f"{head}:{file}"], cwd=root, capture_output=True).stdout.decode("latin-1") for file in {hunk[0] for hunk in each}}
             results = dict(zip(each, pool.map(lambda hunk: revert(f"{hunk[0]} line {hunk[1]}", hunk[0], take_back(heads[hunk[0]], hunk[2]).encode("latin-1")), each)))
         for hunk in hunks:
             result = results.get(hunk) or wholes[hunk[0]]
             if result not in ("needed", "unneeded"):
-                found.append(f"{hunk[0]}:{hunk[1]}: not swept by {result}")
+                found.append(f"{hunk[0]}:{hunk[1]}: {result}")
             elif result == "unneeded":
                 found.append(f"{hunk[0]}:{hunk[1]}: unneeded hunk")
     since = f" changed since {options.since[:12]}" if options.since else ""

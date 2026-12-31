@@ -115,7 +115,7 @@ def replay(box, work):
                    and (f'"{PICKED}", said: it means {PICKED}\n' in stored["text"]) == (PICKED in words) and "it means no" not in stored["text"], f"exit {done.returncode} {done.stderr}; stored {stored}")
     unsaid = "no words the owner typed or picked in"
     refused("unnamed", "--typed-in <its name or id>", lambda: decide(TYPED))
-    refused("one-part-unsaid", unsaid, lambda: decide(f"{TYPED}\n\na peer says yes", "--typed-in", "other-manager"))
+    refused("one-part-unsaid", "an empty line between the words of two prompts or picks", lambda: decide(f"{TYPED}\n\na peer says yes", "--typed-in", "other-manager"))
     refused("own-words", f"{unsaid} the session {there}", lambda: decide(OWN, "--typed-in", there))
     for case, (words, _) in OTHERS.items():
         refused(case, unsaid, lambda: decide(words, "--typed-in", "other-manager"))
