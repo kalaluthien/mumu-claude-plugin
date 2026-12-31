@@ -26,7 +26,7 @@ Turn the owner's words into root tasks, route each to a worker, and decide what 
 
 ## Routing decision
 
-It holds what the worker cannot get from the words: numbered outcomes, each with its **limit** as [task-grammar.md](task-grammar.md#words) writes it, a `Why:` line, each guess marked `(guess)`, `Never:`, `Free:` and `Ask first:` lines, the owner's layout words, the url of an open task touching the same files, for a rule change every file that states it; the owner is quoted beside, never instead. Its judge note says how to score each outcome and which cases to try. Tell the owner, in one line of your next reply, each limit touching their words.
+It holds what the worker cannot get from the words: numbered outcomes, each with its **limit** as [task-grammar.md](task-grammar.md#words) writes it, a `Why:` line, each guess marked `(guess)`, `Never:`, `Free:` and `Ask first:` lines, the owner's layout words, the url of an open task touching the same files, for an order whether it binds the start, the turns or the landing, since with none named each change lands once approved, for a rule change every file that states it; the owner is quoted beside, never instead. Its judge note says how to score each outcome and which cases to try. Tell the owner, in one line of your next reply, each limit touching their words.
 
 ## Rules
 

@@ -334,7 +334,9 @@ def strategy(options):
                 source = landing.taken_over(entry) if entry else ""
             except LookupError as e:
                 print(f"full judge: {e}")
-            print(f"brief: Read {references / 'judge.md'}, then judge {subject}. Judge folder: <scratchpad>/judge-{len(judged) + 1 if entry else '<round>'}/. "
+            print(f"brief: Read {references / 'judge.md'}, then judge {subject}. "
+                  "Run what keeps the cores busy for minutes, such as a whole runner, as `take-turn machine -- <command>` in the background, one at a time. "
+                  f"Judge folder: <scratchpad>/judge-{len(judged) + 1 if entry else '<round>'}/. "
                   f"Strategy: {row['playbook']}.{f' Last judged: {judged[-1]}.' if judged else ''}{swept}{f' Look back on:{choices}.' if choices else ''}{source}")
             print("".join(f"overlap: {line}\n" for line in landing.overlaps(options.ref or "main", options.file)), end="")
             return 0

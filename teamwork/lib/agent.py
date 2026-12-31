@@ -118,8 +118,13 @@ def named(name, transcript):
     return bool(name) and (started_name() == name or (titles(transcript) or [None])[-1] == name)
 
 
+class Pick(str):
+    """An answer picked in a dialog, with the `description` of the option it names, empty for an answer typed there."""
+    description = ""
+
+
 def typed(transcript, terminal=False):
-    """The prompts TRANSCRIPT marks as typed by a person, a kick-off aside, and each answer a person picked or typed in an AskUserQuestion dialog; with TERMINAL only by rows a session in a
+    """The prompts TRANSCRIPT marks as typed by a person, a kick-off aside, and each answer a person picked or typed in an AskUserQuestion dialog, a `Pick`; with TERMINAL only by rows a session in a
     terminal wrote, since a script types the prompts and picks of a `claude -p`, one that resumed such a session too."""
     found, asked = [], []
     try:
@@ -145,10 +150,21 @@ def typed(transcript, terminal=False):
             text = content if isinstance(content, str) else "".join(block["text"] for block in blocks if isinstance(block.get("text"), str))
             found += [] if text.startswith(kickoff("")) else [text]
         if any(block.get("tool_use_id") in asked for block in blocks):
-            answers = (row.get("toolUseResult") or {}).get("answers") if isinstance(row.get("toolUseResult"), dict) else None  # relies on claude
-            for answer in answers.values() if isinstance(answers, dict) else ():
-                found += [pick for pick in (answer if isinstance(answer, list) else [answer]) if isinstance(pick, str)]
+            result = row.get("toolUseResult") if isinstance(row.get("toolUseResult"), dict) else {}
+            answers = result.get("answers")  # relies on claude, as on `questions`
+            for question, answer in answers.items() if isinstance(answers, dict) else ():
+                found += [picked(pick, question, result.get("questions")) for pick in (answer if isinstance(answer, list) else [answer]) if isinstance(pick, str)]
     return found
+
+
+def picked(answer, question, questions):
+    """ANSWER to QUESTION as a `Pick`, its description read from QUESTIONS, the dialog as the transcript kept it."""
+    pick = Pick(answer)
+    for asked in questions if isinstance(questions, list) else ():
+        for option in (asked.get("options") or () if isinstance(asked, dict) and asked.get("question") == question else ()):
+            if isinstance(option, dict) and option.get("label") == answer and isinstance(option.get("description"), str):
+                pick.description = option["description"]
+    return pick
 
 
 def dialog_region(screen):

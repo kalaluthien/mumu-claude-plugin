@@ -34,7 +34,7 @@ usage: replay-local-landing.py [--case <name>]   (no argument: every one in turn
 - strategy: in a worktree whose change is an eight-line `tool.py`, an untracked nested repository and a broken link count no lines, so `use-landing.py strategy` prints the code playbook
   at its small-change tier, `mid`, `medium`, under its 10 lines, and an unreadable untracked file counts as too many, so it prints the full tier, `mid`, `high`
 - brief-sweep: the brief of a change to code names where the worker's sweep of its head is kept and tells the judge to run none where that file names the head it judges and no other sha to sweep from than the one last judged, with no change filed, with one, and in a later round; a document's brief does not
-- brief: `use-landing.py strategy` prints the brief to send the judge, its subject left open with no change here, else with this branch's open change, the round and the sha a judge last read
+- brief: `use-landing.py strategy` prints the brief to send the judge, its subject left open with no change here, else with this branch's open change, the round and the sha a judge last read, and always the turn a heavy run takes
 - taken-over: a change whose text names a change of another repository, the head or merge a judge approved there and the files it took gets a brief that lists the same files, the lines that
   differ, those taken out of what stood in their place, the files beside them and the places that call them, and whose commands print the difference, from a folder below the top too; with no such line the brief is as before,
   and it is the full one, saying why, for a head sent back, then or since, or never judged, one that holds another change's head, a merge the owner let in or no judge approved, a store or change that is not there,
@@ -505,7 +505,8 @@ def case_brief(work):
     shown.append(brief())
     ends = ["judge-<round>/. Strategy: check/code.md.", "read 3` shows. Judge folder: <scratchpad>/judge-1/. Strategy: check/code.md.",
             *(f"read 3` shows. Judge folder: <scratchpad>/judge-{n + 2}/. Strategy: check/code.md. Last judged: {heads[n]}." for n in (0, 1, 1))]
-    return 0 if all(map(str.endswith, (line.split(" Sweep log: ")[0] for line in shown), ends)) and "judge <the pull request's url" in shown[0] else replay_probe.fail(f"the briefs: {shown}")
+    turn = " Run what keeps the cores busy for minutes, such as a whole runner, as `take-turn machine -- <command>` in the background, one at a time."
+    return 0 if all(turn in line for line in shown) and all(map(str.endswith, (line.replace(turn, "").split(" Sweep log: ")[0] for line in shown), ends)) and "judge <the pull request's url" in shown[0] else replay_probe.fail(f"the briefs: {shown}")
 
 
 def judge(sandbox, tree, change, *gaps, head=None, check=True):

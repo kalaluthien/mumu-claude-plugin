@@ -757,6 +757,13 @@ def all_typed(said, typed):
     return all(any(quote in flat(prompt) for prompt in typed) for quote in said)
 
 
+def described(said, typed):
+    """A line for each quote of SAID that is an option picked among TYPED, the prompts and answers oldest first, giving that option's description on one line, so no `>` or keyword in it opens one; the
+    newest pick of a label counts, and the quote may leave out its `(Recommended)`."""
+    named = {name: pick for pick in typed if getattr(pick, "description", "").strip() for name in (flat(pick).removesuffix(" (Recommended)"), flat(pick))}
+    return "".join(f"\nThe option picked, \"{quote}\", said: {flat(named[quote].description)}\n" for quote in dict.fromkeys(said) if quote in named)
+
+
 def write_refusals(verb, number, fields, writer):
     """Why WRITER, a `model.Writer`, may not do VERB (a board write verb, or `abandon`, `accept`, `change` or `merge`) on task or change NUMBER, whose record FIELDS holds
     (for a comment its `text` and fields, for an accept the owner's words as `text`, for a landing verb the change, with `held`, the open tasks WRITER holds, for a merge); empty when it may."""

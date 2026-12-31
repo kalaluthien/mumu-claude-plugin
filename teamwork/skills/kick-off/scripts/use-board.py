@@ -28,6 +28,7 @@ A write prints its url; a refused one posts nothing, exits 2 and names the fix b
 `decide --tier` records the tier a worker of the task runs at, for `use-session.py start`, with the reason that answers the test of references/policy-manager.md; it goes up one tier at a time.
 `decide --undo` with `--wrong-if` records a choice made alone in place of a question to the owner, by **Alone** of references/asking.md: one line on how to go back, one on what would show it wrong. The pane shows it, and the last judge of its goal looks back on it.
 `decide --typed-in` names the session, by name or id, of the manager or worker where the owner typed or picked the words, when it is not this one; its transcript is held to the same test.
+`decide --owner-said` that quotes an option the owner picked whole, with or without its `(Recommended)`, adds that option's description from the transcript, so never retell it.
 `resolve --not-planned` names each open task that waits on what it stopped, with the call that frees it.
 `file` puts a task in `--scope`, in the parent's folder with `--parent`, else in the manager's project folder or the root; numbers are unique across the repository, and `read` opens a url without `teamwork/store.git/` too. It also names, on stderr, the open tasks already on a code file the new criteria cover, where a small ask goes by `decide`.
 `status` prints the open tasks, in a manager's session its project's alone, as a tree, each under the last task it waits on; then the live workers. A clone, fetch or push leaves the board behind: `status` elsewhere needs `refs/teamwork-blackboard` of `<git common dir>/teamwork/store.git` pushed to a remote's `refs/boards/teamwork` and fetched back into a bare `store.git`.
@@ -230,13 +231,17 @@ def decide(options):
         raise model.Refused("no root is open, so nothing was posted")
     one_task("decide", options, "supersedes", "answers", "holders", "live_runs", "tier", "undo")
     said = composed("decide", model.ANSWER, options.decision, "--decision", options.text)
+    words = typed_in = None
     if options.owner_said:  # the owner's words as `>` lines after the keyword line
         head, _, rest = said.partition("\n")
-        said = f"{head}\n\n" + rules.quoted(pathlib.Path(options.owner_said).read_text()) + (rest if rest.strip() else "")
-    typed_in = None
+        words, rest = rules.quoted(pathlib.Path(options.owner_said).read_text()), rest if rest.strip() else ""
+        said = f"{head}\n\n{words}{rest}"
     if options.typed_in:
         called = agent.sessions_called(options.typed_in)
         typed_in = next((each for each in called if rules.all_typed(rules.quotes(said), agent.typed_elsewhere(each))), called[0])
+    if words:
+        said = f"{head}\n\n{words}{rules.described(rules.quotes(words), agent.typed_elsewhere(typed_in) if typed_in else board.writer().typed)}{rest}"
+    if typed_in:
         said = said.rstrip("\n") + f"\n\nTyped in the session {typed_in}{f' ({options.typed_in})' if typed_in != options.typed_in else ''}.\n"
     by = options.by or board.writer().name
     found = board.defects("decide", said) + ([] if not options.owner_said or options.by else ["`--owner-said` quotes the owner, so it goes only with `--by owner`"])

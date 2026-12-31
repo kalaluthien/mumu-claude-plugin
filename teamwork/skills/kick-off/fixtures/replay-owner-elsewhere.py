@@ -9,7 +9,7 @@ under a stand-in `claude`, each with a transcript; print `ok <case>` or `fail <c
 - `newest`: of two sessions of the name that both hold the words, the one that wrote last is kept;
 - `earlier-session`: so do words typed in an earlier session of the same name, the record keeping that one's id;
 - `unnamed`: without `--typed-in` the same words exit 2, the refusal naming the option;
-- `two-parts`, `one-part-unsaid`: a prompt and a pick with an empty line between are two quotes, and one the owner never said refuses both;
+- `two-parts`, `one-part-unsaid`: a prompt and a pick with an empty line between are two quotes, the pick with its option's description, and one the owner never said refuses both;
 - `own-words`: words typed in the deciding session alone, named as typed there, exit 2;
 - `sent-<kind>`: the words of a peer's message, a subagent's, a hook's, a notification's and a kick-off there exit 2, as do an option not picked and words said by the agent there;
 - `one-shot`, `one-shot-pick`, `unmarked`: a prompt and a pick a `claude -p` wrote into that transcript, and a row that does not say what wrote it, exit 2;
@@ -43,7 +43,7 @@ def human(text, **fields):
 
 def dialog(number, picked, **fields):
     """The rows of an AskUserQuestion dialog in which a person picked PICKED, not the option beside it."""
-    asks = {"questions": [{"question": "Which first?", "options": [{"label": picked}, {"label": f"not {picked}"}]}]}
+    asks = {"questions": [{"question": "Which first?", "options": [{"label": picked, "description": f"it means {picked}"}, {"label": f"not {picked}", "description": "it means no"}]}]}
     return [{"type": "assistant", "entrypoint": "cli", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": f"ask-{number}", "name": "AskUserQuestion", "input": asks}]}, **fields},
             {"type": "user", "entrypoint": "cli", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": f"ask-{number}", "content": picked}]},
              "toolUseResult": {**asks, "answers": {"Which first?": picked}}, **fields}]
@@ -111,7 +111,8 @@ def replay(box, work):
         done = decide(words, "--typed-in", called)
         paths = [path for path in box.store("ls-tree", "-r", "--name-only", REF).split() if re.search(rf"(^|/){task}/comments/\d+\.json$", path)] if done.returncode == 0 else []
         stored = json.loads(box.store("show", f"{REF}:{max(paths)}")) if paths else {}
-        cases.step(case, stored.get("by") == "owner" and stored.get("typed_in") == kept and "\n> " + words.replace("\n\n", "\n\n> ") + "\n" in stored["text"] and f"Typed in the session {kept}" in stored["text"], f"exit {done.returncode} {done.stderr}; stored {stored}")
+        cases.step(case, stored.get("by") == "owner" and stored.get("typed_in") == kept and "\n> " + words.replace("\n\n", "\n\n> ") + "\n" in stored["text"] and f"Typed in the session {kept}" in stored["text"]
+                   and (f'"{PICKED}", said: it means {PICKED}\n' in stored["text"]) == (PICKED in words) and "it means no" not in stored["text"], f"exit {done.returncode} {done.stderr}; stored {stored}")
     unsaid = "no words the owner typed or picked in"
     refused("unnamed", "--typed-in <its name or id>", lambda: decide(TYPED))
     refused("one-part-unsaid", unsaid, lambda: decide(f"{TYPED}\n\na peer says yes", "--typed-in", "other-manager"))
