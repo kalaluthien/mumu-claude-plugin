@@ -27,6 +27,7 @@ UNITS = {"B": 1, "K": 1 << 10, "M": 1 << 20, "G": GIGABYTE, "T": 1 << 40}
 KINDS = ((re.compile(r"check-repository\.py|check-merge\.py|use-landing\.py (?:.* )?(?:check|merge)\b"), "whole check"), (re.compile(r"run-criteria\.py (?:.* )?sweep\b"), "sweep"),
          (re.compile(r"run-criteria\.py"), "criteria"), (re.compile(r"(?:^|/)(?:cargo|rustc)\b"), "Rust build"))
 TASK = re.compile(r"run-criteria\.py (?:.* )?#?(\d+)(?:\s|$)")
+BAR = " | "  # parts what a line says of the machine; each part opens with its short name, and an amount stands in brackets after its share (owner, 31 December 2026)
 CACHE_TAG = "CACHEDIR.TAG"  # the file a build tool such as cargo leaves in a folder that it can make again
 
 
@@ -232,7 +233,7 @@ def alert(kept, told, folders):
     if all(level <= told.levels.get(part, 0) for part, level in now.items()):
         return None
     told.levels |= {part: max(level, told.levels.get(part, 0)) for part, level in now.items()}
-    parts = [f"{part}{f' for {minutes} minutes' if (minutes := short_minutes(part, kept)) else ''}" for part in now]
+    parts = [f"{'CPU' if part == 'load' else part}{f' for {minutes} minutes' if (minutes := short_minutes(part, kept)) else ''}" for part in now]
     return f"machine short of {' and '.join(parts)}: {state(one, before)}\n  {holders(kept, now, folders)}"
 
 
@@ -254,24 +255,24 @@ def holders(kept, now, folders):
         words.append("no list of programs came in time" if named is None else shares(kept[named], kept[:named], by))
     if "disk" in now:
         largest = sorted((each for folder in folders["folders"] for each in folder["largest"]), key=lambda each: -each["size"])
-        words += [f"{percent(each['size'] / (1 << 20), kept[-1]['disk'][1]):.0f}% of the disk, {each['size'] / (1 << 20):.0f} GB, in {each['path']}{', ' + each['note'] if each['note'] else ''}" for each in largest[:1 if others else policy.MACHINE["shown"]]] or ["no folder is sized yet"]
-    return " · ".join(words)
+        words += [f"disk {percent(each['size'] / (1 << 20), kept[-1]['disk'][1]):.0f}% ({each['size'] / (1 << 20):.0f} GB) in {each['path']}{', ' + each['note'] if each['note'] else ''}" for each in largest[:1 if others else policy.MACHINE["shown"]]] or ["no folder is sized yet"]
+    return BAR.join(words)
 
 
 def state(one, before):
     """What the reading ONE says of the machine, each part as a share of it first, in the words of an alert's first line."""
-    parts = [f"load {percent(one['load'][1], one['cores']):.0f}% of {one['cores']} cores"]
+    parts = [f"CPU {percent(one['load'][1], one['cores']):.0f}% of {one['cores']} cores"]
     if one["pressure"]:
-        parts.append(f"memory pressure {({1: 'normal', 2: 'high', 4: 'critical'}).get(one['pressure'], one['pressure'])}")
+        parts.append(f"memory {({1: 'normal', 2: 'high', 4: 'critical'}).get(one['pressure'], one['pressure'])}")
         if one["swap"] and one["swap"][1]:
-            parts[-1] += f", swap {percent(one['swap'][0], one['memory']):.0f}% of the memory, {one['swap'][0]:.0f} GB"  # not of the swap, which the system makes larger as it fills
+            parts[-1] += f", swap {percent(one['swap'][0], one['memory']):.0f}% ({one['swap'][0]:.0f} GB)"  # of the memory, not of the swap, which the system makes larger as it fills
     fall = falling(one, before)
-    parts.append(f"{percent(*one['disk']):.0f}% of the disk free, {one['disk'][0]:.0f} GB{f', {fall:.0f} GB less each hour' if percent(fall, one['disk'][1]) >= 0.2 else ''}")
+    parts.append(f"disk {percent(*one['disk']):.0f}% free ({one['disk'][0]:.0f} GB){grown(-fall, one['disk'][1]) if percent(fall, one['disk'][1]) >= 0.2 else ''}")
     if wants(one)["processes"]:
-        parts.append(f"{percent(*one['processes']):.0f}% of the {one['processes'][1]} processes one user may run")
+        parts.append(f"processes {percent(*one['processes']):.0f}% of {one['processes'][1]}")
     if one["battery"] and one["battery"][1]:
-        parts.append(f"on battery, {one['battery'][0]}%")
-    return " · ".join(parts)
+        parts.append(f"battery {one['battery'][0]}%, unplugged")
+    return BAR.join(parts)
 
 
 def called(user):
@@ -284,6 +285,11 @@ def growth(user, one, before):
     other = hour_before(one, before)
     was = next((each["memory"] for each in other["users"] if called(each) == called(user)), None) if other else None
     return 0.0 if was is None else (user["memory"] - was) * 3600 / (one["at"] - other["at"])
+
+
+def grown(rate, whole):
+    """RATE, gigabytes an hour, in words, first as a share of the WHOLE it is part of."""
+    return f", {percent(rate, whole):+.1f}% ({abs(rate):.1f} GB) an hour"
 
 
 def busy_minutes(user, one, before):
@@ -303,10 +309,11 @@ def shares(one, before, by):
         most[-1] = largest
     words = []
     for user in most:
-        rate, share = percent(growth(user, one, before), one["memory"]), percent(user["memory"], one["memory"])
-        held = f", {share:.0f}% of the memory" if share >= 12 else ""
-        words.append(f"{called(user)} {100 * user['cpu'] / (one['busy'] or 1):.0f}%{held}{f', {rate:+.0f}% of it an hour' if held and abs(rate) >= 6 else ''}{f', {user['count']} processes' if by == 'count' else ''}")
-    return " · ".join(words)
+        rate, share = growth(user, one, before), percent(user["memory"], one["memory"])
+        held = f", memory {share:.0f}% ({user['memory']:.0f} GB)" if share >= 12 else ""
+        count = f", processes {percent(user['count'], one['processes'][1]):.0f}% ({user['count']})" if by == "count" else ""
+        words.append(f"{called(user)} {100 * user['cpu'] / (one['busy'] or 1):.0f}%{held}{grown(rate, one['memory']) if held and abs(percent(rate, one["memory"])) >= 6 else ''}{count}")
+    return BAR.join(words)
 
 
 # --- the folders
@@ -401,20 +408,21 @@ def details(now):
     one, before = kept[-1], kept[:-1]
     hour = [other for other in kept if one["at"] - other["at"] <= 3600]
     lines = [f"machine {round((now - one['at']) / 60)} minutes ago: {state(one, before)}",
-             f"last hour: 5-minute load {percent(min(other['load'][1] for other in hour), one['cores']):.0f}% to {percent(max(other['load'][1] for other in hour), one['cores']):.0f}%; "
-             + (f"{one['free']}% of the memory free; " if one["free"] is not None else "") + (f"system calls take {one['system']:.0f}% of the processor; " if one["system"] is not None else "") + (f"{percent(*one['processes']):.0f}% of the {one['processes'][1]} processes one user may run" if one["processes"][1] else f"{one['processes'][0]} processes")
-             + (f"; battery at {one['battery'][0]}%" if one["battery"] else "")]
+             "last hour: " + BAR.join(filter(None, (
+                 f"CPU {percent(min(other['load'][1] for other in hour), one['cores']):.0f}% to {percent(max(other['load'][1] for other in hour), one['cores']):.0f}%",
+                 f"memory {one['free']}% free" if one["free"] is not None else "", f"system calls {one['system']:.0f}%" if one["system"] is not None else "",
+                 f"processes {percent(*one['processes']):.0f}% of {one['processes'][1]}" if one["processes"][1] else f"processes {one['processes'][0]}", f"battery {one['battery'][0]}%" if one["battery"] else "")))]
     if one["teams"]:
-        lines.append("teams: " + " · ".join(f"{team} {100 * cpu / (one['busy'] or 1):.0f}%" for team, cpu in sorted(one["teams"].items(), key=lambda pair: -pair[1])))
+        lines.append("teams: " + BAR.join(f"{team} {100 * cpu / (one['busy'] or 1):.0f}%" for team, cpu in sorted(one["teams"].items(), key=lambda pair: -pair[1])))
     for user in sorted(one["users"], key=lambda user: (-user["cpu"], -user["memory"])):
         rate = growth(user, one, before)
-        lines.append(f"- {called(user)}: {percent(user['cpu'], one['cores']):.0f}% of the cores, {percent(user['memory'], one['memory']):.0f}% of the memory, {user['memory']:.1f} GB{f', {rate:+.1f} GB an hour' if abs(rate) >= 0.1 else ''}"
+        lines.append(f"- {called(user)}: CPU {percent(user['cpu'], one['cores']):.0f}%, memory {percent(user['memory'], one['memory']):.0f}% ({user['memory']:.1f} GB){grown(rate, one['memory']) if abs(rate) >= 0.1 else ''}"
                      + (f", a core or more for {minutes} minutes" if (minutes := busy_minutes(user, one, before)) else ""))
     lines += [f"- turn at {turns.name_of(ticket)}: {'running' if ticket['turn'] else 'waiting'}" for ticket in turns.under_way()]
     found = sizes()
     if found["folders"]:
         lines.append(f"folders {round((now - found['at']) / 3600)} hours ago:")
     for folder in sorted(found["folders"], key=lambda folder: -folder["size"]):
-        lines.append(f"- {percent(folder['size'] / (1 << 20), one['disk'][1]):.0f}% of the disk, {folder['size'] / (1 << 20):.1f} GB {folder['path']}")
-        lines += [f"  - {each['size'] / (1 << 20):.1f} GB {each['path']}{', ' + each['note'] if each['note'] else ''}" for each in folder["largest"]]
+        lines.append(f"- disk {percent(folder['size'] / (1 << 20), one['disk'][1]):.0f}% ({folder['size'] / (1 << 20):.1f} GB) {folder['path']}")
+        lines += [f"  - disk {percent(each['size'] / (1 << 20), one['disk'][1]):.0f}% ({each['size'] / (1 << 20):.1f} GB) {each['path']}{', ' + each['note'] if each['note'] else ''}" for each in folder["largest"]]
     return lines

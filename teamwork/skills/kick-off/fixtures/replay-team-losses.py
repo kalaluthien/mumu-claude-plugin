@@ -190,7 +190,7 @@ def look_case(work, cases):
         team.write("line-worker", worked(100))
         first = upkeep(live, 1)
         cases.step("look-redo", len(first) == 1 and re.match(r"upkeep redo took 30% of the team's last 3 hours: work 70%, redo 30%, in line 0%, running 0%, idle 0% of 6\.0 hours; "
-                                                             r"load 10% of 10 cores · memory pressure normal · 33% of the disk free, 150 GB; mend that loss as upkeep\.md says", first[0]), live.text())
+                                                             r"CPU 10% of 10 cores \| memory normal \| disk 33% free \(150 GB\); mend that loss as upkeep\.md says", first[0]), live.text())
         team.judged("redo-worker", ("fix", 150), ("approve", 24))
         cases.step("look-same", upkeep(live) == first, live.text())
         team.judged("redo-worker", ("fix", 150))  # no verdict since, so it is done again until now
@@ -204,7 +204,7 @@ def look_case(work, cases):
     with team.heartbeat("line") as live:
         own = upkeep(live, 1)
         cases.step("look-line", len(own) == 1 and own[0].startswith("upkeep in line took 33% of the team's last 3 hours: work 50%, redo 0%, in line 33%, running 17%, idle 0% of 6.0 hours; "
-                                                                    "its run that took most: `check-merge.py`, 1.7 hours; load ") and "other repositories" not in own[0], live.text())
+                                                                    "its run that took most: `check-merge.py`, 1.7 hours; CPU ") and "other repositories" not in own[0], live.text())
     team.turns((40, True, "check-merge.py", 7200, 600), (45, False, "other.py", 9000, 6000))
     with team.heartbeat("others") as live:
         theirs = upkeep(live, 1)
