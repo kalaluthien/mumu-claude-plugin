@@ -156,7 +156,8 @@ def line_waits(environment, folder):
 
     @functools.lru_cache
     def lines():
-        common = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=folder, env=environment, capture_output=True, text=True).stdout.strip()
+        common = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=folder, env={**environment, "PATH": os.environ.get("PATH", "")},  # the run's own may hold no git
+                                capture_output=True, text=True).stdout.strip()
         homes = [environment.get("CLAUDE_CONFIG_DIR") or pathlib.Path(environment.get("HOME") or pathlib.Path.home(), ".claude"), *([common] if common else [])]
         return [pathlib.Path(home, "teamwork", "turns") for home in homes], environment.get("TEAMWORK_PLACES") and pathlib.Path(environment["TEAMWORK_PLACES"])
 

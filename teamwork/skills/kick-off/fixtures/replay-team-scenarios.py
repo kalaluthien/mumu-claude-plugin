@@ -435,7 +435,7 @@ def close_broken_repository(box):
     config.parent.chmod(0)
     barred = [close(names[4]), close(names[4], "--force")]
     config.parent.chmod(0o755)
-    no_git = run(box, [sys.executable, "-c", f"import sys; sys.path.insert(0, {str(ROOT / 'lib')!r}); import shell; print('said', shell.broken_repository())"], PATH="")
+    no_git = run(box, [sys.executable, "-c", f"import sys; sys.path.insert(0, {str(ROOT / 'lib')!r}); import shell, time; time.sleep(2); print('said', shell.broken_repository())"], PATH="")  # past the first look at the lines, which asks git too
     ok = all(code == 0 for code, _ in set_up) and kept and all(code == 1 and "bad config" in out and "nothing closed" in out for code, out in refused) \
         and all(code != 0 and "bad config" in out for code, out in named) and plain[0] == 2 and "is in no git repository" in plain[1] \
         and barred[0][0] == 1 and "nothing closed" in barred[0][1] and barred[1][0] == 0 and refused_there[0] == 1 and "nothing closed" in refused_there[1] and no_git[0] == 0 and "'git'" in no_git[1] and all(code == 0 for code, _ in outside) and not any(listed(box, name) for name in names[1:]) \
