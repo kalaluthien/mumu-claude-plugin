@@ -872,14 +872,15 @@ CODE_FILE = re.compile(r"\.(?:py|js|cjs|tsx?|sh)$")
 COVERS = re.compile(r"\bcovers:\s*((?:`[^`]+`\s*,?\s*)+)")
 # programs that only read or reshape text, so a check made of them alone runs nothing of the system it judges
 SCANS = {"grep", "egrep", "fgrep", "rg", "awk", "sed", "cat", "head", "tail", "wc", "sort", "uniq", "cut", "tr", "test", "[", "diff", "cmp", "jq", "echo", "printf", "true", "false"}
-WRAPPERS = {"env", "command", "exec", "nice", "nohup", "time", "timeout", "xargs"}
+BARE_TIMEOUT = re.compile(r"(?<![\w./-])(?:/\S+/)?g?timeout(?:\s+-\S+(?:\s+[A-Z]+)?)*\s+\d")
+WRAPPERS = {"env", "command", "exec", "limit-run", "nice", "nohup", "time", "timeout", "xargs"}
 # programs that write nothing until their input ends, so the program before them finishes its writes
 ABSORBERS = {"tail", "sort", "wc"}
 LEADERS = {"!", "if", "then", "elif", "else", "while", "until", "do", "done", "fi", "{", "}"}  # words of a stage that run nothing
 # a program by a path outside these is the project's own, whatever its name
 SYSTEM_FOLDERS = ("/bin/", "/usr/", "/opt/")
 # a write posts a body with these, since a missing one only costs a fuller judge round later
-WARNINGS = {"no covers", "no failure path"}
+WARNINGS = {"no covers", "no failure path", "bare timeout"}
 FIX = {
     "unknown heading": "name it `## Goal` or `## Definition of done`, or fold its text into one, since every other section is dropped unread",
     "loose criterion": "move it under `## Definition of done`, since a criterion elsewhere is never run",
@@ -906,6 +907,7 @@ FIX = {
     "no sample": "name the sample with `sample:`",
     "no rubric": "name the rubric with `rubric:`",
     "no base measure": "score the base on the sample first, then state the number you measured after `base`",
+    "bare timeout": "write `limit-run <seconds> -- <command>`, which leaves out what a busy machine kept the run waiting; keep `timeout` only for a time promised to a person, and say outside the command that it counts the `wall` time",
     "no covers": "name the parts the criterion checks: `covers: `<path>`, `<folder>` or `<path>#<section>``, since a fix re-judges every criterion that names none",
     "too many criteria": "keep one criterion per outcome",
 }
@@ -1003,7 +1005,7 @@ def program_name(word):
 
 def program_words(words):
     """The words of a simple command from its program on, past assignments and wrappers."""
-    while words and (re.fullmatch(r"\w+=.*|-\w.*|\d+[smhd]?", words[0]) or program_name(words[0]) in WRAPPERS):
+    while words and (re.fullmatch(r"\w+=.*|-.*|[\d.]+[smhd]?", words[0]) or program_name(words[0]) in WRAPPERS):
         words = words[1:]
     return words
 
@@ -1117,6 +1119,7 @@ def defects(kind, name, detail, scripts):
         found += ["live stage not replayable"] if starts_session(command) and not live_stage(detail) else []
         found += ["paid not a number"] if paid(detail) == -1 else []
         found += [] if prints_fail(command, scripts) else ["no failure path"]
+        found += ["bare timeout"] if BARE_TIMEOUT.search(command) and not re.search(r"\bwall\b", detail.replace(command, "", 1)) else []
     if kind == "score":
         rest = re.sub(model.SPAN, lambda span: span.group(2) if re.fullmatch(r"[\d\s.,/%:]*(?:of[\d\s.,/%:]*)?", span.group(2)) else " ", detail)
         found += [f"no {word}" for word in ("sample", "rubric") if f"{word}:" not in detail]

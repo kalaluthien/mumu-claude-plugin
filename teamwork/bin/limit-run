@@ -1,0 +1,55 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.14"
+# ///
+"""Run a command under a limit that counts its own time, not what a busy machine or a line kept it waiting.
+
+usage: limit-run [--tell] <seconds> -- <command>...
+
+COMMAND keeps the caller's input, output and folder, and limit-run exits as COMMAND does, with 128 and the signal's number when one ended it.
+Once COMMAND had SECONDS of its own, it and every process below it are ended, a line on stderr says so with the time it had, and limit-run exits 124.
+A process whose starter ended before it, as a daemon's does, is below COMMAND no more: it runs on, and a caller that reads the output to its end waits for it if it holds that output.
+A COMMAND that is not there exits 127 and one that may not be run 126, as in a shell. A `VIRTUAL_ENV` reaches COMMAND only when its `bin` leads the PATH, as an active one's does.
+SECONDS is the wall time less what COMMAND was held up with no core, waited for a turn or a place, or stood suspended; where the system does not tell, it is the wall time.
+`--tell` prints that line on stderr for a COMMAND that ends by itself too."""
+import math
+import os
+import pathlib
+import subprocess
+import sys
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "lib"))
+import own_time  # noqa: E402
+import shell  # noqa: E402
+import turns  # noqa: E402
+
+STOPPED, BARRED, MISSING = 124, 126, 127  # as `timeout` answers
+
+
+def limit(options):
+    clocks = []
+    with shell.stoppable():
+        try:
+            process = subprocess.Popen(options.command, env=turns.callers(os.environ))
+        except (FileNotFoundError, PermissionError) as e:
+            print(f"limit-run: {options.command[0]}: {e.strerror}", file=sys.stderr)
+            return MISSING if isinstance(e, FileNotFoundError) else BARRED
+        with process:
+            try:
+                own_time.finish(process, options.seconds, waiting=turns.waits, looked=clocks.append)
+            except own_time.Spent as e:
+                shell.stop_all(process)
+                print(f"limit-run: {options.command[0]} was ended with all below it at its limit of {options.seconds:g} s of its own time: {e.clock.told()}", file=sys.stderr)
+                return STOPPED
+    if options.tell:
+        print(f"limit-run: {options.command[0]} ended by itself: {clocks[-1].told()}", file=sys.stderr)
+    return process.returncode if process.returncode >= 0 else 128 - process.returncode
+
+
+def seconds(text):
+    if not 0 < (number := float(text)) < math.inf:
+        raise ValueError("is no number of seconds above 0")
+    return number
+
+
+shell.command(__doc__, {None: (limit, "--tell <seconds> <command>+")}, types={"seconds": seconds})

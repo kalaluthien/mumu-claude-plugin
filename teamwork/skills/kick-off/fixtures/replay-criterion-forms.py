@@ -69,7 +69,9 @@ def replay(box):
 
     def lines(done, silent=", no failure path"):
         # most cases here write no `FAIL` branch and judge another defect, so `no-failure-path` alone reads that warning
-        return [line.replace(silent, "") for line in done.stdout.splitlines() if line.startswith("1:") and line != "1: no failure path" or not silent and line.startswith("1:")]
+        # and `replay-own-time.py --case criterion` alone judges the warning of a bare timeout, which some commands here hold as a wrapper
+        told = [line.replace(", bare timeout", "") for line in done.stdout.splitlines() if line != "1: bare timeout"]
+        return [line.replace(silent, "") for line in told if line.startswith("1:") and line != "1: no failure path" or not silent and line.startswith("1:")]
 
     run_forms = [lint(criterion(command)) for command in ('[ "$(python3 probe.py)" = PASS ] && echo PASS || echo FAIL',
                                                           "[ \"$(python3 probe.py '(x)')\" = PASS ] && echo PASS || echo FAIL",

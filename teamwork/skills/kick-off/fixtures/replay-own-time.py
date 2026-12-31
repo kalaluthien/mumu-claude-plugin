@@ -17,7 +17,10 @@ usage: replay-own-time.py [--case <name>]
 - `waits`: a run whose wait for a place outlasts its limit ends by itself once let in, as a fixture's run and command, a criterion's check and a turn's command (`fixture`, `command`, `criterion`, `turn`), and as a command given no environment (`command bare`), and one that hangs after its wait for a turn is ended (`hung-after`)
 - `callers`: a run suspended past its limit ends by itself as a criterion's check, a fixture's run, command and monitor, a turn's command, a merge's check and the check behind (`criterion`, `fixture`, `command`, `monitor line`, `monitor end`, `turn`, `merge`, `behind`);
   the next in line, at the resource or alone on the machine, does not pass its turn meanwhile (`not-passed`), and one that hangs is ended by words that give its time (`<name> hung`);
-  the turns log keeps the own time of a command shorter than the marks (`logged`), a machine that slept ends no turn (`slept`), and the command of a frozen turn that the next passed is ended once its keeper goes on (`frozen`)"""
+  the turns log keeps the own time of a command shorter than the marks (`logged`), a machine that slept ends no turn (`slept`), and the command of a frozen turn that the next passed is ended once its keeper goes on (`frozen`)
+- `command`: `limit-run` hands a run its input, folder and environment and passes on its output and exit status, a signal's too (`passes-on`), with the Python environment the caller had active (`callers-python`) and the time it had only by `--tell` (`tells`); a run suspended or waiting for a turn past its limit
+  ends by itself (`held-up`, `in-line`), a hang is ended with its tree and exit 124, by words that give its time (`hang`), so is one whose `limit-run` is stopped (`stopped`), and a call it cannot read or a program not there is told apart (`refused`)
+- `criterion`: `run-criteria.py lint` names a `timeout` on a run and `limit-run`, exit 0 (`named`), and neither one by `limit-run`, a time that counts the wall, nor the word alone (`silent`), and reads what `limit-run` runs (`read-through`)"""
 import concurrent.futures
 import functools
 import hashlib
@@ -322,7 +325,66 @@ with turns.hold("machine", "a-worker", ["check"], 600) as machine:
     turns(work / "turns", cases)
 
 
-CASES = {"kept": kept, "late": late, "late-hangs": late_hangs, "hangs": hangs, "waits": waits, "callers": callers}
+def limited(*words, **options):
+    """What `limit-run WORDS` answers."""
+    return subprocess.run([ROOT / "bin" / "limit-run", *map(str, words)], capture_output=True, text=True, **options)
+
+
+def command(work, cases):
+    sandbox = replay_probe.Sandbox(work)
+    where = {"cwd": sandbox.repository, "env": {**sandbox.environment, "PYTHONPATH": str(ROOT / "lib"), "LIMIT_PROBE": "kept"}}
+    script = 'read line; echo "$line $LIMIT_PROBE $PWD"; echo aside >&2; exit 3'
+    said, killed = limited(60, "--", "sh", "-c", script, input="word\n", **where), limited(60, "--", "sh", "-c", "kill -9 $$", **where)
+    cases.step("passes-on", (said.returncode, said.stdout, said.stderr) == (3, f"word kept {sandbox.repository.resolve()}\n", "aside\n") and killed.returncode == 137, (said, killed))
+    venv = work / "venv" / "bin"
+    subprocess.run([sys.executable, "-m", "venv", "--without-pip", venv.parent], check=True)
+    active = {**where, "env": {**where["env"], "VIRTUAL_ENV": str(work / "venv"), "PATH": f"{venv}{os.pathsep}{where['env']['PATH']}"}}
+    seen = limited(60, "--", "sh", "-c", 'echo "$VIRTUAL_ENV ${PATH%%:*}"', **active)
+    cases.step("callers-python", seen.stdout == f"{work / 'venv'} {venv}\n", seen)
+    told = limited("--tell", 60, "--", "sleep", "1", **where)
+    cases.step("tells", told.returncode == 0 and "it had 1 s of its own in 1 s" in told.stderr, told)
+    turn = lambda text: [sys.executable, "-c", f"import turns; turns.run('desk', ['sh', '-c', {text!r}], False)"]
+    with subprocess.Popen(turn(f"echo in; sleep {3 * LIMIT}"), stdout=subprocess.PIPE, text=True, **where) as holder:
+        holder.stdout.readline()
+        answers = together({"held-up": lambda: limited(LIMIT, "--", sys.executable, "-c", SUSPENDED, 2 * LIMIT, **where), "in-line": lambda: limited(LIMIT, "--", *turn("echo let in"), **where)})
+    cases.step("held-up", answers["held-up"].returncode == 0 and answers["held-up"].stdout == "resumed\n", answers)
+    cases.step("in-line", answers["in-line"].returncode == 0 and "let in" in answers["in-line"].stdout, answers)
+
+    tree = "sleep 600 >/dev/null 2>&1 & echo $!; echo $$; wait"  # one left alive holds no output open, so `gone` sees it
+
+    def gone(printed):
+        pids = [int(pid) for pid in printed.split()]
+        for _ in range(100):
+            if not any(own_time.tree(pid) for pid in pids):
+                return len(pids) == 2
+            time.sleep(0.05)
+        return False
+    began = time.monotonic()
+    hung = limited(LIMIT, "--", "sh", "-c", tree, **where)
+    cases.step("hang", hung.returncode == 124 and f"its limit of {LIMIT} s of its own time: it had {LIMIT} s" in hung.stderr and time.monotonic() - began >= LIMIT and gone(hung.stdout), hung)
+    with subprocess.Popen([ROOT / "bin" / "limit-run", "600", "--", "sh", "-c", tree], stdout=subprocess.PIPE, text=True, **where) as stopped:
+        pids = stopped.stdout.readline() + stopped.stdout.readline()
+        stopped.terminate()
+    cases.step("stopped", stopped.returncode == 143 and gone(pids), (stopped.returncode, pids))
+    calls = [limited(*words, **where) for words in ((), ("0", "--", "true"), ("nan", "--", "true"), ("5",), ("5", "--", str(work / "gone")), ("5", "--", str(replay_probe.write_text(work, "plain", ""))))]
+    cases.step("refused", [each.returncode for each in calls] == [2, 2, 2, 2, 127, 126] and not any(each.stdout for each in calls), calls)
+
+
+def bare(work, cases):
+    def lint(command, rest=""):
+        body = replay_probe.write_text(work, "body.md", f"## Goal\n\nA probe.\n\nPath: caller: a worker\n\n## Definition of done\n\n1. [check] **A probe answers in its time**: `{command}` prints `PASS`; on base `FAIL`{rest}. covers: `lib`\n")
+        done = subprocess.run([sys.executable, ROOT / "skills" / "kick-off" / "scripts" / "run-criteria.py", "lint", body], cwd=ROOT, capture_output=True, text=True)
+        return done.returncode, done.stdout
+    ends = " && echo PASS || echo FAIL"
+    named = [lint(text + ends) for text in ("timeout 60 ./probe", "/usr/bin/timeout -k 5 60 ./probe", "timeout -s KILL 60 ./probe", "sh -c 'gtimeout 60s ./probe'", "timeout 60 ./probe wall")] + [lint("timeout 60 ./probe" + ends, "; it asks the firewall")]
+    cases.step("named", all(code == 0 and "1: bare timeout\n" in said and "limit-run <seconds>" in said for code, said in named), named)
+    silent = [lint("limit-run 60 -- ./probe" + ends), lint("timeout 2 ./probe" + ends, "; the answer comes in 2 s of the wall time"), lint("./probe --timeout 60" + ends), lint("./replay-timeout 60" + ends)]
+    cases.step("silent", silent == [(0, "")] * 4, silent)
+    read = [lint(f"{lead} grep -c word notes" + ends) for lead in ("limit-run 60 --", "limit-run --tell 0.5 --")]
+    cases.step("read-through", all(code == 1 and "1: text scan" in said for code, said in read), read)
+
+
+CASES = {"command": command, "criterion": bare, "kept": kept, "late": late, "late-hangs": late_hangs, "hangs": hangs, "waits": waits, "callers": callers}
 
 
 def main():
