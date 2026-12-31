@@ -47,6 +47,7 @@ usage: use-landing.py strategy [--ref <base>] [--refactor] [<file>...]
 `verdict` names by `--text <k>` the text the judge read, as `read` numbers it, once a change here had more than one.
 `verdict --since <sha>` prints `merge` when a fix since the approved sha changed only documents, fixtures and a `version`, and carries the approval to the tip; else `judge again`.
 `strategy` prints the playbook of references/check.md that fits the changed and named files, `--refactor` for a migration too, its `Strategy:` line, the judge's tier, the `brief:` to send the judge, filled in for a branch with an open change here and, for a playbook with a sweep, naming where the worker's is kept, and what `overlaps` finds.
+`strategy` adds to the brief, for a change whose text holds a line `Taken from: <url of a change> <sha> <path there>[=<path here>]...`, what alone a judge must read of a feature approved elsewhere: what differs from it, what it takes out of what stood in its place, what is changed beside it and where it is called. SHA is a head approved there, or its merge, and each path a file that change made or edited. Where no approval can be read, or most of the change differs, a `full judge:` line says why and the brief stays the full one.
 `overlaps` prints a line per open branch that changes a file this branch or FILE names, or conflicts with this branch, and one for BASE, `main` by default, on a conflict.
 `abandon` closes a change that will not land, with its reason; `find` prints the changes that cite each task."""
 import contextlib
@@ -328,8 +329,13 @@ def strategy(options):
             swept = (f" Sweep log: <the file your sweep of {landing.git('rev-parse', '--short=12', 'HEAD').stdout.strip()} printed to, or drop this sentence>; "
                      "where its `sweep of` line names the head you judge, and after `changed since` no sha but your `Last judged:`, run no sweep of your own.") if "run-criteria.py sweep" in playbook else ""
             choices = "".join(f" {choice['url']}" for choice in (due(entry["number"]) if entry else []))
+            source = ""
+            try:
+                source = landing.taken_over(entry) if entry else ""
+            except LookupError as e:
+                print(f"full judge: {e}")
             print(f"brief: Read {references / 'judge.md'}, then judge {subject}. Judge folder: <scratchpad>/judge-{len(judged) + 1 if entry else '<round>'}/. "
-                  f"Strategy: {row['playbook']}.{f' Last judged: {judged[-1]}.' if judged else ''}{swept}{f' Look back on:{choices}.' if choices else ''}")
+                  f"Strategy: {row['playbook']}.{f' Last judged: {judged[-1]}.' if judged else ''}{swept}{f' Look back on:{choices}.' if choices else ''}{source}")
             print("".join(f"overlap: {line}\n" for line in landing.overlaps(options.ref or "main", options.file)), end="")
             return 0
     raise LookupError("no row of references/check.md fits this change, so the table lacks a case")

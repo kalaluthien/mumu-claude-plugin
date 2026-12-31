@@ -40,6 +40,7 @@ FAILED = re.compile(r"fixture (.+?): (?:exit [0-9]+, )?")  # how CHECK_HOOK name
 CASE = re.compile(r"(?:fail|FAIL) ([^\s:][^:]*)|option (.+?)(?= gave | was refused| read nothing|: takes |$)")  # an option line's case is the whole call, since one script takes many
 MERGE_LINE = "Teamwork-Merge:"  # the last line of a merge's commit, `<change> <head squashed> <sha asked for>` after it
 WORKER_BRANCH = re.compile(r"-worker(-[A-Za-z0-9]+)?$")  # only such a branch is deleted on `origin`; another may be somebody's live branch
+TAKEN = re.compile(rf"{re.escape(model.SCHEME)}://(?P<store>\S+)/{store.CHANGES}/(?P<number>\d{{1,18}}) (?P<sha>[0-9a-f]{{7,64}}) (?P<paths>\S.*)")
 UNJUDGED = ("*.md", "fixtures/*", "*/fixtures/*")  # what a fix of a listed gap may change with no judge reading it
 PLUGIN_FILE = ".claude-plugin/plugin.json"
 MANIFEST = f"*/{PLUGIN_FILE}"
@@ -514,6 +515,104 @@ def fix_files(sha, base):
         except (OSError, ValueError, TypeError):
             return False
     return sorted(file for file in changed if not unjudged(file))
+
+
+def taken_over(entry):
+    """What a light judge of the change ENTRY reads, as its brief says it, for each `Taken from:` line of its text; "" with none, and LookupError naming why only a full judge will do."""
+    lines = re.findall(r"^Taken from:[ \t]*(.*?)[ \t]*$", entry["body"], re.M)
+    if not lines:
+        return ""
+    head = tip("HEAD")
+    base = git("merge-base", entry["base"], head).stdout.strip()
+    left = {file: count for count, file in changed_lines(base, head)}
+    unapproved = {}  # of each taken file, the lines this change puts in that no approved file it is named with holds
+    total = sum(left.values())
+    told, taken, same, ranges, commands, over = [], [], [], [], [], []
+    for line in lines:
+        if not (named := TAKEN.fullmatch(line)):
+            raise LookupError(f"`Taken from: {line}` is not in the form `Taken from: <url of the change> <approved sha> <path there>[=<path here>]...`")
+        folder = pathlib.Path(urllib.parse.unquote(named["store"]))
+        objects = folder.parent.parent / "objects"
+        environment = {**os.environ, "GIT_ALTERNATE_OBJECT_DIRECTORIES": str(objects)}  # so git compares files of two repositories, and fetches nothing
+        sha, covered = approval(folder, named["number"], named["sha"], environment)
+        told.append(f"{line.split(' ')[0]} at {sha}")
+        for pair in named["paths"].split():
+            there, _, here = pair.partition("=")
+            here = here or there
+            if there not in covered:
+                raise LookupError(f"the change approved at {sha} did not change {there}, so name the one that did")
+            pair = f"{sha}:{there}", f"{head}:{here}"
+            shown = git("diff", "--unified=0", "--no-color", "--no-ext-diff", *pair, env=environment, errors="surrogateescape")
+            if shown.returncode:
+                raise LookupError(f"git cannot compare {there} at {sha} with {here} here: {shown.stderr.strip()}")
+            taken.append(here)
+            if here not in unapproved:  # a file may be named twice
+                put, gone = lines_swapped(git("diff", "--unified=0", "--no-color", "--no-ext-diff", base, head, "--", f":(top,literal){here}", errors="surrogateescape").stdout)
+                if gone:  # no judge of the source saw what stood here
+                    over.append(f"{here}, {gone} lines")
+                    commands.append(f"`git diff {shlex.join((base, head, '--', f':/{here}'))}`")
+                total += len(put) - left.pop(here, 0)  # what stood here says nothing of how much is as approved
+                unapproved[here] = put
+            other, _ = lines_swapped(shown.stdout)
+            if 0 not in other | unapproved[here] or not other:  # else a binary file, which differs as a whole
+                unapproved[here] = unapproved[here] & other
+            if not shown.stdout:
+                same.append(here)
+                continue
+            ranges.append(f"{here}:" + ",".join(f"{at}-{int(at) + int(size) - 1}" if int(size or 1) > 1 else at for at, size in re.findall(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@", shown.stdout, re.M)))
+            commands.append(f"`GIT_ALTERNATE_OBJECT_DIRECTORIES={shlex.quote(str(objects))} git diff {shlex.join(pair)}`")
+    if (differing := sum(map(len, unapproved.values())) + sum(left.values())) * 2 > total:
+        raise LookupError(f"{differing} of the {total} lines it changes differ from what was approved, which is most of it")
+    names = {name for file in map(pathlib.PurePath, taken) for name in (file.name, *([] if file.suffix == ".md" else [file.stem]))}  # an import leaves the suffix out
+    calls = {}
+    for row in git("grep", "--full-name", "-z", "-n", "-I", "-w", "-F", *(word for name in sorted(names) for word in ("-e", name)), head, "--", ":/", *(f":(top,exclude,literal){file}" for file in taken), errors="surrogateescape").stdout.split("\n")[:-1]:  # a line may hold what `splitlines` cuts at
+        file, at, _ = row.split("\0", 2)
+        calls.setdefault(file.removeprefix(f"{head}:"), []).append(at)
+    return (f" Taken from: {', '.join(told)}, approved there, so judge by **Taken over**; the same as approved: {', '.join(same) or 'none'}; differing: {', '.join(ranges) or 'none'}; "
+            f"taken out of what stood in their place: {', '.join(over) or 'none'}; changed beside them: {', '.join(left) or 'none'}; calling them: {', '.join(f'{file}:{chr(44).join(at)}' for file, at in calls.items()) or 'none'}."
+            + (f" See what differs by {', '.join(commands)}." if commands else ""))
+
+
+def changed_lines(*argv, env=None):
+    """(how many lines differ, the file) of each file `git diff ARGV` lists, an edited line counted once and a binary file as one line."""
+    shown = git("diff", "--numstat", "--no-renames", "-z", *argv, env=env, errors="surrogateescape")
+    if shown.returncode:
+        raise LookupError(f"git cannot compare {' and '.join(argv)}: {shown.stderr.strip()}")
+    rows = [row.split("\t", 2) for row in shown.stdout.split("\0") if "\t" in row]  # two blobs of other names have those in rows of their own
+    return [(1 if added == "-" else max(int(added), int(removed)), file) for added, removed, file in rows]
+
+
+def lines_swapped(shown):
+    """(the numbers of the lines that SHOWN, a diff of one file with no context, puts in, how many it takes out), an edited line in both and a binary file as one line, numbered 0."""
+    if re.search(r"^Binary files ", shown, re.M):
+        return {0}, 1
+    put, gone = set(), 0
+    for taken, at, size in re.findall(r"^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", shown, re.M):
+        put.update(range(int(at), int(at) + int(size or 1)))
+        gone += int(taken or 1)
+    return put, gone
+
+
+def approval(folder, number, sha, environment):
+    """(the full SHA, the files a judge approved there) by the record of change NUMBER in the store FOLDER, SHA a head approved in it or the commit it landed as; LookupError with no such approval."""
+    try:
+        files, _ = compatibility.opened(store.CHANGES, store.contents(folder, store.CHANGES))
+        entry = compatibility.change_record(json.loads(files[f"{number}.json"]))
+    except (store.GitFailed, compatibility.OtherVersion, KeyError, ValueError) as e:
+        raise LookupError(f"no verdict can be read of change {number} in {folder}: {e}") from e
+    commit = git("rev-parse", "--verify", "--quiet", f"{sha}^{{commit}}", env=environment).stdout.strip()
+    if commit and commit == entry.get("mergeOid") and approved_once(entry) and "accepted" not in entry:
+        start = f"{commit}^"
+    elif commit and rules.approved(entry, commit) and not rules.sent_back_after(entry, commit) and (forked := [kept for kept in entry["verdicts"] if kept["sha"] == commit][-1].get("forks")):
+        start = forked[0]
+        own = set(git("rev-list", commit, "--not", start, env=environment).stdout.split())
+        for name, text in files.items():  # a judge told `Stands on:` read none of what lies below
+            other = json.loads(text)
+            if name != f"{number}.json" and own & {other.get("filedOid"), other.get("headRefOid"), *(kept["sha"] for kept in other.get("verdicts", []))}:
+                raise LookupError(f"{sha} holds a head of change {other['number']}, which the judge of change {number} may not have read; name the commit it landed as")
+    else:
+        raise LookupError(f"change {number} in {folder} keeps no approval of {sha}")
+    return commit, {file for _, file in changed_lines(start, commit, env=environment)}
 
 
 # --- the queue of merges

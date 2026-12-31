@@ -35,6 +35,10 @@ usage: replay-local-landing.py [--case <name>]   (no argument: every one in turn
   at its small-change tier, `mid`, `medium`, under its 10 lines, and an unreadable untracked file counts as too many, so it prints the full tier, `mid`, `high`
 - brief-sweep: the brief of a change to code names where the worker's sweep of its head is kept and tells the judge to run none where that file names the head it judges and no other sha to sweep from than the one last judged, with no change filed, with one, and in a later round; a document's brief does not
 - brief: `use-landing.py strategy` prints the brief to send the judge, its subject left open with no change here, else with this branch's open change, the round and the sha a judge last read
+- taken-over: a change whose text names a change of another repository, the head or merge a judge approved there and the files it took gets a brief that lists the same files, the lines that
+  differ, those taken out of what stood in their place, the files beside them and the places that call them, and whose commands print the difference, from a folder below the top too; with no such line the brief is as before,
+  and it is the full one, saying why, for a head sent back, then or since, or never judged, one that holds another change's head, a merge the owner let in or no judge approved, a store or change that is not there,
+  a file that approval did not cover, a line in no known form, and a change most of which differs, an edited line counted once
 - fix-count: across the changes of one task, an abandoned one included, a `fix` from the judged head `FIX_VERDICTS` counts on prints a `BLOCKED due` line naming that task, a head kept twice or on two changes counting once, a change citing two tasks counting for each, and no other verdict nor a task with two does;
 - approved: a merge of a head no judge approved, or one sent back by `fix`, exits 1 and moves nothing, as a `--change` with no number or head exits 2;
   after an `approve` and a fix `use-landing.py verdict --since` calls `judge again`, the tip is refused, a verdict on the head the tip moved past is refused, and the
@@ -54,6 +58,7 @@ usage: replay-local-landing.py [--case <name>]   (no argument: every one in turn
   and `judge again` after a code fix, and `verdict <class> --change <n> --head <sha> --base <sha>` prints its verdict, keeping no record, while a number neither names exits 1"""
 import concurrent.futures
 import fcntl
+import itertools
 import json
 import os
 import pathlib
@@ -547,6 +552,118 @@ def case_brief_sweep(work):
                                      "a new head is named, with a change filed": filed.endswith(f"Strategy: check/code.md. Sweep log: <the file your sweep of {tip[:12]}" + words) and "read 1` shows" in filed,
                                      "and in a later round": tip != mended and later.endswith(f"Last judged: {tip}. Sweep log: <the file your sweep of {mended[:12]}" + words)}.items() if not right]
     return replay_probe.fail(f"the brief's sweep: {wrong}: {plain} / {first} / {filed} / {later}") if wrong else 0
+
+
+def case_taken_over(work):
+    (work / "source+one").mkdir()  # a url quotes the `+`
+    source, sandbox = setup(work / "source+one", remote=False), setup(work, remote=False)
+    feature = [f"line_{n} = {n}\n" for n in range(40)]
+    whole = "".join(feature)
+    origin = pathlib.Path(script(source, LANDING, "add", "probe-worker", "main", check=True).stdout.strip())
+    (origin / "lib").mkdir()
+    for name in ("clock", "limit", "bare"):
+        commit_in(source, origin, f"lib/{name}.py", whole, name)
+    commit_in(source, origin, "lib/image.bin", "\0one\n", "a binary file")
+    url = script(source, LANDING, "change", "probe-worker", "Feature", replay_probe.write_text(source.work, "body.md", "Feature.\n"), cwd=origin, check=True).stdout.split()[-1]
+    unjudged = rev(source, origin, "HEAD")
+    judge(source, origin, 1, "code-fault")
+    commit_in(source, origin, "lib/clock.py", whole + "last = 1\n", "mend")
+    judge(source, origin, 1)
+    approved = rev(source, origin, "HEAD")
+    landed = merged(source, origin, approved).stdout.strip()
+
+    (sandbox.repository / "tools").mkdir()
+    commit_in(sandbox, sandbox.repository, "tools/clock.py", "guard = 1\nguard = 2\nguard = 3\n", "a file with a guard of its own")
+    commit_in(sandbox, sandbox.repository, "tools/old.py", "".join(f"old_{n} = {n}\n" for n in range(60)), "a file far from the source")
+    commit_in(sandbox, sandbox.repository, "tools/copy.py", whole.replace("line_3 = 3", "line_3 = 0") + "last = 1\n", "an older copy")
+    tree = pathlib.Path(script(sandbox, LANDING, "add", "probe-worker", "main", check=True).stdout.strip())
+    (tree / "lib").mkdir()
+    commit_in(sandbox, tree, "tools/clock.py", whole + "last = 1\n", "the same file")
+    commit_in(sandbox, tree, "lib/bare.py", whole, "the same file at the same path")
+    commit_in(sandbox, tree, "tools/limit.py", "".join([*feature[:4], "clock = 5\n", "clock = 6\n", *feature[6:]]), "a changed file")
+    commit_in(sandbox, tree, "tools/old.py", "line_0 = 0\n" + "".join(f"old_{n} = {n}\n" for n in range(1, 60)), "one line taken over")
+    commit_in(sandbox, tree, "use.py", "import os\nmyclock = 1\nimport clock  # \f \u2028 and more\n", "a caller")
+    base, head = rev(sandbox, tree, "main"), rev(sandbox, tree, "HEAD")
+    paths = "lib/clock.py=tools/clock.py lib/bare.py lib/limit.py=tools/limit.py lib/clock.py=tools/old.py"
+    script(sandbox, LANDING, "change", "probe-worker", "Probe", replay_probe.write_text(work, "body.md", "Probe.\n"), cwd=tree, check=True)
+
+    texts = itertools.count()  # a change refuses the text it has
+
+    def told(line, tree=tree, name="probe-worker", below="."):
+        """What `strategy` prints before its brief, and the brief, with LINE in the text of the change on NAME."""
+        script(sandbox, LANDING, "change", name, "Probe", replay_probe.write_text(work, "new.md", f"Probe {next(texts)}.\n\n{line}\n"), cwd=tree, check=True)
+        said = script(sandbox, LANDING, "strategy", cwd=tree / below, check=True).stdout
+        return said.partition("brief: ")[0], next(row for row in said.split("\n") if row.startswith("brief: "))
+    plain = told("Nothing is named.")
+    if "full judge" in plain[0] or "Taken from" in plain[1]:
+        return replay_probe.fail(f"with no source: {plain}")
+    for sha, below in ((approved, "."), (landed, "tools")):
+        before, brief = told(f"Taken from: {url} {sha} {paths}", below=below)
+        wanted = (f"Taken from: {url} at {sha}", "the same as approved: tools/clock.py, lib/bare.py;", "differing: tools/limit.py:5-6, tools/old.py:2-60;",
+                  "taken out of what stood in their place: tools/clock.py, 3 lines, tools/old.py, 1 lines;", "changed beside them: use.py;", "calling them: use.py:3.")
+        lost = [words for words in wanted if words not in brief]
+        if "full judge" in before or not brief.startswith(plain[1]) or lost:
+            return replay_probe.fail(f"the light brief at {sha} lacks {lost}: {before}{brief}")
+        shown = "".join(replay_probe.sh("sh", "-c", command, cwd=tree / below, environment=sandbox.environment).stdout for command in re.findall(r"`((?:GIT_ALTERNATE[^`]+ )?git diff [^`]+)`", brief))
+        if lost := [line for line in ("+clock = 5", "-line_4 = 4", "-guard = 2", "-old_0 = 0") if line not in shown] or head not in brief or base not in brief:
+            return replay_probe.fail(f"the commands of the brief do not show {lost}: {brief}: {shown}")
+    record = source.change(1)
+    refused = {"accepted by the owner": (landed, {"accepted": {"text": "yes"}}, None), "landed with no approval": (landed, {"verdicts": record["verdicts"][:1]}, None),
+               "sent back since": (approved, {"verdicts": [*record["verdicts"], {**record["verdicts"][0], "sha": landed}]}, None),
+               "over the head of another change": (approved, {}, {**record, "number": 2, "state": "OPEN", "filedOid": unjudged, "headRefOid": None, "mergeOid": None, "verdicts": []})}
+    for case, (sha, edit, other) in refused.items():
+        source.put_change(1, {**record, **edit})
+        if other:
+            source.put_change(2, other)
+        before, brief = told(f"Taken from: {url} {sha} {paths}")
+        if "\nfull judge: " not in before or brief != plain[1]:
+            return replay_probe.fail(f"{case}: {before}{brief}")
+    source.put_change(1, record)
+    full = {"a head sent back": f"{url} {unjudged} {paths}", "a head no judge read": f"{url} {rev(source, origin, 'main~1')} {paths}", "no store": f"{url.replace('/source%2Bone/', '/gone/')} {approved} {paths}",
+            "no such change": f"{url[:-1]}7 {landed} {paths}", "a file its approval did not cover": f"{url} {landed} a.txt {paths}", "a file not there": f"{url} {landed} lib/clock.py=gone.py",
+            "no form": f"{url} {paths}", "mostly different": f"{url} {landed} lib/limit.py=tools/limit.py"}
+    for case, line in full.items():
+        before, brief = told(f"Taken from: {line}")
+        if "\nfull judge: " not in before or brief != plain[1]:
+            return replay_probe.fail(f"{case}: {before}{brief}")
+    renewed = pathlib.Path(script(sandbox, LANDING, "add", "copy-worker", "main", check=True).stdout.strip())
+    commit_in(sandbox, renewed, "tools/copy.py", whole + "last = 1\n", "the copy as approved")
+    script(sandbox, LANDING, "change", "copy-worker", "Copy", work / "body.md", cwd=renewed, check=True)
+    before, brief = told(f"Taken from: {url} {landed} lib/clock.py=tools/copy.py", renewed, "copy-worker")
+    if "full judge" in before or "the same as approved: tools/copy.py;" not in brief or "in their place: tools/copy.py, 1 lines;" not in brief:
+        return replay_probe.fail(f"an older copy brought up to the approved file: {before}{brief}")
+    # lines put in as approved do not differ, whatever the file held before or lacks of the approved one
+    commit_in(sandbox, renewed, "tools/copy.py", "".join(feature[:20]), "a part of the approved file")
+    part = told(f"Taken from: {url} {landed} lib/clock.py=tools/copy.py", renewed, "copy-worker")
+    own = whole.replace("line_3 = 3", "line_3 = 0").replace("line_9 = 9", "line_9 = 0")
+    commit_in(sandbox, sandbox.repository, "tools/own.py", own.replace("line_20 = 20\nline_21 = 21\n", ""), "a copy with lines of its own")
+    kept = pathlib.Path(script(sandbox, LANDING, "add", "kept-worker", "main", check=True).stdout.strip())
+    commit_in(sandbox, kept, "tools/own.py", own, "the copy brought up")
+    script(sandbox, LANDING, "change", "kept-worker", "Kept", work / "body.md", cwd=kept, check=True)
+    before, brief = told(f"Taken from: {url} {landed} lib/limit.py=tools/own.py", kept, "kept-worker")
+    if "full judge" in part[0] or "full judge" in before or "differing: tools/own.py:4,10;" not in brief:
+        return replay_probe.fail(f"a part of the approved file: {part}; a copy with lines of its own: {before}{brief}")
+    commit_in(sandbox, kept, "beside.py", "own = 1\n" * 3, "more beside it than is taken")
+    before, _ = told(f"Taken from: {url} {landed} lib/limit.py=tools/own.py lib/limit.py=tools/own.py", kept, "kept-worker")
+    if "full judge: 3 of the 5 lines" not in before:
+        return replay_probe.fail(f"a file named twice counts once: {before}")
+    binary = pathlib.Path(script(sandbox, LANDING, "add", "binary-worker", "main", check=True).stdout.strip())
+    for text, lines in (("\0two\n", 1), ("one\ntwo\n", 2)):  # a binary file, or text in the place of one, differs as a whole
+        commit_in(sandbox, binary, "image.bin", text, "a file that is not the approved one")
+        script(sandbox, LANDING, "change", "binary-worker", "Binary", work / "body.md", cwd=binary, check=True)
+        before, _ = told(f"Taken from: {url} {landed} lib/image.bin=image.bin", binary, "binary-worker")
+        if f"full judge: {lines} of the {lines} lines" not in before:
+            return replay_probe.fail(f"{text!r} in place of an approved binary file: {before}")
+    # an edited line counts once, so half of them is light and just over is not
+    for name, file in (("half-worker", "half.py"), ("over-worker", "tools/old.py")):  # the second takes the place of a longer file
+        half = pathlib.Path(script(sandbox, LANDING, "add", name, "main", check=True).stdout.strip())
+        for there, lines, edited in (("limit", feature, 20), ("limit", feature, 21), ("clock", [*feature, "last = 1\n"], 20), ("clock", [*feature, "last = 1\n"], 21)):
+            commit_in(sandbox, half, file, "".join(f"mine_{n} = 0\n" for n in range(edited)) + "".join(lines[edited:]), f"{edited} of {len(lines)} lines edited")
+            script(sandbox, LANDING, "change", name, "Half", work / "body.md", cwd=half, check=True)
+            before, brief = told(f"Taken from: {url} {landed} lib/{there}.py={file}", half, name)
+            if (f"full judge: 21 of the {len(lines)} lines" in before) != (edited == 21) or ("Taken from" in brief) != (edited < 21):
+                return replay_probe.fail(f"{edited} of {len(lines)} lines edited in {file}: {before}{brief}")
+    return 0
 
 
 def case_approved(work):
@@ -1151,7 +1268,7 @@ def case_verdict_gaps(work):
 
 CASES = {"verdict-gaps": case_verdict_gaps, "new-text": case_new_text, "gone-base": case_gone_base, "empty-title": case_empty_title, "text-approval": case_text_approval, "version-line": case_version_line, "version-trees": case_version_trees, "draft": case_draft, "release": case_release, "hook-timeout": case_hook_timeout, "finder": case_finder, "fix-count": case_fix_count, "pushes": case_pushes, "heard": case_heard, "race": case_race, "push-refused": case_push_refused, "no-gh": case_no_gh, "no-origin": case_no_origin, "swap-retired": case_swap_retired, "rebased": case_rebased, "merged-base": case_merged_base,
          "dirty-base": case_dirty_base, "owned-branches": case_owned_branches,
-         "moved-base-breaks": case_moved_base_breaks, "closed": case_closed, "gathered": case_gathered, "strategy": case_strategy, "brief": case_brief, "brief-sweep": case_brief_sweep, "approved": case_approved, "pull-request": case_pull_request, "old-record": case_old_record}
+         "moved-base-breaks": case_moved_base_breaks, "closed": case_closed, "gathered": case_gathered, "strategy": case_strategy, "brief": case_brief, "brief-sweep": case_brief_sweep, "taken-over": case_taken_over, "approved": case_approved, "pull-request": case_pull_request, "old-record": case_old_record}
 
 
 def main():
