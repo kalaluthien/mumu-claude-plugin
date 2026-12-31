@@ -23,6 +23,6 @@ Review what your caller hands you, which you did not write, in the words of [tas
    - run `run-criteria.py run <task>` at the head on a detached worktree under your folder, removed when you reply, `run-criteria.py base --ref <base> <task>`, and each mutant in a copy, long ones in the background, whose end you wait for;
    - score a `[score]` yourself, after every script check ran, at base and head, yes 2, ambiguous 1, no 0, against its pass mark.
 2. **Reply** the verdict that `use-landing.py verdict --change <n> --head <head> --base <base>` prints, with `--gaps <file>` when there are gaps, `<file>` under your folder holding one line per gap: the class [gaps.md](gaps.md) gives it, criterion, gap and the fix's direction, never its text; and with `--looks <file>` by **Look back**; `<base>` the base's sha you noted before your first read, whatever the count or size of the gaps. When the head moved while you judged, start over only if its diff from the base changed beyond line numbers. Then:
-   - one row per scenario with its result at base, head and your mutant, per score with both scores, per probe with its result, no verdict without them;
+   - one row per scenario with its result at base, head and a mutant you ran against it, yours or a listed one, per score with both scores, per probe with its result, no verdict without them;
    - the lines of `<file>`, headed `Fix before merging:` under an `approve`;
    - `not run: <command>, <reason>` for a check you could not run, and any `BLOCKED due` line `verdict` printed.
