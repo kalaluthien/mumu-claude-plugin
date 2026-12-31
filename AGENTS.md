@@ -23,6 +23,8 @@ The working rules of this repository and of every plugin in it. Each rule carrie
 - **bin for PATH only**: `bin/` holds only a command that must be found on `PATH`.
 - **Plugin commands**: run a throwaway plugin test by `claude plugin test <plugin>` on a copy inside the plugin's folder, an eval case by `claude plugin eval ./<plugin>`, and after a rename or move `claude plugin validate ./<plugin>`.
 - **No tests or evals**: no `tests/` or `evals/` folder; check a change by running it and by Evaluation below. A part may keep in `fixtures/` what a runner replays; a fixture no runner replays goes.
+- **One version**: a merge that replaces a part takes out every file, name and mention, anywhere in the repository, that only the old part explains; one converter, named for the old form, reads the data a user still has in it.
+- **Rules kept**: state a rule of a plugin once, where whoever changes the thing reads it, with the check that holds it or the reason only an eye can; where rule and code differ, one change mends both.
 - **Names**: a file name says what the file does or prints, never a verdict, state or measurement, a script's opening with a verb, `<verb>-<noun>`; a new file follows its siblings'. `.github/list-misnamed.py` holds the forms and exceptions.
 - **Environment names**: an environment variable a plugin reads is `<PLUGIN>_<WORDS>`, since every plugin's scripts share one environment.
 - **State homes**: a plugin keeps one repository's state in one folder, `<repo>/.<plugin>/` or `<git common dir>/<plugin>/`, whose deletion leaves none of it, and one person's in `${CLAUDE_PLUGIN_DATA}`, one follows the repository, the other the person. Teamwork's machine-wide line of turns sits in `<Claude config>/teamwork/turns/`, since a worker's command gets no `${CLAUDE_PLUGIN_DATA}`.
@@ -53,8 +55,9 @@ Every plugin's panes share one frame as tabs, and every plugin's hook receives e
 
 ## Evaluation
 
-Judge a change to an agent system, such as option A against option B, so:
+Try what a person sees by **Tried as used**, and judge a change to an agent system, such as option A against option B, by the rest:
 
+- **Tried as used**: before you hand over what a person sees, use it running, as they will, every control at each screen size they use, a phone's too; no check, picture or judge stands in for it.
 - **Fresh evaluator**: the evaluator is a fresh-context subagent, given every input as links (files, urls, shas), never an opinion.
 - **Scores, not fixes**: it returns a score and a reason per criterion, and suggests no fix.
 - **Binary criteria**: split the judgement into yes-or-no questions (yes 2, ambiguous 1, no 0), mutually exclusive and together exhaustive within the change's intent, the regressions to guard and the prior research found.
