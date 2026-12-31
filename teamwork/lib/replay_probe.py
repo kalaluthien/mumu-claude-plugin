@@ -33,7 +33,7 @@ GIT_CONFIG = "[user]\n\tname = probe\n\temail = probe@example.com\n[init]\n\tdef
 # a session's own variables, which would let a script under test reach the live herdr or hc, the session's transcript or another repository
 SESSION_PREFIXES = ("HERDR_", "HC_", "CLAUDE", "TEAMWORK_", "GH_", "GIT_")
 PLACE = "TEAMWORK_PLACE"  # as `turns` sets it, which a plugin copy with no policy file could not import
-CASES = "CHECK_CASES"  # how many cases a runner may run at once, set by a repository's whole check for the copies of a runner it starts together
+CASES = "CHECK_CASES"  # how many cases a runner may run at once, set by a repository's check for the runners, or the copies of one, that it starts together
 KEPT = ("GIT_ALLOW_PROTOCOL", PLACE)  # set by a caller that bars the network, and by a run that holds a place for all it starts
 DETAIL = 1500
 _refusal_logs, _refused = [], []

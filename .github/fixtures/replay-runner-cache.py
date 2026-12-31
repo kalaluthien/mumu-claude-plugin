@@ -19,6 +19,7 @@ or `fail <case>: <detail>` per case, then `PASS` or `FAIL`, and exit 1 on any fa
 - `failure-runs`: a failing runner runs on every call, and its `fixture` line is printed each time;
 - `only-named-runs`: `--only <runner>...` runs those runners afresh and nothing else, names one that fails, also one that fails only beside a copy of itself and while a script fails to list its steps, keeps no pass and leaves out a runner the root lacks;
 - `only-bounded`: its copies are told how many cases to run at once, all together between one and four a core, and a runner alone is told none;
+- `whole-bounded`: a runner of a whole check is told the cores over the job slots, rounded up, or the number its caller set, be the machine held for the check or not;
 - `left-behind-passes`: a check whose runner leaves a process that still writes in the check's temporary folder ends with its summary and exit 0, and with exit 1 once that runner fails;
 - `case-lines-shown`: the check prints the `fail <case>` line of a runner that failed a case and the error line of one that crashed after a case line;
 - `skip-noted`: the `skip` line of a runner that passed is a `note` line of the check, which it does not fail, also when the pass is replayed, and none once the runner skips nothing, replayed or not.
@@ -188,10 +189,17 @@ def main(args):
         f"fixture {names[0]}: exit 1, two at once", f"fixture {names[2]}: exit 1, ok first", "4 runners, 2 failed"] and f"fixture {steps}: exit 1" in done[3].stdout and len(ran) >= 6 and len(ran) % 3 == 0, ([one.stdout for one in done], ran))
     (shown / "p" / "fixtures" / "replay-told.py").write_text(f"import os\nopen({str(shown / 'told.log')!r}, 'a').write(os.environ.get('CHECK_CASES', 'none') + ' ')\n")
     subprocess.run(["git", "add", "."], cwd=shown, check=True)
-    bare = {key: value for key, value in os.environ.items() if key != "CHECK_CASES"}
+    bare = {key: value for key, value in os.environ.items() if key not in ("CHECK_CASES", "MACHINE_HELD")}
     said = subprocess.run([sys.executable, str(CHECK), "--only", "p/fixtures/replay-told.py", str(shown)], env=bare, capture_output=True, text=True)
     alone, *told = (shown / "told.log").read_text().split()
     step("only-bounded", said.returncode == 0 and alone == "none" and "none" not in told and os.cpu_count() <= sum(map(int, told)) <= 4 * os.cpu_count(), (alone, told, said))
+    (shown / "config" / "check-job-slots").mkdir(parents=True)
+    (shown / "told.log").write_text("")
+    for slots, given in ((max(1, os.cpu_count() - 1), {}), (1, {"MACHINE_HELD": "1"}), (1, {"CHECK_CASES": "7"})):
+        (shown / "config" / "check-job-slots" / "count").write_text(str(slots))
+        said = subprocess.run([sys.executable, str(CHECK), "--fresh", "p/fixtures/replay-told.py", str(shown)], env={**bare, "CLAUDE_CONFIG_DIR": str(shown / "config"), **given}, capture_output=True, text=True)
+    told = (shown / "told.log").read_text().split()
+    step("whole-bounded", told == [str(min(2, os.cpu_count())), str(os.cpu_count()), "7"], (told, said))
     left = pathlib.Path(tempfile.mkdtemp(prefix="runner-left-"))
     (left / "p" / "fixtures").mkdir(parents=True)
     leaver = left / "p" / "fixtures" / "replay-leaver.py"
