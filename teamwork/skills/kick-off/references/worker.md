@@ -5,7 +5,7 @@ Own your work from root task to end, shown by scenarios that fail before your ch
 ## Steps
 
 1. **Define**: see by one ListAgents who may share your files, then `use-board.py read <task> --as worker`. Ask by `BLOCKED:`, while you define the rest, when an outcome over an open set of inputs has neither a **limit** nor `No limit:`, or a limit drops what the owner asked for. `file` each task, but for **Small work** of [policy-worker.md](policy-worker.md), under its parent:
-   - a Goal of what the owner wants and the work does, by **scope the path** of [task-grammar.md](task-grammar.md#words), citing their words by url, each open-ended constraint of your own with its **limit**; hold the purpose, and raise the level of the result and the way to it without asking where each test of [Alone](asking.md#alone) holds, `comment`ing in one line on the task what that adds and costs; any other rise goes in your report, for the owner;
+   - a Goal of what the owner wants and the work does, by **scope the path** of [task-grammar.md](task-grammar.md#words), citing their words by url, each open-ended constraint of your own with its **limit**; hold the purpose, and raise the level of the result and the way to it without asking where each test of [Alone](asking.md#alone) holds, but for test 5 on a pane, page, report or command the root itself asks to change, `comment`ing in one line on the task what that adds and costs and what the owner will see differently; any other rise goes in your report, for the owner;
    - one criterion per outcome, run as its user would, naming the parts it covers;
    - no line left by `run-criteria.py lint <body-file> --title <title>` (`--reason <what changed>` before an `edit`) or `run-criteria.py base <body-file>`.
 
