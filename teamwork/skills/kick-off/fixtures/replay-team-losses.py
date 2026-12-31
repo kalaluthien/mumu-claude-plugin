@@ -190,7 +190,7 @@ def look_case(work, cases):
         team.write("line-worker", worked(100))
         first = upkeep(live, 1)
         cases.step("look-redo", len(first) == 1 and re.match(r"upkeep redo took 30% of the team's last 3 hours: work 70%, redo 30%, in line 0%, running 0%, idle 0% of 6\.0 hours; "
-                                                             r"load 1 on 10 cores · memory pressure normal · 150 GB of disk free; mend that loss as upkeep\.md says", first[0]), live.text())
+                                                             r"load 10% of 10 cores · memory pressure normal · 33% of the disk free, 150 GB; mend that loss as upkeep\.md says", first[0]), live.text())
         team.judged("redo-worker", ("fix", 150), ("approve", 24))
         cases.step("look-same", upkeep(live) == first, live.text())
         team.judged("redo-worker", ("fix", 150))  # no verdict since, so it is done again until now

@@ -13,6 +13,8 @@ then `PASS machine load` or `FAIL machine load`; exit 1 on any failure:
 - `largest`: the program that holds most memory stands in the second line, however little of the processor it takes;
 - `busy`: a program held a core since the first of the readings that all say so;
 - `memory`, `system-program`, `disk`, `disk-falls`, `processes`, `battery`: each gives a line of its own, and names who uses most of just that, for the disk the largest folders; a full charge with the power off does not, yet stands in a line given for another want;
+- `shares`: a small and a large machine at the same shares of their cores, memory and disk are short of the same parts in the same degree, and told so in the same shares (`same`), neither just short of a limit (`near`);
+  a reading kept from before one told the memory of the machine is still read (`older`), and the counts of runs at once follow the cores, 4 and 2 on 10 (`counts`);
 - `users`: of a real shape of `ps -E`, each program goes to the session that started it, with what it does and on which task, one whose session ended is marked, a system program stands alone, a session
   without `--name` has the one Claude Code keeps, and no argument is kept;
 - `read`: a reading of this very machine holds the load, the disk, the processes and this case's own program;
@@ -63,7 +65,7 @@ SYSTEM = {"what": "fseventsd", "who": "", "task": "", "team": "", "left": False,
 
 def reading(minute=0, load=10.0, **more):
     """A reading MINUTE minutes after START, short of nothing but what LOAD and MORE say."""
-    return {"at": START + 60 * minute, "load": [load, load, load], "cores": 10, "system": 12.0, "pressure": 1, "free": 70, "swap": [0.0, 0.0], "disk": [150.0, 460.0], "battery": [100, False],
+    return {"at": START + 60 * minute, "load": [load, load, load], "cores": 10, "memory": 16.0, "system": 12.0, "pressure": 1, "free": 70, "swap": [0.0, 0.0], "disk": [150.0, 460.0], "battery": [100, False],
             "processes": [900, 2666], "busy": 10.0, "users": [CHECK, BUILD, SYSTEM], "teams": {"w-manager": 9.0}, **more}
 
 
@@ -75,16 +77,16 @@ def alerts(cases):
         """What a manager is told at each of the readings KEPT, one after another."""
         memory = machine.Told()
         return [machine.alert(list(kept[:at + 1]), memory, FOLDERS) for at in range(len(kept))]
-    near = reading(load=39.9, disk=[30.1, 460.0], battery=[31, True], processes=[2132, 2666], users=[CHECK, {**SYSTEM, "memory": 7.9}])
+    near = reading(load=39.9, disk=[32.3, 460.0], battery=[31, True], processes=[2132, 2666], users=[CHECK, {**SYSTEM, "memory": 7.9}])
     plugged = reading(battery=[20, False], users=[{**CHECK, "memory": 9.0}])  # a session may hold much, a system program may not
     still = told(reading(), {**near, "at": START + 60}, {**near, "at": START + 120}, {**plugged, "at": START + 180}, {**plugged, "at": START + 240}, {**reading(5), "load": [99.0, 39.0, 20.0]})
     cases.step("calm", still == [None] * 6, still)
     grown = {**SYSTEM, "memory": 6.0}
     said = told(reading(0), reading(50, 98.0), reading(60, 98.0, users=[CHECK, BUILD, grown]))
-    cases.step("first", said[0] is None and said[2] is None and said[1] == "machine short of load: load 98 on 10 cores · memory pressure normal · 150 GB of disk free\n"
-               "  whole check (a-worker, #12) 60%, 3 GB · Rust build (b-worker) 30% · fseventsd 10%, 5 GB", said)
+    cases.step("first", said[0] is None and said[2] is None and said[1] == "machine short of load: load 980% of 10 cores · memory pressure normal · 33% of the disk free, 150 GB\n"
+               "  whole check (a-worker, #12) 60%, 19% of the memory · Rust build (b-worker) 30% · fseventsd 10%, 31% of the memory", said)
     late = machine.alert([reading(0), reading(50, 98.0), reading(60, 98.0, users=[CHECK, BUILD, grown])], machine.Told(), FOLDERS)
-    cases.step("first", late.startswith("machine short of load for 10 minutes: ") and late.endswith("fseventsd 10%, 6 GB, +1 GB an hour"), late)
+    cases.step("first", late.startswith("machine short of load for 10 minutes: ") and late.endswith("fseventsd 10%, 38% of the memory, +6% of it an hour"), late)
     said = told(reading(0, 50.0), reading(2, 50.0), reading(10), reading(20, 45.0))
     cases.step("once", said[0] and said[1:] == [None] * 3, said)
     said = told(reading(0, 50.0), reading(20), reading(31), reading(40, 50.0))
@@ -101,7 +103,7 @@ def alerts(cases):
     said = told(reading(0, 50.0, users=[CHECK, BUILD, {**BUILD, "who": "c-worker"}, {**SYSTEM, "cpu": 0.1, "memory": 7.0}]))
     listless = told(reading(0), reading(2, 50.0, users=[]))[1], told(reading(0, 50.0, users=[]))[0]
     cases.step("listless", "whole check (a-worker, #12) 60%" in listless[0] and listless[1].endswith("no list of programs came in time"), listless)
-    cases.step("largest", said[0].endswith("whole check (a-worker, #12) 60%, 3 GB · Rust build (b-worker) 30% · fseventsd 1%, 7 GB"), said)
+    cases.step("largest", said[0].endswith("whole check (a-worker, #12) 60%, 19% of the memory · Rust build (b-worker) 30% · fseventsd 1%, 44% of the memory"), said)
     said = told(reading(0, 50.0), reading(2, 50.0, pressure=2), reading(4, 50.0, pressure=2))
     cases.step("other", said[1] is None and said[2] and said[2].startswith("machine short of load for 4 minutes and memory for 2 minutes: "), said)
     leaps = told(reading(0), reading(2, pressure=4), reading(4), reading(6, processes=[2200, 2666]), reading(8), reading(10, users=[{**SYSTEM, "memory": 30.0}]), reading(12))
@@ -110,20 +112,48 @@ def alerts(cases):
     found = [machine.busy_minutes(user, reading(9), [reading(0), other, reading(7)]) for user in (CHECK, BUILD, {**SYSTEM, "cpu": 0.5})]
     cases.step("busy", found == [2, 9, 0], found)
     small = {**SYSTEM, "what": "mds", "cpu": 9.0, "memory": 0.1}
-    single = {"memory": ({"pressure": 4, "swap": [16.2, 17.0], "users": [small, {**small, "what": "mdworker"}, {**small, "what": "corespotlightd"}, SYSTEM, CHECK]}, "memory pressure critical, swap 16 of 17 GB", "  fseventsd 10%, 5 GB · whole check"),
-              "system-program": ({"users": [CHECK, {**SYSTEM, "memory": 28.0}]}, "150 GB of disk free\n", "  fseventsd 10%, 28 GB"),
-              "disk": ({"disk": [29.0, 460.0]}, "29 GB of disk free", "  20 GB in /x/builds/one, a build · 9 GB in /x/builds/two"),
-              "processes": ({"processes": [2200, 2666], "users": [BUILD, {**small, "count": 700}, SYSTEM]}, "2200 processes of at most 2666", "  mds 90%, 700 processes"), "battery": ({"battery": [28, True]}, "on battery, 28%", "  whole check (a-worker, #12) 60%")}
+    single = {"memory": ({"pressure": 4, "swap": [16.2, 17.0], "users": [small, {**small, "what": "mdworker"}, {**small, "what": "corespotlightd"}, SYSTEM, CHECK]}, "memory pressure critical, swap 101% of the memory, 16 GB", "  fseventsd 10%, 31% of the memory · whole check"),
+              "system-program": ({"users": [CHECK, {**SYSTEM, "memory": 28.0}]}, "33% of the disk free, 150 GB\n", "  fseventsd 10%, 175% of the memory"),
+              "disk": ({"disk": [29.0, 460.0]}, "6% of the disk free, 29 GB", "  4% of the disk, 20 GB, in /x/builds/one, a build · 2% of the disk, 9 GB, in /x/builds/two"),
+              "processes": ({"processes": [2200, 2666], "users": [BUILD, {**small, "count": 700}, SYSTEM]}, "83% of the 2666 processes one user may run", "  mds 90%, 700 processes"), "battery": ({"battery": [28, True]}, "on battery, 28%", "  whole check (a-worker, #12) 60%")}
     for name, (more, words, who) in single.items():
         said = told(reading(), reading(2, **more), reading(4, **more))
         line = next(filter(None, said), "")
         cases.step(name, len(list(filter(None, said))) == 1 and line.startswith(f"machine short of {name.replace('system-program', 'memory')}") and words in line and line.split("\n")[1].startswith(who), said)
     both = told(reading(0, 50.0, disk=[20.0, 460.0]))[0]
-    cases.step("disk", both.endswith("fseventsd 10%, 5 GB · 20 GB in /x/builds/one, a build"), both)
+    cases.step("disk", both.endswith("fseventsd 10%, 31% of the memory · 4% of the disk, 20 GB, in /x/builds/one, a build"), both)
     said = told(reading(0, disk=[190.0, 460.0]), reading(60, disk=[100.0, 460.0]))
-    cases.step("disk-falls", said[1] and "100 GB of disk free, 90 GB less each hour" in said[1], said)
+    cases.step("disk-falls", said[1] and "22% of the disk free, 100 GB, 90 GB less each hour" in said[1], said)
     said = told(reading(0, battery=[90, True]), reading(2, 50.0, battery=[90, True]))
     cases.step("battery", said[0] is None and said[1] and "on battery, 90%" in said[1], said)
+
+
+def shares(cases, folder):
+    def sized(cores, gigabytes, room, most, **share):
+        """The reading of a machine of that size, short of nothing but what SHARE says in percent."""
+        of = {"load": 100, "held": 30, "disk": 33, "processes": 40, "swap": 0, **share}
+        return reading(load=cores * of["load"] / 100, cores=cores, memory=gigabytes, swap=[gigabytes * of["swap"] / 100, gigabytes * 2], disk=[room * of["disk"] / 100, room], processes=[round(most * of["processes"] / 100), most],
+                       busy=float(cores), users=[{**CHECK, "cpu": cores * 0.6, "memory": gigabytes * 0.2}, {**SYSTEM, "cpu": cores * 0.4, "memory": gigabytes * of["held"] / 100}])
+    machines = (2, 4.0, 100.0, 1000), (10, 16.0, 460.0, 2666), (128, 1024.0, 16000.0, 40000)
+    short = {"load": {"load": 401}, "memory": {"held": 51}, "disk": {"disk": 6.9}, "processes": {"processes": 81}, "worse": {"load": 810, "held": 101, "disk": 3.4, "processes": 90, "swap": 95}}
+    found = {name: [machine.wants(sized(*size, **share)) for size in machines] for name, share in short.items()}
+    calm = [machine.wants(sized(*size, load=399, held=49, disk=7.1, processes=79)) for size in machines]
+    none = dict.fromkeys(("load", "memory", "disk", "processes", "battery"), 0)
+    cases.step("near", calm == [none] * 3, calm)
+    cases.step("same", all(found[part] == [{**none, part: 1}] * 3 for part in none if part != "battery") and found["worse"] == [{"load": 2, "memory": 2, "disk": 2, "processes": 1, "battery": 0}] * 3, found)
+    told = [machine.alert([sized(*size, **short["worse"])] * 2, machine.Told(), {"folders": []}) for size in machines]
+    parts = ("load 810% of ", "swap 95% of the memory", "3% of the disk free", "90% of the ", "whole check (a-worker, #12) 60%, 20% of the memory", "fseventsd 40%, 101% of the memory")
+    cases.step("same", all(text and text.count("\n") == 1 and all(part in text for part in parts) for text in told), told)
+    # 0.1 and 0.3 percent of the disk an hour, on the large one more gigabytes than on the small one
+    falls = [["less each hour" in machine.state(reading(60, disk=[room / 2 - room * share / 100, room]), [reading(0, disk=[room / 2, room])]) for share in (0.1, 0.3)] for room in (460.0, 16000.0)]
+    cases.step("same", falls == [[False, True]] * 2, falls)
+    turns.machine_folder = lambda: folder
+    (folder / machine.READINGS).write_text(json.dumps({key: value for key, value in reading().items() if key != "memory"}) + "\n")
+    kept = machine.readings()
+    cases.step("older", kept[0]["memory"] == round(machine.memory(), 1) and machine.wants(kept[0])["load"] == 0, kept)
+    counts = "import os; os.sysconf = lambda _: {}; import policy; print(policy.RUNNER_PLACES, policy.PACE['start'])"
+    said = [subprocess.run([sys.executable, "-c", counts.format(cores)], cwd=ROOT / "lib", capture_output=True, text=True).stdout for cores in (2, 10, 64)]
+    cases.step("counts", said == ["2 1\n", "4 2\n", "25 12\n"], said)
 
 
 def users(cases, folder):
@@ -237,7 +267,7 @@ def heartbeat(cases, folder):
         same = shown(live, 1)
         sandbox.reading(reading(load=99.0))
         two = shown(live, 2)
-    cases.step("heartbeat", len(one) == len(same) == 1 and one[0][1].startswith("  whole check (a-worker, #12) 60%") and len(two) == 2 and "load 99" in two[1][0], (one, same, two, live.text()[-600:]))
+    cases.step("heartbeat", len(one) == len(same) == 1 and one[0][1].startswith("  whole check (a-worker, #12) 60%") and len(two) == 2 and "load 990%" in two[1][0], (one, same, two, live.text()[-600:]))
     plugin = shutil.copytree(replay_probe.PLUGIN, folder / "plugin", ignore=shutil.ignore_patterns("__pycache__", "fixtures"))
     script = plugin / "monitors" / "print-team-gaps.py"
     with sandbox.monitor("w1:p1", 600, folder / "renewed.log", script=script) as live:
@@ -268,7 +298,7 @@ def heartbeat(cases, folder):
     done = sandbox.python(SCRIPTS / "use-landing.py", "turn", "tablet", "--", sys.executable, SCRIPTS / "use-session.py", "machine")
     (machine_folder / machine.READINGS).unlink()
     none = sandbox.python(SCRIPTS / "use-session.py", "machine")
-    cases.step("details", done.returncode == 0 and "load 99 on 10 cores" in done.stdout and "teams: w-manager 90%\n- whole check (a-worker, #12): 6.0 cores, 3.0 GB, a core or more for 9 minutes" in done.stdout and "70% of the memory free" in done.stdout and "- 30.0 GB /x/builds\n  - 20.0 GB /x/builds/one, a build" in done.stdout
+    cases.step("details", done.returncode == 0 and "load 990% of 10 cores" in done.stdout and "5-minute load 990% to 990%" in done.stdout and "34% of the 2666 processes one user may run" in done.stdout and "teams: w-manager 90%\n- whole check (a-worker, #12): 60% of the cores, 19% of the memory, 3.0 GB, a core or more for 9 minutes" in done.stdout and "70% of the memory free" in done.stdout and "- 7% of the disk, 30.0 GB /x/builds\n  - 20.0 GB /x/builds/one, a build" in done.stdout
                and "- turn at tablet by " in done.stdout and none.returncode == 0 and "no reading of the machine is kept yet" in none.stdout, (done, none))
 
 
@@ -276,7 +306,7 @@ def pace(cases):
     loader = importlib.machinery.SourceFileLoader("run_criteria", str(SCRIPTS / "run-criteria.py"))
     module = importlib.util.module_from_spec(importlib.util.spec_from_loader("run_criteria", loader))
     loader.exec_module(module)
-    percent = [100]
+    percent, policy.PACE["start"] = [100], 2  # as on 10 cores
     module.machine.loads = lambda: [percent[0], 100]
 
     def after(paced, load):
@@ -335,7 +365,7 @@ print("PASS" if all(pathlib.Path(f"{{number}}.txt").read_text() == "new\\n" for 
     most = {}
     for load in (100, 400):
         seen.write_text("")
-        paced = f"import runpy, sys; sys.path.insert(0, {str(ROOT / 'lib')!r}); import machine, policy; machine.loads = lambda: [{load}, {load}]; policy.PACE['every'] = 0; sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name='__main__')"
+        paced = f"import runpy, sys; sys.path.insert(0, {str(ROOT / 'lib')!r}); import machine, policy; machine.loads = lambda: [{load}, {load}]; policy.PACE.update(every=0, start=2); sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name='__main__')"
         done = sandbox.run([sys.executable, "-c", paced, SCRIPTS / "run-criteria.py", "sweep", "--ref", "HEAD~1", body], timeout=600, PYTHON_CPU_COUNT="6")
         most[load] = (max(map(int, seen.read_text().split()), default=0), done.returncode, done.stdout[-300:], done.stderr[-300:])
     cases.step("paced-sweep", most[100][:2] == (3, 0) and most[400][:2] == (1, 0), most)
@@ -394,7 +424,7 @@ with open({str(folder / 'large')!r}, "rb") as file, mmap.mmap(file.fileno(), 0, 
     cases.step("filled-sweep", "sweep of 2 hunks" in done.stdout and "spare.txt:1: unneeded hunk" in done.stdout and "grows.txt" not in done.stdout and "a check was ended as its processes held" in done.stderr and not left, (done, left))
 
 
-GROUPS = {"memory": memory, "alerts": lambda cases, _: alerts(cases), "users": users, "kept": kept, "heartbeat": heartbeat, "pace": lambda cases, _: pace(cases), "sweep": sweep}
+GROUPS = {"shares": shares, "memory": memory, "alerts": lambda cases, _: alerts(cases), "users": users, "kept": kept, "heartbeat": heartbeat, "pace": lambda cases, _: pace(cases), "sweep": sweep}
 
 
 def main(args):

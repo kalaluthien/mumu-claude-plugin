@@ -1,10 +1,11 @@
 """The team's work policy as values: what a new model, price or way of working would change, each in this one place. references/policy.md holds the same policy as
-prose and repeats no value of this file; `use-session.py policy` prints them all. To change policy, edit or replace this file, that one or a module it names, and nothing else. Only values, no logic: a swap of this file changes no other.
+prose and repeats no value of this file; `use-session.py policy` prints them all. To change policy, edit or replace this file, that one or a module it names, and nothing else. Only values, no logic but two counts that follow the cores: a swap of this file changes no other.
 A broken or missing file stops none of the hook's denials or blocks, and a file that lacks a value stops each command before it acts,
 but for the verbs of `route-event.py`, which go on.
 Nothing checks a value's sense: each number is whole and 1 or more, `LIVE_RUNS` alone also 0. A cap or a limit of 0 is reached at once, so its rule asks, refuses, times
 out or deletes every time; a least or a count to show of 0 turns its rule off. A word in place of a number ends most commands that read it in an error, what they did before that
 standing, and may pass on unread, as `COMPACT_WINDOW` does to claude."""
+import os
 
 # --- models
 
@@ -36,12 +37,12 @@ HELD_DAYS = 7  # days a closed worker's landed work stays held, to be brought ba
 # a look at where the team's last `hours` went, as often as `LIMITS` says: the larger of redo and the line is named when it took `share` percent of a team of `team` hours or more, and again only `grown` points higher;
 # chosen on two days of one project, 24 and 25 December 2026, and tried unchanged on 9.8 days of two
 LOOK = {"hours": 3, "share": 30, "grown": 10, "team": 4}
-# when the machine is short, tried on the loads of 24 to 30 December 2026: from `load` percent of a core for each core over five minutes, a program of no session that holds `held` gigabytes, less than `disk` gigabytes
-# free or `left` hours until none is, `processes` percent of the most a person may run, or `battery` percent left with the power off. It is read every `every` seconds, its folders every `sizes`; what was told
+# when the machine is short, tried on the loads of 24 to 30 December 2026: from `load` percent of a core for each core over five minutes, a program of no session that holds `held` percent of the memory, less than `disk` percent of
+# the disk free or `left` hours until none is, `processes` percent of the most a person may run, or `battery` percent left with the power off. It is read every `every` seconds, its folders every `sizes`; what was told
 # is forgotten after `calm` seconds without want. A reading keeps the `kept` largest programs, and an alert names `shown`
-MACHINE = {"load": 400, "held": 8, "disk": 30, "left": 3, "processes": 80, "battery": 30, "every": 120, "sizes": 21600, "calm": 1800, "kept": 8, "shown": 3}
+MACHINE = {"load": 400, "held": 50, "disk": 7, "left": 3, "processes": 80, "battery": 30, "every": 120, "sizes": 21600, "calm": 1800, "kept": 8, "shown": 3}
 # a sweep starts with `start` checks at once, and every `every` seconds runs one more while the loads of one and five minutes are below `up` percent of a core for each core, one fewer above `down` (owner, 30 December 2026)
-PACE = {"start": 2, "every": 600, "up": 150, "down": 300}
+PACE = {"start": max(1, os.sysconf("SC_NPROCESSORS_ONLN") // 5), "every": 600, "up": 150, "down": 300}
 KEPT_SECONDS = 86400  # how long the pane shows a choice made alone once a judge kept it or its correction landed
 JOIN = 8  # tasks filed within an hour, from which those that cover a same file are named to join
 BATCHED = {"report", "event"}  # record kinds that wait for a batch; every other kind wakes the worker at once
@@ -50,7 +51,7 @@ BATCHED = {"report", "event"}  # record kinds that wait for a batch; every other
 
 WHOLE_MACHINE = "machine"  # the resource whose turn a whole check or a release build of any repository holds
 TURN_NICE = 10  # how far a turn's command gives way to the person's own work
-RUNNER_PLACES = 4  # fixture runners and criterion checks outside a whole check's turn that run at once over the machine
+RUNNER_PLACES = max(2, os.sysconf("SC_NPROCESSORS_ONLN") * 2 // 5)  # 4 on 10 cores: fixture runners and criterion checks outside a whole check's turn that run at once over the machine
 RUNNER_NICE = 19  # how far they give way, behind TURN_NICE, so they fill what the check leaves idle
 TURN_SECONDS = 7200  # a turn's command that had more of its own time, as lib/own_time.py counts it, is stopped, so the next in line gets the resource
 CHECK_SECONDS = 900  # a check that had more of its own time fails
