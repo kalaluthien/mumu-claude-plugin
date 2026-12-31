@@ -14,7 +14,7 @@ usage: run-criteria.py since <sha> <task | body-file>
 usage: run-criteria.py sample <n>=<sample-file>... <body-file>
 
 A task is its number, `#n` or url, read from the board of the checkout `--repository <folder>` names, else of the current one; a body file is read from that folder.
-Each check runs in that checkout's root, or in a copy of it, and is killed with its process group past {CHECK_SECONDS} s of its own time, which is a `fail`; in a copy `CARGO_TARGET_DIR` is unset, so each builds in its own `target/`. A stopped call kills its checks and removes its temporary folders.
+Each check runs in that checkout's root, or in a copy of it, and is killed with every process below it or in its group past {CHECK_SECONDS} s of its own time, or once its processes hold more than {CHECK_MEMORY} % of the machine's memory, either of which is a `fail`, in a `sweep` too, where the hunk then counts as needed; in a copy `CARGO_TARGET_DIR` is unset, so each builds in its own `target/`. A stopped call kills its checks and removes its temporary folders.
 `lint` prints `<position>: <defects>` per criterion or line of the body's form task-grammar.md refuses, each defect's fix once, and a `write: <defect>` line for each that `use-board.py file` would refuse in the body or `--title`, or `edit` in `--reason`; exit 1 on any but `no covers`, `no failure path` and `bare timeout`, which warn.
 `run` prints `REPORTED: criteria at <sha>` and a row per criterion: `pass` or `fail` for a `[check]` in the scenario form (exit 0, last line `PASS`, no line `FAIL` or opening `fail `), `judged` for a `[score]`, `unclear` for one in no scenario form or printing a line that opens `UNCLEAR:`. `run` also calls `unclear`, and never starts, a check saying `slot: <command in a code span>` whose command, a test that the caller holds a scarce resource, exits non-zero.
 `run` then prints `BLOCKED due: <name>` for a criterion that failed {SAME_FAILS} times with the same output, the task's earlier tables counted, and how many criteria were `added or reworded` or `dropped since the first table`; exit 1 on any `fail`. `run` keys a criterion's kind, name and details by its `sha-256`.
@@ -60,7 +60,7 @@ import store  # noqa: E402
 import turns  # noqa: E402
 
 shell.require_values()
-__doc__ = __doc__.format(CHECK_SECONDS=policy.CHECK_SECONDS, LIVE_RUNS=policy.LIVE_RUNS, SAME_FAILS=policy.SAME_FAILS, PACE=policy.PACE)
+__doc__ = __doc__.format(CHECK_SECONDS=policy.CHECK_SECONDS, CHECK_MEMORY=policy.CHECK_MEMORY, LIVE_RUNS=policy.LIVE_RUNS, SAME_FAILS=policy.SAME_FAILS, PACE=policy.PACE)
 HEADER = f"{model.INFORM}: {model.CRITERIA_REPORT}"
 CELL = 160
 NO_FORM = "no `[check]` in the scenario form"
@@ -110,7 +110,7 @@ def sample_of(text):
 
 
 def run(command, cwd):
-    """(exit status, or None once it had policy.CHECK_SECONDS of its own time, stdout and stderr as one text) of COMMAND in bash. It takes a place on the machine first, so its time starts after the wait."""
+    """(exit status, or None once it had policy.CHECK_SECONDS of its own time or held too much memory, stdout and stderr as one text) of COMMAND in bash. It takes a place on the machine first, so its time starts after the wait."""
     with turns.place("run-criteria.py", ending.is_set) as environment:
         return run_placed(command, cwd, {**os.environ, **environment})
 
@@ -122,13 +122,23 @@ def run_placed(command, cwd, environment):
     cut.append(cwd)
     if ending.is_set():  # a job thread started it as the signal came
         os.killpg(process.pid, signal.SIGKILL)
+    most = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") * policy.CHECK_MEMORY / 100
+    held = [0]
+
+    def looked(clock):
+        held.append(sum(one.memory for one in {**own_time.group(process.pid), **clock.seen}.values()))
+        return held[-1] > most
     try:
-        out, _ = own_time.finish(process, policy.CHECK_SECONDS, waiting=turns.waits)
+        out, _ = own_time.finish(process, policy.CHECK_SECONDS, waiting=turns.waits, looked=looked)
         status = process.returncode
         if not ending.is_set():
             cut.remove(cwd)
     except own_time.Spent as e:
         out, status = f"timed out after {policy.CHECK_SECONDS} s of its own time; make the check faster: {e.clock.told()}", None
+        if held[-1] > most:
+            out = f"ended as its processes held {held[-1] / 2**30:.1f} GB, more than {policy.CHECK_MEMORY} % of this machine's memory: {e.clock.told()}"
+            print(f"run-criteria.py: a check was {out}", file=sys.stderr, flush=True)  # a sweep shows no output of a check
+        shell.stop_all(process)  # one of the tree may have a group of its own
     with contextlib.suppress(ProcessLookupError, PermissionError):  # macOS answers a group whose last process just ended with the second
         os.killpg(process.pid, signal.SIGKILL)
     process.wait()  # never the output after a timeout, which a process that left the group may hold open

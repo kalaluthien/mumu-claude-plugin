@@ -54,6 +54,9 @@ RUNNER_PLACES = 4  # fixture runners and criterion checks outside a whole check'
 RUNNER_NICE = 19  # how far they give way, behind TURN_NICE, so they fill what the check leaves idle
 TURN_SECONDS = 7200  # a turn's command that had more of its own time, as lib/own_time.py counts it, is stopped, so the next in line gets the resource
 CHECK_SECONDS = 900  # a check that had more of its own time fails
+# a check whose processes together hold more than this percent of the machine's memory fails; of the readings of six hours on 31 December 2026, on 16 GB, no Rust build held over 2.0 GB and no whole check over 2.5,
+# while a test that looped without end went from 10 to 33 GB in eight minutes
+CHECK_MEMORY = 50
 MEND_SECONDS = 1800  # how long the waiting merges hold for the mend of a base fault
 LIVE_RUNS = 4  # live sessions a task's checks may start
 WHOLE_CHECK = "check-repository.py"  # the costly check no criterion may run

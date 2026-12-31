@@ -30,6 +30,9 @@ then `PASS machine load` or `FAIL machine load`; exit 1 on any failure:
 - `taken`, `sized`: a real heartbeat takes a reading that knows a program's team and task, and has the folders measured;
 - `details`: `use-session.py machine` prints the state, each program, each turn and each folder, and says so when none was read;
 - `pace`: a sweep starts with two at once, or one under a high load, takes one more at each look under a low one up to its most, one fewer under a high one down to one, and no two checks share a clone;
+- `filling`: a check whose child takes memory without end is ended with that child at the bound, its row says fail and why, and the next row runs; one that holds less than the bound passes (`below`), as does one that maps a file larger than it, which costs no memory of its own (`mapped`);
+  one whose starter ended and one in a session of its own are counted and ended too (`left-behind`, `apart`), the second at the time limit too (`slow-apart`), and two that hold more than it only together are ended (`together`),
+  and in a sweep the hunk whose revert fills the memory is needed, with a line that says why, and the sweep goes on (`filled-sweep`);
 - `paced-sweep`: a real sweep runs three checks at once under a low load and one under a high one.
 
 usage: replay-machine-load.py [--case <name>]"""
@@ -338,7 +341,60 @@ print("PASS" if all(pathlib.Path(f"{{number}}.txt").read_text() == "new\\n" for 
     cases.step("paced-sweep", most[100][:2] == (3, 0) and most[400][:2] == (1, 0), most)
 
 
-GROUPS = {"alerts": lambda cases, _: alerts(cases), "users": users, "kept": kept, "heartbeat": heartbeat, "pace": lambda cases, _: pace(cases), "sweep": sweep}
+def memory(cases, folder):
+    sandbox = replay_probe.Sandbox(folder)
+    for text in ("old", "new"):
+        for name in ("grows.txt", "spare.txt"):
+            replay_probe.write_text(sandbox.repository, name, text + "\n")
+        sandbox.git("add", ".")
+        sandbox.git("commit", "-qm", text)
+    pids = folder / "pids"
+    # it grows no further than ten bounds, so a run that nothing ends does the machine no harm
+    replay_probe.write_text(folder, "take.py", f"""import os, pathlib, sys, time
+with open({str(pids)!r}, "a") as handle:
+    print(os.getpid(), file=handle)
+held, most = [], int(sys.argv[1])
+while sum(map(len, held)) < most:
+    held.append(os.urandom(2 ** 22))
+    time.sleep(0.02)
+time.sleep(1 if len(sys.argv) > 2 else 60)
+""")
+    replay_probe.write_text(folder, "map.py", f"""import mmap, os, pathlib, sys, time
+with open({str(folder / 'large')!r}, "wb") as file:
+    for _ in range(int(sys.argv[1]) // 2 ** 20):
+        file.write(bytes(2 ** 20))
+with open({str(folder / 'large')!r}, "rb") as file, mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ) as shown:
+    sum(shown[at] for at in range(0, len(shown), 4096))
+    time.sleep(1)
+""")
+    bound = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") // 100
+    take = f"{sys.executable} {folder / 'take.py'}"
+    ends = " && echo PASS || echo FAIL` prints `PASS`; on base `FAIL`; covers: `grows.txt`.\n"
+    head = "A summary.\n\n## Goal\n\nDo it.\n\nPath: caller: a replay; meets: the owner\n\n## Definition of done\n\n"
+
+    def run(verb, *checks, seconds=policy.CHECK_SECONDS):
+        pids.write_text("")
+        body = replay_probe.write_text(folder, "body.md", head + "".join(f"{at}. [check] **It passes at number {at}**: `{check}{ends}" for at, check in enumerate(checks, 1)))
+        code = f"import runpy, sys; sys.path.insert(0, {str(ROOT / 'lib')!r}); import policy; policy.CHECK_MEMORY, policy.CHECK_SECONDS = 1, {seconds}; sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name='__main__')"
+        done = sandbox.run([sys.executable, "-c", code, SCRIPTS / "run-criteria.py", *verb, body], timeout=120)
+        return done, [pid for pid in pids.read_text().split() if subprocess.run(["ps", "-p", pid], capture_output=True).returncode == 0]
+    done, left = run(["run"], f"sh -c '{take} {10 * bound} & wait'", f"{take} {bound // 2} brief")
+    rows = [line for line in done.stdout.splitlines() if line.startswith(("| 1 ", "| 2 "))]
+    cases.step("filling", done.returncode == 1 and len(rows) == 2 and "| fail | ended as its processes held" in rows[0] and "more than 1 % of this machine's memory" in rows[0] and not left, (done, left))
+    cases.step("below", len(rows) == 2 and "| pass |" in rows[1], rows)
+    apart = f"{sys.executable} -c 'import subprocess, sys; subprocess.run(sys.argv[1:], start_new_session=True)' {take} {10 * bound}"
+    for name, check in {"left-behind": f"sh -c '({take} {10 * bound} &)'; sleep 60", "apart": apart, "together": f"sh -c '{take} {7 * bound // 10} & {take} {7 * bound // 10} & wait'"}.items():
+        done, left = run(["run"], check)
+        cases.step(name, done.returncode == 1 and "| fail | ended as its processes held" in done.stdout and not left, (done, left))
+    done, left = run(["run"], apart.replace(str(10 * bound), "1"), seconds=2)
+    cases.step("slow-apart", done.returncode == 1 and "| fail | timed out after 2 s" in done.stdout and pids.read_text() and not left, (done, left))
+    done, _ = run(["run"], f"{sys.executable} {folder / 'map.py'} {3 * bound}")
+    cases.step("mapped", done.returncode == 0 and "| pass |" in done.stdout, done)
+    done, left = run(["sweep", "--ref", "HEAD~1"], f"grep -q new grows.txt || {take} {10 * bound}")
+    cases.step("filled-sweep", "sweep of 2 hunks" in done.stdout and "spare.txt:1: unneeded hunk" in done.stdout and "grows.txt" not in done.stdout and "a check was ended as its processes held" in done.stderr and not left, (done, left))
+
+
+GROUPS = {"memory": memory, "alerts": lambda cases, _: alerts(cases), "users": users, "kept": kept, "heartbeat": heartbeat, "pace": lambda cases, _: pace(cases), "sweep": sweep}
 
 
 def main(args):

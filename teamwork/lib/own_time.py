@@ -15,7 +15,7 @@ SUSPENDED = 4  # relies on macOS: SSTOP of <sys/proc.h>
 
 
 class Usage(ctypes.Structure):  # relies on macOS: rusage_info_v4 of <sys/resource.h>
-    _fields_ = [("uuid", ctypes.c_uint8 * 16), ("user", ctypes.c_uint64), ("system", ctypes.c_uint64), ("between", ctypes.c_uint64 * 32), ("runnable", ctypes.c_uint64)]
+    _fields_ = [("uuid", ctypes.c_uint8 * 16), ("user", ctypes.c_uint64), ("system", ctypes.c_uint64), ("idle", ctypes.c_uint64 * 5), ("footprint", ctypes.c_uint64), ("between", ctypes.c_uint64 * 26), ("runnable", ctypes.c_uint64)]
 
 
 class Timebase(ctypes.Structure):
@@ -39,11 +39,12 @@ if sys.platform == "darwin":
 
 @dataclasses.dataclass(frozen=True)
 class Reading:
-    """What the system tells of one process since it began: the seconds it was `ready`, on a core or not, the seconds it `ran` on one, whether it is `suspended` now, and how many of its threads `want` a core now, whether or not they have one."""
+    """What the system tells of one process since it began: the seconds it was `ready`, on a core or not, the seconds it `ran` on one, whether it is `suspended` now, how many of its threads `want` a core now, whether or not they have one, and the bytes of `memory` it holds, the compressed part included, as `top` counts them."""
     ready: float
     ran: float
     suspended: bool = False
     want: int = 0
+    memory: int = 0
 
 
 def reading(pid):
@@ -54,7 +55,7 @@ def reading(pid):
     if not system.proc_pidinfo(pid, 3, ctypes.c_uint64(0), ctypes.byref(process), ctypes.sizeof(process)):  # an ended one has none
         return None
     system.proc_pidinfo(pid, 4, ctypes.c_uint64(0), ctypes.byref(task), ctypes.sizeof(task))
-    return Reading(used.runnable * TICK, (used.user + used.system) * TICK, process.status == SUSPENDED, task.running)
+    return Reading(used.runnable * TICK, (used.user + used.system) * TICK, process.status == SUSPENDED, task.running, used.footprint)
 
 
 def tree(pid):
@@ -68,6 +69,13 @@ def tree(pid):
             found[each] = told
             new += buffer[:max(0, system.proc_listchildpids(each, buffer, ctypes.sizeof(buffer)))]
     return found
+
+
+def group(leader):
+    """The `Reading` of each process in the group of LEADER, by process id, so also of one whose starter ended, which `tree` finds no more."""
+    buffer = (ctypes.c_int * 4096)()
+    pids = buffer[:max(0, system.proc_listpgrppids(leader, buffer, ctypes.sizeof(buffer)))] if sys.platform == "darwin" else []
+    return {pid: told for pid in pids if (told := reading(pid))}
 
 
 class Clock:
