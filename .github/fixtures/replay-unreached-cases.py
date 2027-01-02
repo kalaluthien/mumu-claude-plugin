@@ -19,6 +19,7 @@ import tempfile
 
 HERE = pathlib.Path(__file__).resolve().parent
 REPOSITORY = HERE.parents[1]
+ADVICE = ": nothing names it; name it from the file that needs it, or remove it"  # ends each unreached line the lister prints
 SKILL = "teamwork/skills/kick-off/"
 SKILL_MD = SKILL + "SKILL.md"
 MAIN = "\n\ndef main(args):\n    return 0\n"
@@ -157,7 +158,7 @@ def run_cases(base):
             result = subprocess.run([sys.executable, str(script), str(root)], capture_output=True, text=True)
         lines = result.stdout.splitlines()
         for name, (_, _, wanted, absent) in batch.items():
-            problems = ["missing " + want for want in wanted if want not in lines]
+            problems = ["missing " + want for want in wanted if want + ADVICE not in lines]
             problems += ["wrongly names " + path for path in absent for line in lines if path in line]
             problems += [] if result.returncode == (1 if listing else 0) else ["exit {}".format(result.returncode)]
             problems += ["stderr " + result.stderr.strip()[-120:]] if result.stderr else []
@@ -197,7 +198,7 @@ def run_repository_check(base):
             planted = "{}/lib/planted-dead.md".format(plugin)
             plant(root, {planted: "dead\n"}, {})
             result = subprocess.run([sys.executable, str(root / ".github" / "check-repository.py"), "--skip-fixtures", str(root)], capture_output=True, text=True)
-            good = result.returncode == 1 and "unreached " + planted in result.stdout.splitlines()
+            good = result.returncode == 1 and "unreached " + planted + ADVICE in result.stdout.splitlines()
             print(("ok" if good else "FAIL") + " the check fails on a dead file planted in " + plugin)
             holds = holds and good
     return holds

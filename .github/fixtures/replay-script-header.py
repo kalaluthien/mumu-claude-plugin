@@ -8,7 +8,7 @@ last line when all hold, else `FAIL`.
 usage: replay-script-header.py
 
 Each case runs `.github/check-repository.py --skip-fixtures` on a one-plugin repository: a script with the old python3 shebang, one with the uv
-shebang and no block, one whose block says `>=3.9`, and an executable file with no shebang must each print a `header` line naming it; a script
+shebang and no block, one whose block says `>=3.9`, and an executable file with no shebang must each print a `header` line naming it and the template to follow; a script
 with the full header and a `lib/` module with neither must print none; and this repository must print no `header` line. Standard library only, Python 3.14."""
 
 import pathlib
@@ -33,7 +33,7 @@ MODULE = BODY
 
 def header_lines(root):
     result = subprocess.run([sys.executable, str(CHECK), "--skip-fixtures", str(root)], capture_output=True, text=True)
-    return result.returncode, sorted(line.split(":")[0] for line in result.stdout.splitlines() if line.startswith("header "))
+    return result.returncode, sorted(line.split(":")[0] for line in result.stdout.splitlines() if line.startswith("header ") and line.endswith(", as .github/script-template.py does"))
 
 
 def plant(root):

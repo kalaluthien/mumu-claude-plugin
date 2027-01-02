@@ -28,6 +28,14 @@ REASONS = {  # a part only one plugin may have, with what reads it
     "hooks.json modules": "Claude Code loads each pane hook module it names",
 }
 
+PLACES = {  # where what a lone folder holds goes
+    "agents/": "; make each role a skill",
+    "tests/": "; keep a case a runner replays in `fixtures/`, drop the rest",
+    "evals/": "; keep a case a runner replays in `fixtures/`, drop the rest",
+    "scripts/": "; move each script into the folder of the hook, monitor or skill that runs it",
+}
+ELSEWHERE = "; move what it holds to where the other plugins keep theirs, or give REASONS what reads it"
+
 
 def list_files(folder):
     listing = subprocess.run(["git", "-C", str(folder), "ls-files", "-co", "--exclude-standard"], capture_output=True, text=True, check=True)
@@ -63,7 +71,7 @@ def main(args):
             holders[part].append(name)
     lines = []
     if len(plugins) > 1:
-        lines = ["lone {}/{}: no other plugin has it, and no reason names it".format(names[0], part)
+        lines = ["lone {}/{}: no other plugin has it, and no reason names it{}".format(names[0], part, PLACES.get(part, ELSEWHERE))
                  for part, names in sorted(holders.items()) if len(names) == 1 and part not in REASONS]
     for line in lines:
         print(line)

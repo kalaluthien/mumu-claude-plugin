@@ -8,6 +8,8 @@ usage: script-template.py <word> [--upper-case]
 
 One `usage:` line per call, then what the script prints and how it exits. Standard library only, Python 3.14."""
 
+# Import only the standard library or the plugin's own lib/, and no other script. Name each thing by the whole word it stands for: snake_case, UPPER_CASE
+# for a constant, CapWords for a class, never a lone capital; n, k, e and i stay for a count, key, error and index. A comment says only why the code is so.
 import pathlib
 import sys
 

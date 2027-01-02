@@ -36,6 +36,7 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 TOKEN = re.compile(r"[\w.\-/]+")
+UNNAMED = ": nothing names it; name it from the file that needs it, or remove it"
 PIECES = re.compile(r"[\"']\s*/\s*[\"']")  # "a" / "b" names one path
 PROGRAMS = (".py", ".ts", ".tsx", ".js", ".cjs", ".sh")
 IMPORTABLE = (".ts", ".tsx", ".js")  # a relative import in these leaves the extension off
@@ -357,9 +358,9 @@ def main(args):
         facts = {path: read_python(path, tree, texts[path].split("\n")) for path, tree in trees.items() if tree}
         reached = find_reached(files, find_references(texts), find_imports({path: fact[0] for path, fact in facts.items()}, files), texts)
         functions, imports = find_unused(facts, reached)
-        lines = ["unreached {}/{}".format(plugin.name, path) for path in files if path not in reached]
-        lines += ["unreached {}/{}:{} {}".format(plugin.name, path, line, name) for path, line, name in functions]
-        lines += ["unreached {}/{}:{} import {}".format(plugin.name, path, line, name) for path, line, name in imports]
+        lines = ["unreached {}/{}{}".format(plugin.name, path, UNNAMED) for path in files if path not in reached]
+        lines += ["unreached {}/{}:{} {}{}".format(plugin.name, path, line, name, UNNAMED) for path, line, name in functions]
+        lines += ["unreached {}/{}:{} import {}{}".format(plugin.name, path, line, name, UNNAMED) for path, line, name in imports]
         marks = {(path, name): reason for path, text in texts.items() for name, reason in KEPT.findall(text)}
         kept, held = [], set()
         for path, line, kind, name in find_unpassed(plugin.name, texts, trees, reached):

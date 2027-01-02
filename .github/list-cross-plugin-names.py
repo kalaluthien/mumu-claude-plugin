@@ -10,7 +10,7 @@ A plugin is each folder of root (default: this repository) that holds `.claude-p
 file when list-unreached.py's reference parsing, run over every plugin at once, finds a path in its text that ends a path of
 that plugin and none of its own plugin; it names a skill when its text holds `<plugin>:<skill>` of another plugin. A symlink, of a file or
 a folder, links outside its plugin when its target resolves outside that plugin's folder.
-Prints `shared <path> names <other path>`, `shared <path> names <plugin>:<skill>` and `shared <path> links <target>` lines, then a summary, and exits 1 when it
+Prints `shared <path> names <other path>`, `shared <path> names <plugin>:<skill>` and `shared <path> links <target>` lines, each with what to do about it, then a summary, and exits 1 when it
 printed any of them, else 0. Standard library only, Python 3.14."""
 
 import importlib.util
@@ -52,16 +52,16 @@ def main(args):
     skill_name = re.compile(r"\b({}):([a-z][\w-]*)".format("|".join(re.escape(plugin.name) for plugin in plugins) or "(?!)"))
     lines = []
     for path, targets in list_unreached.find_references(texts, across_plugins=True).items():
-        lines += ["shared {} names {}".format(path, target) for target in sorted(targets) if target.split("/")[0] != path.split("/")[0]]
+        lines += ["shared {} names {}; copy it or drop it".format(path, target) for target in sorted(targets) if target.split("/")[0] != path.split("/")[0]]
     for path, text in texts.items():
         for plugin, skill in sorted(set(skill_name.findall(text))):
             if plugin != path.split("/")[0] and (root / plugin / "skills" / skill).is_dir():
-                lines.append("shared {} names {}:{}".format(path, plugin, skill))
+                lines.append("shared {} names {}:{}; copy it or drop it".format(path, plugin, skill))
     for plugin in plugins:
         for link in list_links(plugin):
             target = (plugin / link).resolve()
             if not target.is_relative_to(plugin):
-                lines.append("shared {}/{} links {}".format(plugin.name, link, os.path.relpath(target, root)))
+                lines.append("shared {}/{} links {}; copy it or drop it".format(plugin.name, link, os.path.relpath(target, root)))
     for line in sorted(lines):
         print(line)
     print("{} files, {} naming another plugin".format(len(texts), len(lines)))

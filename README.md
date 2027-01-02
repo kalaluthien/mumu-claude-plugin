@@ -155,7 +155,7 @@ The hook then neither asks nor writes. You can still ask for a retro.
 
 ## Contribute
 
-- [AGENTS.md](AGENTS.md) holds the rules every plugin follows, from [Plugin layout](AGENTS.md#plugin-layout) on.
+- [AGENTS.md](AGENTS.md) holds the rules every change follows, and [docs/making-plugins.md](docs/making-plugins.md) how a plugin is made.
 - [CONTRIBUTING.md](CONTRIBUTING.md) says how to report a problem, ask a question or run a local clone.
 
 ## License

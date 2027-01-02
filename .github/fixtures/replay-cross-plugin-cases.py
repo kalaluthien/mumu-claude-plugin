@@ -18,6 +18,7 @@ import tempfile
 
 REPOSITORY = pathlib.Path(__file__).resolve().parents[2]
 MANIFEST = ".claude-plugin/plugin.json"
+ADVICE = "; copy it or drop it"  # ends each line the lister prints
 
 
 def copy_repository(target):
@@ -79,13 +80,13 @@ def main(args):
         for number, (name, (path, text, wanted)) in enumerate(cases.items()):
             status, lines = run_check(base, {path: text}, whole=number == 0)
             problems = [] if status == (1 if wanted else 0) else ["exit {}".format(status)]
-            problems += ["missing " + wanted] if wanted and wanted not in lines else []
+            problems += ["missing " + wanted + ADVICE] if wanted and wanted + ADVICE not in lines else []
             print("ok " + name if not problems else "FAIL {}: {}".format(name, "; ".join(problems)))
             holds = holds and not problems
         for name, (path, target, wanted) in link_cases.items():
             status, lines = run_check(base, {}, {path: target})
             problems = [] if status == (1 if wanted else 0) else ["exit {}".format(status)]
-            problems += ["missing " + wanted] if wanted and wanted not in lines else []
+            problems += ["missing " + wanted + ADVICE] if wanted and wanted + ADVICE not in lines else []
             problems += [line for line in lines if not wanted and line.startswith("shared ")]
             print("ok " + name if not problems else "FAIL {}: {}".format(name, "; ".join(problems)))
             holds = holds and not problems

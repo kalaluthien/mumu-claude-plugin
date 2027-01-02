@@ -10,7 +10,8 @@ usage: replay-invalid-plugins.py
 `.github/check-repository.py --skip-fixtures` must print one `invalid` line naming the refused plugin and the error the validator wrote, joined to
 one line, or, for a validate that fails with no error item, its exit and last line, and exit 1; with a `claude` that refuses neither it must print
 no `invalid` line; and with a `claude` that answers no `--version`, as a fixture runner's stand-in does, `list-invalid-plugins.py` must validate
-nothing, say so and exit 0. Standard library only, Python 3.14."""
+nothing, say so and exit 0. With a hook command that leaves out the quotes and a folder of each name in LONE planted in one plugin, the whole check
+must print for each a line that ends with what to do about it. Standard library only, Python 3.14."""
 
 import os
 import pathlib
@@ -28,6 +29,16 @@ STAND_IN = """#!/bin/sh
 case "$3" in */{refused}) printf '%s' '{output}'; exit 1;; */{crashed}) echo boom >&2; exit 1;; esac
 echo '✔ Validation passed'
 """
+
+LONE = {
+    "agents": "make each role a skill",
+    "tests": "keep a case a runner replays in `fixtures/`, drop the rest",
+    "evals": "keep a case a runner replays in `fixtures/`, drop the rest",
+    "scripts": "move each script into the folder of the hook, monitor or skill that runs it",
+    "extra": "move what it holds to where the other plugins keep theirs, or give REASONS what reads it",
+}
+BARE_HOOK = '{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "${CLAUDE_PLUGIN_ROOT}/hooks/say.py"}]}]}}\n'
+JSON_FORM = r'written in JSON as "\"${CLAUDE_PLUGIN_ROOT}\"/<path>"'
 
 
 def plant(root):
@@ -76,6 +87,15 @@ def main(args):
         result = run(LISTER, root, bin_folder, "p", working=0)
         holds = case("a claude that answers no version validates nothing and says so",
                      ([] if result.returncode == 0 else ["exit " + str(result.returncode)]) + [result.stdout.strip()] * ("not validated" not in result.stdout)) and holds
+        for name in (*LONE, "hooks"):
+            (root / "p" / name).mkdir()
+            (root / "p" / name / "note.md").write_text("A note.\n")
+        (root / "p" / "hooks" / "hooks.json").write_text(BARE_HOOK)
+        subprocess.run(["git", "-C", str(root), "add", "-A"], check=True)
+        lines = run(CHECK, root, bin_folder, "none").stdout.splitlines()
+        wanted = {"lone p/{}/: ".format(name): "; " + advice for name, advice in LONE.items()} | {"hook p/hooks/hooks.json: ": JSON_FORM}
+        missing = [start + end for start, end in wanted.items() if not any(line.startswith(start) and line.endswith(end) for line in lines)]
+        holds = case("a lone folder and a bare hook command are named with what to do", missing) and holds
     print("PASS" if holds else "FAIL")
     return 0 if holds else 1
 

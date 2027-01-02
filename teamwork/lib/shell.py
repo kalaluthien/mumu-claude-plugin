@@ -1,4 +1,4 @@
-"""What every command needs from the machine: an argv parser that answers a call it cannot read as AGENTS.md's Script form says, the one `--repository <folder>`
+"""What every command needs from the machine: an argv parser that answers a call it cannot read as `.github/script-template.py` says, the one `--repository <folder>`
 flag, an outside tool run with a time limit, the folders of a repository and of Claude's config, the signal file a team write touches, the time now,
 and the heartbeat's limits from the environment. Importing it replaces the traceback of an uncaught exception by one line naming its cause."""
 import argparse

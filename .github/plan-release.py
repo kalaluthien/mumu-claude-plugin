@@ -3,6 +3,8 @@
 # requires-python = ">=3.14"
 # ///
 """Print the tag to push for each plugin a merge changes, setting its `version` when given a folder, and refuse a merge that changes a plugin without a greater `version` or onto a taken tag.
+A user's cached copy of a plugin updates only when `version` changes, so every merge that changes a plugin raises it. A change leaves `version` alone
+unless its author picks a higher free one.
 
 usage: plan-release.py <base-rev> <merge-rev> [<folder>]
 

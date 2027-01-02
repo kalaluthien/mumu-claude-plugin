@@ -1,4 +1,5 @@
 # Code that runs on the owner's checkout and on users' installs; the ruleset requires no review, so this only requests one.
+# The ruleset on `main` refuses a force-push and a deletion. It asks for no pull request, since the one account that merges cannot approve its own change.
 hooks/ @kalaluthien
 monitors/ @kalaluthien
 lib/ @kalaluthien

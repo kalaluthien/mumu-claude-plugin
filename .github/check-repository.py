@@ -223,6 +223,7 @@ if _next:
 """
 PROGRESS_SECONDS = 86400  # how long the progress of a stopped check is kept
 TRACE_KEPT = 8  # pass records kept per runner, one per set of files it read, so each branch a session checks keeps its own
+# a check that serves every plugin sits in .github/, names no plugin and is listed here
 LISTERS = (  # each lister's script, the failure lines it prints and its summary line; without the summary a lister that printed nothing would pass
     ("list-unreached.py", "unreached ", re.compile(r"^\d+ files, \d+ unreached$", re.M)),
     ("list-cross-plugin-names.py", "shared ", re.compile(r"^\d+ files, \d+ naming another plugin$", re.M)),
@@ -437,7 +438,7 @@ def check_plugins(root, files, failures):
                 checked += 1
                 command = COMMAND_PATH.match(written)
                 if is_command and not command:
-                    failures.append('hook {}: command {!r} is not "${{CLAUDE_PLUGIN_ROOT}}"/<path>'.format(path, written))
+                    failures.append('hook {}: command {!r} is not "${{CLAUDE_PLUGIN_ROOT}}"/<path>, written in JSON as "\\"${{CLAUDE_PLUGIN_ROOT}}\\"/<path>"'.format(path, written))
                     continue
                 # matched against the listed names, since a case-insensitive disk finds a path whose case differs and a case-sensitive one does not,
                 # and walked on disk as written, since normpath drops a trailing slash or a "x/.." the OS walks and refuses
@@ -1161,7 +1162,7 @@ def main(args):
                 if source.startswith(b"#!") and not os.access(full, os.X_OK):
                     failures.append("mode {}: a script with a shebang is executable, so its path runs it".format(path))
                 if path.split("/")[0] in owners and (source.startswith(b"#!") or os.access(full, os.X_OK)) and not source.startswith(SCRIPT_HEADER):
-                    failures.append("header {}: a script opens with the uv shebang and a `requires-python = \">=3.14\"` block".format(path))
+                    failures.append("header {}: a script opens with the uv shebang and a `requires-python = \">=3.14\"` block, as .github/script-template.py does".format(path))
             except (SyntaxError, ValueError) as error:
                 failures.append("compile {}: {}".format(path, error))
         elif path.endswith(".json") and is_manifest(path):

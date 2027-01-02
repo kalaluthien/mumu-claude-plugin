@@ -1,6 +1,7 @@
 """Lines in which processes wait for one thing at a time, each a folder of tickets: the merges of one base, and what `use-landing.py turn` shares out.
 A ticket is a numbered file under a lock that dies with its process, so a killed one or a restart frees its place; a turn's command inherits the lock.
 A plain resource name is the whole machine's, its line in `<Claude config>/teamwork/turns/`; `repo:<name>` is this repository's, kept beside the merge queue.
+The machine's line sits there and not in `${CLAUDE_PLUGIN_DATA}`, since a worker's command gets no such variable.
 Every turn also takes a ticket of the machine, which bars nobody but a turn that asked for it alone. LOG keeps what each turn and each place cost, and how its command ended.
 A run outside a whole check's turn, such as a fixture runner or a command its caller calls light, takes one of a few places over the machine instead and runs behind that check."""
 import contextlib
